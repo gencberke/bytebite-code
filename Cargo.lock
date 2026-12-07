@@ -3839,6 +3839,7 @@ dependencies = [
  "rusqlite",
  "serde_json",
  "sphyrna-acp",
+ "sphyrna-agent-endpoint",
  "sphyrna-contracts",
  "sphyrna-engine",
  "sphyrna-provider",

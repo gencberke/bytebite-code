@@ -4,7 +4,8 @@
 //! Checks, the descriptor and the work-mode catalog came with GEN-302 slice
 //! 2; Turns (settings, approvals, questions, Stop and resume) with slice 4;
 //! efforts and labels learned from Sessions with slice 5; OpenCode's own
-//! subagents with slice 4b; the slash menu's list with slice 6. OpenCode
+//! subagents with slice 4b; the slash menu's list with slice 6; the app's
+//! agent endpoint with slice 7. OpenCode
 //! offers one permission mode, Full access, and no Plan (D-76).
 
 mod catalog;
@@ -17,13 +18,13 @@ mod subagent;
 mod turn;
 
 use async_trait::async_trait;
-use sphyrna_acp::{CallFailure, ConfigOption, Connection, Incoming};
+use sphyrna_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer, Incoming};
 use sphyrna_contracts::{
     InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
     ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
 };
 use sphyrna_provider::{
-    AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
+    AGENT_SERVER, AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
     background_task::{BackgroundChannel, BackgroundControl, BackgroundEvent},
     execution::{FollowupSettings, PromptGuard, RuntimeActivity, RuntimeReuseKey},
@@ -370,11 +371,10 @@ impl Provider for OpenCodeProvider {
             None,
         )
         .await?;
-        // The app's agent endpoint reaches OpenCode with GEN-302 slice 7; until
-        // then no conversation receives it, and its credential is accepted from
-        // no process.
+        // The credential is accepted only from this process and the
+        // processes below it, OpenCode's own server among them.
         if let Some(grant) = &launch.agent_endpoint {
-            grant.origin.withdraw();
+            grant.origin.bind(connection.root_process());
         }
         Ok(Box::new(AttachedRuntime {
             connection,
@@ -446,6 +446,34 @@ impl AttachedRuntime {
         })
     }
 
+    /// The app's agent endpoint as this runtime's one MCP server (GEN-300,
+    /// GEN-302 slice 7). Each runtime opens its conversation once, so a
+    /// reused runtime never receives it again. OpenCode advertises HTTP
+    /// servers and sends the header with every request.
+    fn agent_servers(&self) -> Vec<HttpMcpServer> {
+        self.launch
+            .agent_endpoint
+            .iter()
+            .map(|grant| HttpMcpServer {
+                name: AGENT_SERVER.into(),
+                url: grant.url.clone(),
+                headers: vec![("Authorization".into(), grant.authorization.clone())],
+            })
+            .collect()
+    }
+
+    /// The app's tools are optional: when OpenCode refuses the request that
+    /// carries their server, the conversation opens once more without it,
+    /// and the credential it carried is never accepted. Whether there was a
+    /// server to withdraw.
+    fn withdraw_agent_server(&self) -> bool {
+        let Some(grant) = &self.launch.agent_endpoint else {
+            return false;
+        };
+        grant.origin.withdraw();
+        true
+    }
+
     /// Initialize, open the conversation and apply the launch settings.
     async fn open(&mut self) -> Result<(), String> {
         // The opt-in makes every child report its status and work on its
@@ -467,33 +495,48 @@ impl AttachedRuntime {
                 self.version
             ));
         }
+        let mut servers = self.agent_servers();
         match self.launch.conversation_reference.clone() {
             Some(reference) => {
                 // A failed load never falls back to a new conversation. The
                 // history it replays before its reply is dropped by the client.
-                self.options = self
+                let mut loaded = self
                     .connection
-                    .load_session(&reference, &self.launch.workspace, &[])
-                    .await
-                    .map_err(|failure| match failure {
-                        CallFailure::Refused(message) => {
-                            format!("OpenCode could not reopen this conversation: {message}")
-                        }
-                        CallFailure::Broken(message) => message,
-                    })?;
+                    .load_session(&reference, &self.launch.workspace, &servers)
+                    .await;
+                if matches!(loaded, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
+                    servers.clear();
+                    loaded = self
+                        .connection
+                        .load_session(&reference, &self.launch.workspace, &servers)
+                        .await;
+                }
+                self.options = loaded.map_err(|failure| match failure {
+                    CallFailure::Refused(message) => {
+                        format!("OpenCode could not reopen this conversation: {message}")
+                    }
+                    CallFailure::Broken(message) => message,
+                })?;
                 self.session = Some(reference);
             }
             None => {
-                let session = self
+                let mut started = self
                     .connection
-                    .new_session(&self.launch.workspace, &[])
-                    .await
-                    .map_err(|failure| match failure {
-                        CallFailure::Refused(message) => {
-                            format!("OpenCode could not start a conversation: {message}")
-                        }
-                        CallFailure::Broken(message) => message,
-                    })?;
+                    .new_session(&self.launch.workspace, &servers)
+                    .await;
+                if matches!(started, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
+                    servers.clear();
+                    started = self
+                        .connection
+                        .new_session(&self.launch.workspace, &servers)
+                        .await;
+                }
+                let session = started.map_err(|failure| match failure {
+                    CallFailure::Refused(message) => {
+                        format!("OpenCode could not start a conversation: {message}")
+                    }
+                    CallFailure::Broken(message) => message,
+                })?;
                 self.options = session.config_options;
                 self.session = Some(session.id);
                 self.fresh = true;

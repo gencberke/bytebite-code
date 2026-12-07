@@ -1339,6 +1339,92 @@ mod live {
         }
     }
 
+    /// Answers like the host does, keeping the Session each `capabilities`
+    /// reply named and, for each accepted connection, the process holding
+    /// its client end, as `lsof` reports it.
+    struct LiveCalls(Engine, std::sync::Mutex<(Vec<String>, Vec<String>)>);
+
+    #[async_trait::async_trait]
+    impl sphyrna_agent_endpoint::AgentCallHandler for LiveCalls {
+        type Caller = sphyrna_engine::AcceptedCredential;
+
+        async fn accept(
+            &self,
+            token: &str,
+            client: std::net::SocketAddr,
+        ) -> Option<sphyrna_engine::AcceptedCredential> {
+            let holder = std::process::Command::new("/usr/sbin/lsof")
+                .args(["-nP", "-Fpc", &format!("-iTCP@{client}")])
+                .output()
+                .map(|output| String::from_utf8_lossy(&output.stdout).replace('\n', " "))
+                .unwrap_or_default();
+            let accepted = self.0.accept_agent_credential(token, client).await;
+            self.1
+                .lock()
+                .unwrap()
+                .1
+                .push(format!("{holder}accepted={}", accepted.is_some()));
+            accepted
+        }
+
+        async fn handle(
+            &self,
+            caller: &sphyrna_engine::AcceptedCredential,
+            call: Option<sphyrna_contracts::agent_calls::AgentCall>,
+        ) -> Result<
+            Option<sphyrna_contracts::agent_calls::AgentReply>,
+            sphyrna_contracts::agent_calls::AgentCallFailure,
+        > {
+            let reply = self.0.agent_call(caller, call).await;
+            if let Ok(Some(sphyrna_contracts::agent_calls::AgentReply::Capabilities(answer))) =
+                &reply
+            {
+                self.1
+                    .lock()
+                    .unwrap()
+                    .0
+                    .push(answer.caller.session_id.clone());
+            }
+            reply
+        }
+    }
+
+    /// GEN-302 slice 7, once: an OpenCode Turn in Full access calls the
+    /// app's `capabilities` through the endpoint as its own Session, with no
+    /// Request.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live: runs real OpenCode Turns"]
+    async fn live_opencode_calls_capabilities_as_its_own_session_without_a_request() {
+        let live = Live::new().await;
+        let endpoint = Arc::new(sphyrna_agent_endpoint::AgentEndpoint::bind().unwrap());
+        live.engine.set_agent_endpoint(endpoint.url().to_string());
+        let calls = Arc::new(LiveCalls(live.engine.clone(), Default::default()));
+        let (serving, handler) = (endpoint.clone(), calls.clone());
+        tokio::spawn(async move { serving.serve(handler).await });
+        let session = live.start(
+            "Call the bytebite-code capabilities tool exactly once, then reply with only the caller session_id it returned.",
+        );
+        live.settled_or_asking(&session, 1, true).await;
+        live.record("slice 7 capabilities", &session);
+        let saved = live.engine.detail(&session).unwrap().session;
+        let tools: Vec<_> = saved
+            .items
+            .iter()
+            .filter_map(|item| item.work.as_ref().map(|work| work.title.clone()))
+            .collect();
+        let (answered, holders) = calls.1.lock().unwrap().clone();
+        println!(
+            "LIVE slice 7: requests {} answered {answered:?} tool items {tools:?} connections {holders:?}",
+            saved.requests.len()
+        );
+        let status = status(&live, &session, 0);
+        endpoint.close();
+        live.finish(&[&session]).await;
+        assert_eq!(status, TurnStatus::Completed);
+        assert!(saved.requests.is_empty(), "{:?}", saved.requests);
+        assert!(answered.contains(&session), "{answered:?}");
+    }
+
     fn sphyrna_runtime_executable() -> sphyrna_runtime::ProviderExecutable {
         sphyrna_runtime::ProviderExecutable {
             binary: "opencode",

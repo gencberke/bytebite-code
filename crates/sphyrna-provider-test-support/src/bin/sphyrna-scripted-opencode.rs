@@ -43,13 +43,28 @@
 //! `models` without `--standalone` would start OpenCode's background service
 //! and is refused.
 //!
+//! `agent-endpoint` asks for each of the app's tools as OpenCode names them
+//! (`bytebite-code_<tool>`), as a user's own ask rule would make it, calls
+//! the app's endpoint with the header its conversation's `mcpServers`
+//! carried, and in a conversation's first prompt lets a child session call
+//! it too, from a process below this one, as OpenCode's own server would
+//! (GEN-302 slice 7). `agent-endpoint-leak` also echoes that header in its
+//! reply and failure, and its next prompt prints it to stderr and exits.
+//! In `agent-endpoint-stop` the first prompt leaves a child working and,
+//! once the app closes its input, calls the endpoint again before it exits.
+//! With the `refuse-agent-server` control file a conversation request
+//! carrying the app's server is refused.
+//!
 //! `SPHYRNA_OPENCODE_CONTROL_DIR` names an existing disposable directory.
 //! Every received line is appended to `received` there; an answer to a
 //! withdrawn request, an always-allow answer or an unexpected frame creates
 //! `violation`; an allowed write creates its file in the session's
-//! workspace; `launches.jsonl` records each `acp` launch's process id and
-//! `OPENCODE_CONFIG_CONTENT`; and `child-answers.jsonl` the app's reply to
-//! a child's request between Turns.
+//! workspace; `launches.jsonl` records each `acp` launch's process id,
+//! arguments, `OPENCODE_CONFIG_CONTENT` and the names of environment values
+//! holding a credential; `child-answers.jsonl` the app's reply to a child's
+//! request between Turns; `agent-servers.jsonl` the servers each
+//! conversation received; and `agent-calls.jsonl`, `closing-calls.jsonl`
+//! and `refused-server-calls.jsonl` each endpoint reply.
 //!
 //! Children report as 2.4.5 does (observed): with the client's opt-in
 //! through `opencode/session/child_update`, without it as the conversation's
@@ -106,6 +121,20 @@ fn main() {
                 }
             }
         }
+        // A process below the agent's, as OpenCode's own server is, calling
+        // the app's endpoint: the address and header come on its input, never
+        // in its arguments.
+        ["agent-call"] => {
+            let mut lines = io::stdin().lines();
+            let url = lines.next().unwrap().unwrap();
+            let header = lines.next().unwrap().unwrap();
+            let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(&url, &header);
+            println!(
+                "{}",
+                json!({"pid": std::process::id(), "parent": std::os::unix::process::parent_id(),
+                       "reply": reply})
+            );
+        }
         ["models", ..] => {
             eprintln!("scripted peer: plain `models` would start the background service");
             exit(3);
@@ -113,8 +142,12 @@ fn main() {
         ["acp"] => {
             journal(
                 "launches.jsonl",
-                &json!({"pid": std::process::id(),
-                        "config_content": env::var("OPENCODE_CONFIG_CONTENT").ok()}),
+                &json!({"pid": std::process::id(), "arguments": args,
+                        "config_content": env::var("OPENCODE_CONFIG_CONTENT").ok(),
+                        "credential_environment": env::vars()
+                            .filter(|(_, value)| value.contains("bbc_"))
+                            .map(|(name, _)| name)
+                            .collect::<Vec<_>>()}),
             );
             let cwd = env::current_dir().unwrap();
             Peer {
@@ -128,6 +161,8 @@ fn main() {
                 opted_in: false,
                 working_child: false,
                 prompts: 0,
+                agent_server: Value::Null,
+                refused_server: Value::Null,
                 withdrawn: vec![],
                 input: io::stdin().lines(),
             }
@@ -203,6 +238,10 @@ struct Peer {
     prompts: u32,
     /// Requests withdrawn with `$/cancel_request`; none may be answered.
     withdrawn: Vec<Value>,
+    /// The `bytebite-code` entry of the conversation's `mcpServers`.
+    agent_server: Value,
+    /// An entry refused with the `refuse-agent-server` control file.
+    refused_server: Value,
     input: io::Lines<io::StdinLock<'static>>,
 }
 
@@ -288,9 +327,11 @@ impl Peer {
                 }
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
-                    if params["mcpServers"] != json!([]) {
-                        self.violation(&format!("unexpected servers {}", params["mcpServers"]));
+                    if self.refuses_agent_server(params) {
+                        refuse(&id, -32602, "Invalid params", Value::Null);
+                        continue;
                     }
+                    self.receive_servers("session/new", params);
                     reply(
                         &id,
                         json!({"sessionId":SESSION,"configOptions":self.config_options()}),
@@ -314,6 +355,11 @@ impl Peer {
                         continue;
                     }
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    if self.refuses_agent_server(params) {
+                        refuse(&id, -32602, "Invalid params", Value::Null);
+                        continue;
+                    }
+                    self.receive_servers("session/load", params);
                     self.loaded = true;
                     // The saved history is replayed before the reply, and the
                     // model and effort the session last used are kept.
@@ -390,6 +436,187 @@ impl Peer {
                       "configOptions":self.config_options()}));
     }
 
+    /// GEN-300: with the `refuse-agent-server` control file, a conversation
+    /// request carrying the app's server is refused, as an agent that does
+    /// not take the entry would.
+    fn refuses_agent_server(&mut self, params: &Value) -> bool {
+        let refuses = self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.join("refuse-agent-server").exists());
+        match agent_entry(params) {
+            Some(server) if refuses => {
+                journal(
+                    "agent-servers-refused.jsonl",
+                    &json!({"pid": std::process::id()}),
+                );
+                self.refused_server = server;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn receive_servers(&mut self, method: &str, params: &Value) {
+        journal(
+            "agent-servers.jsonl",
+            &json!({"pid": std::process::id(), "method": method, "servers": params["mcpServers"]}),
+        );
+        self.agent_server = agent_entry(params).unwrap_or(Value::Null);
+    }
+
+    /// The app's address and `Authorization` header, as the conversation got them.
+    fn agent_header(&self) -> (String, String) {
+        let url = self.agent_server["url"].as_str().unwrap_or_default();
+        let header = self.agent_server["headers"]
+            .as_array()
+            .and_then(|headers| {
+                headers
+                    .iter()
+                    .find(|header| header["name"] == "Authorization")
+            })
+            .and_then(|header| header["value"].as_str())
+            .unwrap_or_default();
+        (url.to_owned(), header.to_owned())
+    }
+
+    /// Call `capabilities` from this process and journal the reply.
+    fn agent_call(&self, by: &str, url: &str, header: &str) {
+        let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(url, header);
+        journal(
+            "agent-calls.jsonl",
+            &json!({"by": by, "pid": std::process::id(),
+                    "parent": std::os::unix::process::parent_id(), "reply": reply}),
+        );
+    }
+
+    /// Call `capabilities` from a process below this one and journal its reply.
+    fn agent_call_below(&self, by: &str, url: &str, header: &str) {
+        let mut below = std::process::Command::new(env::current_exe().unwrap())
+            .arg("agent-call")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        writeln!(below.stdin.take().unwrap(), "{url}\n{header}").unwrap();
+        let output = below.wait_with_output().unwrap();
+        let mut row: Value = serde_json::from_slice(&output.stdout).unwrap();
+        row["by"] = json!(by);
+        journal("agent-calls.jsonl", &row);
+    }
+
+    /// GEN-302 slice 7: ask for each of the app's tools as OpenCode names
+    /// them, call the app's endpoint as the conversation, and in a
+    /// conversation's first prompt let a child call it too.
+    fn agent_endpoint_turn(&mut self, id: &Value) {
+        if !self.refused_server.is_null() {
+            // No server, no tool; the refused entry's credential, presented
+            // from this process, must not be accepted.
+            let url = self.refused_server["url"].as_str().unwrap_or_default();
+            let header = self.refused_server["headers"][0]["value"]
+                .as_str()
+                .unwrap_or_default();
+            let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(url, header);
+            journal("refused-server-calls.jsonl", &json!({"reply": reply}));
+            notify(text("agent_message_chunk", "Done."));
+            self.end(id, "end_turn");
+            return;
+        }
+        let (url, header) = self.agent_header();
+        let leak = self.scenario == "agent-endpoint-leak";
+        if leak && (self.loaded || self.prompts > 1) {
+            eprintln!("Error: bytebite-code refused Authorization: {header}");
+            exit(23);
+        }
+        let tool = format!("call_agent_{}", self.prompts);
+        let call = |name: &str| {
+            json!({"toolCallId":tool,"name":format!("bytebite-code_{name}"),
+                   "title":format!("bytebite-code_{name}"),"kind":"other",
+                   "status":"pending","rawInput":{}})
+        };
+        let mut announced = call("capabilities");
+        announced["sessionUpdate"] = json!("tool_call");
+        notify(announced);
+        for (index, name) in AGENT_TOOLS.iter().enumerate() {
+            match self.ask(json!(100 + index), call(name)) {
+                Answer::Selected(option) if option == "once" => {}
+                _ => self.violation(&format!("the app's tool {name} was not allowed once")),
+            }
+        }
+        self.agent_call("conversation", &url, &header);
+        notify(
+            json!({"sessionUpdate":"tool_call_update","toolCallId":tool,"status":"completed",
+                      "content":text_content("capabilities")}),
+        );
+        if self.scenario == "agent-endpoint" && self.prompts == 1 && !self.loaded {
+            // A child calls the tool as OpenCode's base policy lets it,
+            // without asking, from OpenCode's server below this process.
+            self.launch_child(LAUNCH, "Call capabilities.");
+            let child_call = |status: &str| {
+                json!({"sessionUpdate":if status == "in_progress" {"tool_call"} else {"tool_call_update"},
+                       "toolCallId":"call_c_agent","name":"bytebite-code_capabilities",
+                       "title":"bytebite-code_capabilities","kind":"other","status":status,
+                       "rawInput":{}})
+            };
+            self.child(CHILD, SESSION, 1, "Echo probe", child_call("in_progress"));
+            self.agent_call_below("child", &url, &header);
+            self.child(CHILD, SESSION, 1, "Echo probe", child_call("completed"));
+            self.child(
+                CHILD,
+                SESSION,
+                1,
+                "Echo probe",
+                text("agent_message_chunk", "called"),
+            );
+            self.child_status(
+                CHILD,
+                SESSION,
+                1,
+                "Echo probe",
+                json!({"status":"completed"}),
+            );
+        }
+        if leak {
+            notify(text(
+                "agent_message_chunk",
+                &format!("Connected with {header}."),
+            ));
+            send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32603,
+                "message":format!("MCP server bytebite-code failed with header {header}")}}));
+        } else {
+            notify(text("agent_message_chunk", "Done."));
+            self.end(id, "end_turn");
+        }
+    }
+
+    /// GEN-302 slice 7, D-76: a child keeps working, so Stop closes this
+    /// process instead of cancelling. Once the app closes its input, its
+    /// runtime's teardown has begun: this process, still the runtime's root,
+    /// calls the endpoint once more with its credential before it exits.
+    fn agent_endpoint_stop(&mut self) {
+        self.launch_child(LAUNCH, "Run sleep 30.");
+        self.child_work("tool_call", "call_c1", "sleep 30", "in_progress", None);
+        let (url, header) = self.agent_header();
+        self.agent_call("conversation", &url, &header);
+        loop {
+            match self.receive() {
+                Some(frame) if frame["method"] == "session/cancel" => {
+                    self.violation("Stop with a child open sent session/cancel")
+                }
+                Some(_) => {}
+                None => {
+                    let reply =
+                        sphyrna_provider_test_support::agent_endpoint::capabilities(&url, &header);
+                    journal(
+                        "closing-calls.jsonl",
+                        &json!({"pid": std::process::id(), "reply": reply}),
+                    );
+                    exit(0);
+                }
+            }
+        }
+    }
+
     fn end(&self, id: &Value, stop_reason: &str) {
         reply(
             id,
@@ -445,6 +672,14 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             "approval" => self.approval(id),
+            "agent-endpoint" | "agent-endpoint-leak" => self.agent_endpoint_turn(id),
+            "agent-endpoint-stop" if !self.loaded => self.agent_endpoint_stop(),
+            "agent-endpoint-stop" => {
+                let (url, header) = self.agent_header();
+                self.agent_call("conversation", &url, &header);
+                notify(text("agent_message_chunk", "Resumed."));
+                self.end(id, "end_turn");
+            }
             // The list changes during the prompt and again after it ends, as
             // OpenCode reports a new command or Skill (GEN-302 slice 6).
             "commands-changed" => {
@@ -1137,6 +1372,30 @@ fn commands(added: &[&str]) -> Value {
             .map(|name| json!({"name":name,"description":"added"})),
     );
     json!({"sessionUpdate":"available_commands_update","availableCommands":listed})
+}
+
+/// The endpoint's tools, as OpenCode would name them `bytebite-code_<tool>`.
+const AGENT_TOOLS: [&str; 10] = [
+    "capabilities",
+    "read_session",
+    "wait",
+    "stop_session",
+    "start_session",
+    "send_message",
+    "delegate",
+    "task_status",
+    "task_cancel",
+    "task_answer",
+];
+
+/// The `bytebite-code` entry of a conversation request's `mcpServers`.
+fn agent_entry(params: &Value) -> Option<Value> {
+    params["mcpServers"].as_array().and_then(|servers| {
+        servers
+            .iter()
+            .find(|server| server["name"] == "bytebite-code")
+            .cloned()
+    })
 }
 
 fn options() -> Value {
