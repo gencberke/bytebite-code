@@ -385,7 +385,8 @@ mod mac {
         boot: String,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         stderr: Option<StderrCapture>,
-        /// `cleanup_async` failed, so Drop retries on a blocking thread.
+        /// `cleanup_async` failed, so Drop on a single-threaded runtime
+        /// retries on a blocking thread.
         retry_off_worker: bool,
     }
     impl Job {
@@ -893,20 +894,38 @@ mod mac {
     }
     impl Drop for Job {
         fn drop(&mut self) {
-            // After a failed `cleanup_async`, the job is usually dropped on an
-            // async worker; its retry, with the same waits and launchctl calls,
-            // belongs on a blocking thread too. Its runtime record stays until
-            // a cleanup succeeds, so startup recovery still reaps it.
-            if self.retry_off_worker
-                && !self.cleaned
-                && let Ok(runtime) = tokio::runtime::Handle::try_current()
-            {
-                let mut job = std::mem::replace(self, Self::released());
-                job.retry_off_worker = false;
-                runtime.spawn_blocking(move || drop(job));
+            if self.cleaned {
                 return;
             }
-            let _ = self.cleanup();
+            // A job is dropped uncleaned when the work that owned it was
+            // cancelled, such as a probe Stop or Quit cut short (GEN-302), or
+            // after a failed `cleanup_async`. Its waits, launchctl calls and
+            // registry write (the engine lock) never hold an async worker. On
+            // the multi-threaded runtime the worker hands its other tasks on
+            // while this one cleans up, so whoever awaited the dropping task,
+            // Quit included, still waits for the cleanup.
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime)
+                    if matches!(
+                        runtime.runtime_flavor(),
+                        tokio::runtime::RuntimeFlavor::MultiThread
+                    ) =>
+                {
+                    let _ = tokio::task::block_in_place(|| self.cleanup());
+                }
+                // A single-threaded runtime cannot hand its tasks on; a failed
+                // cleanup's retry then runs on a blocking thread. Its runtime
+                // record stays until a cleanup succeeds, so startup recovery
+                // still reaps it.
+                Ok(runtime) if self.retry_off_worker => {
+                    let mut job = std::mem::replace(self, Self::released());
+                    job.retry_off_worker = false;
+                    runtime.spawn_blocking(move || drop(job));
+                }
+                _ => {
+                    let _ = self.cleanup();
+                }
+            }
         }
     }
     pub fn launcher() -> Result<(), String> {
@@ -1246,6 +1265,99 @@ mod mac {
             // Cancel on the async worker without taking the ready Job from its JoinHandle.
             drop(cleanup);
             assert_cleanup_retried_off_worker(&registry).await;
+        }
+
+        /// A registry whose removal, the engine lock in the app, waits until
+        /// another task on the runtime answers it.
+        #[derive(Default)]
+        struct RemovalWaitsForTheRuntime {
+            removing: tokio::sync::Notify,
+            answered: (std::sync::Mutex<bool>, std::sync::Condvar),
+            /// Whether the answer came while the removal waited.
+            answered_in_time: std::sync::Mutex<Option<bool>>,
+        }
+        impl RuntimeRegistry for RemovalWaitsForTheRuntime {
+            fn store(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove(&self, _: &str) -> Result<(), String> {
+                self.removing.notify_one();
+                let (answered, signal) = &self.answered;
+                let (answered, _) = signal
+                    .wait_timeout_while(
+                        answered.lock().unwrap(),
+                        Duration::from_secs(5),
+                        |answered| !*answered,
+                    )
+                    .unwrap();
+                *self.answered_in_time.lock().unwrap() = Some(*answered);
+                Ok(())
+            }
+        }
+
+        /// Stop or Quit drops a provider's opening while its probe still
+        /// reads (OpenCode's `debug config`, GEN-302). The probe's process is
+        /// cleaned up before the dropping task goes on, so Quit still waits
+        /// for it, and the cleanup holds no async worker: the runtime's only
+        /// worker keeps running other tasks meanwhile.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+        async fn a_probe_dropped_mid_read_is_cleaned_up_without_holding_the_worker() {
+            let workspace = tempfile::tempdir().unwrap();
+            let marker = workspace.path().join("pid");
+            let registry = Arc::new(RemovalWaitsForTheRuntime::default());
+            let answering = registry.clone();
+            tokio::spawn(async move {
+                answering.removing.notified().await;
+                let (answered, signal) = &answering.answered;
+                *answered.lock().unwrap() = true;
+                signal.notify_all();
+            });
+            let probing = registry.clone();
+            let probe_marker = marker.clone();
+            let workspace_path = workspace.path().to_owned();
+            // The probe is dropped on the runtime's worker, as the engine's
+            // attachment task drops an opening.
+            let pid = tokio::spawn(async move {
+                let script = format!("echo $$ > '{}'; exec sleep 30", probe_marker.display());
+                let arguments = ["-c", script.as_str()];
+                let mut probe = Box::pin(crate::probe_bounded(
+                    Path::new("/bin/sh"),
+                    &workspace_path,
+                    &arguments,
+                    Some(probing as Arc<dyn RuntimeRegistry>),
+                    None,
+                    crate::PROBE_OUTPUT_LIMIT,
+                    |_| "probe failed".to_owned(),
+                    |_| Ok(()),
+                ));
+                let started = async {
+                    while !std::fs::read_to_string(&probe_marker)
+                        .is_ok_and(|pid| pid.ends_with('\n'))
+                    {
+                        time::sleep(Duration::from_millis(10)).await;
+                    }
+                };
+                tokio::select! {
+                    _ = &mut probe => panic!("the probe ended before it was dropped"),
+                    _ = time::timeout(Duration::from_secs(10), started) => {}
+                }
+                let pid: libc::pid_t = std::fs::read_to_string(&probe_marker)
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap();
+                drop(probe);
+                pid
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                *registry.answered_in_time.lock().unwrap(),
+                Some(true),
+                "the cleanup held the runtime's only worker"
+            );
+            // Cleaned up before the dropping task went on.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the probe still runs");
         }
 
         #[tokio::test]
