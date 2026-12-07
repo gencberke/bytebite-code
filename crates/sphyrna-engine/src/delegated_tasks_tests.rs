@@ -7,7 +7,7 @@ use super::agent_delegate_tests::delegate_call;
 use super::*;
 use crate::delegated_tasks::{DelegatedTask, DeliveryState, TaskState};
 use sphyrna_contracts::agent_calls::{AgentDelegate, DelegateCall};
-use sphyrna_contracts::{ItemKind, MessageQueue, SubagentState};
+use sphyrna_contracts::{ArchiveDelegatedTasks, ItemKind, MessageQueue, SubagentState};
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
     DelegateCall {
@@ -556,4 +556,170 @@ async fn stop_session_on_ones_own_child_is_the_users_stop_and_delivers_its_resul
         )),
         "{prompts:?}"
     );
+}
+
+impl Fixture {
+    fn archive(&self, session: &str) -> CommandReceipt {
+        self.engine.dispatch(Command::ArchiveSession {
+            command_id: id(),
+            session_id: session.into(),
+        })
+    }
+
+    fn archive_with_tasks(&self, session: &str, tasks: ArchiveDelegatedTasks) -> CommandReceipt {
+        self.engine.dispatch(Command::ArchiveWithDelegatedTasks {
+            command_id: id(),
+            session_id: session.into(),
+            tasks,
+        })
+    }
+
+    fn archived(&self, session: &str) -> bool {
+        self.engine.0.lock_state().unwrap().sessions[session]
+            .summary
+            .archive
+            .is_some()
+    }
+
+    /// A parent whose Turn has settled while its children, held working,
+    /// run on: the parent and the tasks.
+    async fn idle_parent_with(
+        &self,
+        prompt: &str,
+        children: &[(&str, &str)],
+    ) -> (String, Vec<AgentDelegate>) {
+        let (parent, token) = self.session(prompt).await;
+        let mut tasks = vec![];
+        for (brief, title) in children {
+            tasks.push(self.delegate(&token, titled(brief, title)).await.unwrap());
+        }
+        let briefs: Vec<&str> = children.iter().map(|(brief, _)| *brief).collect();
+        self.received_all(&briefs).await;
+        self.script.release(prompt);
+        self.settled(&parent, 0).await;
+        (parent, tasks)
+    }
+}
+
+/// Archive never interrupts work (owner, 2026-12-07): a parent whose
+/// delegated tasks run is refused with a blocker of its own that names
+/// them, and nothing changes.
+#[tokio::test]
+async fn archiving_a_parent_whose_tasks_run_is_refused_naming_them() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with(
+            "hold:parent",
+            &[("hold:a", "Review the diff"), ("hold:b", "Run the tests")],
+        )
+        .await;
+    let refused = fixture.archive(&parent);
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some(
+            "This Session has delegated tasks running: Review the diff, Run the tests. \
+             Archive it when they end, or stop them and archive."
+        )
+    );
+    assert!(!fixture.archived(&parent));
+    fixture.script.release("hold:a");
+    until(|| fixture.task(&parent, &tasks[0].task_id).state != TaskState::Running).await;
+    // The delivery Turn of the first runs, then one task still blocks.
+    fixture.settled(&parent, 1).await;
+    assert_eq!(
+        fixture.archive(&parent).error.as_deref(),
+        Some(
+            "This Session has a delegated task running: Run the tests. Archive it when the \
+             task ends, or stop it and archive."
+        )
+    );
+    fixture.script.release("hold:b");
+}
+
+/// Stop them and archive: past every other blocker, the running tasks end
+/// cancelled with no delivery, their children stop, and the parent is
+/// archived in the same command. Another blocker refuses it untouched.
+#[tokio::test]
+async fn stopping_the_tasks_and_archiving_cancels_them_and_archives_now() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    // The parent's own working Turn still blocks it.
+    let refused = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::StopThem);
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap().contains("working Turn"));
+    assert_eq!(
+        fixture.task(&parent, &task.task_id).state,
+        TaskState::Running
+    );
+
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    let archived = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::StopThem);
+    assert!(archived.accepted, "{archived:?}");
+    assert!(fixture.archived(&parent));
+    let cancelled = fixture.task(&parent, &task.task_id);
+    assert_eq!(
+        (cancelled.state, cancelled.delivery),
+        (TaskState::Cancelled, DeliveryState::Disposed)
+    );
+    fixture.settled(&task.session_id, 0).await;
+    assert_eq!(
+        fixture.latest_status(&task.session_id),
+        TurnStatus::Interrupted
+    );
+    assert!(fixture.queue_of(&parent).entries.is_empty());
+    assert!(fixture.delivery_prompts().is_empty());
+}
+
+/// Archive when they end: the parent stays until its last task ends, each
+/// result is kept on its task and not delivered, and then it is archived.
+/// A message the user sends meanwhile ends the request.
+#[tokio::test]
+async fn archiving_after_the_tasks_end_waits_for_the_last_and_delivers_nothing() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
+        .await;
+    let asked = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd);
+    assert!(asked.accepted, "{asked:?}");
+    assert!(!fixture.archived(&parent));
+
+    fixture.script.release("hold:a");
+    until(|| fixture.task(&parent, &tasks[0].task_id).state == TaskState::Completed).await;
+    let first = fixture.task(&parent, &tasks[0].task_id);
+    assert_eq!(
+        (first.delivery, first.result.as_deref()),
+        (DeliveryState::Disposed, Some("reply to hold:a"))
+    );
+    assert!(fixture.queue_of(&parent).entries.is_empty());
+    assert!(!fixture.archived(&parent));
+
+    fixture.script.release("hold:b");
+    until(|| fixture.archived(&parent)).await;
+    assert_eq!(
+        fixture.task(&parent, &tasks[1].task_id).delivery,
+        DeliveryState::Disposed
+    );
+    assert!(fixture.delivery_prompts().is_empty());
+
+    // Another parent: the user's message ends the request.
+    let (other, tasks) = fixture
+        .idle_parent_with("hold:other parent", &[("hold:c", "C")])
+        .await;
+    assert!(
+        fixture
+            .archive_with_tasks(&other, ArchiveDelegatedTasks::AfterTheyEnd)
+            .accepted
+    );
+    fixture.follow(&other, "more work");
+    fixture.settled(&other, 1).await;
+    fixture.script.release("hold:c");
+    until(|| fixture.task(&other, &tasks[0].task_id).delivery == DeliveryState::Delivered).await;
+    assert!(!fixture.archived(&other));
 }

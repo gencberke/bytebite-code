@@ -428,7 +428,7 @@ skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: s
 /**
  * Also remove the Session's linked worktree, when no other Session uses it.
  */
-removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
+removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
 /**
  * The message's Skills after the edit; none keeps them.
  */
@@ -439,6 +439,8 @@ export type CommandReceipt = { providerProfileId?: string, projectId: string | n
 export type ArchiveReason = "manual" | "inactivity";
 
 export type SessionArchive = { archivedAtMs: number, reason: ArchiveReason, };
+
+export type ArchiveDelegatedTasks = "afterTheyEnd" | "stopThem";
 
 export type TurnLimit = { resetsAtMs?: number, };
 

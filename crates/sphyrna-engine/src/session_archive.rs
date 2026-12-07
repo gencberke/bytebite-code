@@ -6,10 +6,10 @@
 //! their events leave them out.
 use super::{Engine, State, now};
 use sphyrna_contracts::{
-    ArchiveReason, ArchivedSession, ArchivedSessionPage, ArchivedSessionQuery, Command,
-    CommandReceipt, EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS,
-    INACTIVITY_ARCHIVE_MIN_DAYS, INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary,
-    Setting,
+    ArchiveDelegatedTasks, ArchiveReason, ArchivedSession, ArchivedSessionPage,
+    ArchivedSessionQuery, Command, CommandReceipt, EngineUpdate, EntityUpdate,
+    INACTIVITY_ARCHIVE_MAX_DAYS, INACTIVITY_ARCHIVE_MIN_DAYS, INACTIVITY_ARCHIVE_SETTING_KEY,
+    SessionArchive, SessionSummary, Setting,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -95,36 +95,51 @@ impl State {
     /// Why this Session cannot be archived now, worded for the user, checked in
     /// the spec's order. Archive never interrupts work, so every kind of pending
     /// work refuses it.
-    pub(super) fn archive_blocker(&self, session_id: &str) -> Option<&'static str> {
+    pub(super) fn archive_blocker(&self, session_id: &str) -> Option<String> {
+        self.archive_blocker_with(session_id, true)
+    }
+
+    /// The blocker, with or without the delegated tasks the Session still runs:
+    /// `ArchiveWithDelegatedTasks` deals with those itself.
+    pub(super) fn archive_blocker_with(
+        &self,
+        session_id: &str,
+        delegated_tasks: bool,
+    ) -> Option<String> {
         let session = self.sessions.get(session_id)?;
+        let blocker = |text: &str| Some(text.to_string());
         if session.summary.pending_requests != 0 {
-            return Some("This Session is waiting for your answer. Answer it, then archive.");
+            return blocker("This Session is waiting for your answer. Answer it, then archive.");
         }
         if session.summary.latest_turn_status.is_active() || self.runtime_turn(session_id).is_some()
         {
-            return Some(
+            return blocker(
                 "This Session has a working Turn. Stop it or wait for it to finish, then archive.",
             );
         }
         // Archive would end the runtime a background subagent runs in.
         if self.subagent_working(session_id) {
-            return Some(
+            return blocker(
                 "This Session has a subagent running. Wait for it to finish, then archive.",
             );
         }
+        // Archive never interrupts work, and a task's result would be lost.
+        if delegated_tasks && let Some(running) = self.delegated_tasks_blocker(session_id) {
+            return Some(running);
+        }
         if self.task_pinned(session_id) {
-            return Some(
+            return blocker(
                 "This Session has background tasks running. Stop them or wait for them to finish, then archive.",
             );
         }
         if !session.summary.queue.entries.is_empty() {
-            return Some("This Session has queued messages. Send or remove them, then archive.");
+            return blocker("This Session has queued messages. Send or remove them, then archive.");
         }
         if self
             .restart_offer(session_id)
             .is_some_and(|offer| offer.armed())
         {
-            return Some(
+            return blocker(
                 "This Session is about to continue its interrupted Turn. Cancel the continuation, then archive.",
             );
         }
@@ -136,17 +151,41 @@ impl State {
             .as_ref()
             .is_some_and(|limit| limit.auto_resume_at_ms.is_some())
         {
-            return Some(
+            return blocker(
                 "This Session will resume when its usage limit resets. Cancel the resume, then archive.",
             );
         }
         if self.deleting_sessions.contains(session_id) {
-            return Some("This Session is being deleted.");
+            return blocker("This Session is being deleted.");
         }
         if self.recovering_worktrees.contains(session_id) {
-            return Some(super::session_worktrees::CLEANING_UP_WORKTREE);
+            return blocker(super::session_worktrees::CLEANING_UP_WORKTREE);
         }
         None
+    }
+
+    /// The delegated tasks this Session runs, named, as the blocker the
+    /// archive dialog offers its two ways past (GEN-69).
+    fn delegated_tasks_blocker(&self, session_id: &str) -> Option<String> {
+        let store = self.store.as_ref()?;
+        let running = match super::delegated_tasks::running_of_parent(&store.connection, session_id)
+        {
+            Ok(running) => running,
+            Err(_) => return Some("This Session's delegated tasks could not be read.".into()),
+        };
+        let titles: Vec<&str> = running.iter().map(|task| task.title.as_str()).collect();
+        match titles.as_slice() {
+            [] => None,
+            [title] => Some(format!(
+                "This Session has a delegated task running: {title}. Archive it when the task \
+                 ends, or stop it and archive."
+            )),
+            _ => Some(format!(
+                "This Session has delegated tasks running: {}. Archive it when they end, or \
+                 stop them and archive.",
+                titles.join(", ")
+            )),
+        }
     }
 
     /// The refusal for a command naming an archived Session. Reading, selecting,
@@ -160,6 +199,7 @@ impl State {
             Command::SelectSession { .. }
             | Command::DeleteSession { .. }
             | Command::ArchiveSession { .. }
+            | Command::ArchiveWithDelegatedTasks { .. }
             | Command::RestoreSession { .. } => None,
             Command::SendMessage { .. }
             | Command::QueueMessage { .. }
@@ -259,7 +299,7 @@ impl Engine {
         };
         if session.summary.archive.is_none() {
             if let Some(blocker) = state.archive_blocker(session_id) {
-                receipt.error = Some(blocker.into());
+                receipt.error = Some(blocker);
                 return;
             }
             let mut summary = session.summary.clone();
@@ -270,6 +310,105 @@ impl Engine {
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         receipt.accepted = true;
+    }
+
+    /// `ArchiveWithDelegatedTasks` (GEN-69, the owner's answer of 2026-12-07
+    /// to question 4): past every other blocker, either stop the tasks the
+    /// Session still runs, cancelled as its Stop cancels them, and archive
+    /// now, or keep the request until the last of them ends. With none
+    /// running it archives now.
+    pub(super) fn archive_with_delegated_tasks(
+        &self,
+        state: &mut State,
+        receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
+        session_id: &str,
+        tasks: ArchiveDelegatedTasks,
+    ) {
+        receipt.session_id = Some(session_id.into());
+        let Some(session) = state.sessions.get(session_id) else {
+            receipt.error = Some("Session not found".into());
+            return;
+        };
+        if session.summary.archive.is_some() {
+            receipt.accepted = true;
+            return;
+        }
+        if let Some(blocker) = state.archive_blocker_with(session_id, false) {
+            receipt.error = Some(blocker);
+            return;
+        }
+        let running = match state
+            .store
+            .as_ref()
+            .map(|store| super::delegated_tasks::running_of_parent(&store.connection, session_id))
+        {
+            Some(Ok(running)) => running,
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                receipt.error = Some("This Session's delegated tasks could not be read.".into());
+                return;
+            }
+            None => vec![],
+        };
+        match tasks {
+            ArchiveDelegatedTasks::AfterTheyEnd if !running.is_empty() => {
+                state.archive_after_tasks.insert(session_id.into());
+                receipt.accepted = true;
+                return;
+            }
+            ArchiveDelegatedTasks::AfterTheyEnd => {}
+            ArchiveDelegatedTasks::StopThem => {
+                for task in running {
+                    self.cancel_task(state, task);
+                }
+            }
+        }
+        self.archive_session(state, receipt, changes, session_id, ArchiveReason::Manual);
+    }
+
+    /// A Session the user asked to archive once its delegated tasks end is
+    /// archived when none runs any more, its results not delivered. If
+    /// something else blocks it then, the request ends and it stays.
+    pub(super) fn archive_after_tasks_end(&self, state: &mut State, session_id: &str) {
+        if !state.archive_after_tasks.contains(session_id) {
+            return;
+        }
+        let running =
+            match state.store.as_ref().map(|store| {
+                super::delegated_tasks::running_of_parent(&store.connection, session_id)
+            }) {
+                Some(Ok(running)) => running,
+                Some(Err(error)) => {
+                    self.fail_storage_read(state, &error);
+                    return;
+                }
+                None => return,
+            };
+        if !running.is_empty() {
+            return;
+        }
+        state.archive_after_tasks.remove(session_id);
+        let mut receipt = CommandReceipt {
+            provider_profile_id: None,
+            project_id: None,
+            command_id: String::new(),
+            accepted: false,
+            session_id: None,
+            turn_id: None,
+            error: None,
+        };
+        let mut changes = Vec::new();
+        self.archive_session(
+            state,
+            &mut receipt,
+            &mut changes,
+            session_id,
+            ArchiveReason::Manual,
+        );
+        if !changes.is_empty() && self.transition(state, changes, None, true) {
+            self.after_archive(state, session_id);
+        }
     }
 
     /// Return the Session to the active lists and restart its inactivity period.

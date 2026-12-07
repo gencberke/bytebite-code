@@ -1138,6 +1138,14 @@ pub enum Command {
         command_id: String,
         session_id: String,
     },
+    /// Archive a Session whose delegated tasks still run, which `ArchiveSession`
+    /// refuses (GEN-69): once they end, or now by stopping them. Any other blocker
+    /// refuses it as it refuses `ArchiveSession`.
+    ArchiveWithDelegatedTasks {
+        command_id: String,
+        session_id: String,
+        tasks: ArchiveDelegatedTasks,
+    },
     /// Return an archived Session to active lists and restart its inactivity period.
     RestoreSession {
         command_id: String,
@@ -1295,6 +1303,7 @@ impl Command {
             | Self::DeleteSession { command_id, .. }
             | Self::ChooseDraftWorkspace { command_id, .. }
             | Self::ArchiveSession { command_id, .. }
+            | Self::ArchiveWithDelegatedTasks { command_id, .. }
             | Self::RestoreSession { command_id, .. }
             | Self::SetInactivityArchive { command_id, .. }
             | Self::PromoteFolder { command_id, .. }
@@ -1345,6 +1354,7 @@ impl Command {
             | Self::MarkSession { session_id, .. }
             | Self::DeleteSession { session_id, .. }
             | Self::ArchiveSession { session_id, .. }
+            | Self::ArchiveWithDelegatedTasks { session_id, .. }
             | Self::RestoreSession { session_id, .. } => Some(session_id),
             Self::ConfigureWorkModes { session_id, .. }
             | Self::SelectSession { session_id, .. } => session_id.as_deref(),
@@ -1866,6 +1876,7 @@ pub fn typescript() -> String {
         CommandReceipt::decl(&config),
         ArchiveReason::decl(&config),
         SessionArchive::decl(&config),
+        ArchiveDelegatedTasks::decl(&config),
         TurnLimit::decl(&config),
         LimitContinuation::decl(&config),
         SessionLimit::decl(&config),

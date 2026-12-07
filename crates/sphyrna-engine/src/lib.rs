@@ -209,6 +209,9 @@ struct State {
     holding_deliveries: bool,
     /// What `delegate` allows (GEN-69).
     delegation_limits: delegated_tasks::DelegationLimits,
+    /// Sessions the user archives once their delegated tasks end (GEN-69).
+    /// Kept in memory: a restart drops the request and the Session stays.
+    archive_after_tasks: HashSet<String>,
 
     // Per-Session data: saved Session state and its display order.
     sessions: HashMap<String, SessionState>,
@@ -955,6 +958,7 @@ impl Engine {
             restart_ready: false,
             holding_deliveries: false,
             delegation_limits: Default::default(),
+            archive_after_tasks: HashSet::new(),
             archive_sweep: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,
@@ -2550,6 +2554,15 @@ impl Engine {
                     &session_id,
                     ArchiveReason::Manual,
                 ),
+                Command::ArchiveWithDelegatedTasks {
+                    session_id, tasks, ..
+                } => self.archive_with_delegated_tasks(
+                    &mut state,
+                    &mut receipt,
+                    &mut changes,
+                    &session_id,
+                    tasks,
+                ),
                 Command::RestoreSession { session_id, .. } => {
                     self.restore_session(&state, &mut receipt, &mut changes, &session_id)
                 }
@@ -3393,8 +3406,10 @@ impl Engine {
             }
         }
         // Archiving an archived Session is accepted without a change and keeps its selection.
-        let archive_changed =
-            matches!(operation.as_ref(), Command::ArchiveSession { .. }) && !changes.is_empty();
+        let archive_changed = matches!(
+            operation.as_ref(),
+            Command::ArchiveSession { .. } | Command::ArchiveWithDelegatedTasks { .. }
+        ) && !changes.is_empty();
         if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
             receipt.provider_profile_id = None;
@@ -3431,7 +3446,7 @@ impl Engine {
         }
         if receipt.accepted
             && archive_changed
-            && let Command::ArchiveSession { session_id, .. } = operation.as_ref()
+            && let Some(session_id) = operation.session_id()
         {
             self.after_archive(&mut state, session_id);
         }
@@ -3451,7 +3466,9 @@ impl Engine {
                 Command::SendMessage { session_id, .. }
                 | Command::DeleteSession { session_id, .. }
                 | Command::QueueMessage { session_id, .. } => {
-                    self.remove_restart(&mut state, session_id)
+                    self.remove_restart(&mut state, session_id);
+                    // New work in the Session ends a request to archive it.
+                    state.archive_after_tasks.remove(session_id);
                 }
                 Command::CancelRestartContinuation { session_id, .. }
                 | Command::Interrupt { session_id, .. } => {

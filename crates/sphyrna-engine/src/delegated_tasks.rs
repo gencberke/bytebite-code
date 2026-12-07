@@ -586,6 +586,7 @@ impl Engine {
     ) -> Result<(), String> {
         let parent = task.parent_session_id.clone();
         if !state.sessions.contains_key(&parent) || state.deleting_sessions.contains(&parent) {
+            state.archive_after_tasks.remove(&parent);
             task.delivery = DeliveryState::Disposed;
             self.transition_recording(
                 state,
@@ -603,6 +604,10 @@ impl Engine {
         if let Some(entry) = self.settled_entry(state, &task)? {
             changes.push(entry);
         }
+        // A parent the user archives once its tasks end takes no result.
+        if task.delivery == DeliveryState::Pending && state.archive_after_tasks.contains(&parent) {
+            task.delivery = DeliveryState::Disposed;
+        }
         let kick = if task.delivery == DeliveryState::Pending {
             let queue = self.queue_delivery(state, &mut task)?;
             let kick = queue.as_ref().is_some_and(|(_, kick)| *kick);
@@ -615,8 +620,11 @@ impl Engine {
             request: None,
             tasks: vec![task],
         };
-        if self.transition_recording(state, changes, None, true, Some(&records)) && kick {
-            self.schedule_queue(state, parent);
+        if self.transition_recording(state, changes, None, true, Some(&records)) {
+            if kick {
+                self.schedule_queue(state, parent.clone());
+            }
+            self.archive_after_tasks_end(state, &parent);
         }
         Ok(())
     }
@@ -849,6 +857,7 @@ impl Engine {
             }
         };
         let child = task.child_session_id.clone();
+        let parent = task.parent_session_id.clone();
         let records = AgentRecords {
             request: None,
             tasks: vec![task],
@@ -859,8 +868,11 @@ impl Engine {
             None,
             true,
             Some(&records),
-        ) || self.load_latest_turn(state, &child).is_err()
-        {
+        ) {
+            return;
+        }
+        self.archive_after_tasks_end(state, &parent);
+        if self.load_latest_turn(state, &child).is_err() {
             return;
         }
         let Some(session) = state.sessions.get(&child) else {

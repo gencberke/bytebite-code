@@ -24,6 +24,18 @@ pub struct SessionArchive {
     pub reason: ArchiveReason,
 }
 
+/// What archiving a Session does with the delegated tasks it still runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ArchiveDelegatedTasks {
+    /// Archive once the last of them has ended. Their results are not
+    /// delivered; each stays on its child entry and in its child Session.
+    AfterTheyEnd,
+    /// Stop them as the Session's Stop does (cancelled, no delivery) and
+    /// archive now.
+    StopThem,
+}
+
 /// One row of the archived Session list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

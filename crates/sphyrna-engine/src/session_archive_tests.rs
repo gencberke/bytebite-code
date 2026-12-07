@@ -365,7 +365,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
         blocker
     };
     assert_eq!(
-        blocker_while_deleting(&engine),
+        blocker_while_deleting(&engine).as_deref(),
         Some("This Session has queued messages. Send or remove them, then archive.")
     );
     let message_id = engine.detail(&session).unwrap().session.queue.entries[0]
@@ -381,7 +381,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
             .accepted
     );
     assert_eq!(
-        blocker_while_deleting(&engine),
+        blocker_while_deleting(&engine).as_deref(),
         Some("This Session is being deleted.")
     );
     // A refusal saved under its command id stays a refusal; a new attempt archives.
