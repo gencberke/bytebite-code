@@ -14,6 +14,7 @@ link for who is working, what is next and what waits for acceptance.
 | [Hardening the assembled M1 app before M2](structure-revision.md) | Technical sizing, release measurements, review record and ownership boundaries ([GEN-62](https://linear.app/gencberke/issue/GEN-62), [GEN-187](https://linear.app/gencberke/issue/GEN-187)). |
 | [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | Cleanup record, rename decisions and contract for the signed package ([GEN-28](https://linear.app/gencberke/issue/GEN-28)). |
 | [The agent endpoint](agent-endpoint.md) | One local MCP endpoint, the Session credential, five tools and per-provider injection ([GEN-300](https://linear.app/gencberke/issue/GEN-300)). |
+| [Delegated tasks and messages between Sessions](session-delegation.md) | Code map, slices, probes, design surfaces and the owner's open questions for delegation and messages ([GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-301](https://linear.app/gencberke/issue/GEN-301)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 | [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
 

@@ -13,7 +13,8 @@ For the [agent endpoint](#agent-endpoint): `apps/server/src/mcp/{McpSessionRegis
 `packages/provider-acp/src/server/{adapter,clientPolicy}.ts`; probes in the
 [agent interface findings](../reference/m2-agent-interface-findings.md).
 Child presentation: [provider subagents](provider-subagents.md) and its
-[findings](../reference/m2-provider-subagents-findings.md).
+[findings](../reference/m2-provider-subagents-findings.md). Build plan:
+[session delegation plan](../plans/session-delegation.md).
 
 ## Purpose
 
