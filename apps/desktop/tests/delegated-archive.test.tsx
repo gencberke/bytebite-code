@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
 import type {
+  ArchiveWait,
   Command,
   CommandReceipt,
   EngineUpdate,
@@ -64,6 +65,7 @@ registerHooks({
 const parentTitle = 'Pause and resume the queue'
 const taskTitle = 'Review the queue change'
 const blockerText = `This Session has a delegated task running: ${taskTitle}. Archive it when the task ends, or stop it and archive.`
+const queuedRefusal = 'This Session has queued messages. Send or remove them, then archive.'
 
 /** The real Session screen over a scripted engine with a parent running one delegated task. */
 async function mountScreen() {
@@ -293,6 +295,8 @@ async function mountScreen() {
   }
 }
 
+const waiting: ArchiveWait = { turnId: 'parent-t1', state: { kind: 'waiting' } }
+
 test('Archive meets running delegated tasks: the choice names them, Cancel holds focus, Escape sends nothing and focus returns', async () => {
   const screen = await mountScreen()
   const { app, document } = screen
@@ -319,6 +323,115 @@ test('Archive meets running delegated tasks: the choice names them, Cancel holds
     await screen.act(() => screen.buttonIn(screen.dialog()!, 'Cancel').click())
     assert.ok(!screen.dialog())
     assert.deepEqual(screen.archiveCommands(), [])
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Archive when it ends waits in the conversation, reopens as the same choice, can be cancelled, says why new work ended it and archives when the task ends', async () => {
+  const screen = await mountScreen()
+  const { app, document, engine } = screen
+  screen.answers.afterTheyEnd = () => {
+    screen.changeParent({ archiveWait: waiting })
+    return {}
+  }
+  try {
+    await screen.act(() => void app.controller.select('parent'))
+    await screen.archiveFromMenu()
+    await screen.act(() => screen.buttonIn(screen.dialog()!, 'Archive when it ends').click())
+    assert.deepEqual(
+      screen.archiveCommands().map((command) => command.tasks),
+      ['afterTheyEnd']
+    )
+    assert.ok(!screen.dialog(), 'an accepted choice closes the dialog')
+    assert.ok(screen.rowIds().includes('parent'), 'the Session waits, listed')
+    assert.equal(
+      screen.waitLine()?.textContent,
+      'Archives when its delegated task ends. New work here cancels it.Cancel',
+      'the waiting line at the end of the conversation'
+    )
+
+    // Archive again while it waits offers the same choice and says it waits.
+    await screen.archiveFromMenu()
+    assert.match(screen.dialog()!.textContent ?? '', /Its archive already waits for it to end\./)
+    await screen.keydown(document.activeElement!, 'Escape')
+
+    // The line's Cancel drops the request.
+    await screen.act(() => screen.buttonIn(screen.waitLine()!, 'Cancel archive').click())
+    assert.equal(engine.dispatched.at(-1)?.kind, 'cancelArchiveWait')
+    assert.ok(!screen.waitLine())
+    assert.ok(screen.rowIds().includes('parent'))
+
+    // New work ends a waiting archive; the line says why and stays where it was asked.
+    await screen.archiveFromMenu()
+    await screen.act(() => screen.buttonIn(screen.dialog()!, 'Archive when it ends').click())
+    assert.ok(screen.waitLine())
+    await screen.act(() => {
+      engine.changeTurn(screen.turnOverview('parent', 'parent-t2', 2, 'working'))
+      screen.changeParent({ latestTurnStatus: 'working', archiveWait: { ...waiting, state: { kind: 'newWork' } } })
+    })
+    const ended = screen.waitLine()!
+    assert.equal(ended.textContent, 'Not archived. New work started in this session.')
+    const asked = document.querySelector('[data-turn-id="parent-t1"]')!
+    const newer = document.querySelector('[data-turn-id="parent-t2"]')!
+    assert.ok(asked.compareDocumentPosition(ended) & 4, 'after the Turn it was asked at')
+    assert.ok(ended.compareDocumentPosition(newer) & 4, 'before the work that ended it')
+
+    // Another blocker when the task ended: the engine's reason.
+    await screen.act(() => {
+      engine.changeTurn(screen.turnOverview('parent', 'parent-t2', 2, 'completed'))
+      screen.changeParent({
+        latestTurnStatus: 'completed',
+        archiveWait: { ...waiting, state: { kind: 'blocked', reason: queuedRefusal } }
+      })
+    })
+    assert.equal(screen.waitLine()?.textContent, `Not archived. ${queuedRefusal}`)
+
+    // Waiting again, the task ends and the engine archives: the Session leaves the window.
+    await screen.archiveFromMenu()
+    await screen.act(() => screen.buttonIn(screen.dialog()!, 'Archive when it ends').click())
+    assert.match(screen.waitLine()?.textContent ?? '', /^Archives when/)
+    await screen.act(() => screen.archiveParent())
+    assert.ok(!screen.rowIds().includes('parent'), 'archived')
+    assert.equal(app.controller.frame.read().selected, undefined, 'the window moves to New session')
+    assert.ok(screen.rowIds().includes('child'), 'its child is listed once the parent is no longer active')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Stop and archive: a refusal by another blocker stays in the dialog; accepted, it archives at once', async () => {
+  const screen = await mountScreen()
+  const { app, document } = screen
+  let refuse = true
+  screen.answers.stopThem = () => {
+    if (refuse) return queuedRefusal
+    screen.archiveParent()
+    return {}
+  }
+  try {
+    // From the sidebar, the parent not open.
+    await screen.archiveFromMenu()
+    await screen.act(() => screen.buttonIn(screen.dialog()!, 'Stop and archive').click())
+    const dialog = screen.dialog()
+    assert.ok(dialog, 'a refused choice keeps the dialog open')
+    assert.equal(dialog.querySelector('[role="alert"]')?.textContent, queuedRefusal)
+    assert.ok(screen.rowIds().includes('parent'))
+    assert.equal(app.controller.actionError, undefined, 'the reason shows in the dialog, not elsewhere')
+
+    refuse = false
+    await screen.act(() => screen.buttonIn(screen.dialog()!, 'Stop and archive').click())
+    assert.deepEqual(
+      screen.archiveCommands().map((command) => command.tasks),
+      ['stopThem', 'stopThem']
+    )
+    assert.ok(!screen.dialog())
+    assert.ok(!screen.rowIds().includes('parent'), 'archived at once')
+    assert.equal(
+      document.activeElement?.closest<HTMLElement>('[data-session-row-id]')?.dataset.sessionRowId,
+      'other',
+      'focus went to the neighbouring row, not the page'
+    )
   } finally {
     await screen.close()
   }
