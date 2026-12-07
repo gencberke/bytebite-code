@@ -169,6 +169,16 @@ Nothing here opens a window.
    - 3b, `stop_session`: the user's Stop, `no_active_turn`,
      `already_settled`, the permission ceiling, and the Turn fence when the
      caller's Turn settles between entry and commit.
+     Built on 2026-12-07. The fence, the ceiling and the user's `Interrupt`
+     command run in one hold of the engine lock (the command's own locked
+     step, given the lock already held), so nothing can change between them;
+     the only window is between the gate and the answer. Checks in
+     `agent_calls_tests`: the Stop ends the target's Turn as interrupted, then
+     `already_settled`, `no_active_turn`, unknown Turn and Session; a narrower
+     caller refused and a wider one allowed (failing without the ceiling); a
+     call accepted at the gate and answered after the caller's Turn settled
+     is `caller_not_active` with the target still working (failing without
+     the fence).
    - 3c, `start_session`: its own admission inherits and steps down settings,
      keeps Plan, refuses escalation and unknown models with typed errors, is
      not refused by a changing draft and leaves the selection alone; Session,
@@ -327,4 +337,4 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-Slice 3b, `stop_session`.
+Slice 3c, `start_session`.

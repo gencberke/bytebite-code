@@ -15,9 +15,12 @@ use sphyrna_contracts::agent_calls::{
     AGENT_TEXT_CHARACTERS, AGENT_WAIT_MAX_SECONDS, AgentCall, AgentCallError, AgentCallFailure,
     AgentCaller, AgentCapabilities, AgentErrorCode, AgentMessage, AgentMessageRole, AgentModel,
     AgentProvider, AgentReply, AgentRequest, AgentRequestKind, AgentSessionRead,
-    AgentSessionStatus, AgentTurn, AgentWait, ReadSessionCall, WaitCall,
+    AgentSessionStatus, AgentStop, AgentStopResult, AgentTurn, AgentWait, ReadSessionCall,
+    StopSessionCall, WaitCall,
 };
-use sphyrna_contracts::{EngineUpdate, ProviderCheck, TurnStatus};
+use sphyrna_contracts::{
+    Command, EngineUpdate, PermissionLevel, ProviderCheck, Turn, TurnStatus, WorkModes,
+};
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -138,6 +141,9 @@ impl Engine {
             Some(AgentCall::ReadSession(read)) => self
                 .read_session(state, read)
                 .map(|reply| Some(AgentReply::ReadSession(Box::new(reply)))),
+            Some(AgentCall::StopSession(stop)) => self
+                .stop_session(state, scope, stop)
+                .map(|reply| Some(AgentReply::StopSession(reply))),
             // Answered on the async runtime by `agent_call`.
             Some(AgentCall::Wait(_)) => Err(endpoint_error()),
         }
@@ -264,6 +270,104 @@ impl Engine {
         Ok(reply)
     }
 
+    /// `stop_session`: the user's Stop on that Session, through the same
+    /// command. The caller's Turn fence, the permission ceiling and the Stop's
+    /// commit share one hold of the engine lock, so neither the caller's Turn
+    /// nor the target can change between the checks and the commit.
+    fn stop_session(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        stop: StopSessionCall,
+    ) -> Result<AgentStop, AgentCallFailure> {
+        let target = state
+            .sessions
+            .get(&stop.session_id)
+            .ok_or_else(|| session_not_found(&stop.session_id))?;
+        let caller_turn = working_turn(state, &scope.session_id)?;
+        let latest = target
+            .detail
+            .turns
+            .last()
+            .filter(|turn| turn.status.is_active());
+        let turn_id = match (stop.turn_id, latest) {
+            (None, Some(turn)) => turn.id.clone(),
+            (None, None) => {
+                return Err(AgentCallError::new(
+                    AgentErrorCode::NoActiveTurn,
+                    "That Session has no active Turn to stop.",
+                )
+                .into());
+            }
+            (Some(turn_id), Some(turn)) if turn.id == turn_id => turn_id,
+            // Only the latest Turn can be active: any other is settled or unknown.
+            (Some(turn_id), _) => {
+                let found = state
+                    .store
+                    .as_ref()
+                    .map(|store| turn(&store.connection, &stop.session_id, &turn_id));
+                return match found {
+                    Some(Ok(Some(_))) => Ok(AgentStop {
+                        turn_id,
+                        result: AgentStopResult::AlreadySettled,
+                    }),
+                    Some(Ok(None)) => Err(turn_not_found()),
+                    Some(Err(error)) => {
+                        self.fail_storage_read(state, &error);
+                        Err(endpoint_error())
+                    }
+                    None => Err(endpoint_error()),
+                };
+            }
+        };
+        let target_level = permission_level(
+            state,
+            &target.summary.provider_instance,
+            latest.and_then(|turn| turn.work_modes.as_ref()),
+        );
+        let caller_level = permission_level(
+            state,
+            &scope.provider_instance,
+            caller_turn.work_modes.as_ref(),
+        );
+        if wider(target_level, caller_level) {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "That Session works at a wider permission level than yours; only the user can stop it.",
+            )
+            .into());
+        }
+        let receipt = self.dispatch_locked(
+            &mut *state,
+            Command::Interrupt {
+                command_id: format!("agent-stop-{}", super::id()),
+                session_id: stop.session_id.clone(),
+                turn_id: turn_id.clone(),
+            },
+            None,
+            &mut None,
+            None,
+            &super::folder_reads::FolderReads::default(),
+        );
+        if !receipt.accepted {
+            return Err(endpoint_error());
+        }
+        let status = state
+            .sessions
+            .get(&stop.session_id)
+            .and_then(|session| session.detail.turns.last())
+            .filter(|turn| turn.id == turn_id)
+            .map(|turn| turn.status);
+        Ok(AgentStop {
+            turn_id,
+            result: match status {
+                Some(TurnStatus::Stopping) => AgentStopResult::Stopping,
+                Some(TurnStatus::Interrupted) => AgentStopResult::Interrupted,
+                _ => AgentStopResult::AlreadySettled,
+            },
+        })
+    }
+
     /// `wait`: pin the Turn, then return when it settles or at the deadline.
     /// It subscribes before its first read and reads again on each change to
     /// that Turn and whenever it fell behind the broadcast.
@@ -361,12 +465,7 @@ impl Engine {
             }
             None => return Err(endpoint_error()),
         };
-        let turn = turn.ok_or_else(|| {
-            AgentCallError::new(
-                AgentErrorCode::TurnNotFound,
-                "That Session has no such Turn. Call read_session for its Turns.",
-            )
-        })?;
+        let turn = turn.ok_or_else(turn_not_found)?;
         let settled = !turn.status.is_active();
         let mut wait = AgentWait {
             turn_id: turn.turn_id,
@@ -412,6 +511,68 @@ fn endpoint_error() -> AgentCallFailure {
 
 fn invalid(message: impl Into<String>) -> AgentCallFailure {
     AgentCallError::new(AgentErrorCode::InvalidRequest, message).into()
+}
+
+fn turn_not_found() -> AgentCallFailure {
+    AgentCallError::new(
+        AgentErrorCode::TurnNotFound,
+        "That Session has no such Turn. Call read_session for its Turns.",
+    )
+    .into()
+}
+
+/// The caller's Turn, which a mutation needs working at its commit.
+pub(super) fn working_turn(state: &State, session_id: &str) -> Result<Turn, AgentCallFailure> {
+    state
+        .sessions
+        .get(session_id)
+        .and_then(|session| session.detail.turns.last())
+        .filter(|turn| turn.status == TurnStatus::Working)
+        .cloned()
+        .ok_or_else(|| {
+            AgentCallError::new(
+                AgentErrorCode::CallerNotActive,
+                "Your Turn is no longer working, so this call cannot change anything.",
+            )
+            .into()
+        })
+}
+
+/// Where `modes` sit on the shared permission ladder for this provider
+/// instance, or `None` for a provider without work modes.
+pub(super) fn permission_level(
+    state: &State,
+    provider_instance: &str,
+    modes: Option<&WorkModes>,
+) -> Option<PermissionLevel> {
+    let catalog = state
+        .providers
+        .adapter(provider_instance)?
+        .work_mode_catalog()?;
+    let modes = modes.unwrap_or(&catalog.default_modes);
+    catalog
+        .runtime_modes
+        .iter()
+        .find(|mode| mode.id == modes.runtime_mode)
+        .map(|mode| mode.level)
+}
+
+fn rank(level: PermissionLevel) -> u8 {
+    match level {
+        PermissionLevel::ApprovalRequired => 0,
+        PermissionLevel::AutoAcceptEdits => 1,
+        PermissionLevel::FullAccess => 2,
+    }
+}
+
+/// Whether `level` is wider than the caller's. Two providers without work
+/// modes are alike; otherwise an unknown level counts as the narrowest for
+/// the caller and the widest for the other side, so it never widens.
+pub(super) fn wider(level: Option<PermissionLevel>, caller: Option<PermissionLevel>) -> bool {
+    match (level, caller) {
+        (None, None) => false,
+        (level, caller) => level.map_or(2, rank) > caller.map_or(0, rank),
+    }
 }
 
 fn session_not_found(session_id: &str) -> AgentCallFailure {

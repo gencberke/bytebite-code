@@ -6,7 +6,8 @@ use super::*;
 use async_trait::async_trait;
 use sphyrna_contracts::agent_calls::{
     AGENT_RESULT_BYTES, AgentCall, AgentCallFailure, AgentErrorCode, AgentMessageRole, AgentReply,
-    AgentSessionRead, AgentSessionStatus, AgentWait, ReadSessionCall, WaitCall,
+    AgentSessionRead, AgentSessionStatus, AgentStop, AgentStopResult, AgentWait, ReadSessionCall,
+    StopSessionCall, WaitCall,
 };
 use sphyrna_contracts::{Command, TurnStatus};
 use sphyrna_provider::execution::RuntimeReuseKey;
@@ -74,6 +75,29 @@ impl Provider for Peer {
         Some(RuntimeReuseKey::default())
     }
 
+    /// Three runtime modes, one per permission level, and Plan.
+    fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+        Some(WorkModeCatalog {
+            plan_runtime_label: None,
+            default_modes: modes("safe"),
+            runtime_modes: [
+                ("safe", PermissionLevel::ApprovalRequired),
+                ("edits", PermissionLevel::AutoAcceptEdits),
+                ("full", PermissionLevel::FullAccess),
+            ]
+            .into_iter()
+            .map(|(id, level)| WorkModeInfo {
+                id: id.into(),
+                label: id.into(),
+                description: id.into(),
+                warning: false,
+                level,
+            })
+            .collect(),
+            supports_plan: true,
+        })
+    }
+
     async fn open_runtime(
         &self,
         launch: RuntimeLaunch,
@@ -96,6 +120,13 @@ impl Provider for Peer {
             generation: launch.generation,
             script: self.0.clone(),
         }))
+    }
+}
+
+fn modes(runtime_mode: &str) -> WorkModes {
+    WorkModes {
+        runtime_mode: runtime_mode.into(),
+        interaction_mode: InteractionMode::Default,
     }
 }
 
@@ -185,6 +216,53 @@ impl Fixture {
             text: text.into(),
         });
         assert!(receipt.accepted, "{receipt:?}");
+    }
+
+    /// The modes the Session's next Turn starts in.
+    fn configure(&self, session: &str, modes: WorkModes) {
+        let receipt = self.engine.dispatch(Command::ConfigureWorkModes {
+            command_id: id(),
+            expected_provider_instance: "default".into(),
+            expected_draft_revision: None,
+            session_id: Some(session.into()),
+            modes,
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    }
+
+    /// A Session whose second Turn, `text`, works in `runtime_mode`.
+    async fn session_in(&self, runtime_mode: &str, text: &str) -> (String, String) {
+        let session = self.start(&format!("open {text}"));
+        self.settled(&session, 0).await;
+        self.configure(&session, modes(runtime_mode));
+        self.follow(&session, text);
+        until(|| {
+            self.script
+                .prompts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, prompt)| prompt == text)
+        })
+        .await;
+        (session, self.script.token(text))
+    }
+
+    async fn stop(
+        &self,
+        token: &str,
+        session: &str,
+        turn: Option<&str>,
+    ) -> Result<AgentStop, AgentCallFailure> {
+        let call = AgentCall::StopSession(StopSessionCall {
+            session_id: session.into(),
+            turn_id: turn.map(str::to_owned),
+        });
+        match self.call(token, call).await {
+            Ok(Some(AgentReply::StopSession(reply))) => Ok(reply),
+            Ok(other) => panic!("unexpected answer {other:?}"),
+            Err(failure) => Err(failure),
+        }
     }
 
     /// A Session started with `text` whose credential has reached the peer.
@@ -534,4 +612,78 @@ async fn a_dropped_wait_holds_nothing() {
     assert_eq!(fixture.latest_status(&target), TurnStatus::Working);
     fixture.script.release("hold:target");
     fixture.settled(&target, 0).await;
+}
+
+#[tokio::test]
+async fn stop_session_is_the_users_stop_on_another_session() {
+    let fixture = fixture();
+    let (_, token) = fixture.session("hold:caller").await;
+    let (target, _) = fixture.session("hold:target").await;
+    let stop = fixture.stop(&token, &target, None).await.unwrap();
+    assert_eq!(stop.result, AgentStopResult::Stopping);
+    fixture.settled(&target, 0).await;
+    assert_eq!(fixture.latest_status(&target), TurnStatus::Interrupted);
+    // The same Turn again, now settled.
+    let again = fixture
+        .stop(&token, &target, Some(&stop.turn_id))
+        .await
+        .unwrap();
+    assert_eq!(again.result, AgentStopResult::AlreadySettled);
+    assert_eq!(
+        code(fixture.stop(&token, &target, None).await),
+        AgentErrorCode::NoActiveTurn
+    );
+    assert_eq!(
+        code(fixture.stop(&token, &target, Some("nope")).await),
+        AgentErrorCode::TurnNotFound
+    );
+    assert_eq!(
+        code(fixture.stop(&token, "nope", None).await),
+        AgentErrorCode::SessionNotFound
+    );
+    fixture.script.release("hold:caller");
+}
+
+#[tokio::test]
+async fn stop_session_refuses_a_session_wider_than_the_caller() {
+    let fixture = fixture();
+    let (_, narrow) = fixture.session_in("safe", "hold:narrow").await;
+    let (wide_session, wide) = fixture.session_in("full", "hold:wide").await;
+    let (narrow_session, _) = fixture.session_in("edits", "hold:target").await;
+    assert_eq!(
+        code(fixture.stop(&narrow, &wide_session, None).await),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    assert_eq!(fixture.latest_status(&wide_session), TurnStatus::Working);
+    // A wider caller may stop a narrower Session.
+    let stop = fixture.stop(&wide, &narrow_session, None).await.unwrap();
+    assert_eq!(stop.result, AgentStopResult::Stopping);
+    fixture.script.release("hold:narrow");
+    fixture.script.release("hold:wide");
+}
+
+/// A request accepted at the gate while the caller's Turn worked, and
+/// answered after that Turn settled, changes nothing.
+#[tokio::test]
+async fn stop_session_refuses_a_caller_whose_turn_settled_after_the_gate() {
+    let fixture = fixture();
+    let (caller, token) = fixture.session("hold:caller").await;
+    let (target, _) = fixture.session("hold:target").await;
+    let accepted = fixture
+        .engine
+        .accept_agent_credential(&token, ENDPOINT.connect())
+        .await
+        .unwrap();
+    fixture.script.release("hold:caller");
+    fixture.settled(&caller, 0).await;
+    let call = AgentCall::StopSession(StopSessionCall {
+        session_id: target.clone(),
+        turn_id: None,
+    });
+    assert_eq!(
+        code(fixture.engine.agent_call(&accepted, Some(call)).await),
+        AgentErrorCode::CallerNotActive
+    );
+    assert_eq!(fixture.latest_status(&target), TurnStatus::Working);
+    fixture.script.release("hold:target");
 }

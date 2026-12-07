@@ -627,7 +627,10 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(names, ["capabilities", "read_session", "wait"]);
+    assert_eq!(
+        names,
+        ["capabilities", "read_session", "wait", "stop_session"]
+    );
 
     let (_, _, reply) = running
         .rpc(FIRST, json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}))
@@ -726,8 +729,11 @@ async fn every_refusal_is_a_tool_error_with_its_code() {
     let running = start(Handler::default());
     for code in [
         "invalid_request",
+        "caller_not_active",
         "session_not_found",
         "turn_not_found",
+        "permission_escalation_denied",
+        "no_active_turn",
         "endpoint_error",
     ] {
         let (status, _, reply) = running

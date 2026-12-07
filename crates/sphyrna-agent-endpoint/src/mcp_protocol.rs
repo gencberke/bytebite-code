@@ -91,6 +91,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "wait" => serde_json::from_value(arguments)
             .map(AgentCall::Wait)
             .map_err(unfit),
+        "stop_session" => serde_json::from_value(arguments)
+            .map(AgentCall::StopSession)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -154,6 +157,16 @@ fn tools() -> Value {
                     "turn_id": turn,
                     "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": AGENT_WAIT_MAX_SECONDS },
                 },
+                "required": ["session_id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "stop_session",
+            "description": "Stop another Session's active Turn, as the user's Stop does.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "session_id": session, "turn_id": turn },
                 "required": ["session_id"],
                 "additionalProperties": false,
             },

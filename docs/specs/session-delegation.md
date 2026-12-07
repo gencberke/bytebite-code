@@ -237,7 +237,13 @@ Rules:
 - **`stop_session`** is the user's Stop on that Session, through the same
   command. A target with a wider permission level than the caller's is
   `permission_escalation_denied`; a Session with no active Turn is
-  `no_active_turn`; a settled `turn_id` is `already_settled`.
+  `no_active_turn`; a settled `turn_id` is `already_settled`. Levels compare
+  on the shared permission ladder of each provider's runtime modes; a
+  provider without runtime modes counts as the narrowest level as a caller
+  and the widest as a target, unless both lack them. The caller's Turn, the
+  ceiling and the Stop are checked and committed in one step under the
+  engine lock. The result is `stopping` once the Stop is recorded, or
+  `interrupted` if the Turn had already ended that way.
 
 Errors are tool results with `isError: true` and
 `{"error": {"code", "message", "retryable", "reason"?}}`: `invalid_request`,

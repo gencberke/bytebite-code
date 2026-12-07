@@ -23,7 +23,7 @@ pub const AGENT_SERVER: &str = "bytebite-code";
 /// Plan), a tool the endpoint adds without a name here still asks, which
 /// fails safe; Claude Code's allowed-tools rule elsewhere and Codex's approval
 /// mode cover every tool of the server.
-pub const AGENT_TOOLS: &[&str] = &["capabilities", "read_session", "wait"];
+pub const AGENT_TOOLS: &[&str] = &["capabilities", "read_session", "wait", "stop_session"];
 
 /// Whether `name` is one of the endpoint's tools as a provider spells a
 /// server's tool: `prefix`, the server, `separator`, the tool.
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn only_the_endpoints_own_tools_count_as_its_tools() {
-        for tool in ["capabilities", "read_session", "wait"] {
+        for tool in ["capabilities", "read_session", "wait", "stop_session"] {
             assert!(is_agent_tool(
                 &format!("mcp__bytebite-code__{tool}"),
                 "mcp__",

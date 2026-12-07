@@ -28,6 +28,7 @@ pub enum AgentCall {
     Capabilities,
     ReadSession(ReadSessionCall),
     Wait(WaitCall),
+    StopSession(StopSessionCall),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,11 +53,20 @@ pub struct WaitCall {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopSessionCall {
+    pub session_id: String,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AgentReply {
     Capabilities(AgentCapabilities),
     ReadSession(Box<AgentSessionRead>),
     Wait(AgentWait),
+    StopSession(AgentStop),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -189,12 +199,31 @@ pub struct AgentWait {
     pub open_requests: u32,
 }
 
+/// What a Stop found: the Turn is stopping or already interrupted, or it
+/// had settled before the Stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentStopResult {
+    Stopping,
+    Interrupted,
+    AlreadySettled,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentStop {
+    pub turn_id: String,
+    pub result: AgentStopResult,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentErrorCode {
     InvalidRequest,
+    CallerNotActive,
     SessionNotFound,
     TurnNotFound,
+    PermissionEscalationDenied,
+    NoActiveTurn,
     EndpointError,
 }
 
