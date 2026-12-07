@@ -1,27 +1,42 @@
 //! Which process holds a loopback TCP connection (GEN-300): the agent endpoint
-//! accepts a credential only on a connection its runtime's root process holds.
-//! It reads the process's descriptors as `lsof` does, through `proc_pidinfo`
-//! and `proc_pidfdinfo`, which need no privilege for the user's own
-//! processes. Only the one named process is inspected, never the whole
-//! process table, so a lookup costs two calls to size and read its
-//! descriptor list plus one call per socket it holds until the connection is
-//! found, newest first. These are blocking system calls: callers on an async
-//! runtime run a lookup on a blocking thread.
+//! accepts a credential only on a connection its runtime's root process, or
+//! a process the root started, holds. It reads descriptors as `lsof` does,
+//! through `proc_pidinfo` and `proc_pidfdinfo`, which need no privilege for
+//! the user's own processes. Only the root and the processes below it are
+//! inspected, never the whole process table: the root first, which holds the
+//! connection unless the provider runs behind a wrapper, then its children
+//! and theirs, at most [`DESCENDANT_DEPTH`] levels and
+//! [`PROCESSES_INSPECTED`] processes. Each costs two calls to size and read
+//! its descriptor list plus one call per socket until the connection is
+//! found, newest first, and every process below the root one more to list
+//! its children and read its identity. These are blocking system calls:
+//! callers on an async runtime run a lookup on a blocking thread.
 use sphyrna_provider::RootProcess;
 use std::net::SocketAddr;
+
+/// How many levels below the root process a lookup looks: enough for a
+/// shell or npm wrapper that starts the provider, which starts its own
+/// helper, with room to spare.
+pub const DESCENDANT_DEPTH: usize = 4;
+
+/// The most processes, the root included, one lookup inspects.
+pub const PROCESSES_INSPECTED: usize = 64;
 
 /// The process with `pid` as it runs now.
 pub fn running_process(pid: u32) -> Option<RootProcess> {
     imp::running_process(pid)
 }
 
-/// Whether `process`, and not a later process reusing its PID, holds the TCP
-/// connection whose local end is `client` and whose remote end is `server`.
-/// IPv4 only, including IPv4 on a dual-stack socket.
-pub fn holds_connection(process: RootProcess, client: SocketAddr, server: SocketAddr) -> bool {
+/// Whether `root`, and not a later process reusing its PID, or a process
+/// below it holds the TCP connection whose local end is `client` and whose
+/// remote end is `server`. Every process trusted is named by its unique ID,
+/// checked before and after its descriptors are read, and a child counts
+/// only when the kernel records that exact parent for it. IPv4 only,
+/// including IPv4 on a dual-stack socket.
+pub fn holds_connection(root: RootProcess, client: SocketAddr, server: SocketAddr) -> bool {
     match (client, server) {
         (SocketAddr::V4(client), SocketAddr::V4(server)) => {
-            imp::holds_connection(process, client, server)
+            imp::holds_connection(root, client, server)
         }
         _ => false,
     }
@@ -29,7 +44,7 @@ pub fn holds_connection(process: RootProcess, client: SocketAddr, server: Socket
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::RootProcess;
+    use super::{DESCENDANT_DEPTH, PROCESSES_INSPECTED, RootProcess};
     use std::mem::size_of;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -92,7 +107,7 @@ mod imp {
         rest_of_union: [u8; 1024],
     }
 
-    fn unique_id(pid: u32) -> Option<u64> {
+    fn unique_info(pid: u32) -> Option<UniqueInfo> {
         let mut info = UniqueInfo::default();
         let size = size_of::<UniqueInfo>() as i32;
         let read = unsafe {
@@ -104,7 +119,11 @@ mod imp {
                 size,
             )
         };
-        (read == size).then_some(info.unique_id)
+        (read == size).then_some(info)
+    }
+
+    fn unique_id(pid: u32) -> Option<u64> {
+        unique_info(pid).map(|info| info.unique_id)
     }
 
     pub(super) fn running_process(pid: u32) -> Option<RootProcess> {
@@ -197,11 +216,37 @@ mod imp {
         ))
     }
 
-    pub(super) fn holds_connection(
-        process: RootProcess,
-        client: SocketAddrV4,
-        server: SocketAddrV4,
-    ) -> bool {
+    /// The running processes whose parent is exactly `parent`, at most
+    /// `limit` of them.
+    fn children(parent: RootProcess, limit: usize) -> Vec<RootProcess> {
+        const PROC_PPID_ONLY: u32 = 6;
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut pids = vec![0i32; limit];
+        let bytes = (limit * size_of::<i32>()) as i32;
+        let read = unsafe {
+            libc::proc_listpids(PROC_PPID_ONLY, parent.pid, pids.as_mut_ptr().cast(), bytes)
+        };
+        if read <= 0 {
+            return Vec::new();
+        }
+        pids.truncate(read as usize / size_of::<i32>());
+        pids.into_iter()
+            .filter(|pid| *pid > 0)
+            .filter_map(|pid| {
+                let info = unique_info(pid as u32)?;
+                // A PID listed under a reused parent PID has another parent.
+                (info.parent_unique_id == parent.unique_id).then_some(RootProcess {
+                    pid: pid as u32,
+                    unique_id: info.unique_id,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether `process` itself holds the connection.
+    fn holds_itself(process: RootProcess, client: SocketAddrV4, server: SocketAddrV4) -> bool {
         let current = || unique_id(process.pid) == Some(process.unique_id);
         // Checked on both sides of the scan, so the descriptors read belong
         // to this process even if its PID is reused meanwhile.
@@ -212,6 +257,36 @@ mod imp {
                     .any(|descriptor| connection(process.pid, descriptor) == Some((client, server)))
             })
             && current()
+    }
+
+    pub(super) fn holds_connection(
+        root: RootProcess,
+        client: SocketAddrV4,
+        server: SocketAddrV4,
+    ) -> bool {
+        // Breadth first: the root, then each level below it.
+        let mut level = vec![root];
+        let mut inspected = 0;
+        for depth in 0..=DESCENDANT_DEPTH {
+            let mut below = Vec::new();
+            for process in level {
+                if inspected == PROCESSES_INSPECTED {
+                    return false;
+                }
+                inspected += 1;
+                if holds_itself(process, client, server) {
+                    return true;
+                }
+                if depth < DESCENDANT_DEPTH {
+                    below.extend(children(process, PROCESSES_INSPECTED - inspected));
+                }
+            }
+            if below.is_empty() {
+                return false;
+            }
+            level = below;
+        }
+        false
     }
 }
 
@@ -235,7 +310,28 @@ mod tests {
     use std::io::Read;
     use std::net::{TcpListener, TcpStream};
     use std::process::{Command, Stdio};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
+
+    /// A process outside this one's tree holding a connection to `port`:
+    /// started by a shell that exits at once, so launchd adopts it.
+    fn detached_connection(port: u16) -> u32 {
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("/usr/bin/nc -d 127.0.0.1 {port} >/dev/null 2>&1 & echo $!"),
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    fn end(pid: u32) {
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
 
     #[test]
     fn a_process_holds_its_own_connection_and_not_another_process_connection() {
@@ -259,21 +355,78 @@ mod tests {
         };
         assert!(!holds_connection(replaced, client, server));
 
-        // A connection another process opened is not ours, and is that one's.
-        let mut child = Command::new("/usr/bin/nc")
-            .args(["127.0.0.1", &server.port().to_string()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+        // A connection a process outside this one's tree opened is not ours,
+        // and is that one's.
+        let outsider = detached_connection(server.port());
+        let (mut accepted, from_outsider) = listener.accept().unwrap();
+        let started = Instant::now();
+        assert!(!holds_connection(own, from_outsider, server));
+        eprintln!(
+            "a refusal walking this process's tree took {:?}",
+            started.elapsed()
+        );
+        let other = running_process(outsider).unwrap();
+        assert!(holds_connection(other, from_outsider, server));
+        assert!(!holds_connection(other, client, server));
+        end(outsider);
+        let _ = accepted.read(&mut [0; 1]);
+        assert!(!holds_connection(other, from_outsider, server));
+    }
+
+    /// A provider started through a wrapper that does not `exec` it, such as
+    /// an npm shim or a shell script, holds its connection below the root.
+    #[test]
+    fn a_connection_held_below_the_root_process_is_the_roots() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = listener.local_addr().unwrap();
+        // The trailing command keeps the shell from replacing itself with nc.
+        let mut wrapper = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!(
+                    "/usr/bin/nc -d 127.0.0.1 {} >/dev/null; true",
+                    server.port()
+                ),
+            ])
+            .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        let (mut accepted, from_child) = listener.accept().unwrap();
-        assert!(!holds_connection(own, from_child, server));
-        let other = running_process(child.id()).unwrap();
-        assert!(holds_connection(other, from_child, server));
-        assert!(!holds_connection(other, client, server));
-        child.kill().unwrap();
-        child.wait().unwrap();
-        let _ = accepted.read(&mut [0; 1]);
-        assert!(!holds_connection(other, from_child, server));
+        let (_accepted, client) = listener.accept().unwrap();
+        let root = running_process(wrapper.id()).unwrap();
+        let started = Instant::now();
+        assert!(holds_connection(root, client, server));
+        eprintln!(
+            "a lookup one level below the root took {:?}",
+            started.elapsed()
+        );
+        // Two levels below this test process.
+        let own = running_process(std::process::id()).unwrap();
+        assert!(holds_connection(own, client, server));
+        // A reused root PID does not lend its children.
+        let replaced = RootProcess {
+            unique_id: root.unique_id + 1,
+            ..root
+        };
+        assert!(!holds_connection(replaced, client, server));
+
+        let child = Command::new("/usr/bin/pgrep")
+            .args(["-P", &wrapper.id().to_string()])
+            .output()
+            .unwrap();
+        let nc: u32 = String::from_utf8(child.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        end(nc);
+        wrapper.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while holds_connection(own, client, server) {
+            assert!(
+                Instant::now() < deadline,
+                "the ended process still holds it"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

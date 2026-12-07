@@ -263,30 +263,53 @@ impl TestEndpoint {
         client
     }
 
-    /// The client address of a connection another process holds open, and
-    /// that process, which ends when the returned guard drops.
+    /// The client address of a connection a process outside this one's
+    /// tree holds open, and that process, which ends when the returned guard
+    /// drops. A shell that exits at once starts it, so launchd adopts it.
     pub(super) fn connect_from_another_process(&self) -> (SocketAddr, OtherProcess) {
-        let port = self.listener.local_addr().unwrap().port().to_string();
-        let child = std::process::Command::new("/usr/bin/nc")
-            .args(["127.0.0.1", &port])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .spawn()
+        let port = self.listener.local_addr().unwrap().port();
+        let output = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("/usr/bin/nc -d 127.0.0.1 {port} >/dev/null 2>&1 & echo $!"),
+            ])
+            .output()
+            .unwrap();
+        let pid = String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .parse()
             .unwrap();
         let (accepted, client) = self.listener.accept().unwrap();
         (
             client,
             OtherProcess {
-                child,
+                pid,
                 _connection: accepted,
             },
         )
+    }
+
+    /// The client address of a connection a child of this process holds
+    /// open, as a provider behind a wrapper holds its own, that child and
+    /// the accepted end.
+    pub(super) fn connect_from_a_child_process(
+        &self,
+    ) -> (SocketAddr, std::process::Child, std::net::TcpStream) {
+        let port = self.listener.local_addr().unwrap().port().to_string();
+        let child = std::process::Command::new("/usr/bin/nc")
+            .args(["-d", "127.0.0.1", &port])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let (accepted, client) = self.listener.accept().unwrap();
+        (client, child, accepted)
     }
 }
 
 #[cfg(test)]
 pub(super) struct OtherProcess {
-    child: std::process::Child,
+    pid: u32,
     /// The accepted end, held open until the process ends.
     _connection: std::net::TcpStream,
 }
@@ -294,15 +317,14 @@ pub(super) struct OtherProcess {
 #[cfg(test)]
 impl OtherProcess {
     pub(super) fn process(&self) -> sphyrna_provider::RootProcess {
-        sphyrna_runtime::running_process(self.child.id()).unwrap()
+        sphyrna_runtime::running_process(self.pid).unwrap()
     }
 }
 
 #[cfg(test)]
 impl Drop for OtherProcess {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        unsafe { libc::kill(self.pid as i32, libc::SIGKILL) };
     }
 }
 
@@ -383,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    fn a_token_is_accepted_only_from_its_runtime_root_process() {
+    fn a_token_is_accepted_only_from_its_runtime_root_process_or_below_it() {
         let endpoint = TestEndpoint::bind();
         let index = Arc::new(CredentialIndex::default());
         index.set_endpoint(endpoint.url.clone());
@@ -396,6 +418,11 @@ mod tests {
         // Presented on a connection another process holds: refused.
         let (foreign, other) = endpoint.connect_from_another_process();
         assert!(index.resolve(token(&grant), foreign).is_none());
+        // One a process below the root holds, as behind a wrapper: accepted.
+        let (below, mut child, _accepted) = endpoint.connect_from_a_child_process();
+        assert_eq!(index.resolve(token(&grant), below).unwrap().session_id, "a");
+        child.kill().unwrap();
+        child.wait().unwrap();
         // A connection nobody holds any more.
         let (closed, gone) = endpoint.connect_from_another_process();
         drop(gone);

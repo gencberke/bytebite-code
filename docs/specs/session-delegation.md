@@ -78,7 +78,7 @@ the app's own data.
 | Transport | MCP over Streamable HTTP, `POST http://127.0.0.1:<port>/mcp`. Each request carries one JSON-RPC message and gets one JSON response (no server-sent stream, no `Mcp-Session-Id`). A notification gets `202` with no body. `GET` and `DELETE` get `405` before any credential check; Claude Code and Antigravity send a `GET` (Antigravity without the header) and carry on. It answers `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`; any other method, such as `server/discover`, gets JSON-RPC "method not found", and other notifications get `202`. `initialize` echoes the client's protocol version when supported, otherwise the newest supported. |
 | Name | Providers see the server as `bytebite-code`. Claude Code names its tools `mcp__bytebite-code__<tool>`, Codex `bytebite-code.<tool>`, Antigravity `mcp_bytebite-code_<tool>`. |
 | Address | IPv4 loopback only, on a port the OS chooses when the listener binds. The address changes with every app launch and is never saved. |
-| Request checks | Exactly one `Host` header, `127.0.0.1:<port>`, and no `Origin` header, or `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Then the credential, from exactly one `Authorization` header, is looked up and its [origin](#session-credential) checked before any of the body is read; a missing, malformed, unknown or revoked one, or one presented on a connection its runtime's root process does not hold, gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. Only then is the body read: over 1 MiB, declared or as it arrives, gets `413`; one not sent within 10 s gets `408`. Every refusal closes its connection. |
+| Request checks | Exactly one `Host` header, `127.0.0.1:<port>`, and no `Origin` header, or `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Then the credential, from exactly one `Authorization` header, is looked up and its [origin](#session-credential) checked before any of the body is read; a missing, malformed, unknown or revoked one, or one presented on a connection that neither its runtime's root process nor a process below it holds, gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. Only then is the body read: over 1 MiB, declared or as it arrives, gets `413`; one not sent within 10 s gets `408`. Every refusal closes its connection. |
 | Bounds | At most 32 open connections. When all are taken, a new connection closes the oldest one that has never presented an admitted credential, so a local client without one cannot keep agents out; while every slot holds an admitted connection, further clients wait in the listen backlog. Each connection serves one request at a time, so this also bounds calls in flight to the engine. A connection that sends no headers within 30 s, including an idle kept-alive one, is closed. A failed accept retries after 100 ms. What remains: holders of a live credential (the app's own agents) can fill every slot, and a flood of new connections can close an agent's connection before its first request arrives; agents connect over loopback and send it at once, and the `GET` that Claude Code and Antigravity send first is refused and closed anyway. Codex, Claude Code and Antigravity runtimes connect to it since slice 2. |
 | Start | The host binds the listener while the engine starts, before admission opens, and gives the engine its address. If binding fails, the app works without it: attachments open with no endpoint, the failure goes to the local error log, and agents have no such tools. |
 | Quit | When Quit begins, every credential is revoked, open calls are dropped and the listener closes. Shutdown already records running Turns as interrupted and takes every runtime in one step, after which no call could pass the attachment check anyway. |
@@ -106,28 +106,38 @@ the app's own data.
   calls alike, passes the same two engine entries. The endpoint's gate,
   `Engine::accept_agent_credential`, receives the token with the connection's
   client address and refuses one that is not live or is presented from
-  anywhere but its runtime's root process. The answer, `Engine::agent_call`,
+  outside its runtime's process tree. The answer, `Engine::agent_call`,
   receives what the gate accepted and refuses a credential revoked since, one
   whose Session no longer holds an attachment of that generation, and
   everything once Quit has begun.
 - **Origin.** A token is accepted only on a connection held by the root
-  process of the token's own runtime (decided on 2026-12-07, below). The
-  adapter names that process on the grant, by PID and the kernel's unique
-  process ID, before the token reaches the provider; until then the token is
-  refused. For each request the engine reads that one process's descriptors
-  and sockets as `lsof` does (`proc_pidinfo` and `proc_pidfdinfo`, no
-  privilege needed for the user's own processes) and accepts the token only if
-  the process holds the TCP connection from the request's client address to
-  the endpoint's address, checking the unique ID before and after so a reused
-  PID cannot pass. It runs once per request, at the gate before the body is
-  read, on a blocking thread and with no lock held; the answer only checks
-  that the credential is still live. One query sizes the descriptor list and
-  sockets are read newest first, where a fresh connection usually is; a
-  lookup measured about 0.1 to 0.2 ms. It runs per request rather than per
+  process of the token's own runtime or by a process below it (decided on
+  2026-12-07, below). The adapter names that root on the grant, by PID and
+  the kernel's unique process ID, before the token reaches the provider;
+  until then the token is refused. For each request the engine reads the
+  root's descriptors and sockets as `lsof` does (`proc_pidinfo` and
+  `proc_pidfdinfo`, no privilege needed for the user's own processes) and,
+  only if the root does not hold the connection, its children's and theirs,
+  breadth first, at most four levels and 64 processes. It accepts the token
+  if one of them holds the TCP connection from the request's client address
+  to the endpoint's address. Every process trusted is checked by its unique
+  ID before and after its sockets are read, and a child counts only when the
+  kernel records that exact root (or parent) instance as its parent, so a
+  reused PID cannot pass. It runs once per request, at the gate before the
+  body is read, on a blocking thread and with no lock held; the answer only
+  checks that the credential is still live. One query sizes each descriptor
+  list and sockets are read newest first, where a fresh connection usually
+  is. A lookup the root answers measured about 0.1 to 0.35 ms on a test
+  process; one level below the root about 0.3 ms; a refusal that walks a
+  small tree well under 0.1 ms. It runs per request rather than per
   connection because a closed connection's client address can be taken by
-  another process. A refusal is
-  the same `401` with no detail as any other bad credential, also for a child
-  of the root process, such as a shell command the agent runs.
+  another process. A refusal is the same `401` with no detail as any other
+  bad credential, and nothing is logged: no existing local error kind
+  describes it truthfully. Processes below the root are accepted so that a
+  provider started through a wrapper that does not `exec` it (an npm shim,
+  a shell script, a helper process) still reaches its tools; a shell command
+  the agent runs is such a process too, and it could already act as the
+  Session through the agent.
 - **Identity.** A call's caller is whatever its token's scope says. No tool
   input names the caller; any Session or Turn ID an agent passes is only a
   target. Each call checks that the Session still holds an attachment of that
@@ -148,8 +158,9 @@ the app's own data.
   and Codex. **Antigravity writes it into its own conversation database**
   (`~/.gemini/antigravity-cli/conversations/<id>.db`, readable by the user), so
   another Session's agent can read a live Antigravity token there. The
-  origin check makes that copy useless: a process other than the Antigravity
-  runtime's root presenting it gets `401`. Revocation bounds it to the
+  origin check makes that copy useless: a process outside that Antigravity
+  runtime's process tree presenting it gets `401`, and another Session's
+  agent runs under its own runtime's root. Revocation bounds it to the
   attachment's life as well.
 - **End.** Revoked with the attachment. There is no separate idle or maximum
   lifetime: a quiet attachment is released after 30 minutes anyway. A Codex
@@ -369,7 +380,12 @@ existing rules and informs the owner afterwards), for
   the root process of the token's own runtime, for every provider alike. T3
   Code has the same Antigravity exposure and does nothing about it. A refused
   origin gets the same `401` with no detail as any other bad credential. Built
-  as described under [Origin](#session-credential).
+  as described under [Origin](#session-credential). Widened later the same
+  day after an outside review: a process below that root is admitted too, so
+  a provider behind a wrapper that does not `exec` it keeps its tools; the
+  security property is unchanged, since another Session's agent runs under
+  a different root and a Session's own agent can already use its own token.
+  Decided by the lead session; the owner is informed.
 - **Claude Plan mode.** Plan mode asks for the app's tools past the
   allowed-tools rule, so there the adapter allows exactly the endpoint's tools
   itself. A user's own ask rule for those tools cannot be told apart from
