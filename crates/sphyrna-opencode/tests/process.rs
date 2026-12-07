@@ -9,6 +9,7 @@ use sphyrna_contracts::{
 use sphyrna_opencode::{ExecutableSearch, OpenCodeProvider};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    catalog_cancel::CatalogCancel,
     execution::run_single_turn,
     protocol::{Outcome, ProviderEvent, SubagentEvent},
 };
@@ -1331,4 +1332,132 @@ async fn a_child_working_at_its_turns_end_is_carried_by_an_agent_task() {
     assert_eq!(observed[0].item_reference.as_deref(), Some("ses_child1"));
     assert_eq!(observed[0].kind, BackgroundTaskKind::Agent);
     assert_eq!(observed[0].label, "Echo probe");
+}
+
+/// The names of every slash menu list the Turn reported, in order.
+fn listed(events: &[ProviderEvent]) -> Vec<Vec<String>> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::CommandsChanged {
+                entries: Some(entries),
+            } => Some(entries.iter().map(|entry| entry.name.clone()).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The conversation methods the slash menu read sent, in order.
+fn removed(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .received()
+        .iter()
+        .filter(|frame| {
+            ["session/close", "session/delete"].contains(&frame["method"].as_str().unwrap_or(""))
+                && frame["params"]["sessionId"] == SESSION
+        })
+        .map(|frame| frame["method"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// GEN-302 slice 6: the slash menu's list comes from a conversation opened
+/// without a prompt, which is then closed and deleted, so OpenCode's own list
+/// of conversations keeps nothing of the read. Every entry is a command,
+/// Skills included, since OpenCode does not say which are.
+#[tokio::test]
+async fn the_command_list_is_read_from_a_conversation_it_then_removes() {
+    let fixture = Fixture::new("text");
+    let listed = timeout(
+        Duration::from_secs(10),
+        fixture
+            .provider
+            .read_command_catalog(fixture.workspace(), None, CatalogCancel::never()),
+    )
+    .await
+    .expect("the list arrives with the conversation")
+    .unwrap();
+    let names: Vec<_> = listed.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["init", "review", "compact", "probe-skill"]);
+    assert!(
+        listed
+            .iter()
+            .all(|entry| entry.kind == sphyrna_contracts::ProviderCommandKind::Command)
+    );
+    assert_eq!(
+        listed[2].description.as_deref(),
+        Some("Compact the session")
+    );
+    assert_eq!(
+        fixture.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/close",
+            "session/delete"
+        ],
+        "no prompt and no setting reached the agent"
+    );
+    assert_eq!(fixture.launches(), ["acp"]);
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn a_conversation_that_lists_nothing_in_time_is_still_removed() {
+    let fixture = Fixture::new("no-command-list");
+    let read = timeout(
+        Duration::from_secs(30),
+        fixture
+            .provider
+            .read_command_catalog(fixture.workspace(), None, CatalogCancel::never()),
+    )
+    .await
+    .expect("the read gives up on its own");
+    assert_eq!(
+        read,
+        Err("OpenCode did not list its commands in time.".into())
+    );
+    assert_eq!(removed(&fixture), ["session/close", "session/delete"]);
+}
+
+/// Quitting stops a slash menu read; its conversation is still removed.
+#[tokio::test]
+async fn a_stopped_list_read_ends_promptly_and_still_removes_its_conversation() {
+    let fixture = Fixture::new("no-command-list");
+    let (stop, cancel) = CatalogCancel::new();
+    let read = fixture
+        .provider
+        .read_command_catalog(fixture.workspace(), None, cancel);
+    let stopping = async {
+        while !fixture
+            .methods()
+            .iter()
+            .any(|method| method == "session/new")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stop.stop();
+    };
+    let (read, ()) = timeout(Duration::from_secs(5), async {
+        tokio::join!(read, stopping)
+    })
+    .await
+    .expect("a stopped read does not wait out the list limit");
+    assert_eq!(read, Err("The slash menu read was stopped.".into()));
+    assert_eq!(removed(&fixture), ["session/close", "session/delete"]);
+}
+
+/// A running runtime passes on each list its conversation reports: the one
+/// OpenCode sends when the conversation opens and one that changes during
+/// the Turn.
+#[tokio::test]
+async fn a_runtime_reports_the_list_as_its_conversation_changes_it() {
+    let fixture = Fixture::new("commands-changed");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    result.unwrap();
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let base = ["init", "review", "compact", "probe-skill"].map(String::from);
+    let mut during = base.to_vec();
+    during.push("during-turn".into());
+    assert_eq!(listed(&events), [base.to_vec(), during]);
 }

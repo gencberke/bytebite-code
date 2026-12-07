@@ -1035,6 +1035,57 @@ async fn a_working_background_child_keeps_its_runtime_under_the_quiet_cap() {
     engine.shutdown().await;
 }
 
+/// The names the engine's slash menu holds for the folder, once it lists.
+fn catalog(engine: &Engine) -> Option<Vec<String>> {
+    engine
+        .subscribe()
+        .snapshot
+        .command_catalogs
+        .into_iter()
+        .find(|catalog| catalog.state == sphyrna_contracts::CommandCatalogState::Ready)
+        .map(|catalog| {
+            catalog
+                .entries
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect()
+        })
+}
+
+/// GEN-302 slice 6: the slash menu lists OpenCode's commands for a draft
+/// before any Session exists, from a conversation it removes, and then
+/// follows the list a Session's runtime reports, during a Turn and after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_slash_menu_lists_opencodes_commands_and_follows_its_changes() {
+    let fixture = Fixture::new("commands-changed");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let folder = fixture.workspace.to_string_lossy().into_owned();
+    engine
+        .read_command_catalog("opencode".into(), folder, false)
+        .unwrap();
+    let base = ["init", "review", "compact", "probe-skill"].map(String::from);
+    wait(|| catalog(&engine).as_deref() == Some(&base[..])).await;
+    assert_eq!(
+        fixture.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/close",
+            "session/delete"
+        ],
+        "the read sent no prompt"
+    );
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+    // After the Turn the runtime waits, and the list it reports then is kept.
+    let mut later = base.to_vec();
+    later.push("between-turns".into());
+    wait(|| catalog(&engine).as_ref() == Some(&later)).await;
+    engine.shutdown().await;
+}
+
 /// Live acceptance (GEN-302 slices 4 and 5, OL1, OL2 and OL4-OL6), run explicitly from staged
 /// binaries against the installed OpenCode on the only model and effort the
 /// owner allows: `opencode/deepseek-v4.1-flash-free` at `low` (2026-12-06).

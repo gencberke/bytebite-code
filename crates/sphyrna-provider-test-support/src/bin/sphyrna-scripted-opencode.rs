@@ -35,7 +35,10 @@
 //! scenarios: `old-version`, `no-models`, `missing-conversation`,
 //! `late-acknowledgement` (each setting's reply still reports the old value
 //! and the `config_option_update` after it the new one) and
-//! `refused-setting`; their prompts answer like `text`. Every edit and
+//! `refused-setting`; their prompts answer like `text`. `no-command-list`
+//! opens conversations without listing their commands, and in
+//! `commands-changed` the list changes during the prompt and after it
+//! (GEN-302 slice 6). Every edit and
 //! command asks, as the user's own ask rules would make OpenCode do. Plain
 //! `models` without `--standalone` would start OpenCode's background service
 //! and is refused.
@@ -293,11 +296,9 @@ impl Peer {
                         json!({"sessionId":SESSION,"configOptions":self.config_options()}),
                     );
                     // OpenCode talks after it answers; none of it belongs to a Turn.
-                    notify(
-                        json!({"sessionUpdate":"available_commands_update","availableCommands":[
-                        {"name":"init","description":"create/update AGENTS.md"},
-                        {"name":"review","description":"review changes"}]}),
-                    );
+                    if self.scenario != "no-command-list" {
+                        notify(commands(&[]));
+                    }
                     notify(json!({"sessionUpdate":"config_option_update",
                                   "configOptions":self.config_options()}));
                 }
@@ -323,7 +324,10 @@ impl Peer {
                                   "title":REPLAYED,"kind":"other","status":"completed"}));
                     notify(text("agent_message_chunk", REPLAYED));
                     reply(&id, json!({"configOptions":self.config_options()}));
+                    notify(commands(&[]));
                 }
+                // The slash menu's read removes the conversation it opened.
+                Some("session/close" | "session/delete") => reply(&id, json!({})),
                 Some("session/set_config_option") => self.setting(&id, params),
                 Some("session/prompt") => self.prompt(&id, params),
                 // A cancel with no running prompt has nothing to stop.
@@ -441,6 +445,15 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             "approval" => self.approval(id),
+            // The list changes during the prompt and again after it ends, as
+            // OpenCode reports a new command or Skill (GEN-302 slice 6).
+            "commands-changed" => {
+                notify(commands(&["during-turn"]));
+                notify(text("agent_message_chunk", "Listed."));
+                self.end(id, "end_turn");
+                thread::sleep(Duration::from_millis(200));
+                notify(commands(&["between-turns"]));
+            }
             // Full access answers the edit and the command. Each answer is in
             // the received log.
             "edit-and-command" => {
@@ -1106,6 +1119,24 @@ impl Peer {
         }
         Some(frame["result"].clone())
     }
+}
+
+/// The slash menu's list as OpenCode 2.4.5 sends it: its commands, then
+/// `compact`, then the Skills it found, each by name (read from the bundle),
+/// with `added` at the end.
+fn commands(added: &[&str]) -> Value {
+    let mut listed = vec![
+        json!({"name":"init","description":"create/update AGENTS.md"}),
+        json!({"name":"review","description":"review changes [commit|branch|pr], defaults to uncommitted"}),
+        json!({"name":"compact","description":"Compact the session"}),
+        json!({"name":"probe-skill","description":"A Skill in .opencode/skills"}),
+    ];
+    listed.extend(
+        added
+            .iter()
+            .map(|name| json!({"name":name,"description":"added"})),
+    );
+    json!({"sessionUpdate":"available_commands_update","availableCommands":listed})
 }
 
 fn options() -> Value {

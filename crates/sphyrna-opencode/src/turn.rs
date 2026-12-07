@@ -60,6 +60,8 @@ pub(crate) async fn run_turn(
         .leave_idle_observing(|method, params| {
             if method == subagent::CHILD_UPDATE {
                 reported.extend(children.notification(&session, params, workspace));
+            } else if method == "session/update" {
+                crate::command_catalog::report(params, &session, events);
             }
         })
         .await?;
@@ -493,8 +495,11 @@ impl Turn<'_> {
                     }),
                 });
             }
-            // The slash menu's list is read on its own (GEN-302 slice 6).
-            SessionUpdate::AvailableCommands(_) | SessionUpdate::Other(_) => {}
+            // The slash menu's list, as it changes (GEN-302 slice 6).
+            SessionUpdate::AvailableCommands(_) => {
+                crate::command_catalog::report(params, self.session, self.events);
+            }
+            SessionUpdate::Other(_) => {}
         }
         Ok(())
     }

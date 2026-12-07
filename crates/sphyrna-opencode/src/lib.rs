@@ -4,10 +4,11 @@
 //! Checks, the descriptor and the work-mode catalog came with GEN-302 slice
 //! 2; Turns (settings, approvals, questions, Stop and resume) with slice 4;
 //! efforts and labels learned from Sessions with slice 5; OpenCode's own
-//! subagents with slice 4b. OpenCode offers one permission mode, Full
-//! access, and no Plan (D-76).
+//! subagents with slice 4b; the slash menu's list with slice 6. OpenCode
+//! offers one permission mode, Full access, and no Plan (D-76).
 
 mod catalog;
+mod command_catalog;
 mod compatibility;
 mod model_options;
 mod permission_mode;
@@ -226,6 +227,20 @@ impl Provider for OpenCodeProvider {
         true
     }
 
+    fn lists_commands(&self) -> bool {
+        true
+    }
+
+    async fn read_command_catalog(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        cancel: sphyrna_provider::catalog_cancel::CatalogCancel,
+    ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
+        let path = self.resolve_executable().await?;
+        command_catalog::read(&path, &workspace, registry, cancel).await
+    }
+
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
         compatibility::classify(version)
     }
@@ -373,6 +388,7 @@ impl Provider for OpenCodeProvider {
             prompt_guard: None,
             children: subagent::Children::default(),
             background: None,
+            events: None,
             idle_monitor: Connection::idle_monitor(),
         }))
     }
@@ -404,6 +420,9 @@ struct AttachedRuntime {
     children: subagent::Children,
     /// Where a child working in the background reports between Turns.
     background: Option<BackgroundChannel>,
+    /// Where the runtime reports what concerns no Turn, such as the slash
+    /// menu's list, also between Turns; given at `attach`.
+    events: Option<mpsc::UnboundedSender<ProviderEvent>>,
     /// Checks the process while waiting between Turns, one timer for every
     /// wait.
     idle_monitor: time::Interval,
@@ -562,10 +581,12 @@ impl AttachedRuntime {
             .clone()
             .ok_or_else(|| CallFailure::Broken("OpenCode has no open conversation".into()))?;
         // OpenCode may report a new value only in the update after its reply.
-        // A child working in the background goes on reporting meanwhile.
-        let reports = child_reports(
+        // A child working in the background goes on reporting meanwhile, and
+        // a conversation just opened lists its commands.
+        let reports = between_turns(
             &mut self.children,
             self.background.as_ref(),
+            self.events.as_ref(),
             &session,
             &self.launch.workspace,
         );
@@ -577,11 +598,13 @@ impl AttachedRuntime {
     }
 }
 
-/// Pass a child's reports, read outside a Turn, to the background channel
-/// (`opencode/session/child_update`); without one they are not kept.
-fn child_reports<'a>(
+/// Pass what OpenCode reports outside a Turn on: a child's reports to the
+/// background channel (`opencode/session/child_update`), without one not
+/// kept, and the slash menu's list to the engine.
+fn between_turns<'a>(
     children: &'a mut subagent::Children,
     channel: Option<&'a BackgroundChannel>,
+    events: Option<&'a mpsc::UnboundedSender<ProviderEvent>>,
     session: &'a str,
     workspace: &'a Path,
 ) -> impl FnMut(&str, &serde_json::Value) + 'a {
@@ -592,6 +615,11 @@ fn child_reports<'a>(
             for event in children.notification(session, params, workspace) {
                 emit_between_turns(channel, event);
             }
+        }
+        if method == "session/update"
+            && let Some(events) = events
+        {
+            command_catalog::report(params, session, events);
         }
     }
 }
@@ -638,9 +666,10 @@ impl AttachedRuntime {
         let Some(session) = self.session.as_deref() else {
             return self.connection.leave_idle().await;
         };
-        let reports = child_reports(
+        let reports = between_turns(
             &mut self.children,
             self.background.as_ref(),
+            self.events.as_ref(),
             session,
             &self.launch.workspace,
         );
@@ -663,6 +692,7 @@ impl ProviderRuntime for AttachedRuntime {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
+        self.events = Some(events.clone());
         let opened = tokio::select! {
             result = self.open() => result,
             interrupted = stopped(controls) => {
@@ -765,16 +795,13 @@ impl ProviderRuntime for AttachedRuntime {
             };
             match waited {
                 Waited::Frame(Ok(Incoming::Notification { method, params })) => {
-                    if method == subagent::CHILD_UPDATE
-                        && let Some(channel) = &self.background
-                    {
-                        for event in
-                            self.children
-                                .notification(&session, &params, &self.launch.workspace)
-                        {
-                            emit_between_turns(channel, event);
-                        }
-                    }
+                    between_turns(
+                        &mut self.children,
+                        self.background.as_ref(),
+                        self.events.as_ref(),
+                        &session,
+                        &self.launch.workspace,
+                    )(&method, &params);
                 }
                 Waited::Frame(Ok(Incoming::Request { id, .. })) => {
                     if let Err(error) = self.connection.refuse(&id).await {
