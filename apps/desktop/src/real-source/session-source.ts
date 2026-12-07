@@ -19,6 +19,7 @@ import { RealBackgroundTasks } from './background-tasks-source'
 import { RealUsageHistory } from './usage-history-source'
 import { createRealSessionArchive } from './session-archive-source'
 import { RealSessionCheckouts } from './session-checkouts-source'
+import { RealKeepAwake } from './keep-awake-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 import { SessionNotifications } from '@/app/session-notifications'
 import { tauriNotificationHost } from './notification-host'
@@ -162,6 +163,7 @@ export function createRealSessionSource(): SessionSource & {
     read: (target) => invoke('read_branches', { target }),
     switch: (request) => invoke('switch_branch', { request })
   }
+  const keepAwake = new RealKeepAwake(submit)
   const worktrees: WorktreeSource = {
     read: () => invoke('read_worktrees'),
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
@@ -176,6 +178,7 @@ export function createRealSessionSource(): SessionSource & {
     branches,
     worktrees,
     sessionCheckouts,
+    keepAwake,
     settings: settingsStore.settings,
     firstRun: settingsStore.firstRun,
     settingsStore,
@@ -290,6 +293,7 @@ export function createRealSessionSource(): SessionSource & {
           backgroundTasks.close()
           sessionArchive.close()
           sessionCheckouts.close()
+          keepAwake.close()
         }
       }
     }

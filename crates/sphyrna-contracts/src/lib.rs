@@ -10,6 +10,7 @@ mod appearance;
 mod branches;
 mod editor;
 mod history;
+mod keep_awake;
 mod limit_recovery;
 mod local_errors;
 mod provider_commands;
@@ -25,6 +26,7 @@ pub use appearance::*;
 pub use branches::*;
 pub use editor::*;
 pub use history::*;
+pub use keep_awake::*;
 pub use limit_recovery::*;
 pub use local_errors::*;
 pub use provider_commands::*;
@@ -1846,6 +1848,9 @@ pub fn typescript() -> String {
         LocalErrorLogSnapshot::decl(&config),
         Setting::decl(&config),
         SettingsSnapshot::decl(&config),
+        KeepAwakeMode::decl(&config),
+        KeepAwakeState::decl(&config),
+        KeepAwakeStatus::decl(&config),
         TitleModelSelection::decl(&config),
         AppearanceMode::decl(&config),
         ColorTheme::decl(&config),

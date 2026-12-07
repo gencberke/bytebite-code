@@ -1,7 +1,8 @@
 // Pending (GEN-44): the resource popover's states beyond the approved measured and idle ones, and
-// Keep awake when the system refuses its assertion, in two variants each for the owner to compare
-// (docs/specs/resource-usage-and-keep-awake.md, "What is visible"). Neither readout is in the app's
-// bar yet. Variant A is drawn by the planned components themselves; B by fixture support.
+// Keep awake when the system refuses its assertion (docs/specs/resource-usage-and-keep-awake.md,
+// "What is visible"). The owner chose variant A of both on 2026-12-08; the components draw it and
+// the app's bar wires it, which waits for the owner's look. The resource popover's B and C still
+// show here until its readout is wired; B is drawn by fixture support.
 import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { StatusBarDemo } from './status-bar-demo'
@@ -13,7 +14,7 @@ import {
   sharedRuntimeUsage,
   windowExcludedUsage
 } from './status-bar-samples'
-import { KeepAwakeVariantBDemo, ResourceVariantBDemo } from './status-bar-variants-demo'
+import { ResourceVariantBDemo } from './status-bar-variants-demo'
 
 // The sidebar's foot at the sidebar's width, with room above it for the open popover or menu.
 function Frame({ children }: { children: ReactNode }) {
@@ -73,11 +74,11 @@ export const resourcesPartialB = resourceB(partialUsage)
 export const resourcesReadFailedB = resourceB(readFailedUsage)
 export const resourcesWindowExcludedB = resourceB(windowExcludedUsage)
 
-// 10. Keep awake refused. Variant A (recommended): a small warning mark takes the dot's place, the
-// tooltip and the menu header read "Agent · Failed", and the reason sits under the header.
-// Variant B: the whole cup in the warning tone and a well with the reason opening the menu.
+// 10. Keep awake refused, variant A (the owner's choice, 2026-12-08): a small warning mark takes
+// the dot's place, the tooltip and the menu header read "Agent · Failed", and the reason sits
+// under the header.
 
-/** Variant A, the cup at rest (its tooltip and name read "Keep computer awake, Agent · Failed"). */
+/** The cup at rest (its tooltip and name read "Keep computer awake, Agent · Failed"). */
 export const keepAwakeFailedA = defineFixture({
   width: 800,
   render: () => (
@@ -87,32 +88,12 @@ export const keepAwakeFailedA = defineFixture({
   )
 })
 
-/** Variant A, the menu open. */
+/** The menu open. */
 export const keepAwakeFailedAOpen = defineFixture({
   width: 800,
   render: () => (
     <Frame>
       <StatusBarDemo planned keepAwakeFailure={keepAwakeRefusal} keepAwakeOpen />
-    </Frame>
-  )
-})
-
-/** Variant B, the cup at rest. */
-export const keepAwakeFailedB = defineFixture({
-  width: 800,
-  render: () => (
-    <Frame>
-      <KeepAwakeVariantBDemo keepAwake={{ mode: 'agent', active: false, failure: keepAwakeRefusal }} />
-    </Frame>
-  )
-})
-
-/** Variant B, the menu open. */
-export const keepAwakeFailedBOpen = defineFixture({
-  width: 800,
-  render: () => (
-    <Frame>
-      <KeepAwakeVariantBDemo keepAwake={{ mode: 'agent', active: false, failure: keepAwakeRefusal }} open />
     </Frame>
   )
 })

@@ -35,6 +35,16 @@ export type Setting = { key: string, value: unknown, };
 
 export type SettingsSnapshot = { sequence: number, settings: Array<Setting>, };
 
+export type KeepAwakeMode = "on" | "agent" | "off";
+
+export type KeepAwakeState = "held" | "inactive" | "failed";
+
+export type KeepAwakeStatus = { revision: number, mode: KeepAwakeMode, state: KeepAwakeState, 
+/**
+ * The system's reason, with `failed`.
+ */
+reason?: string, };
+
 export type TitleModelSelection = { providerInstance: string, model: string, effort: string | null, };
 
 export type AppearanceMode = "system" | "light" | "dark";

@@ -431,8 +431,9 @@ expand the implementation scope above.
   the shared runtime's Sessions as rows that open; C is A with B's group. The
   drawing agent recommends A, the 2026-12-07 design review C; the owner
   chooses. Keep awake refused: a warning mark in the dot's place with the
-  reason under the menu header (A, recommended by both), or a tinted cup
-  with a well in the menu (B).
+  reason under the menu header, variant A, the owner's choice of 2026-12-08;
+  the app's bar shows the cup, wired to the host, waiting for the owner's
+  look.
 
 ## Fixture entry points
 

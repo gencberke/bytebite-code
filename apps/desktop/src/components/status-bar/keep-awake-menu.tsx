@@ -38,17 +38,17 @@ export function keepAwakeStatus(keepAwake: KeepAwakeView) {
   return `${modeLabel[keepAwake.mode]} · ${state}`
 }
 
-/** Pending (GEN-44): what a refused assertion means, and when it is tried again. */
+/** GEN-44, variant A: what a refused assertion means, and when it is tried again. */
 export const keepAwakeFailedTitle = 'Could not keep this computer awake'
 export const keepAwakeRetryNote = 'ByteBite Code tries again when the mode or the running work changes.'
 
 /**
  * Keeps the computer from sleeping (orca-screens.md, answer 15), as a coffee cup in the status
  * bar after Capy. The cup brightens and carries a dot while the computer is kept awake; the
- * tooltip and the menu name the mode. Pending (GEN-44, variant A): when the system refuses, a
- * small warning mark takes the dot's place (a shape of its own, not only a color, as the failed
- * provider update has), the status reads Failed and the menu says why under its header; the menu
- * names that reason as its description.
+ * tooltip and the menu name the mode. When the system refuses (GEN-44, variant A, the owner's
+ * choice of 2026-12-08), a small warning mark takes the dot's place (a shape of its own, not only
+ * a color, as the failed provider update has), the status reads Failed and the menu says why
+ * under its header; the menu names that reason as its description.
  */
 export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwakeMenuProps) {
   const status = keepAwakeStatus(keepAwake)

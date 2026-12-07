@@ -24,6 +24,7 @@ import { ReplyCoveredContext } from '@/components/session-timeline/use-paced-tex
 import { TimelineDetailSettings } from './timeline-detail-settings'
 import { providerUpdatesView } from './provider-mapping'
 import { usageView } from './usage-mapping'
+import { KeepAwakeReadout } from './status-bar-readouts'
 import { ProviderUpdateRequests } from '@/app/provider-update-requests'
 import { InspectedAttachment, useAttachmentInspection } from './attachment-inspection'
 import { SidePanelPane } from './side-panel-pane'
@@ -392,6 +393,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
                 />
               ) : null}
+              <KeepAwakeReadout controller={controller} />
             </StatusBar>
           }
         >

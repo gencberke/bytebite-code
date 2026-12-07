@@ -237,10 +237,13 @@ measured and idle popover and the On/Agent/Off menu keep theirs. They are
 pending composites at `abe10e5b`, for owner review on
 [GEN-44](https://linear.app/gencberke/issue/GEN-44), in
 `status-bar/resource-keep-awake-states`: `resources*A` and
-`keepAwakeFailedA*`, drawn by the planned components; `resources*B` and
-`keepAwakeFailedB*`, drawn by fixture support; and
-`resourcesSharedRuntimeC`, A with B's shared-runtime group, the only state
-in which C differs from A.
+`keepAwakeFailedA*`, drawn by the planned components; `resources*B`, drawn
+by fixture support; and `resourcesSharedRuntimeC`, A with B's
+shared-runtime group, the only state in which C differs from A. The owner
+chose variant A of both on 2026-12-08. Keep awake refused is now the
+pending revision `keepAwakeFailedA` and `keepAwakeFailedAOpen` (its B is
+removed); the app's bar wires the cup to it, which waits for the owner's
+look.
 
 **Design review of the fork, compaction and resource variants
 (2026-12-07).** An independent design review (Claude Opus 5.5,

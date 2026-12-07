@@ -21,6 +21,7 @@ import type { WorktreeSource } from './worktree-source'
 import type { SessionCheckoutsSource } from './session-checkouts-source'
 import type { InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
 import type { NotificationSettingsSource } from './notifications-source'
+import type { KeepAwakeSource } from './keep-awake-source'
 
 export type AttachedDraftDispatch = (
   command: Extract<Command, { kind: 'submitAttachedMessage' }>,
@@ -86,6 +87,7 @@ export interface SessionSource {
   readonly branches?: BranchSource
   readonly worktrees?: WorktreeSource
   readonly sessionCheckouts?: SessionCheckoutsSource
+  readonly keepAwake?: KeepAwakeSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
   /** Fence launch submission against draft reconfiguration during attachment preparation. */

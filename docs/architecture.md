@@ -644,6 +644,7 @@ values; the engine owns observation, commit and execution.
 | `editor` | Finding and launching the chosen editor |
 | `window_appearance` | Native light or dark and the window material |
 | `window_close` | Closing the last window, reopening and explicit Quit by the saved close preference, asking first when the close would stop live work |
+| `keep_awake` | Keep awake: the one macOS sleep assertion by the saved mode and the working Sessions, followed on its own engine subscription on one blocking thread, released at Quit; `read_keep_awake` and `keep-awake-changed` for the window |
 | `renderer_events` | Forwarding engine events to the WebView, batching consecutive appends into one message |
 | `measurement` | Measurement builds only: aggregates for the WebView |
 | `acceptance` | Acceptance builds only (no-ops otherwise): scripted providers, the isolated data directory, control files, the renderer pause, the Quit command, WebDriver, hidden windows and WebContent attribution |

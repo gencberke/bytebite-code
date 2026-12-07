@@ -41,6 +41,7 @@ mod attachment_commands;
 mod background_worker;
 mod editor;
 mod external_link;
+mod keep_awake;
 #[cfg(feature = "measure")]
 mod measurement;
 mod named_provider;
@@ -593,6 +594,10 @@ fn main() {
                 errors.as_ref(),
             ));
             let checks_engine = engine.clone();
+            app.manage(keep_awake::KeepAwakeHost::start(
+                engine.clone(),
+                app.handle().clone(),
+            ));
             if let Some(window) = app.get_webview_window("main") {
                 window_appearance::follow(engine.clone(), window);
             }
@@ -646,6 +651,7 @@ fn main() {
             read_usage_history,
             open_editor,
             external_link::open_external_link,
+            keep_awake::read_keep_awake,
             connect,
             window_close::confirm_window_close,
             notifications::notification_permission,
@@ -687,6 +693,10 @@ fn main() {
             api.prevent_exit();
             if step == window_close::ExitStep::Start {
                 let app = app.clone();
+                // No sleep assertion outlives the app (Keep awake, GEN-44).
+                if let Some(keep_awake) = app.try_state::<keep_awake::KeepAwakeHost>() {
+                    keep_awake.end();
+                }
                 // Quit begins: agents lose the endpoint at once, as the engine
                 // revokes every credential in `shutdown_within`.
                 if let Some(endpoint) = app.try_state::<agent_endpoint::AgentEndpointHost>() {

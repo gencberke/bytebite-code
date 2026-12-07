@@ -1,6 +1,9 @@
 # Resource usage and Keep awake
 
-Status: draft; revised from the findings on 2026-12-07; no open question for the owner, new states wait for design ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
+Status: draft; no open question for the owner. Keep awake is built on `main`
+(2026-12-08) with the owner's variant A for a refused assertion: KA1 passes, KA2
+(native) has not run, and the wired cup waits for the owner's look. Resource
+usage is not built yet ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
 
 Sources: inventory rows X16 and R7, [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
@@ -79,17 +82,18 @@ checks, title generation and slash-menu reads count in the total only.
 | --- | --- | --- |
 | App starts | Saved mode read | `on`: acquire. `agent`: acquire when a Session is working. `off`: nothing. |
 | Mode `off` | User picks On | Save the mode; acquire. |
-| Mode `on` or `agent` | User picks Off | Save the mode; release. A pending acquisition's result is discarded and released. |
+| Mode `on` or `agent` | User picks Off | Save the mode; release. The host acquires and releases synchronously on its one Keep awake thread, so no acquisition is ever pending when Off arrives. |
 | Mode `agent` | The first Session starts working | Acquire. |
 | Mode `agent` | The last working Session settles | Release at once. macOS's idle timer is minutes long, so the gap before a queued message starts its Turn does not let the Mac sleep. |
 | `held` | The last window closes and work keeps running | Unchanged: the host lives on ([window close](window-close-and-quit.md)). |
-| `held` | Quit | Released during shutdown, before the process exits. |
+| `held` | Quit | Released when shutdown begins, before the process exits; no later change acquires again. |
 | `held` | The app crashes | The system releases it with the process. |
 | `held` | The user puts the Mac to sleep, closes the lid or logs out | The Mac sleeps as asked; the assertion only stops idle sleep. On wake it is still held. |
-| Acquiring | The system refuses | State `failed` with the reason; the mode stays saved; the next change of mode or working set tries again. |
+| Acquiring | The system refuses | State `failed` with the reason; the mode stays saved; the next change of mode or working set tries again, never a retry loop. |
+| `held` | The mode changes between On and Agent while it is wanted | The assertion is released and acquired again under the new mode's name, so at most one ever exists. |
 
-A Session is working for Agent mode while it has an active Turn that the
-sidebar shows as working: a Turn the user started, a provider-origin Turn, a
+A Session is working for Agent mode while its latest Turn is working or
+stopping, which is when the sidebar shows it working or waiting on a Request: a Turn the user started, a provider-origin Turn, a
 Turn waiting for an approval or an answer, a limit or restart continuation
 once started, and a Turn provisioning its worktree. Not working: a running
 background task with no active Turn, a held queue, an armed limit resume, a
@@ -112,8 +116,12 @@ assertions` names it. It does not keep the display on.
 - The mode is saved with the existing settings command. The host reads it at
   startup and applies each saved change it observes on the engine's update
   stream, which it already subscribes to (`apps/desktop/src-tauri/src/main.rs:465`).
-- The host reports `KeepAwakeChanged { mode, state, reason? }` to the window,
-  and answers a read of the current state when a window connects.
+- The host reports `KeepAwakeStatus { revision, mode, state, reason? }` to the
+  window as the `keep-awake-changed` event, and answers `read_keep_awake` when a
+  window connects. `revision` grows with each change, so the window ignores a
+  read older than an event it already has. The host follows the saved setting
+  and the Sessions' summaries on one subscription of its own, on one thread that
+  blocks on the stream: nothing polls. A stream gap reads both again.
 - The engine publishes the working set it already holds; no new engine
   command is needed for Agent mode.
 
@@ -151,7 +159,7 @@ assertions` names it. It does not keep the display on.
 | --- | --- | --- |
 | RU1 | Attribution | Engine suite with scripted Claude and Codex runtimes on real processes: a Claude Session's row includes a child command it starts; two Codex Sessions share one runtime row; the total covers each process once; a released runtime has no row. |
 | RU2 | Baselines and watching | Engine: the first sample has memory and no CPU; the second has CPU; no sampling without a watcher; a reused PID gets no CPU from the old baseline; an interval over 30 s is discarded. |
-| KA1 | Mode policy | Host unit tests of the policy, as `window_close.rs` tests its preference: no value means off; On holds; Agent follows the working set by the definition above, including a waiting Turn and excluding a background task and a silent compaction; Off releases and discards a late acquisition. |
+| KA1 | Mode policy | Host unit tests of the policy beside `window_close.rs`'s (`keep_awake.rs`, with a fake assertion layer): no value means off; On holds; Agent follows the working set by the definition above, including a waiting Turn and excluding a background task; Off releases; a refusal fails once and the next change retries; a mode change never holds two; Quit releases and no later change acquires. One case takes the real IOKit assertion and checks that `pmset -g assertions` lists it while held and not after release. |
 | KA2 | Native | Scripted provider in the assembled app: pick Agent, start a Turn, the cup shows active and `pmset -g assertions` lists the app's assertion; the Turn settles and it is gone; pick On and close the window, still listed; Quit, gone. One case; the `pmset` reading supports the visible state, never replaces it. |
 | RU3 | Native | The resource popover lists a running scripted Claude Session with memory, then CPU on the next sample, and opens it. Light and dark. |
 
@@ -174,15 +182,14 @@ on a model.
 | --- | --- | --- |
 | Speedometer icon with "Resources · CPU 14% · 1.2 GB" tooltip | Approved concept, fixture `status-bar/status-bar:working` and `resourcesOpen` (`components/status-bar/resource-usage-indicator.tsx`, planned, not in the app's bar today). | Nothing new for the measured state. |
 | Resource popover with Session rows | `status-bar/status-bar:resourcesOpen` (totals, rows with mark, title, CPU, memory; a row opens its Session) and `idle` ("No session is running a provider process."). | **New states**: first sample (memory shown, CPU not yet), a shared Codex runtime row naming several Sessions, partial coverage, read failure, and the note when the window's own processes are not counted (Probe R1). |
-| Keep awake cup and menu | Approved concept, fixture `status-bar/status-bar:keepAwakeOpen` and `working` (`components/status-bar/keep-awake-menu.tsx`): On, Agent, Off with their descriptions, "Mode · Active/Inactive", the active dot. | **New state**: acquisition failed (on the cup, in the tooltip and in the menu header). |
+| Keep awake cup and menu | Approved concept, fixture `status-bar/status-bar:keepAwakeOpen` and `working` (`components/status-bar/keep-awake-menu.tsx`): On, Agent, Off with their descriptions, "Mode · Active/Inactive", the active dot. | Acquisition failed: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:keepAwakeFailedA`, `keepAwakeFailedAOpen`). Wired in the app's bar; waits for the owner's look. |
 | Status bar in the app | The real bar shows Settings, provider updates and usage limits today (`screens/session-screen.tsx:362`). | Wiring only: both controls join the bar as the fixture places them. |
 
 ## Build outline
 
 1. **Keep awake (KA1).** The host's assertion and policy, the setting, the
    working set from the engine, and wiring the approved menu into the real
-   bar. Can start without the owner; the failed state waits for its design
-   and until then the menu shows only the mode.
+   bar. Built 2026-12-08, the failed state as the owner's variant A.
 2. **Resource sampling (RU1, RU2).** Runtime root identities reported to the
    engine, coalition enumeration, footprint and CPU deltas, rows by
    attachment, `WatchResourceUsage` and the event. Nothing visible. Can start
@@ -208,6 +215,12 @@ Routine choices:
 - The assertion keeps the system from idle sleep, not the display.
 - The mode is applied by the host from the saved setting, as the close
   preference `general.keepRunning` already is.
+- Built on the lead's choice (2026-12-08), for the owner's information: the
+  cup shows the host's status, never the click, so a mode shows once it is
+  saved and applied; a refused save leaves the saved mode in use and says so
+  app-wide ("Keep awake could not be saved. … The last saved mode is still in
+  use."). Compaction is not built yet, so "an automatic compaction" above has
+  nothing to exclude today.
 
 Following T3 Code, the approved concept or existing rules (for the owner's
 information):

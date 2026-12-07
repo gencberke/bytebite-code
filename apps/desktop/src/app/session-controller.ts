@@ -7,6 +7,7 @@ import type {
   ApprovalRequest,
   Command,
   DraftState,
+  KeepAwakeMode,
   Project,
   RestartContinuation,
   SessionControl,
@@ -1265,6 +1266,23 @@ export class SessionController {
     } catch (error) {
       this.update({ error: String(error) })
     }
+  }
+  /**
+   * Saves Keep awake's mode (GEN-44); the host applies the saved value and the cup follows its
+   * status, so a refused save leaves the earlier mode in use and says so app-wide.
+   */
+  setKeepAwake = async (mode: KeepAwakeMode) => {
+    const keepAwake = this.source.keepAwake
+    if (this.closed || !keepAwake) return
+    let reason: string | undefined
+    try {
+      const receipt = await keepAwake.setMode(mode, this.commandId())
+      if (!receipt.accepted) reason = receipt.error ?? 'The save was refused.'
+    } catch (error) {
+      reason = String(error)
+    }
+    if (reason !== undefined && !this.closed)
+      this.setError(`Keep awake could not be saved. ${reason} The last saved mode is still in use.`)
   }
   private usageWatchers = 0
   /**

@@ -183,6 +183,15 @@ or enforce that restriction on arbitrary values.
   or failed save shows the saved value again, because the switch must say what
   the next close does; Retry sends the refused choice again. No secrets.
 
+- `general.keepAwake` ([GEN-44](https://linear.app/gencberke/issue/GEN-44)):
+  Keep awake's mode, `"on"`, `"agent"` or `"off"`
+  ([resource usage and Keep awake](resource-usage-and-keep-awake.md)). No value,
+  any other value or an unreadable store means `"off"`, so a fresh install
+  changes nothing about sleep. The status bar's cup saves it; the host reads it
+  at startup and applies each saved change it sees on the engine's update
+  stream; the engine does not apply it. A refused save leaves the saved mode in
+  use and says so. No secrets.
+
 - `general.sidebar` ([GEN-77](https://linear.app/gencberke/issue/GEN-77)): the
   sidebar's `{ view, activityOrder }`, `view` `"projects"` or `"activity"` and
   `activityOrder` `"attention"` or `"last-activity"`
