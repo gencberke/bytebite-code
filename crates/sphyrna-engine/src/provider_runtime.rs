@@ -42,6 +42,8 @@ struct AdmittedTurn {
     identity: Option<LaunchIdentity>,
     profile_changed: bool,
     controls: mpsc::UnboundedReceiver<ProviderControl>,
+    /// Whether opening a new conversation for it may generate the title.
+    generate_title: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -187,6 +189,7 @@ impl Engine {
             identity,
             profile_changed: false,
             controls: receive,
+            generate_title: prepared.generate_title,
         };
 
         if let Some(runtime) = state.runtime_mut(&session_id) {
@@ -239,7 +242,8 @@ impl Engine {
         let (shutdown, close) = oneshot::channel();
         let (completion, finished) = watch::channel(false);
         let (task_controls, receive_tasks) = mpsc::unbounded_channel();
-        let title_seed = (admitted.launch.conversation_reference.is_none()
+        let title_seed = (admitted.generate_title
+            && admitted.launch.conversation_reference.is_none()
             && !admitted.request.text.trim().is_empty())
         .then(|| admitted.request.text.clone());
         let identity = admitted.identity.clone();

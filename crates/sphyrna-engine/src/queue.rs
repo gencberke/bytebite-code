@@ -357,6 +357,7 @@ impl Engine {
                     provider_instance,
                     provider,
                     result,
+                    generate_title: true,
                 },
             );
         }

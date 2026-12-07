@@ -606,6 +606,9 @@ struct PreparedVersion {
     provider_instance: String,
     fences: AdmissionFences,
     result: AdmissionResult,
+    /// Whether a new conversation's first Turn may generate the Session's
+    /// title; not when an agent gave the title (GEN-300).
+    generate_title: bool,
 }
 struct StoreRuntimeRegistry {
     inner: Weak<Inner>,
@@ -3149,6 +3152,7 @@ impl Engine {
                         provider_instance,
                         fences,
                         result,
+                        generate_title: true,
                     }),
                     managed_workspace.take(),
                     restart_ticket,

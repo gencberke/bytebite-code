@@ -33,6 +33,8 @@ struct Script {
     checked: bool,
     probe_entered: Notify,
     probe_release: Notify,
+    /// The first message of every title generation that started.
+    titles: Mutex<Vec<String>>,
 }
 
 impl Script {
@@ -121,8 +123,21 @@ impl Provider for Peer {
             name: "Peer".into(),
             requires_setup: self.0.checked,
             runtime_mode: "Peer-defined".into(),
-            capabilities: Default::default(),
+            capabilities: sphyrna_contracts::ProviderCapabilities {
+                title_generation: Some(true),
+                ..Default::default()
+            },
         }
+    }
+
+    /// Records that a title generation started and never finishes, so its
+    /// job stays with its Session.
+    async fn generate_title(
+        &self,
+        request: sphyrna_provider::title::TitleRequest,
+    ) -> Result<String, String> {
+        self.0.titles.lock().unwrap().push(request.first_message);
+        std::future::pending().await
     }
 
     async fn inspect(
@@ -1264,4 +1279,76 @@ async fn a_caller_in_plan_has_the_narrowest_ceiling_whatever_its_runtime_mode() 
     );
     fixture.script.release("hold:planner");
     fixture.script.release("hold:target");
+}
+
+/// An explicit title is kept, and no title generation is ever scheduled for
+/// it, not even one cancelled at once (GEN-300, second outside review
+/// item 6).
+#[tokio::test]
+async fn an_explicit_title_starts_no_title_generation() {
+    let (fixture, _store) = checked_fixture().await;
+    let receipt = fixture.engine.dispatch(Command::SaveSetting {
+        command_id: id(),
+        setting: Setting {
+            key: TITLE_MODEL_SETTING_KEY.into(),
+            value: serde_json::json!({
+                "providerInstance": "default", "model": "model-a", "effort": "low"
+            }),
+        },
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let titles = || fixture.script.titles.lock().unwrap().clone();
+    let (_, token) = fixture.session("hold:caller").await;
+    // The user's own first message has its title generated.
+    until(|| titles().iter().any(|title| title == "hold:caller")).await;
+    let cancelled = || {
+        fixture
+            .engine
+            .0
+            .lock_state()
+            .unwrap()
+            .finishing_title_jobs
+            .len()
+    };
+    let before = cancelled();
+    let titled = fixture
+        .start_session(
+            &token,
+            StartSessionCall {
+                title: Some("Given".into()),
+                ..start_call("titled")
+            },
+        )
+        .await
+        .unwrap();
+    let untitled = fixture
+        .start_session(&token, start_call("untitled"))
+        .await
+        .unwrap();
+    until(|| titles().iter().any(|title| title == "untitled")).await;
+    assert!(!titles().iter().any(|title| title == "titled"));
+    assert_eq!(cancelled(), before);
+    {
+        let state = fixture.engine.0.lock_state().unwrap();
+        assert!(
+            state
+                .live(&titled.session_id)
+                .is_none_or(|live| live.title_job.is_none())
+        );
+        assert!(
+            state
+                .live(&untitled.session_id)
+                .is_some_and(|live| live.title_job.is_some())
+        );
+    }
+    assert_eq!(
+        fixture
+            .engine
+            .read_session_control(&titled.session_id)
+            .unwrap()
+            .summary
+            .title,
+        "Given"
+    );
+    fixture.script.release("hold:caller");
 }

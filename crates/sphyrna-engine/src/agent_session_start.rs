@@ -329,12 +329,10 @@ impl Engine {
                 provider_instance: instance.clone(),
                 fences: plan.fences,
                 result,
+                // A title the agent chose is kept: none is generated for it.
+                generate_title: start.title.is_none(),
             }),
         );
-        // A title the agent chose is kept: no generated one replaces it.
-        if start.title.is_some() {
-            state.cancel_title(&session_id);
-        }
         if let Some(version) = observed {
             self.observe_provider_version(&mut state, &instance, check_generation, &version);
         }
