@@ -3,7 +3,10 @@
 //! Turns, the conversation it reopens after a restart or a change of launch,
 //! and Requests that end with a denial or a Stop.
 
-use sphyrna_contracts::{Command, InteractionMode, ItemKind, RequestStatus, TurnStatus, WorkModes};
+use sphyrna_contracts::{
+    Command, InteractionMode, ItemKind, RequestStatus, TurnStatus, TurnUsageCoverage,
+    TurnUsageSource, WorkModes, WorkStatus,
+};
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_opencode::OpenCodeProvider;
 use std::{
@@ -202,6 +205,18 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
         first.provider_conversation_reference.as_deref(),
         Some("ses_scripted1")
     );
+    // The prompt result's usage is saved as the Turn's.
+    let usage = first.turns[0]
+        .progress
+        .as_ref()
+        .and_then(|progress| progress.usage)
+        .expect("Turn usage");
+    assert_eq!(usage.source, TurnUsageSource::OpenCodePromptResult);
+    assert_eq!(usage.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(
+        (usage.counts.input_tokens, usage.counts.output_tokens),
+        (Some(550), Some(70))
+    );
 
     // A follow-up runs on the same process with nothing to change.
     follow(&engine, &session, "second");
@@ -377,6 +392,56 @@ async fn stop_during_an_approval_cancels_its_request_without_an_answer() {
         "a response was written"
     );
     assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
+}
+
+/// Stop during a command: the command OpenCode fails after the cancel is
+/// saved interrupted, not left running, and the stopped Turn keeps its
+/// usage as partial.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_stopped_mid_run_is_saved_interrupted() {
+    let fixture = Fixture::new("stop-command");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let running = || {
+        engine.detail(&session).is_ok_and(|detail| {
+            detail
+                .session
+                .items
+                .iter()
+                .any(|item| item.kind == ItemKind::CommandExecution)
+        })
+    };
+    wait(running).await;
+    let turn = engine.detail(&session).unwrap().session.turns[0].id.clone();
+    let stopped = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(stopped.accepted, "{stopped:?}");
+    wait_turn(&engine, &session, 1).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
+    let command = saved
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::CommandExecution)
+        .unwrap();
+    assert!(command.completed);
+    assert_eq!(
+        command.work.as_ref().map(|work| work.status),
+        Some(WorkStatus::Interrupted)
+    );
+    let usage = saved.turns[0]
+        .progress
+        .as_ref()
+        .and_then(|progress| progress.usage);
+    assert_eq!(
+        usage.map(|usage| usage.coverage),
+        Some(TurnUsageCoverage::Partial)
+    );
     engine.shutdown().await;
 }
 

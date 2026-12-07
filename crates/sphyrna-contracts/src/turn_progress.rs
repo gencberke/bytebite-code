@@ -76,6 +76,7 @@ pub enum TurnUsageSource {
     ClaudeResult,
     ClaudeAssistantReports,
     AntigravityPromptResult,
+    OpenCodePromptResult,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

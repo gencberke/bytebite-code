@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use sphyrna_contracts::{
     InteractionMode, ItemKind, ModelSelection, ProviderCompatibility, QuestionAnswer,
-    ToolActionKind, WorkModes, WorkStatus,
+    ToolActionKind, TurnUsageCoverage, TurnUsageSource, WorkModes, WorkStatus,
 };
 use sphyrna_opencode::{ExecutableSearch, OpenCodeProvider};
 use sphyrna_provider::{
@@ -360,11 +360,25 @@ async fn a_first_turn_launches_with_the_ask_rules_and_streams_one_reply() {
         event,
         ProviderEvent::ConversationConfirmed { reference } if reference == SESSION
     )));
-    // Turn usage waits for its own usage source.
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, ProviderEvent::UsageFinalized { .. }))
+    // The prompt result's usage is the Turn's, with cached reads and
+    // thinking counted inside the input and output totals.
+    let usage = events
+        .iter()
+        .find_map(|event| match event {
+            ProviderEvent::UsageFinalized { usage } => Some(*usage),
+            _ => None,
+        })
+        .expect("Turn usage");
+    assert_eq!(usage.source, TurnUsageSource::OpenCodePromptResult);
+    assert_eq!(usage.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(
+        (
+            usage.counts.input_tokens,
+            usage.counts.output_tokens,
+            usage.counts.cached_input_tokens,
+            usage.counts.reasoning_output_tokens
+        ),
+        (Some(550), Some(70), Some(450), Some(50))
     );
 
     // The user's rules are read before the launch, which carries them after

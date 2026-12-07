@@ -9,7 +9,10 @@ use sphyrna_acp::{
     elicitation_declined, form_elicitation, permission_cancelled, permission_request,
     permission_selected, prompt_blocks, session_update, tool_item, withdrawn_request,
 };
-use sphyrna_contracts::{ItemKind, TaskStatus, TurnContextUsage, TurnTask, TurnTasks, WorkStatus};
+use sphyrna_contracts::{
+    ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
+    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
+};
 use sphyrna_provider::{
     ProviderControl, TurnEnd, TurnRequest,
     execution::PromptReadiness,
@@ -533,7 +536,11 @@ impl Turn<'_> {
                 self.notice(DENIAL_NOTICE);
                 self.settle_answers();
             }
-            return Ok(Outcome::Interrupted.into());
+            // What the stopped Turn used so far; the engine keeps it partial.
+            return Ok(TurnEnd {
+                usage: prompt_usage(&result["usage"]),
+                ..Outcome::Interrupted.into()
+            });
         }
         self.streams.finish(self.events);
         let notice = match reason {
@@ -550,12 +557,10 @@ impl Turn<'_> {
             self.notice(&text);
         }
         self.settle_answers();
-        // Turn usage waits for its own usage source in the contracts; the
-        // context use above is reported.
         Ok(TurnEnd {
             cessation_confirmed: true,
             outcome: Outcome::Completed,
-            usage: None,
+            usage: prompt_usage(&result["usage"]),
             retain_runtime: true,
         })
     }
@@ -608,6 +613,39 @@ impl Turn<'_> {
     }
 }
 
+/// The prompt result's usage, which OpenCode counts for this Turn alone
+/// (`usage.turn`, summed over its steps), as Turn usage. Its `inputTokens`
+/// leave out cached reads and writes, and its `outputTokens` leave out
+/// thinking (read from the 2.4.5 bundle: `nonCachedInputTokens` and the
+/// visible output). Turn usage counts all of them inside their totals.
+fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
+    let count = |name: &str| {
+        usage[name]
+            .as_u64()
+            .map(|count| count.min(u32::MAX as u64) as u32)
+    };
+    let cached = count("cachedReadTokens");
+    let written = count("cachedWriteTokens");
+    let thought = count("thoughtTokens");
+    let input = count("inputTokens")?
+        .saturating_add(cached.unwrap_or(0))
+        .saturating_add(written.unwrap_or(0));
+    let output = count("outputTokens")?.saturating_add(thought.unwrap_or(0));
+    let usage = TurnUsage {
+        counts: TokenCounts {
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            cached_input_tokens: cached,
+            cache_creation_input_tokens: written,
+            reasoning_output_tokens: thought,
+        },
+        source: TurnUsageSource::OpenCodePromptResult,
+        coverage: TurnUsageCoverage::Complete,
+        scope: TurnUsageScope::MainAgent,
+    };
+    usage.is_valid().then_some(usage)
+}
+
 /// An edit as shown: its diff from the permission request or, when no
 /// request was made, from `rawInput {path, content}`, the whole new text
 /// (observed with a `write`). Other calls are shown as reported.
@@ -632,4 +670,32 @@ fn with_diff(fields: &Value, requested: Option<&Vec<Value>>) -> Value {
     content.extend(fields["content"].as_array().into_iter().flatten().cloned());
     shown["content"] = Value::Array(content);
     shown
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_usage_counts_cached_and_thinking_tokens_inside_their_totals() {
+        // OpenCode leaves cache writes out of its input too.
+        let usage = prompt_usage(&json!({
+            "inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 400,
+            "cachedWriteTokens": 30, "thoughtTokens": 50, "totalTokens": 600
+        }))
+        .unwrap();
+        assert_eq!(
+            usage.counts,
+            TokenCounts {
+                input_tokens: Some(530),
+                output_tokens: Some(70),
+                cached_input_tokens: Some(400),
+                cache_creation_input_tokens: Some(30),
+                reasoning_output_tokens: Some(50),
+            }
+        );
+        assert_eq!(usage.source, TurnUsageSource::OpenCodePromptResult);
+        assert_eq!(prompt_usage(&json!(null)), None);
+        assert_eq!(prompt_usage(&json!({"outputTokens": 3})), None);
+    }
 }
