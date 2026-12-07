@@ -211,6 +211,9 @@ impl Engine {
             Some(AgentCall::TaskCancel(call)) => self
                 .task_cancel(state, scope, &call.task_id)
                 .map(|reply| Some(AgentReply::TaskCancel(reply))),
+            Some(AgentCall::TaskAnswer(call)) => self
+                .task_answer(state, scope, call)
+                .map(|reply| Some(AgentReply::TaskAnswer(reply))),
             // Answered by `agent_call` itself.
             Some(
                 AgentCall::Wait(_)

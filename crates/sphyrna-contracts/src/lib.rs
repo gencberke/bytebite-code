@@ -1729,6 +1729,23 @@ pub struct ApprovalOption {
     pub id: String,
     pub label: String,
     pub detail: String,
+    /// What choosing it decides, where its adapter knows exactly; absent
+    /// for an option that saves a rule, grants more than the one action,
+    /// cancels the Turn or consents for the user. A parent's agent chooses
+    /// only an option that says (GEN-69).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub kind: Option<ApprovalOptionKind>,
+}
+
+/// What an approval option decides (GEN-69).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ApprovalOptionKind {
+    /// Allows this one action once, and nothing more.
+    AllowOnce,
+    /// Refuses this action; the agent may go on.
+    Deny,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -1886,6 +1903,7 @@ pub fn typescript() -> String {
         WorkItem::decl(&config),
         ToolActionKind::decl(&config),
         ToolAction::decl(&config),
+        ApprovalOptionKind::decl(&config),
         ApprovalOption::decl(&config),
         QuestionOption::decl(&config),
         Question::decl(&config),

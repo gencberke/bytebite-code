@@ -9,7 +9,7 @@ use sphyrna_contracts::agent_calls::{
     AgentSessionRead, AgentSessionStatus, AgentStart, AgentStop, AgentStopResult, AgentWait,
     ReadSessionCall, StartSessionCall, StopSessionCall, WaitCall,
 };
-use sphyrna_contracts::{Command, TurnStatus};
+use sphyrna_contracts::{ApprovalOptionKind, Command, TurnStatus};
 use sphyrna_provider::execution::RuntimeReuseKey;
 use sphyrna_provider::{AgentEndpointGrant, ProviderRuntime, TurnEnd};
 use std::collections::HashMap;
@@ -33,6 +33,9 @@ const FAIL: &str = "fail:";
 /// A held prompt starting with this first reports a running read of
 /// `src/lib.rs`, then asks to run `cargo test`; an answer resolves it.
 const ASKING: &str = "hold:asking";
+/// A prompt starting with this asks which crate to test, a choice or the
+/// user's own words, and completes replying with the answer once one comes.
+const QUESTION: &str = "question:";
 
 #[derive(Default)]
 struct Script {
@@ -49,6 +52,9 @@ struct Script {
     titles: Mutex<Vec<String>>,
     /// The text of every steer a steerable Turn applied.
     steers: Mutex<Vec<String>>,
+    /// Every answer a peer took for a Request: the option chosen, or the
+    /// answers to a question.
+    answers: Mutex<Vec<String>>,
     /// A runtime mode the first instance no longer offers, as OpenCode
     /// dropped all but Full access (D-76).
     dropped_mode: Option<&'static str>,
@@ -285,12 +291,73 @@ impl ProviderRuntime for Connection {
                 reason: String::new(),
                 scope: String::new(),
                 details: String::new(),
-                options: vec![ApprovalOption {
-                    id: "allow".into(),
-                    label: "Allow".into(),
-                    detail: String::new(),
+                options: vec![
+                    ApprovalOption {
+                        id: "allow".into(),
+                        label: "Allow".into(),
+                        detail: String::new(),
+                        kind: Some(ApprovalOptionKind::AllowOnce),
+                    },
+                    ApprovalOption {
+                        id: "deny".into(),
+                        label: "Deny".into(),
+                        detail: String::new(),
+                        kind: Some(ApprovalOptionKind::Deny),
+                    },
+                    ApprovalOption {
+                        id: "always".into(),
+                        label: "Allow always".into(),
+                        detail: String::new(),
+                        kind: None,
+                    },
+                ],
+            });
+        }
+        if request.text.starts_with(QUESTION) {
+            let _ = events.send(ProviderEvent::Question {
+                reference: "question".into(),
+                title: "Peer question".into(),
+                questions: vec![sphyrna_contracts::Question {
+                    id: "crate".into(),
+                    header: Some("Crate".into()),
+                    prompt: "Which crate should I test?".into(),
+                    options: vec![sphyrna_contracts::QuestionOption {
+                        id: "engine".into(),
+                        label: "sphyrna-engine".into(),
+                        description: None,
+                    }],
+                    multi_select: false,
+                    allow_free_text: true,
+                    optional: false,
                 }],
             });
+            while let Some(control) = controls.recv().await {
+                match control {
+                    ProviderControl::Interrupt => return Ok(Some(Outcome::Interrupted.into())),
+                    ProviderControl::AnswerQuestion {
+                        reference,
+                        answers,
+                        permit,
+                    } if permit.try_submit() => {
+                        let answer = answers
+                            .iter()
+                            .map(|answer| format!("{}{}", answer.option_ids.join(","), answer.text))
+                            .collect::<Vec<_>>()
+                            .join(";");
+                        self.script.answers.lock().unwrap().push(answer.clone());
+                        let _ = events.send(ProviderEvent::ResponseSubmitted {
+                            reference: reference.clone(),
+                        });
+                        let _ = events.send(ProviderEvent::RequestResolved { reference });
+                        let _ = events.send(ProviderEvent::TextCompleted {
+                            text: format!("tested {answer}"),
+                        });
+                        return Ok(Some(Outcome::Completed.into()));
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(Some(Outcome::Interrupted.into()));
         }
         if request.text.starts_with(HOLD) {
             let release = self.script.release_of(&request.text);
@@ -313,9 +380,10 @@ impl ProviderRuntime for Connection {
                                 result: sphyrna_provider::protocol::SteerResult::Applied,
                             });
                         }
-                        Some(ProviderControl::Answer { reference, permit, .. })
+                        Some(ProviderControl::Answer { reference, option_id, permit })
                             if permit.try_submit() =>
                         {
+                            self.script.answers.lock().unwrap().push(option_id);
                             let _ = events.send(ProviderEvent::ResponseSubmitted {
                                 reference: reference.clone(),
                             });
@@ -1690,3 +1758,6 @@ mod agent_tasks_tests;
 
 #[path = "delegated_children_tests.rs"]
 mod delegated_children_tests;
+
+#[path = "agent_task_requests_tests.rs"]
+mod agent_task_requests_tests;

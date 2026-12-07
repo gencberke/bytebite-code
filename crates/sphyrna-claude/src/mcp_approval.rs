@@ -1,6 +1,6 @@
 use crate::request::Pending;
 use serde_json::{Map, Value};
-use sphyrna_contracts::ApprovalOption;
+use sphyrna_contracts::{ApprovalOption, ApprovalOptionKind};
 use sphyrna_provider::protocol::ProviderEvent;
 
 pub(crate) const SUBTYPE: &str = "elicitation";
@@ -30,20 +30,24 @@ pub(crate) fn normalize(
         }
         details.push_str(&serde_json::to_string_pretty(&content).unwrap());
     }
+    // Allowing is the user's consent to what the server asks, so it names
+    // no kind an agent could choose; declining is a plain denial.
     let options = [
-        ("once", "Allow once", "Allow this request once."),
+        ("once", "Allow once", "Allow this request once.", None),
         (
             "decline",
             "Decline",
             "Do not grant access. Claude can continue.",
+            Some(ApprovalOptionKind::Deny),
         ),
-        ("cancel", "Cancel", "Cancel this request in Claude."),
+        ("cancel", "Cancel", "Cancel this request in Claude.", None),
     ]
     .into_iter()
-    .map(|(id, label, detail)| ApprovalOption {
+    .map(|(id, label, detail, kind)| ApprovalOption {
         id: id.into(),
         label: label.into(),
         detail: detail.into(),
+        kind,
     })
     .collect();
     Ok((

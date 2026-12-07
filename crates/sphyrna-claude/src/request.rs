@@ -1,5 +1,7 @@
 use serde_json::{Map, Value, json};
-use sphyrna_contracts::{ApprovalOption, Question, QuestionAnswer, QuestionOption};
+use sphyrna_contracts::{
+    ApprovalOption, ApprovalOptionKind, Question, QuestionAnswer, QuestionOption,
+};
 use sphyrna_provider::protocol::ProviderEvent;
 use std::collections::{HashMap, HashSet};
 
@@ -161,11 +163,13 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
                 id: "allow".into(),
                 label: "Allow once".into(),
                 detail: "Allow this action once.".into(),
+                kind: Some(ApprovalOptionKind::AllowOnce),
             },
             ApprovalOption {
                 id: "deny".into(),
                 label: "Deny".into(),
                 detail: "Do not allow this action.".into(),
+                kind: Some(ApprovalOptionKind::Deny),
             },
         ];
         Ok((

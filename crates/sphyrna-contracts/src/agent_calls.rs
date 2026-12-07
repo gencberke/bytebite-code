@@ -34,6 +34,7 @@ pub enum AgentCall {
     Delegate(DelegateCall),
     TaskStatus(TaskCall),
     TaskCancel(TaskCall),
+    TaskAnswer(TaskAnswerCall),
 }
 
 /// One of the caller's own delegated tasks, by the `task_id` `delegate`
@@ -42,6 +43,41 @@ pub enum AgentCall {
 #[serde(deny_unknown_fields)]
 pub struct TaskCall {
     pub task_id: String,
+}
+
+/// An answer to an open Request in one of the caller's delegated tasks
+/// (`task_answer`): `answers` for a question, `decision` for an approval.
+/// The Request's own id makes a retry of the same answer a replay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskAnswerCall {
+    pub task_id: String,
+    /// The Request, as `task_status` lists it.
+    pub request_id: String,
+    #[serde(default)]
+    pub decision: Option<AgentDecision>,
+    #[serde(default)]
+    pub answers: Option<Vec<AgentQuestionAnswer>>,
+}
+
+/// An agent's decision on an approval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentDecision {
+    Allow,
+    Deny,
+}
+
+/// The answer to one question of a Request: chosen options, own words, or both
+/// where the question takes both.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentQuestionAnswer {
+    pub question_id: String,
+    #[serde(default)]
+    pub option_ids: Vec<String>,
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -193,6 +229,7 @@ pub enum AgentReply {
     Delegate(AgentDelegate),
     TaskStatus(AgentTask),
     TaskCancel(AgentTaskCancel),
+    TaskAnswer(AgentTaskAnswer),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -467,6 +504,10 @@ pub struct AgentTask {
     pub status: AgentTaskStatus,
     /// Open Requests in the child Session while the task runs.
     pub open_requests: u32,
+    /// Those not yet answered, with what they ask, as far as the result's
+    /// bound holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<AgentTaskRequest>,
     /// The child's error when it did not complete.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
@@ -481,12 +522,74 @@ pub struct AgentTask {
     pub next: Option<String>,
 }
 
+/// An open Request in a delegated task's child Session, with what the
+/// parent's agent needs to answer it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTaskRequest {
+    pub request_id: String,
+    pub kind: AgentRequestKind,
+    pub title: String,
+    /// An approval's command or path.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub details: String,
+    /// The decisions the caller may make on an approval; none leaves it to
+    /// the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<AgentDecision>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<AgentQuestion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentQuestion {
+    pub question_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<AgentQuestionOption>,
+    pub multi_select: bool,
+    pub allow_free_text: bool,
+    pub optional: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentQuestionOption {
+    pub option_id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
 /// `task_cancel`: the task's state after the call. A task that had already
 /// ended keeps its state and result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentTaskCancel {
     pub task_id: String,
     pub status: AgentTaskStatus,
+}
+
+/// What `task_answer` gave the Request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAnswer {
+    Answered,
+    Allowed,
+    Denied,
+}
+
+/// The receipt of a `task_answer`. `replayed` when a retry of the same
+/// answer got it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTaskAnswer {
+    pub task_id: String,
+    pub request_id: String,
+    pub answer: AgentAnswer,
+    pub replayed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -511,6 +614,10 @@ pub enum AgentErrorCode {
     TaskNotFound,
     /// `delegate` would pass the depth or running-task limit.
     LimitReached,
+    /// The Request was answered already, by the user or by an earlier call.
+    AlreadyAnswered,
+    /// The Request expired or was cancelled, or its task ended.
+    RequestNotOpen,
 }
 
 /// Why `start_session` was `not_admitted`: an obstacle the user's own first

@@ -2837,6 +2837,7 @@ fn r5_j06_r4_pending_request_projection_mismatch_rolls_back_recovery() {
             id: "approve".into(),
             label: "Approved".into(),
             detail: String::new(),
+            kind: None,
         });
         store
             .commit(

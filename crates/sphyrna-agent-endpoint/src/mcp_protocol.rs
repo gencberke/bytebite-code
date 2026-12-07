@@ -109,6 +109,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "task_cancel" => serde_json::from_value(arguments)
             .map(AgentCall::TaskCancel)
             .map_err(unfit),
+        "task_answer" => serde_json::from_value(arguments)
+            .map(AgentCall::TaskAnswer)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -253,6 +256,33 @@ fn tools() -> Value {
             "name": "task_cancel",
             "description": "Cancel a task you delegated: its child Session stops and its result is not sent to you. An ended task keeps its result.",
             "inputSchema": task,
+        },
+        {
+            "name": "task_answer",
+            "description": "Answer an open Request of a task you delegated, from task_status: a question with answers, an approval with a decision it lists. The user can answer first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": { "type": "string" },
+                    "request_id": { "type": "string" },
+                    "decision": { "type": "string", "enum": ["allow", "deny"] },
+                    "answers": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "question_id": { "type": "string" },
+                                "option_ids": { "type": "array", "items": { "type": "string" } },
+                                "text": { "type": "string" },
+                            },
+                            "required": ["question_id"],
+                            "additionalProperties": false,
+                        },
+                    },
+                },
+                "required": ["task_id", "request_id"],
+                "additionalProperties": false,
+            },
         },
     ])
 }

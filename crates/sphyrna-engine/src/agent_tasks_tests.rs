@@ -17,7 +17,11 @@ fn titled(brief: &str, title: &str) -> DelegateCall {
 }
 
 impl Fixture {
-    async fn task_status(&self, token: &str, task_id: &str) -> Result<AgentTask, AgentCallFailure> {
+    pub(super) async fn task_status(
+        &self,
+        token: &str,
+        task_id: &str,
+    ) -> Result<AgentTask, AgentCallFailure> {
         let call = AgentCall::TaskStatus(TaskCall {
             task_id: task_id.into(),
         });

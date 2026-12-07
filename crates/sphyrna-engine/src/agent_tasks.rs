@@ -6,6 +6,8 @@
 //! Reading a settled result acknowledges its delivery, so it never also
 //! arrives as a message; cancelling ends a running task with no delivery
 //! and stops its child, as the parent's Stop does for each of its tasks.
+//! `task_status` also lists the child's open Requests, which `task_answer`
+//! answers (`agent_task_requests`).
 use super::agent_calls::{
     LABEL_BYTES, LABEL_CHARACTERS, RESULT_SLACK, caller_level, cut, encoded_size, endpoint_error,
     permission_level, wider, working_turn,
@@ -51,6 +53,7 @@ impl Engine {
                 state => status(state),
             },
             open_requests,
+            requests: vec![],
             failure: task
                 .failure
                 .as_deref()
@@ -61,6 +64,19 @@ impl Engine {
             next: (task.state == TaskState::Running)
                 .then(|| super::agent_delegate::NEXT.to_string()),
         };
+        // A running task has no result yet, so its Requests take the room
+        // a settled one's result would.
+        if open_requests > 0 {
+            let room = AGENT_RESULT_BYTES
+                .saturating_sub(encoded_size(&reply))
+                .saturating_sub(RESULT_SLACK);
+            reply.requests = super::agent_task_requests::open_requests(
+                state,
+                scope,
+                &task.child_session_id,
+                room,
+            );
+        }
         if let Some(result) = &task.result {
             let room = AGENT_RESULT_BYTES
                 .saturating_sub(encoded_size(&reply))
@@ -133,7 +149,7 @@ impl Engine {
     }
 
     /// The task `task_id` if the calling Session delegated it.
-    fn owned_task(
+    pub(super) fn owned_task(
         &self,
         state: &mut State,
         scope: &CallerScope,

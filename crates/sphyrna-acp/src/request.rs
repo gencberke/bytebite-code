@@ -6,7 +6,9 @@ use crate::{
     permission_cancelled, permission_selected,
 };
 use serde_json::{Map, Value, json};
-use sphyrna_contracts::{ApprovalOption, Question, QuestionAnswer, QuestionOption};
+use sphyrna_contracts::{
+    ApprovalOption, ApprovalOptionKind, Question, QuestionAnswer, QuestionOption,
+};
 use sphyrna_provider::protocol::ProviderEvent;
 
 /// The id of the one question a choice request is shown as.
@@ -82,6 +84,7 @@ pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<Approval
             id: "allow".into(),
             label: "Allow once".into(),
             detail: "Allow this action once.".into(),
+            kind: Some(ApprovalOptionKind::AllowOnce),
         });
     }
     if deny.is_some() {
@@ -89,6 +92,7 @@ pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<Approval
             id: "deny".into(),
             label: "Deny".into(),
             detail: "Do not allow this action.".into(),
+            kind: Some(ApprovalOptionKind::Deny),
         });
     }
     options

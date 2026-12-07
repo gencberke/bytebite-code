@@ -20,7 +20,7 @@ pub(super) fn valid_questions(questions: &[Question]) -> bool {
         })
 }
 
-fn valid_answers(questions: &[Question], answers: &[QuestionAnswer]) -> bool {
+pub(super) fn valid_answers(questions: &[Question], answers: &[QuestionAnswer]) -> bool {
     let mut seen = HashSet::new();
     let valid = answers.iter().all(|answer| {
         let Some(question) = questions.iter().find(|q| q.id == answer.question_id) else {

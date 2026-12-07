@@ -261,7 +261,16 @@ target: string,
  */
 intent?: string, path?: string, };
 
-export type ApprovalOption = { id: string, label: string, detail: string, };
+export type ApprovalOptionKind = "allowOnce" | "deny";
+
+export type ApprovalOption = { id: string, label: string, detail: string, 
+/**
+ * What choosing it decides, where its adapter knows exactly; absent
+ * for an option that saves a rule, grants more than the one action,
+ * cancels the Turn or consents for the user. A parent's agent chooses
+ * only an option that says (GEN-69).
+ */
+kind?: ApprovalOptionKind, };
 
 export type QuestionOption = { id: string, label: string, description?: string, };
 

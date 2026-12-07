@@ -4,6 +4,7 @@ mod agent_credentials;
 mod agent_delegate;
 mod agent_messages;
 mod agent_session_start;
+mod agent_task_requests;
 mod agent_tasks;
 mod attachment_content;
 mod attachments;

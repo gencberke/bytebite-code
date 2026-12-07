@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use sphyrna_contracts::ApprovalOption;
+use sphyrna_contracts::{ApprovalOption, ApprovalOptionKind};
 use sphyrna_provider::protocol::ProviderEvent;
 
 pub(crate) struct Approval {
@@ -21,6 +21,7 @@ pub(crate) fn normalize(
             id: option_id.clone(),
             label,
             detail,
+            kind: kind(&response),
         });
         choices.push((option_id, response));
     };
@@ -224,6 +225,26 @@ pub(crate) fn normalize(
     Ok((Approval { id, choices }, event))
 }
 
+/// What a decision does where it decides exactly the one action asked
+/// about: `accept` runs or applies it once, and a decline, or granting no
+/// permissions, refuses it. A grant for the Turn, a saved rule, a cancel
+/// and an MCP server's consent name no kind (GEN-69).
+fn kind(response: &Value) -> Option<ApprovalOptionKind> {
+    if *response == json!({"decision":"accept"}) {
+        Some(ApprovalOptionKind::AllowOnce)
+    } else if [
+        json!({"decision":"decline"}),
+        json!({"action":"decline"}),
+        json!({"permissions":{},"scope":"turn"}),
+    ]
+    .contains(response)
+    {
+        Some(ApprovalOptionKind::Deny)
+    } else {
+        None
+    }
+}
+
 fn command_access(params: &Value) -> String {
     let mut targets = Vec::new();
     if let Some(cwd) = params["cwd"].as_str() {
@@ -280,4 +301,56 @@ fn special_access_path(path: &Value) -> Option<String> {
         Some(subpath) => format!("{root}/{subpath}"),
         None => root.into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(method: &str, params: Value) -> Vec<(String, Option<ApprovalOptionKind>)> {
+        let (_, event) = normalize(method, json!(1), &params).unwrap();
+        let ProviderEvent::Approval { options, .. } = event else {
+            panic!("an approval");
+        };
+        options
+            .into_iter()
+            .map(|option| (option.label, option.kind))
+            .collect()
+    }
+
+    /// Only the single-use answers name a kind a parent's agent may choose:
+    /// a grant for the Turn, a saved rule and a cancel stay the user's.
+    #[test]
+    fn only_running_once_and_declining_name_a_kind() {
+        use ApprovalOptionKind::{AllowOnce, Deny};
+        let command = kinds(
+            "item/commandExecution/requestApproval",
+            json!({"command": "cargo test", "cwd": "/w",
+                   "proposedExecpolicyAmendment": ["cargo", "test"],
+                   "proposedNetworkPolicyAmendments": [{"action": "allow", "host": "crates.io"}]}),
+        );
+        assert_eq!(
+            command,
+            [
+                ("Run once".into(), Some(AllowOnce)),
+                ("Allow for this turn".into(), None),
+                ("Allow matching commands".into(), None),
+                ("Apply network rule (allow)".into(), None),
+                ("Decline".into(), Some(Deny)),
+                ("Cancel turn".into(), None),
+            ]
+        );
+        let permissions = kinds(
+            "item/permissions/requestApproval",
+            json!({"permissions": {"network": {"enabled": true}}, "cwd": "/w"}),
+        );
+        assert_eq!(
+            permissions,
+            [
+                ("Allow for turn".into(), None),
+                ("Allow for this turn".into(), None),
+                ("Deny".into(), Some(Deny)),
+            ]
+        );
+    }
 }
