@@ -25,6 +25,9 @@ struct Handler {
     /// When set, a tool call waits here, as a slow engine would.
     hold: Option<Arc<Notify>>,
     entered: Notify,
+    /// When set, the gate waits here, as a slow origin lookup would.
+    hold_gate: Option<Arc<Notify>>,
+    at_gate: Notify,
 }
 
 #[async_trait]
@@ -33,6 +36,10 @@ impl AgentCallHandler for Handler {
 
     async fn accept(&self, token: &str, _client: SocketAddr) -> Option<String> {
         self.admitted.lock().unwrap().push(token.to_string());
+        if let Some(hold) = &self.hold_gate {
+            self.at_gate.notify_one();
+            hold.notified().await;
+        }
         (token == FIRST || token == SECOND).then(|| token.to_string())
     }
 
@@ -383,6 +390,116 @@ async fn clients_without_a_credential_cannot_keep_an_agent_out() {
     assert!(matches!(oldest, Ok(0) | Err(_)), "{oldest:?}");
     let newer = tokio::time::timeout(Duration::from_millis(300), stalled[1].read(&mut byte)).await;
     assert!(newer.is_err(), "the newer stalled connection stays open");
+}
+
+/// A new client never closes a connection whose first request is still at
+/// the gate: an agent's own new connection keeps its slot (GEN-309).
+#[tokio::test]
+async fn a_connection_at_the_gate_keeps_its_slot_when_a_new_client_arrives() {
+    let hold = Arc::new(Notify::new());
+    let running = start_with(
+        Handler {
+            hold_gate: Some(hold.clone()),
+            ..Handler::default()
+        },
+        EndpointLimits {
+            connections: 1,
+            fresh_grace: Duration::ZERO,
+            ..EndpointLimits::default()
+        },
+    );
+    let raw = running.request(
+        "POST",
+        &[("Authorization", &format!("Bearer {FIRST}"))],
+        &call(1, "capabilities").to_string(),
+    );
+    let mut agent = TcpStream::connect(running.host()).await.unwrap();
+    agent.write_all(raw.as_bytes()).await.unwrap();
+    running.handler.at_gate.notified().await;
+    // A client without a credential arrives while every slot is taken.
+    let _newcomer = TcpStream::connect(running.host()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    hold.notify_one();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), agent.read_to_end(&mut response))
+        .await
+        .expect("the agent was answered")
+        .unwrap();
+    assert_eq!(parse(&response).0, 200, "{response:?}");
+}
+
+/// A connection younger than the grace keeps its slot, so an agent's request,
+/// which follows its connection at once, reaches the gate first (GEN-309).
+#[tokio::test]
+async fn a_new_connection_keeps_its_slot_for_the_grace() {
+    let running = start_with(
+        Handler::default(),
+        EndpointLimits {
+            connections: 1,
+            fresh_grace: Duration::from_millis(500),
+            ..EndpointLimits::default()
+        },
+    );
+    let mut fresh = TcpStream::connect(running.host()).await.unwrap();
+    let started = std::time::Instant::now();
+    let (code, ..) = tokio::time::timeout(
+        Duration::from_secs(5),
+        running.rpc(FIRST, call(1, "capabilities")),
+    )
+    .await
+    .expect("answered once the grace passed");
+    assert_eq!(code, 200);
+    assert!(
+        started.elapsed() >= Duration::from_millis(400),
+        "took the slot after {:?}",
+        started.elapsed()
+    );
+    let mut byte = [0; 1];
+    let gone = tokio::time::timeout(Duration::from_secs(1), fresh.read(&mut byte))
+        .await
+        .expect("the connection past its grace was closed");
+    assert!(matches!(gone, Ok(0) | Err(_)), "{gone:?}");
+}
+
+/// While every slot holds an admitted connection, a new client waits for at
+/// most the header read limit and is then closed unanswered (GEN-309).
+#[tokio::test]
+async fn a_client_waiting_for_an_admitted_slot_is_closed_after_the_header_limit() {
+    let hold = Arc::new(Notify::new());
+    let running = start_with(
+        Handler {
+            hold: Some(hold.clone()),
+            ..Handler::default()
+        },
+        EndpointLimits {
+            connections: 1,
+            header_read: Duration::from_millis(500),
+            ..EndpointLimits::default()
+        },
+    );
+    let raw = running.request(
+        "POST",
+        &[("Authorization", &format!("Bearer {FIRST}"))],
+        &call(1, "capabilities").to_string(),
+    );
+    let mut holder = TcpStream::connect(running.host()).await.unwrap();
+    holder.write_all(raw.as_bytes()).await.unwrap();
+    running.handler.entered.notified().await;
+    let mut waiting = TcpStream::connect(running.host()).await.unwrap();
+    waiting.write_all(raw.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    let closed = tokio::time::timeout(Duration::from_secs(3), waiting.read_to_end(&mut response))
+        .await
+        .expect("the waiting client was closed");
+    assert!(
+        closed.is_err() || response.is_empty(),
+        "answered over the cap: {response:?}"
+    );
+    // The admitted call is still served.
+    hold.notify_one();
+    let mut held = Vec::new();
+    holder.read_to_end(&mut held).await.unwrap();
+    assert_eq!(parse(&held).0, 200);
 }
 
 #[tokio::test]
