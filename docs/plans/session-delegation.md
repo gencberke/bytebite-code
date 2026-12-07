@@ -327,11 +327,16 @@ the narrowest level), and GEN-309's archive rule for provider children.
 
 ## Implementation review
 
-- **State:** not reviewed; nothing is built.
+- **State:** slices 1 (`1ab043d3`, store schema 16 and contracts), 2
+  (`a45aa4e4`, `send_message`) and 3 (`8b983b75`, `delegate` commit only, not
+  on the endpoint) are on `main` with their checks; no outside review yet.
+  Their as-built details are in the spec under each tool.
 - **Last review:** none.
-- **Open findings:** not assessed.
+- **Open findings:** not assessed. The tool definitions number six since
+  slice 2; probe P3 re-measures their cost.
 
 ## Next step
 
 Put the spec's six questions to the owner on GEN-69 and GEN-301. Meanwhile run
-probes P1 to P4 and build slices 1 and 2.
+probes P1 to P4 and build slice 4, which also lists `delegate` on the endpoint
+and in `AGENT_TOOLS`.

@@ -88,8 +88,13 @@ Use the affected revision and its issue when comparing a changed surface.
   (fork, compaction, resource usage and Keep awake) were revised from the
   findings the same day and stay drafts; their new surfaces have pending
   design variants in the [checkpoint](design/ui-implementation-checkpoint.md).
-  The next steps are GEN-302's `main.rs` registration, GEN-300 slices 4 to 6, then
-  GEN-69 and GEN-301. The other M2 specs are still drafts in the
+  Delegated tasks and agent messages
+  ([GEN-69](https://linear.app/gencberke/issue/GEN-69),
+  [GEN-301](https://linear.app/gencberke/issue/GEN-301)) have slices 1 to 3 of
+  their [plan](plans/session-delegation.md) on `main`: store schema 16, the
+  `send_message` tool, and `delegate` in the engine only, not yet on the
+  endpoint; the spec's six questions wait for the owner. The next steps are
+  GEN-300 slices 4 to 6 and GEN-69 slice 4. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
