@@ -25,8 +25,10 @@ use tokio::{sync::mpsc, time};
 /// How long a fresh conversation may take to open and list its commands.
 /// OpenCode starts its own server first, which takes longer than agy.
 const LIST_LIMIT: Duration = Duration::from_secs(15);
-/// A stopped read still learns its conversation, to remove it, within this.
-const STOPPING_LIMIT: Duration = Duration::from_secs(1);
+/// Once stopped, a read has this long in all to learn its conversation and
+/// remove it, so it ends, its process included, inside Quit's 2 s wait for
+/// it and is never cut off half way (GEN-302, sixth outside review).
+const STOP_BUDGET: Duration = Duration::from_millis(1200);
 /// How long closing and deleting the read's conversation may each take.
 const REMOVE_LIMIT: Duration = Duration::from_secs(5);
 
@@ -81,36 +83,68 @@ fn offers(capabilities: &Value, capability: &str) -> bool {
     )
 }
 
+/// `work`, cut off at `stop_by`, which is set `STOP_BUDGET` after the read is
+/// stopped if that comes first. `None` once cut off.
+async fn within_stop<T>(
+    cancel: &mut CatalogCancel,
+    stop_by: &mut Option<time::Instant>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(work);
+    if stop_by.is_none() {
+        tokio::select! {
+            biased;
+            output = &mut work => return Some(output),
+            () = cancel.cancelled() => *stop_by = Some(time::Instant::now() + STOP_BUDGET),
+        }
+    }
+    time::timeout_at(stop_by.expect("set once stopped"), work)
+        .await
+        .ok()
+}
+
 /// Read the list from a fresh conversation that is sent no prompt. OpenCode
 /// lists it right after answering `session/new` (observed with 2.4.2). The
 /// conversation is then closed and deleted, which removes it from OpenCode's
 /// list of conversations (observed), also when the read is stopped or no
-/// list arrives.
+/// list arrives. A stopped read opens no conversation, and removes one it
+/// opened within `STOP_BUDGET`.
 pub(crate) async fn read(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
     mut cancel: CatalogCancel,
 ) -> Result<Vec<ProviderCommand>, String> {
-    let mut connection = Connection::spawn(
-        crate::AGENT,
-        executable,
-        workspace,
-        &["acp"],
-        registry,
-        None,
-    )
-    .await?;
+    // Stopped before it started, the read starts nothing; stopped while
+    // `opencode acp` starts, the launch is dropped and its job ended.
+    let mut connection = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
+        connection = Connection::spawn(
+            crate::AGENT,
+            executable,
+            workspace,
+            &["acp"],
+            registry,
+            None,
+        ) => connection?,
+    };
+    let mut stop_by: Option<time::Instant> = None;
     let result: Result<Vec<ProviderCommand>, String> = async {
         let agent = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
             agent = connection.initialize(
                 "bytebite-code",
                 "ByteBite Code",
                 env!("CARGO_PKG_VERSION"),
                 true,
             ) => agent.map_err(CallFailure::into_message)?,
-            () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
         };
+        // Nothing awaits between this check and the request being queued.
+        if cancel.is_cancelled() {
+            return Err(CATALOG_READ_STOPPED.to_string());
+        }
         let request = connection
             .request(
                 "session/new",
@@ -122,23 +156,22 @@ pub(crate) async fn read(
         let mut early: Vec<Value> = vec![];
         let listed_in_time = time::timeout(LIST_LIMIT, async {
             // Stopped, the read waits only to learn its conversation, so it can remove it.
-            let mut stopping: Option<time::Instant> = None;
             loop {
                 if let Some(id) = &session
                     && let Some(entries) = early.iter().rev().find_map(|params| listed(params, id))
                 {
                     return Ok::<_, String>(entries);
                 }
-                if stopping.is_some() && session.is_some() {
+                if stop_by.is_some() && session.is_some() {
                     return Err(CATALOG_READ_STOPPED.to_string());
                 }
                 let incoming = tokio::select! {
                     incoming = connection.read() => incoming?,
-                    () = cancel.cancelled(), if stopping.is_none() => {
-                        stopping = Some(time::Instant::now() + STOPPING_LIMIT);
+                    () = cancel.cancelled(), if stop_by.is_none() => {
+                        stop_by = Some(time::Instant::now() + STOP_BUDGET);
                         continue;
                     }
-                    () = time::sleep_until(stopping.unwrap_or_else(time::Instant::now)), if stopping.is_some() => {
+                    () = time::sleep_until(stop_by.unwrap_or_else(time::Instant::now)), if stop_by.is_some() => {
                         return Err(CATALOG_READ_STOPPED.to_string());
                     }
                 };
@@ -171,16 +204,16 @@ pub(crate) async fn read(
         .and_then(|listed| listed);
         // Once opened, the conversation is removed whatever became of the list.
         if let Some(session) = &session {
-            let limit = if cancel.is_cancelled() {
-                STOPPING_LIMIT
-            } else {
-                REMOVE_LIMIT
-            };
             for method in ["session/close", "session/delete"] {
                 if offers(&agent.capabilities, &method["session/".len()..]) {
-                    let _ = connection
-                        .call(method, serde_json::json!({"sessionId": session}), limit)
-                        .await;
+                    let call = connection.call(
+                        method,
+                        serde_json::json!({"sessionId": session}),
+                        REMOVE_LIMIT,
+                    );
+                    if within_stop(&mut cancel, &mut stop_by, call).await.is_none() {
+                        break;
+                    }
                 }
             }
         }
@@ -188,7 +221,10 @@ pub(crate) async fn read(
     }
     .await;
     connection.close();
-    let _ = time::timeout(Duration::from_millis(700), connection.drain()).await;
+    // A stopped read's process is ended at once: nothing of it is kept.
+    if stop_by.is_none() && !cancel.is_cancelled() {
+        let _ = time::timeout(Duration::from_millis(700), connection.drain()).await;
+    }
     let cleanup = connection
         .cleanup()
         .await

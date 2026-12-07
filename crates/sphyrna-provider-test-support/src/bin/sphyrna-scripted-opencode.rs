@@ -36,7 +36,8 @@
 //! `late-acknowledgement` (each setting's reply still reports the old value
 //! and the `config_option_update` after it the new one) and
 //! `refused-setting`; their prompts answer like `text`. `no-command-list`
-//! opens conversations without listing their commands, and in
+//! opens conversations without listing their commands, `slow-remove` also
+//! takes 2 s to close or delete one, and in
 //! `commands-changed` the list changes during the prompt and after it
 //! (GEN-302 slice 6). Every edit and
 //! command asks, as the user's own ask rules would make OpenCode do. Plain
@@ -337,7 +338,7 @@ impl Peer {
                         json!({"sessionId":SESSION,"configOptions":self.config_options()}),
                     );
                     // OpenCode talks after it answers; none of it belongs to a Turn.
-                    if self.scenario != "no-command-list" {
+                    if !["no-command-list", "slow-remove"].contains(&self.scenario.as_str()) {
                         notify(commands(&[]));
                     }
                     notify(json!({"sessionUpdate":"config_option_update",
@@ -373,7 +374,13 @@ impl Peer {
                     notify(commands(&[]));
                 }
                 // The slash menu's read removes the conversation it opened.
-                Some("session/close" | "session/delete") => reply(&id, json!({})),
+                Some("session/close" | "session/delete") => {
+                    // An OpenCode slow to remove the conversation.
+                    if self.scenario == "slow-remove" {
+                        thread::sleep(Duration::from_secs(2));
+                    }
+                    reply(&id, json!({}))
+                }
                 Some("session/set_config_option") => self.setting(&id, params),
                 Some("session/prompt") => self.prompt(&id, params),
                 // A cancel with no running prompt has nothing to stop.

@@ -1501,6 +1501,53 @@ async fn a_stopped_list_read_ends_promptly_and_still_removes_its_conversation() 
     assert_eq!(removed(&fixture), ["session/close", "session/delete"]);
 }
 
+/// A read stopped before it starts launches nothing, so it can open no
+/// conversation (GEN-302, sixth outside review).
+#[tokio::test]
+async fn a_list_read_stopped_before_it_starts_launches_nothing() {
+    let fixture = Fixture::new("text");
+    let (stop, cancel) = CatalogCancel::new();
+    stop.stop();
+    let read = fixture
+        .provider
+        .read_command_catalog(fixture.workspace(), None, cancel)
+        .await;
+    assert_eq!(read, Err("The slash menu read was stopped.".into()));
+    assert!(fixture.methods().is_empty(), "{:?}", fixture.methods());
+}
+
+/// Quit waits 2 s for a stopped list read before it ends it. A stopped read
+/// ends inside that wait even when OpenCode is slow to remove its
+/// conversation, so it is never cut off half way (GEN-302, sixth outside
+/// review).
+#[tokio::test]
+async fn a_stopped_list_read_ends_inside_quits_wait_however_slow_the_removal() {
+    let fixture = Fixture::new("slow-remove");
+    let (stop, cancel) = CatalogCancel::new();
+    let read = fixture
+        .provider
+        .read_command_catalog(fixture.workspace(), None, cancel);
+    let stopping = async {
+        while !fixture
+            .methods()
+            .iter()
+            .any(|method| method == "session/new")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stop.stop();
+        std::time::Instant::now()
+    };
+    let (read, stopped) = timeout(Duration::from_secs(10), async {
+        tokio::join!(read, stopping)
+    })
+    .await
+    .expect("the read ends");
+    let took = stopped.elapsed();
+    assert_eq!(read, Err("The slash menu read was stopped.".into()));
+    assert!(took < Duration::from_secs(2), "took {took:?}");
+}
+
 /// A running runtime passes on each list its conversation reports: the one
 /// OpenCode sends when the conversation opens and one that changes during
 /// the Turn.
