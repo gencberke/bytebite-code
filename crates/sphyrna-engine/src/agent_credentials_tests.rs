@@ -599,10 +599,13 @@ async fn a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answe
 /// A credential an agent echoes or a command prints can stream across deltas,
 /// which the adapters' per-frame scrubbing cannot see: the engine removes it as
 /// each live Item assembles, for assistant text, reasoning and command output
-/// alike, and nothing whole reaches history (GEN-300, outside review item 5).
+/// alike. Adapters then complete those Items with the raw text they
+/// accumulated (Antigravity's reply and reasoning, Codex's command output and
+/// reasoning), which the engine scrubs too, so nothing whole reaches history
+/// (GEN-300, outside review item 5 and the second review's item 2).
 #[test]
 fn a_credential_split_across_deltas_never_reaches_a_live_item_or_history() {
-    use sphyrna_contracts::ItemKind;
+    use sphyrna_contracts::{ItemKind, WorkItem, WorkStatus};
     use sphyrna_provider::protocol::{Outcome, ProviderEvent};
     let (_dir, engine, session, turn_id) = super::history_paging_tests::live_engine_fixture();
     let credential = format!("bbc_{}", &"Ab9-_".repeat(9)[..43]);
@@ -636,7 +639,7 @@ fn a_credential_split_across_deltas_never_reaches_a_live_item_or_history() {
         engine.ingest(&session, &turn_id, ProviderEvent::Text { text: piece });
     }
     let expected = "Connected with Bearer bbc_[redacted]. Done.";
-    {
+    let live_contents = || {
         let state = engine.0.state.lock().unwrap();
         let live = &state.sessions[&session];
         let contents: Vec<_> = live
@@ -646,23 +649,79 @@ fn a_credential_split_across_deltas_never_reaches_a_live_item_or_history() {
             .filter(|item| item.turn_id == turn_id && item.kind != ItemKind::UserMessage)
             .map(|item| match live.live_outputs.get(&item.id) {
                 Some(tail) => tail.slice(0, tail.len()),
-                None => item.text.clone(),
+                None => item
+                    .work
+                    .as_ref()
+                    .filter(|work| !work.output.is_empty())
+                    .map_or_else(|| item.text.clone(), |work| work.output.clone()),
             })
-            .collect();
-        assert_eq!(contents.len(), 4, "{contents:?}");
-        for content in contents {
-            assert_eq!(content, expected);
-        }
+            .collect::<Vec<_>>();
+        contents
+    };
+    let contents = live_contents();
+    assert_eq!(contents.len(), 4, "{contents:?}");
+    for content in contents {
+        assert_eq!(content, expected);
+    }
+    // Each Item completes with the raw text its adapter accumulated.
+    for kind in [ItemKind::AssistantMessage, ItemKind::Reasoning] {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: format!("{kind:?}"),
+                item_kind: kind,
+                text: text.clone(),
+                work: None,
+            },
+        );
+    }
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: "command".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: String::new(),
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: WorkStatus::Succeeded,
+                output: text.clone(),
+                output_dropped_bytes: 0,
+                action: None,
+                changes: vec![],
+            }),
+        },
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted { text: text.clone() },
+    );
+    // Completed Items leave live state; the Session's detail shows them.
+    let detail = engine.detail(&session).unwrap().session;
+    let contents: Vec<_> = detail
+        .items
+        .iter()
+        .filter(|item| item.turn_id == turn_id && item.kind != ItemKind::UserMessage)
+        .map(|item| {
+            item.work
+                .as_ref()
+                .filter(|work| !work.output.is_empty())
+                .map_or_else(|| item.text.clone(), |work| work.output.clone())
+        })
+        .collect();
+    assert_eq!(contents.len(), 4, "{contents:?}");
+    for content in contents {
+        assert_eq!(content, expected);
     }
     engine.ingest(
         &session,
         &turn_id,
         ProviderEvent::Terminal {
-            outcome: Outcome::Failed {
-                message: "stopped".into(),
-                detail: None,
-                limit: None,
-            },
+            outcome: Outcome::Completed,
         },
     );
     let saved = serde_json::to_string(&engine.detail(&session).unwrap().session).unwrap();

@@ -9,7 +9,9 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::agent_endpoint::AGENT_TOKEN_BODY_LEN;
 use sphyrna_provider::protocol::{Outcome, ProviderEvent};
-use sphyrna_provider::{AGENT_TOKEN_PREFIX, RuntimeGeneration, redact_agent_credentials};
+use sphyrna_provider::{
+    AGENT_TOKEN_PREFIX, RuntimeGeneration, redact_agent_credential_bytes, redact_agent_credentials,
+};
 use std::borrow::Cow;
 
 pub(super) fn valid_failure_detail(detail: &str) -> bool {
@@ -451,7 +453,7 @@ impl Engine {
                         return;
                     }
                 };
-                item.text = text;
+                item.text = without_credentials(text);
                 item.completed = true;
                 changes.push(EntityUpdate::ItemChanged {
                     session_id: session_id.into(),
@@ -494,8 +496,13 @@ impl Engine {
                 };
                 item.completed |= completed;
                 item.kind = item_kind;
-                item.text = text;
-                item.work = work;
+                // Whole text replaces the live Item, and an adapter may have
+                // assembled it from deltas that each held part of a credential.
+                item.text = without_credentials(text);
+                item.work = work.map(|mut work| {
+                    work.output = without_credentials(std::mem::take(&mut work.output));
+                    work
+                });
                 changes.push(EntityUpdate::ItemChanged {
                     session_id: session_id.into(),
                     item,
@@ -957,6 +964,19 @@ fn referenced_item(
 /// delta can start in: the prefix and all but one character of a body.
 const CREDENTIAL_SPAN: usize = AGENT_TOKEN_PREFIX.len() + AGENT_TOKEN_BODY_LEN - 1;
 
+/// Room for the live content's window, which a character boundary can move
+/// back by three bytes, and the head of a fragment that can end a credential.
+const BOUNDARY_BYTES: usize = 2 * CREDENTIAL_SPAN + 4;
+
+/// `text` without any agent credential, kept as it is when it holds none.
+fn without_credentials(text: String) -> String {
+    let scrubbed = match redact_agent_credentials(&text) {
+        Cow::Owned(scrubbed) => Some(scrubbed),
+        Cow::Borrowed(_) => None,
+    };
+    scrubbed.unwrap_or(text)
+}
+
 /// Where the last [`CREDENTIAL_SPAN`] bytes of content `length` bytes long
 /// start, moved back to a character boundary.
 fn credential_window(length: usize, boundary: impl Fn(usize) -> bool) -> usize {
@@ -1006,9 +1026,10 @@ fn append(
     }
     // Adapters remove credentials from each provider frame, but one an agent
     // echoes or a command prints can stream across deltas. Only the end of
-    // the live content can hold the start of one this fragment completes, so
-    // only that window is read; the rare delta that completes one rewrites
-    // the live Item (GEN-300).
+    // the live content can hold the start of one this fragment completes,
+    // and only the fragment's head its end, so only those bytes are read,
+    // copied to the stack; the rare delta that completes one rewrites the
+    // live Item (GEN-300).
     let mut fragment = fragment;
     if let Some(item) = existing {
         let (start, window, length) = match field {
@@ -1024,11 +1045,20 @@ fn append(
                 None => (0, Cow::Borrowed(""), 0),
             },
         };
-        let joined = format!("{window}{fragment}");
-        if let Cow::Owned(scrubbed) = redact_agent_credentials(&joined) {
+        let head = fragment.floor_char_boundary(CREDENTIAL_SPAN + 1);
+        let mut joined = [0u8; BOUNDARY_BYTES];
+        let size = window.len() + head;
+        joined[..window.len()].copy_from_slice(window.as_bytes());
+        joined[window.len()..size].copy_from_slice(&fragment.as_bytes()[..head]);
+        if let Cow::Owned(scrubbed) = redact_agent_credential_bytes(&joined[..size]) {
+            // Both parts end on character boundaries, and only ASCII changed.
+            let scrubbed = String::from_utf8(scrubbed).map_err(|_| "Invalid provider text")?;
+            let rest = &fragment[head..];
             // A trim reaching into the fragment counts its original bytes.
             match scrubbed.strip_prefix(window.as_ref()) {
-                Some(rest) if trim_start_bytes as usize <= length => fragment = rest.to_string(),
+                Some(scrubbed_head) if trim_start_bytes as usize <= length => {
+                    fragment = format!("{scrubbed_head}{rest}");
+                }
                 _ => {
                     let rewritten = without_credential(
                         session,
@@ -1036,7 +1066,7 @@ fn append(
                         (reference.as_deref(), item),
                         (field, trim_start_bytes),
                         start,
-                        &scrubbed,
+                        &format!("{scrubbed}{rest}"),
                         &fragment,
                     )?;
                     changes.push(EntityUpdate::ItemChanged {
