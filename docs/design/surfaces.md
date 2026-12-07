@@ -119,22 +119,29 @@ Session fork has no approved design; pending variants wait for the owner on
 none built. Recommended (A): Fork from this response as a quiet icon after a
 settled reply's Copy and time, shown on hover and focus; the marker as one
 faint line, "Forked from <source>" or "Forked to <fork>" with Open inline;
-inherited Turns as ordinary Turns without reply actions; Bring back to
-<source title> as a labelled control at the window bar's end; the staged
-transfer as a pill in the source's draft with Remove; and "Brought back from
-<fork>" opening the carrying message's bubble. For comparison (B): a More
-actions menu, a boundary well, earlier inherited Turns folded behind a line,
-a Session menu item, a tray on the composer and the line above the bubble.
-Fixtures: `session-timeline/session-fork`, `composer/fork-transfer`,
-`session-view/bring-back`.
+inherited Turns as ordinary Turns that keep the reply's time without its
+actions; a control labelled "Bring back" at the window bar's end, named
+"Bring back to <source title>" ("Merge back" drawn beside it for the spec's
+open question 4); the staged transfer as a pill in the source's draft, "From
+<fork>" with Remove, a refused Send saying why in the composer's own line;
+and "Brought back from <fork>" opening the carrying message's bubble. For
+comparison (B): a More actions menu, a boundary well, earlier inherited Turns
+folded behind a line, a Session menu item, a tray on the composer and the
+line above the bubble. An independent design review (2026-12-07) agrees with
+A on all six. Fixtures: `session-timeline/session-fork`,
+`composer/fork-transfer`, `session-view/bring-back`.
 
 Compaction beyond the completed "Context compacted" line has no approved
 design; pending variants wait for the owner on
 [GEN-73](https://linear.app/gencberke/issue/GEN-73) ([spec](../specs/idle-compaction.md)),
-none built. Every state is one faint line with the spinner while running and
-the tokens when reported; a failure is the toned notice with Details. Stop
-stays in the composer (A, recommended) or also sits on the running line (B)
-(`session-timeline/compaction-notice`).
+none built. Every state is one faint line without an icon, with the spinner
+while an automatic compaction runs (a manual one's Turn line already says
+so) and the tokens when reported; a failure is the toned notice with
+Details. Stop stays in the composer (A, recommended by the drawing agent and
+the 2026-12-07 design review) or also sits on the running line (B)
+(`session-timeline/compaction-notice`). Settings → General's Sessions group
+gains "Compact idle sessions", a select row with When you return, Before the
+cache expires and Never (`settings/compaction-setting`).
 
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The active tab uses text tone. New tab opens the Open page, which offers Changes with its file and line counts when known and Files with the workspace folder name. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
@@ -234,11 +241,13 @@ The queue sits on the composer as a tray of the same glass, above the task tray'
 
 On a stale Session the composer offers to compact first (pending, none
 built, [GEN-73](https://linear.app/gencberke/issue/GEN-73)): a chip on the
-foot's track, "Compact 245k" or "Keep 245k", that opens the choice (A,
-recommended), or a line opening the draft with Compact and Keep as a
-segmented control (B); with Compact chosen, Send's name and tooltip read
-"Compact and send" and "Summarize 245k tokens of history, then send"
-(`composer/compact-choice`).
+foot's track, "Compact 245k" or "Keep 245k", whose label stays when the
+other chips drop to their glyphs and which opens the choice (A), or a line
+opening the draft with Compact and Keep as a segmented control (B); with
+Compact chosen, Send's name and tooltip read "Compact and send" and
+"Summarize 245k tokens of history, then send" (`composer/compact-choice`).
+The drawing agent recommends A, the 2026-12-07 design review B; the owner
+chooses.
 
 A lost Send or Queue reply keeps the draft in place. Enter retries the unchanged draft through the existing composer. The toolbar keeps its regular Send or Stop control.
 
@@ -413,11 +422,14 @@ expand the implementation scope above.
   The popover's first sample, shared Codex runtime, partial, failed and
   uncounted-window states and Keep awake's refused assertion are pending
   variants for the owner, none built (`status-bar/resource-keep-awake-states`):
-  recommended A shows CPU as a dash until measured, the shared runtime as one
-  row naming its Sessions, the other states as notes under the rows, and a
-  warning dot with the reason under the menu header; B puts the states in the
-  header, groups the shared runtime's Sessions as rows that open, and tints
-  the cup with a well in the menu.
+  A shows the first sample's memory with CPU as a dash until the next
+  reading, the shared runtime as one row naming its Sessions, the other
+  states as notes under the rows; B puts the states in the header and groups
+  the shared runtime's Sessions as rows that open; C is A with B's group. The
+  drawing agent recommends A, the 2026-12-07 design review C; the owner
+  chooses. Keep awake refused: a warning mark in the dot's place with the
+  reason under the menu header (A, recommended by both), or a tinted cup
+  with a well in the menu (B).
 
 ## Fixture entry points
 

@@ -176,39 +176,63 @@ looked at them yet.
 **Session fork (2026-12-07).** Fork from this response, the fork marker,
 inherited history, Bring back, the staged transfer in the source's composer
 and the line on a message that carried a fork have no approved reference.
-They are pending composites at `217e319e`, two variants each for owner review
+They are pending composites at `9316f748`, two variants each for owner review
 on [GEN-67](https://linear.app/gencberke/issue/GEN-67), built from the reply
-actions, the faint notice line, the Skill pill, the composer tray, the window
-bar and the Session menu; nothing is wired. Recommended (A):
+actions, the faint notice line, the Skill pill, the composer tray and the
+window bar; the Session menu variant is drawn by fixture support, not by
+`SessionMenu`. Nothing is wired. Recommended (A):
 `session-timeline/session-fork:replyActionA`, `markerA`, `inheritedUnsentA`,
 `inheritedBoundA` and `carriedLineA`, `composer/fork-transfer:stagedPillA`
 and `session-view/bring-back:windowBarA`. For comparison (B): `replyActionB`,
 `markerB`, `inheritedUnsentB`, `inheritedBoundB`, `carriedLineB`,
-`stagedTrayB`, `sessionMenuB`, `sessionMenuBUnavailable` and
-`sessionMenuBBusy`. They name the action "Bring back to <source title>" (the
-spec's open question 4) and show Remove on the staged transfer (open
-question 3). No independent design review has looked at them yet.
+`stagedTrayB`, `sessionMenuB` and `sessionMenuBUnavailable`. Narrow:
+`markerNarrow`, `stagedNarrow` and `windowBarANarrow`. The action is "Bring
+back to <source title>", with `windowBarAMergeBack` showing T3 Code's "Merge
+back" for the spec's open question 4; Remove on the staged transfer is open
+question 3; the Bring back glyph (Fork's reversed) needs the owner's OK.
 
-**Compaction (2026-12-07).** The compaction notice beyond its completed line
-and the composer's Compact/Keep choice have no approved reference. They are
-pending composites at `eb125276`, for owner review on
-[GEN-73](https://linear.app/gencberke/issue/GEN-73); nothing is wired.
-Recommended (A): `session-timeline/compaction-notice:noticeA` (Stop only in
-the composer) and `composer/compact-choice:chipA`, `chipAOpen` and
-`chipANarrow`. For comparison (B): `noticeB` (Stop on the running line),
-`lineB` and `lineBNarrow`. No independent design review has looked at them
-yet.
+**Compaction (2026-12-07).** The compaction notice beyond its completed line,
+the composer's Compact/Keep choice and the "Compact idle sessions" setting
+have no approved reference. They are pending composites at `e1047d78`, for
+owner review on [GEN-73](https://linear.app/gencberke/issue/GEN-73); nothing
+is wired. Notice: `session-timeline/compaction-notice:noticeA` (Stop only in
+the composer), `noticeB` (Stop also on the running line) and `noticeNarrow`.
+Choice: `composer/compact-choice:chipA`, `chipAOpen` and `chipANarrow` (a
+chip at the track's end whose label never collapses), and `lineB` and
+`lineBNarrow` (a segmented line opening the draft). Setting:
+`settings/compaction-setting:compactIdleSessions`,
+`compactIdleSessionsBeforeExpiry` and `compactIdleSessionsNever`.
 
 **Resource usage and Keep awake states (2026-12-07).** The resource
 popover's first sample, shared runtime, partial, failed and uncounted-window
 states and Keep awake's refused assertion have no approved reference; the
 measured and idle popover and the On/Agent/Off menu keep theirs. They are
-pending composites at `8cb4bb47`, for owner review on
+pending composites at `abe10e5b`, for owner review on
 [GEN-44](https://linear.app/gencberke/issue/GEN-44), in
-`status-bar/resource-keep-awake-states`: recommended `resources*A` and
-`keepAwakeFailedA*`, drawn by the planned components, and for comparison
-`resources*B` and `keepAwakeFailedB*`, drawn by fixture support. No
-independent design review has looked at them yet.
+`status-bar/resource-keep-awake-states`: `resources*A` and
+`keepAwakeFailedA*`, drawn by the planned components; `resources*B` and
+`keepAwakeFailedB*`, drawn by fixture support; and
+`resourcesSharedRuntimeC`, A with B's shared-runtime group, the only state
+in which C differs from A.
+
+**Design review of the fork, compaction and resource variants
+(2026-12-07).** An independent design review (Claude Opus 5.5,
+design-reviewer) read the three entries above, and its fixes are in the pins
+given there: delivery-neutral and wrapping carried lines; a true source-side
+marker line; inherited replies keep their time; Bring back labelled by its
+verb with its source in its name and tooltip, focus kept while busy, a
+non-Return glyph, Merge back drawn, the menu's unseeable busy state removed;
+the staged pill names itself and refuses through the composer's own line;
+no collapse-all glyph on the notice or the chip, one working sign, the chip's
+label kept when narrow and in its own slot, keyboard tooltips on line B; the
+compaction setting drawn; resource C added, the first sample's header and
+note reworded, B's retried failure no longer red and no empty CPU cell;
+Keep awake says "computer", marks a refusal by shape, not color alone,
+describes its menu by the reason and keeps B's tint readable and open.
+Recommendations differ on two surfaces, for the owner to choose: the
+Compact/Keep choice (the drawing agent recommends A, the review B) and the
+resource popover (the agent A, the review C). On the other eight both
+recommend A.
 
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
