@@ -1749,6 +1749,153 @@ async fn an_explicit_title_starts_no_title_generation() {
     fixture.script.release("hold:caller");
 }
 
+/// An instance offering only Full access and no Plan, as OpenCode does
+/// (D-76): the first instance's peer with every narrower mode and Plan gone.
+#[derive(Clone)]
+struct FullOnly(Peer);
+
+#[async_trait]
+impl Provider for FullOnly {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+
+    fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
+        self.0.runtime_reuse_key(launch)
+    }
+
+    fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+        let mut catalog = self.0.work_mode_catalog()?;
+        catalog
+            .runtime_modes
+            .retain(|mode| mode.level == PermissionLevel::FullAccess);
+        catalog.default_modes = modes("full");
+        catalog.supports_plan = false;
+        Some(catalog)
+    }
+
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        self.0.descriptor()
+    }
+
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        self.0.inspect(workspace, registry).await
+    }
+
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        Arc::new(self.0.clone())
+            .prepare_version_owned(workspace, registry)
+            .await
+    }
+
+    async fn open_runtime(
+        &self,
+        launch: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        self.0.open_runtime(launch, events).await
+    }
+}
+
+/// GEN-302: an OpenCode Session offers only Full access, so it is a target
+/// only for a Full access caller. A narrower caller, inheriting or naming a
+/// level, and a caller in Plan, whatever its runtime mode, are refused as
+/// widening, by `start_session` and `delegate` alike, and nothing is
+/// created; a Full access caller starts it in Full access.
+#[tokio::test]
+async fn a_target_offering_only_full_access_takes_only_a_full_access_caller() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script {
+        checked: true,
+        ..Script::default()
+    });
+    let mut providers =
+        ProviderRegistry::new("default", Arc::new(Peer(script.clone(), false))).unwrap();
+    providers
+        .register("second", Arc::new(Peer(script.clone(), true)))
+        .unwrap();
+    providers
+        .register("opencode", Arc::new(FullOnly(Peer(script.clone(), false))))
+        .unwrap();
+    let engine = Engine::open_with_registry(
+        workspace.path().to_path_buf(),
+        providers,
+        store.path().to_path_buf(),
+    );
+    engine.set_agent_endpoint(ENDPOINT.url.clone());
+    let fixture = Fixture {
+        engine,
+        script,
+        endpoint: &ENDPOINT,
+        _workspace: None,
+    }
+    .keeping(workspace);
+    fixture.checked().await;
+    until(|| {
+        let state = fixture.engine.0.lock_state().unwrap();
+        state
+            .provider_checks
+            .get("opencode")
+            .is_some_and(|check| check.availability.is_some() && !check.checking)
+    })
+    .await;
+    let to_opencode = |message: &str, level: Option<&str>| StartSessionCall {
+        provider_instance: Some("opencode".into()),
+        permission_level: level.map(str::to_owned),
+        ..start_call(message)
+    };
+    let (_, edits) = fixture.session_in("edits", "hold:edits").await;
+    let plan = WorkModes {
+        runtime_mode: "full".into(),
+        interaction_mode: InteractionMode::Plan,
+    };
+    let (_, planner) = fixture.session_with(plan, "hold:planner").await;
+    let before = fixture.session_count();
+    for (caller, start) in [
+        (&edits, to_opencode("inherited", None)),
+        (&edits, to_opencode("named", Some("full"))),
+        (&planner, to_opencode("planned", None)),
+    ] {
+        assert_eq!(
+            code(fixture.start_session(caller, start).await),
+            AgentErrorCode::PermissionEscalationDenied
+        );
+    }
+    for caller in [&edits, &planner] {
+        let delegated = agent_delegate_tests::delegate_call("delegated");
+        let delegated = sphyrna_contracts::agent_calls::DelegateCall {
+            provider_instance: Some("opencode".into()),
+            ..delegated
+        };
+        assert_eq!(
+            code(fixture.delegate(caller, delegated).await),
+            AgentErrorCode::PermissionEscalationDenied
+        );
+    }
+    assert_eq!(fixture.session_count(), before, "nothing was created");
+
+    let (_, full) = fixture.session_in("full", "hold:full").await;
+    let started = fixture
+        .start_session(&full, to_opencode("allowed", None))
+        .await
+        .unwrap();
+    assert_eq!(started.provider_instance, "opencode");
+    assert_eq!(started.runtime_mode.as_deref(), Some("full"));
+    assert_eq!(started.interaction_mode, Some(InteractionMode::Default));
+    for hold in ["hold:edits", "hold:planner", "hold:full"] {
+        fixture.script.release(hold);
+    }
+}
+
 #[path = "agent_messages_tests.rs"]
 mod agent_messages_tests;
 
