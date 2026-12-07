@@ -382,8 +382,10 @@ impl Engine {
     }
 
     /// `wait`: pin the Turn, then return when it settles or at the deadline.
-    /// It subscribes before its first read and reads again on each change to
-    /// that Turn and whenever it fell behind the broadcast.
+    /// It subscribes before its first read and reads again when that Turn
+    /// settles, its Session goes away, or it fell behind the broadcast. Every
+    /// engine event still reaches it to be matched and discarded: the engine
+    /// has one broadcast and no settlement-only signal.
     async fn agent_wait(
         &self,
         credential: &AcceptedCredential,
@@ -416,7 +418,7 @@ impl Engine {
                 event = events.recv() => match event {
                     Ok(event) if !concerns(&event.update, &session_id, &seen.turn_id) => continue,
                     Err(RecvError::Closed) => return Err(endpoint_error()),
-                    // The Turn changed, or events were missed: read again.
+                    // The Turn settled, or events were missed: read again.
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                 },
                 _ = tokio::time::sleep_until(deadline) => {
@@ -502,13 +504,16 @@ impl Engine {
     }
 }
 
-/// Whether an engine event can change what a wait on this Turn returns.
-fn concerns(update: &EngineUpdate, session: &str, turn: &str) -> bool {
+/// Whether an engine event can end a wait on this Turn: the Turn settling or
+/// its Session going away. A working Turn changes with every Item, task,
+/// usage and model event, none of which ends the wait, so those are not
+/// read again.
+pub(super) fn concerns(update: &EngineUpdate, session: &str, turn: &str) -> bool {
     match update {
         EngineUpdate::TurnChanged {
             session_id,
             turn: changed,
-        } => session_id == session && changed.id == turn,
+        } => session_id == session && changed.id == turn && !changed.status.is_active(),
         EngineUpdate::SessionRemoved { session_id } => session_id == session,
         _ => false,
     }

@@ -1298,6 +1298,58 @@ async fn capabilities_reports_the_calling_turns_settings() {
     fixture.script.release("hold:caller");
 }
 
+/// A working Turn changes with every Item it starts and ends; only its
+/// settling can end a wait, so only that is read again (GEN-300, second
+/// outside review item 4).
+#[tokio::test]
+async fn a_wait_reads_again_only_when_its_turn_settles() {
+    let fixture = fixture();
+    let (target, _) = fixture.session("hold:target").await;
+    let turn = fixture
+        .engine
+        .read_session_control(&target)
+        .unwrap()
+        .latest_turn
+        .unwrap()
+        .id;
+    let mut events = fixture.engine.0.updates.subscribe();
+    for completed in [false, true] {
+        fixture.engine.ingest(
+            &target,
+            &turn,
+            ProviderEvent::ItemUpdated {
+                completed,
+                reference: "command".into(),
+                item_kind: ItemKind::CommandExecution,
+                text: String::new(),
+                work: None,
+            },
+        );
+    }
+    fixture.script.release("hold:target");
+    fixture.settled(&target, 0).await;
+    let mut changes = vec![];
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::TurnChanged {
+            session_id,
+            turn: changed,
+        } = &event.update
+            && session_id == &target
+        {
+            let concerns = agent_calls::concerns(&event.update, &target, &turn);
+            changes.push((changed.status, concerns));
+        }
+    }
+    assert!(
+        changes.iter().any(|(status, _)| status.is_active()),
+        "{changes:?}"
+    );
+    assert!(changes.iter().any(|(_, concerns)| *concerns), "{changes:?}");
+    for (status, concerns) in changes {
+        assert_eq!(concerns, !status.is_active(), "{status:?}");
+    }
+}
+
 /// An explicit title is kept, and no title generation is ever scheduled for
 /// it, not even one cancelled at once (GEN-300, second outside review
 /// item 6).
