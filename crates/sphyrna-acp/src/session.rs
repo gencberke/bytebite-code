@@ -232,11 +232,26 @@ impl Connection {
         config_id: &str,
         value: &str,
     ) -> Result<Vec<ConfigOption>, CallFailure> {
+        self.set_config_option_with_update_observing(session, config_id, value, |_, _| {})
+            .await
+    }
+
+    /// `set_config_option_with_update`, handing every other notification
+    /// that arrives while it waits to `notified` with its method and params
+    /// (OpenCode's background children report meanwhile, GEN-302).
+    pub async fn set_config_option_with_update_observing(
+        &mut self,
+        session: &str,
+        config_id: &str,
+        value: &str,
+        mut notified: impl FnMut(&str, &Value),
+    ) -> Result<Vec<ConfigOption>, CallFailure> {
         let reply = self
-            .call(
+            .call_observing(
                 "session/set_config_option",
                 json!({"sessionId": session, "configId": config_id, "value": value}),
                 HANDSHAKE_LIMIT,
+                &mut notified,
             )
             .await?;
         let options = config_options(&reply);
@@ -264,8 +279,9 @@ impl Connection {
                             None => {}
                         }
                     }
+                    Incoming::Notification { method, params } => notified(&method, &params),
                     Incoming::Request { id, .. } => self.refuse(&id).await?,
-                    Incoming::Response { .. } | Incoming::Notification { .. } => {}
+                    Incoming::Response { .. } => {}
                 }
             }
         })

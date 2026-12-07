@@ -665,6 +665,73 @@ async fn a_child_reports_between_turns_until_it_ends() {
     engine.shutdown().await;
 }
 
+/// A child that ends while the next Turn's settings are applied ends with
+/// OpenCode's word: its reply and its end, which arrive while the app waits
+/// for the setting, reach the child, so it does not stay running and keep
+/// its Session from being archived (GEN-302, fourth outside review).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_that_ends_while_settings_are_applied_ends() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-settings");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+    let state = |engine: &Engine| {
+        let child = children(engine, &session)[0].subagent.clone().unwrap();
+        (child.state, child.background)
+    };
+    assert_eq!(state(&engine), (SubagentState::Running, true));
+    // The free model's efforts, which its first Session reported.
+    let catalog = || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == "opencode")
+            .unwrap()
+    };
+    wait(|| {
+        catalog().availability.is_some_and(|availability| {
+            availability
+                .models
+                .iter()
+                .any(|model| model.id == FREE_MODEL && !model.efforts.is_empty())
+        })
+    })
+    .await;
+    let chosen = engine.dispatch(Command::ConfigureSessionModel {
+        command_id: "low".into(),
+        session_id: session.clone(),
+        expected_provider_instance: "opencode".into(),
+        expected_catalog_revision: catalog().catalog_revision.unwrap(),
+        model_selection: sphyrna_contracts::ModelSelection {
+            provider: "OpenCode".into(),
+            model: FREE_MODEL.into(),
+            effort: Some("low".into()),
+        },
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    wait(|| state(&engine).0 == SubagentState::Completed).await;
+    let child = children(&engine, &session)[0].clone();
+    assert_eq!(
+        child_said(&engine, &session, &child.id, ItemKind::AssistantMessage),
+        ["done later"]
+    );
+    let archived = engine.dispatch(Command::ArchiveSession {
+        command_id: "archive".into(),
+        session_id: session.clone(),
+    });
+    assert!(archived.accepted, "{archived:?}");
+    assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
+}
+
 /// Stop ends the Turn but not OpenCode's child (observed with 2.4.5): the
 /// child keeps running in the background and its command ends as OpenCode
 /// reports it, not as stopped.

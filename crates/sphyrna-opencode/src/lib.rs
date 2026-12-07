@@ -601,11 +601,37 @@ impl AttachedRuntime {
             .clone()
             .ok_or_else(|| CallFailure::Broken("OpenCode has no open conversation".into()))?;
         // OpenCode may report a new value only in the update after its reply.
+        // A child working in the background goes on reporting meanwhile.
+        let reports = child_reports(
+            &mut self.children,
+            self.background.as_ref(),
+            &session,
+            &self.launch.workspace,
+        );
         self.options = self
             .connection
-            .set_config_option_with_update(&session, &config_id, value)
+            .set_config_option_with_update_observing(&session, &config_id, value, reports)
             .await?;
         Ok(())
+    }
+}
+
+/// Pass a child's reports, read outside a Turn, to the background channel
+/// (`opencode/session/child_update`); without one they are not kept.
+fn child_reports<'a>(
+    children: &'a mut subagent::Children,
+    channel: Option<&'a BackgroundChannel>,
+    session: &'a str,
+    workspace: &'a Path,
+) -> impl FnMut(&str, &serde_json::Value) + 'a {
+    move |method, params| {
+        if method == subagent::CHILD_UPDATE
+            && let Some(channel) = channel
+        {
+            for event in children.notification(session, params, workspace) {
+                channel.emit_subagent(event);
+            }
+        }
     }
 }
 
@@ -633,20 +659,16 @@ impl AttachedRuntime {
     /// Settle what arrived since the last exchange, passing a child's
     /// reports to the background channel.
     async fn leave_idle(&mut self) -> Result<(), String> {
-        let (children, background, workspace) =
-            (&mut self.children, &self.background, &self.launch.workspace);
-        let session = self.session.as_deref();
-        self.connection
-            .leave_idle_observing(|method, params| {
-                if method == subagent::CHILD_UPDATE
-                    && let (Some(session), Some(channel)) = (session, background)
-                {
-                    for event in children.notification(session, params, workspace) {
-                        channel.emit_subagent(event);
-                    }
-                }
-            })
-            .await
+        let Some(session) = self.session.as_deref() else {
+            return self.connection.leave_idle().await;
+        };
+        let reports = child_reports(
+            &mut self.children,
+            self.background.as_ref(),
+            session,
+            &self.launch.workspace,
+        );
+        self.connection.leave_idle_observing(reports).await
     }
 }
 
@@ -729,17 +751,13 @@ impl ProviderRuntime for AttachedRuntime {
         let (Some(channel), Some(session)) = (&self.background, self.session.as_deref()) else {
             return RuntimeActivity::Exited(self.connection.wait_for_exit().await);
         };
-        let (children, workspace) = (&mut self.children, &self.launch.workspace);
-        let detail = self
-            .connection
-            .wait_for_exit_observing(|method, params| {
-                if method == subagent::CHILD_UPDATE {
-                    for event in children.notification(session, params, workspace) {
-                        channel.emit_subagent(event);
-                    }
-                }
-            })
-            .await;
+        let reports = child_reports(
+            &mut self.children,
+            Some(channel),
+            session,
+            &self.launch.workspace,
+        );
+        let detail = self.connection.wait_for_exit_observing(reports).await;
         RuntimeActivity::Exited(detail)
     }
 

@@ -21,7 +21,10 @@
 //! `redundant-update`, `subagent` (a delegation whose child runs a command
 //! that asks, starts a child of its own and ends within the prompt),
 //! `subagent-background` (the child works on after the prompt and asks
-//! between Turns), `subagent-stop` (Stop leaves the child running, as
+//! between Turns), `subagent-settings` (the child ends while the next
+//! Turn's effort is set: its reply before the setting's reply, which still
+//! reports the old value, its end before the update that confirms it),
+//! `subagent-stop` (Stop leaves the child running, as
 //! OpenCode 2.4.5 did), `subagent-failed` (a launch that fails and a child
 //! that fails), `large-listings` (models and configuration over
 //! 64 KiB), `large-version` (a version over 64 KiB), `slow-config` (`debug
@@ -157,6 +160,7 @@ fn main() {
                 mode: "build".into(),
                 loaded: false,
                 opted_in: false,
+                working_child: false,
                 prompts: 0,
                 withdrawn: vec![],
                 input: io::stdin().lines(),
@@ -305,6 +309,8 @@ struct Peer {
     loaded: bool,
     /// Whether `initialize` opted in to child session updates.
     opted_in: bool,
+    /// Whether `CHILD` still works after its prompt (`subagent-settings`).
+    working_child: bool,
     prompts: u32,
     /// Requests withdrawn with `$/cancel_request`; none may be answered.
     withdrawn: Vec<Value>,
@@ -463,12 +469,33 @@ impl Peer {
                 }
             }
         }
-        let reported = if self.scenario == "late-acknowledgement" {
+        // A child still working ends while the setting is applied: its
+        // reply comes before the setting's reply and its end after it.
+        let child_ends = std::mem::take(&mut self.working_child);
+        if child_ends {
+            self.child(
+                CHILD,
+                SESSION,
+                1,
+                "Echo probe",
+                text("agent_message_chunk", "done later"),
+            );
+        }
+        let reported = if self.scenario == "late-acknowledgement" || child_ends {
             before
         } else {
             self.config_options()
         };
         reply(id, json!({"configOptions":reported}));
+        if child_ends {
+            self.child_status(
+                CHILD,
+                SESSION,
+                1,
+                "Echo probe",
+                json!({"status":"completed"}),
+            );
+        }
         notify(json!({"sessionUpdate":"config_option_update",
                       "configOptions":self.config_options()}));
     }
@@ -718,6 +745,12 @@ impl Peer {
                     "Echo probe",
                     json!({"status":"completed"}),
                 );
+            }
+            "subagent-settings" if self.prompts == 1 => {
+                self.launch_child(LAUNCH, "Run echo later.");
+                notify(text("agent_message_chunk", "launched"));
+                self.end(id, "end_turn");
+                self.working_child = true;
             }
             "subagent-stop" => {
                 self.launch_child(LAUNCH, "Run sleep 30.");

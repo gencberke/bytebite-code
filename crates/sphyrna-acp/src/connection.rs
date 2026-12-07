@@ -207,6 +207,19 @@ impl Connection {
         params: Value,
         limit: Duration,
     ) -> Result<Value, CallFailure> {
+        self.call_observing(method, params, limit, |_, _| {}).await
+    }
+
+    /// `call`, handing each notification that arrives before the reply to
+    /// `notified` with its method and params, as `leave_idle_observing` does
+    /// between exchanges.
+    pub async fn call_observing(
+        &mut self,
+        method: &str,
+        params: Value,
+        limit: Duration,
+        mut notified: impl FnMut(&str, &Value),
+    ) -> Result<Value, CallFailure> {
         let id = self
             .request(method, params)
             .await
@@ -218,7 +231,8 @@ impl Connection {
                         id: answered,
                         result,
                     } if answered == id => return Ok::<_, String>(result),
-                    Incoming::Response { .. } | Incoming::Notification { .. } => {}
+                    Incoming::Response { .. } => {}
+                    Incoming::Notification { method, params } => notified(&method, &params),
                     Incoming::Request { id, .. } => self.refuse(&id).await?,
                 }
             }

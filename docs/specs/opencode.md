@@ -265,9 +265,10 @@ What the adapter does:
   background work; its reply so far closes and its running calls stay open,
   since OpenCode keeps it running. The
   runtime then reads between Turns and passes each child's reports to the
-  engine, until the child reports its end or the runtime ends. A child's
-  request between Turns is refused, since no Turn can answer it (GEN-68); a
-  child's report while a later Turn's settings are being applied is not read.
+  engine, until the child reports its end or the runtime ends, also while
+  a later Turn's settings are being applied (GEN-302, outside review 4). A
+  child's request between Turns is refused, since no Turn can answer it
+  (GEN-68).
 - The conversation's own reply after a child ends, arriving between Turns,
   is not shown (no prompt and no end signal carry it). It is in OpenCode's
   history of the conversation.
@@ -445,7 +446,8 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   fails is its failed call and a failed child keeps OpenCode's reason. Through
   the engine, the children and their work are history after a restart; a
   child still working when its Turn completes stays background work, reports
-  between Turns until it ends, and its request between Turns is refused; Stop
+  between Turns until it ends, also while the next Turn's effort is set
+  (`subagent-settings`), and its request between Turns is refused; Stop
   leaves the child running until OpenCode ends it.
 
 A Session's model report reaches the engine, and the reported efforts are
