@@ -1,9 +1,12 @@
 # OpenCode
 
-Status: agreed; the ACP client additions and the adapter's checks, descriptor
-and work-mode catalog are on `main` (GEN-302 slice 2). Turns are not built,
-and only acceptance builds register the provider until its visible rows exist
-(slice 3). The adapter is in M2 (D-71, D-74,
+Status: agreed; the ACP client additions, the adapter's checks, descriptor
+and work-mode catalog (GEN-302 slice 2) and Turns (slice 4: launch per mode,
+settings, approvals, questions, withdrawn requests, Stop and resume, scripted
+and live acceptance) are on `main`. Subagents (slice 4b), learned effort
+(slice 5), the slash menu list (slice 6) and the agent endpoint (slice 7) are
+not built. Its visible rows exist (slice 3), and only acceptance builds
+register the provider until `main.rs` does. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
 build plan the same day, and the lead decided the last two on 2026-12-07 (see
@@ -51,6 +54,12 @@ runtime pass only a configuration directory today, not a string such as
 mapping are in the Antigravity crate, not in the client, so the plan decides
 whether they are shared or adapted.
 
+(Settled by the slice 4 build, 2026-12-07.) What both adapters would
+otherwise carry twice moved into the client crate unchanged: Request
+bookkeeping and form mapping (each adapter names its agent and its own-words
+suffix), tool call items with edit patches, streamed replies and prompt
+blocks. Each adapter keeps its own Turn loop, approval policy and settings.
+
 ## Interface
 
 The adapter runs the installed `opencode acp` as a child process in the
@@ -79,10 +88,10 @@ OpenCode's shared background service during a Turn.
 
 | Capability | Value | Basis |
 | --- | --- | --- |
-| Continuation (follow-up, resume after restart) | yes | `session/load` in a fresh process replayed history and kept settings (observed); a follow-up prompt after it is not yet observed |
+| Continuation (follow-up, resume after restart) | yes | `session/load` in a fresh process replayed history and kept settings (observed); a follow-up after it completed (live OL2, 2026-12-07) |
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval, a pending question and a running command (observed) |
 | Approvals | yes, when a rule asks | `session/request_permission` with allow once and reject (observed) |
-| Questions | yes | A form `elicitation/create` from the `question` tool (observed; answering not yet observed) |
+| Questions | yes | A form `elicitation/create` from the `question` tool, answered on its card (live OL5, 2026-12-07) |
 | Steering a running Turn | later | Advertised in `initialize`; not tried |
 | Rollback | no | Not offered over ACP |
 | Fork | later | Advertised in `initialize`; not tried. Belongs to [Session fork](session-fork.md) |
@@ -116,10 +125,36 @@ value ranks after the user's global and project files, and the last matching
 rule wins. In Manual, Accept edits and Plan the app's asks therefore come after
 the user's own `deny` rules, so on their own they would make an action the
 user's configuration denies ask instead. The launch value therefore repeats
-the user's `deny` rules after the app's asks, read at launch from `opencode
---standalone debug agents`, so they stay denials (decision 8; P1 observed such
-a value resolving with the denies last). See the
-[plan](../plans/opencode-adapter.md#owner-answers-and-decisions).
+the user's `deny` rules after the app's asks, read at launch, so they stay
+denials (decision 8; P1 observed such a value resolving with the denies last).
+See the [plan](../plans/opencode-adapter.md#owner-answers-and-decisions).
+
+(Settled by the slice 4 build, 2026-12-07, observed with 2.4.5 and temp
+configuration.) The denials are read from `opencode --standalone debug
+config`, not `debug agents`: it lists each configuration source the user has
+(global, project, system or an inherited inline value) with its content
+normalized to the `permissions` list, including the older `permission` map,
+while `debug agents` mixes in OpenCode's own built-in agent rules (such as
+`browser * deny`). The `deny` rules of each source's top-level `permissions`
+are repeated in order. Agent rules (`agents.<name>.permissions`) rank after
+every global rule, the launch value's included, so the user's own agent
+rules need no repeating. A launch that cannot read them is refused with the
+reason; it never starts with the asks alone. The value Manual, Accept edits
+and Plan launch with is:
+
+```json
+{"permissions": [
+   {"action": "edit", "resource": "*", "effect": "ask"},
+   {"action": "shell", "resource": "*", "effect": "ask"},
+   …each of the user's deny rules, in order…],
+ "agents": {"plan": {"permissions": [
+   {"action": "edit", "resource": "*", "effect": "deny"},
+   {"action": "edit", "resource": "~/.opencode/plan/*", "effect": "allow"}]}}}
+```
+
+Full access sets no `OPENCODE_CONFIG_CONTENT`; one the user's own environment
+carries passes through unchanged. The runtime reuse key names the launch, so
+the engine never reuses a runtime across it.
 
 The adapter never answers with the `allow_always` option and never shows it,
 so no permission rule is saved. An approval offers Allow once and Deny.
@@ -201,7 +236,7 @@ them, so the acknowledged values are always the Turn's.
 | `tool_call` named `question` | No item |
 | Other tool calls | Tool activity, titled from `title` |
 | `usage_update {used, size, cost}` | Latest context usage. The cost is not shown |
-| Prompt result `usage` | Turn usage |
+| Prompt result `usage` | Turn usage. Not reported yet: it needs its own `TurnUsageSource` in the contracts, and whether `inputTokens` includes cached reads is not observed (slice 4, 2026-12-07) |
 | `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind |
 | `config_option_update` | No item |
 
@@ -228,6 +263,7 @@ Tool text is bounded as for the other adapters.
 | Failure | Required behavior |
 | --- | --- |
 | Executable missing or not runnable | The check names the path or folders searched. Sending is refused. |
+| The user's permission rules cannot be read | `opencode --standalone debug config` failed, timed out, printed more than 64 KiB or printed a form the app cannot read. The launch is refused with that reason and the Turn fails before `opencode acp` starts, because the app's asks alone would turn the user's denials into questions. Full access does not read them. |
 | Not signed in | Not yet observed. Show the agent's own error; never start a login. The 2.4.2 source answers a prompt whose provider failed authentication with the ACP `authRequired` error "provider authentication required" (read 2026-12-06). With no provider set up, `models` still lists OpenCode's free models (P2), so the check cannot detect a missing sign-in. |
 | Provider error during a Turn | Read from the 2.4.2 source: the prompt fails with JSON-RPC internal error `-32603`, the provider's message, and `data` holding `service`, `errorName` and, when known, the HTTP `status` and `retryAfterMs`. The Turn fails with that message. Whether a quota error arrives this way, and with which status, is not observed; until it is, no usage limit is detected (see the plan), and Resume after a usage limit is not offered for OpenCode Sessions, with no screen copy of its own (decision 9). |
 | Older release | Dismissible warning; work proceeds under the protocol checks. |
@@ -238,10 +274,49 @@ Tool text is bounded as for the other adapters.
 
 ## Acceptance scenarios
 
-To be written with the implementation, on the pattern of
-[Antigravity](antigravity.md#acceptance-scenarios): a scripted ACP peer for
-the adapter through a real process, then a few live cases against the
-installed CLI on the model the owner allows.
+On the pattern of [Antigravity](antigravity.md#acceptance-scenarios).
+
+Scripted, through real owned processes against `sphyrna-scripted-opencode`
+(`pnpm test:engine --suite sphyrna-opencode::process` and
+`--suite sphyrna-opencode::engine_sessions`):
+
+- A first Turn reads the user's rules, launches with the value above, opens a
+  conversation, applies the model and writes no prompt before each setting is
+  acknowledged; Accept edits and Plan launch with the same value (Plan sets
+  `plan`); Full access launches without it and reads nothing; the two
+  launches have different reuse keys.
+- A follow-up keeps its runtime; a restart loads the conversation without its
+  replayed history and sets `default` over the effort it restored; changing
+  to Full access starts a new runtime that loads the conversation.
+- Settings acknowledged only by the update after their reply are applied; a
+  refused setting, an effort for a model without one and unreadable rules
+  write no prompt; a missing conversation fails without a new one.
+- An edit approval shows Allow once and Deny, carries the request's diff to
+  the completed item and echoes the number id; a denial ends the Turn
+  Interrupted with its notice; Accept edits answers the edit and shows the
+  command; Full access answers both.
+- A question form is one card answered under `q0`/`q0_custom`, and the
+  `question` tool is not work; a withdrawn request closes as cancelled
+  without an answer; Stop during an approval, a question or a command sends
+  `session/cancel`, and nothing answers the withdrawn request.
+- A process exiting without a result, a malformed frame and a provider
+  failure fail the Turn; the failure carries no usage limit.
+
+Live, on `opencode/deepseek-v4.1-flash-free` at `low` with OpenCode 2.4.5,
+2026-12-07, through the engine (ignored tests in `engine_sessions`, run from
+staged binaries; each conversation deleted afterwards with `session/delete`):
+
+| Case | What engine state showed |
+| --- | --- |
+| OL1 first message and follow-up | Two Turns Completed on one runtime, replies `one` and `two`, model resolved as asked |
+| OL2 restart and resume | After a new engine, the same conversation reference, a third Turn Completed with reply `three`, no replayed items |
+| OL3 one approval each way | Allow once: file change Succeeded, file written, Turn Completed. Deny: file change Declined, notice "OpenCode ended this Turn because you denied a step.", Turn Interrupted, no file |
+| OL4 Stop during a command (Full access) | Turn Interrupted; the `sleep 47` process present before Stop and gone after it |
+| OL5 one question | One question card, answered Blue; Request Resolved; reply `Blue`; no `question` work item |
+
+The engine still shows the stopped command's item as running: updates that
+arrive between Stop and the prompt result are dropped, as for Antigravity.
+Subagents (OL6) belong to slice 4b.
 
 ## Owner decisions
 

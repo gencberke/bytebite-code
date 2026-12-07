@@ -38,8 +38,10 @@ Use the affected revision and its issue when comparing a changed surface.
   adapter is in M2 ([GEN-302](https://linear.app/gencberke/issue/GEN-302)); the
   owner settled its spec's questions on 2026-12-06 (D-74 and the spec's Owner
   decisions), and its [build plan](plans/opencode-adapter.md) is on `main`.
-  Slice 1, the ACP client additions, is on `main` with its review's changes
-  applied; the plan lists the slices that follow.
+  Slices 1 (the ACP client additions), 2 (the checks) and 4 (Turns, with
+  scripted and live acceptance) are on `main`, and slice 3's visible rows wait
+  for the owner; acceptance builds register the provider, and the real app's
+  registration in `main.rs` is left. The plan lists the slices that follow.
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window
@@ -84,7 +86,7 @@ Use the affected revision and its issue when comparing a changed surface.
   (fork, compaction, resource usage and Keep awake) were revised from the
   findings the same day and stay drafts; their new surfaces have pending
   design variants in the [checkpoint](design/ui-implementation-checkpoint.md).
-  The next steps are GEN-302 slices 2 and 3, GEN-300 slices 4 to 6, then
+  The next steps are GEN-302's `main.rs` registration, GEN-300 slices 4 to 6, then
   GEN-69 and GEN-301. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3

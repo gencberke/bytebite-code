@@ -355,8 +355,8 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
 | `sphyrna-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the tool definitions. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
-| `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations. It names no agent. | provider, runtime |
-| adapter crates | `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity` and `sphyrna-opencode`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`; the OpenCode adapter has its checks only so far and will use it for Turns (GEN-302). | contracts, provider, runtime |
+| `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations, and what the ACP adapters share above the wire (prompt blocks, streamed replies, tool call items, Request bookkeeping). It names no agent. | contracts, provider, runtime |
+| adapter crates | `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity` and `sphyrna-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `sphyrna-acp` (GEN-302). | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
 Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude and Antigravity adapters and supplies the
@@ -558,6 +558,12 @@ its public entry and the modules listed after it.
 | `session_update` | Reading `session/update` notifications and keeping each tool call whole across partial changes |
 | `permission` | Reading `session/request_permission` and building its responses |
 | `elicitation` | Reading a form `elicitation/create` request into its fields and building its responses |
+| `cancel_request` | Reading the request id an agent's `$/cancel_request` withdraws |
+| `request` | Approvals, choice questions and forms as Requests, their cards and their native answers; each adapter names its agent and its own-words field (`RequestWording`) |
+| `tool_item` | Tool calls as command, file change and tool work |
+| `edit_patch` | A patch between an edit's old and new text |
+| `streams` | Reply and reasoning chunks as streamed items |
+| `prompt_blocks` | Prompt content blocks for text and attachments |
 
 **`sphyrna-antigravity`** (the Antigravity adapter, `AntigravityProvider`)
 
@@ -565,19 +571,20 @@ its public entry and the modules listed after it.
 | --- | --- |
 | `lib.rs` | `AntigravityProvider`, its checks, and the attached runtime with its conversation and settings |
 | `turn` | One prompt: streamed replies and reasoning, tool calls, tasks, usage, Requests and Stop |
-| `request` | Approvals from permission requests, questions from forms, and their native answers |
-| `tool_item` | Tool calls as command, file change and tool work |
-| `edit_patch` | A patch between an edit's old and new text |
+| `request` | Antigravity's approvals and permission-method questions, and its form wording, on the shared Request code |
 | `catalog` | The model catalog from `agy models` |
 | `permission_mode` | The app's permission modes and Antigravity's `mode` setting |
 | `compatibility` | Antigravity's version policy |
-| `attached_input` | Prompt content blocks for attachments |
 
-**`sphyrna-opencode`** (the OpenCode adapter, `OpenCodeProvider`; checks only until GEN-302 slice 4)
+**`sphyrna-opencode`** (the OpenCode adapter, `OpenCodeProvider`)
 
 | Module | Owns |
 | --- | --- |
-| `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor and work-mode catalog; `open_runtime` refuses until Turns are built |
+| `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor, work-mode catalog and runtime reuse key, and the attached runtime with its conversation and settings |
+| `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context use, Requests, withdrawn requests, denials and Stop |
+| `request` | Approvals answered per mode and OpenCode's form wording, on the shared Request code |
+| `launch_rules` | The `OPENCODE_CONFIG_CONTENT` value: the app's asks, the user's denials read from `opencode --standalone debug config`, and Plan's policy |
+| `permission_mode` | The app's permission modes, OpenCode's agents and the two launches |
 | `catalog` | The model catalog from `opencode --standalone models` |
 | `compatibility` | OpenCode's version policy and reading `opencode --version` |
 
@@ -591,7 +598,7 @@ its public entry and the modules listed after it.
 | `bin/sphyrna-fake-provider` | The scripted fake provider |
 | `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
 | `bin/sphyrna-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
-| `bin/sphyrna-scripted-opencode` | A scripted OpenCode peer for tests: `--version` and `--standalone models` so far |
+| `bin/sphyrna-scripted-opencode` | A scripted OpenCode peer for tests: `--version`, `--standalone models`, `--standalone debug config` and the ACP server |
 
 **`sphyrna-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
 

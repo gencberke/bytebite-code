@@ -9,7 +9,7 @@ Evidence is in the [protocol findings](../reference/opencode-protocol-findings.m
 and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 2026-12-06 from `main` `1374b036`. Slice 1, the ACP client additions, is on
 `main` since 2026-12-07, and slice 2, the checks, followed the same day
-(registered in acceptance builds only; see slice 2).
+(registered in acceptance builds only; see slice 2), then slice 4, Turns.
 
 ## Goal and user outcome
 
@@ -251,6 +251,44 @@ windows: run only the named ones, after saying so.
    `pnpm test:engine --suite sphyrna-opencode::engine_sessions` (a Session
    keeps its runtime between Turns and reopens its conversation), and
    `sphyrna-antigravity::process` again if shared code moved.
+
+   Built (2026-12-07). Shared or copied: the lead chose the smallest change
+   that leaves Antigravity's behaviour and tests untouched, sharing only what
+   both adapters would otherwise carry twice. `sphyrna-acp` gained, moved
+   unchanged from `sphyrna-antigravity`, `request.rs` (Request bookkeeping,
+   choice questions and form mapping; `RequestWording` names the agent and
+   the own-words suffix, `_other` or `_custom`), `tool_item.rs` and
+   `edit_patch.rs`, `streams.rs` (streamed replies) and `prompt_blocks.rs`;
+   their unit tests moved with them, and Antigravity's `request.rs` keeps its
+   approval policy and permission-method questions. Each adapter keeps its
+   own Turn loop: OpenCode's leaves out subagents, the steps tool and the
+   command list, answers no open request on Stop, settles `$/cancel_request`
+   as `RequestCancelled`, ends a denial Interrupted with its notice, keeps an
+   edit's diff from its request (the completed update carries none) or builds
+   it from `rawInput {path, content}`, and reports no Turn usage yet (see
+   below). The OpenCode crate adds `turn.rs`, `request.rs`,
+   `permission_mode.rs` and `launch_rules.rs`; no `model_options.rs` or
+   `command_catalog.rs` until slices 5 and 6.
+
+   Settled by the build: the user's denials are read from `opencode
+   --standalone debug config` (each source's normalized `permissions`), not
+   `debug agents`, which mixes in OpenCode's own built-in agent rules (spec,
+   Runtime modes); a launch that cannot read them is refused. Every setting
+   goes through `set_config_option_with_update`. A Turn with an effort for a
+   model offering none is refused before the prompt. The agent endpoint's
+   grant, if the engine passes one, is withdrawn until slice 7.
+
+   Checks (2026-12-07): `pnpm test:engine --suite sphyrna-opencode::process`
+   (22 passed), `--suite sphyrna-opencode::engine_sessions` (4 passed),
+   `--suite sphyrna-opencode::sphyrna_opencode` (4), `--suite sphyrna-acp`
+   (23), Antigravity's `process` (28), `engine_sessions` (2),
+   `agent_endpoint` (4) and unit tests (15), all passing; `pnpm
+   check:rust-boundaries`. Each new behaviour's test was seen failing with
+   its code removed. Live OL1–OL5 passed once each (OL1/OL2 after one retry
+   for a test-harness fault), recorded in the spec's acceptance scenarios.
+   Not done: Turn usage needs `TurnUsageSource::OpenCodePromptResult`, a
+   contract change that regenerates TypeScript, left to the lead; the
+   `main.rs` registration waits for slice 3's rows.
 4b. **Subagents** (after slice 4). See
    [Subagents on OpenCode](#subagents-on-opencode). Checks: scripted peer
    cases for a child created, running, completed, failed and interrupted by
@@ -312,7 +350,9 @@ windows: run only the named ones, after saying so.
 
    Usage-limit resume needs no words on screen (decision B): the specs
    record that Resume is not offered for OpenCode Sessions.
-9. **Native and live acceptance.** Scripted native cases (name, then run only
+9. **Native and live acceptance.** Live OL1–OL5 ran with slice 4 through the
+   engine on 2026-12-07 (spec, Acceptance scenarios); OL6 waits for slice 4b.
+   Scripted native cases (name, then run only
    these, after saying so): OC1 an edit approval answered Allow once; OC2 a
    question form answered on one card; OC3 Stop during an approval, with no
    answer written to the withdrawn request; OC4 a denial ending the Turn with
@@ -459,9 +499,10 @@ decisions 8 and 9:
 - **A. The user's denials in Manual.** P1 showed the app's asks come after the
   user's own `deny` rules, so a denied action would ask instead. In Manual and
   Accept edits the user's `deny` rules stay denials: the launch value repeats
-  them after the app's asks (read at launch from `opencode --standalone debug
-  agents`; observed in P1 to resolve with the denies last). Plan shares that
-  launch.
+  them after the app's asks (read at launch; observed in P1 to resolve with
+  the denies last). Plan shares that launch. (The slice 4 build reads them
+  from `opencode --standalone debug config` instead of `debug agents`; see
+  slice 4.)
 - **B. Usage-limit resume on OpenCode.** Resume after a usage limit is not
   offered for OpenCode Sessions. The specs record it; no new screen copy.
 
@@ -597,14 +638,20 @@ afterwards, and `ps` showed no OpenCode process left.
 GEN-68 and GEN-300 slice 1 are on `main` (2026-12-06), and slice 1 here
 followed on 2026-12-07 (fast-forward ending at `97613415`); `pnpm check
 --quick` passed on the merged tree (`artifacts/check/2026-12-06T23-19-19.439Z`).
-Slice 2 followed on 2026-12-07 (see its entry under [Slices](#slices)). Next:
-slice 3, the visible rows, together with the `main.rs` registration, then
-slice 4. Questions A and B are decided (see
+Slice 2 followed on 2026-12-07 (see its entry under [Slices](#slices)), and
+slice 4, Turns, the same day, beside slice 3's rows. With Turns working and
+the rows built, OpenCode is ready to be registered in `main.rs` beside
+Antigravity (left by both slices). Then slices 4b, 5, 6 and 7. Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
 ## Implementation review
 
-- **State:** `review required` for the fixes made after the review of
+- **Slice 4 state:** `review required`. Built and checked on 2026-12-07 (see
+  slice 4); no independent review yet. Points for the reviewer: the code
+  moved into `sphyrna-acp` (Antigravity's suites passed unchanged), Stop
+  writing nothing to open requests and answering only requests still open at
+  the prompt's end, and the launch value per mode.
+- **Slice 1 state:** `review required` for the fixes made after the review of
   `2685ae90`. All six findings are fixed, slice 1 is on `main` since
   2026-12-07, and `pnpm check --quick` passed on the merged tree
   (`artifacts/check/2026-12-06T23-19-19.439Z`).
