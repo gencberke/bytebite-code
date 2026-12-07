@@ -25,6 +25,8 @@ use tokio::{
 };
 
 const USAGE_PREDECESSOR_REQUEST: &str = "sphyrna:latest-turn";
+/// The agent endpoint's entry in a thread's configuration.
+const AGENT_SERVER_KEY: &str = "mcp_servers.bytebite-code";
 pub(crate) const SETTINGS_READ_PREFIX: &str = "sphyrna:thread-settings:";
 
 /// What Codex confirmed while the Turn started.
@@ -195,6 +197,17 @@ pub(crate) async fn attach(
     });
     if runtime.shared() {
         params["config"]["thread_unload_delay_secs"] = json!(0);
+    }
+    if let Some(grant) = &request.agent_endpoint {
+        // The thread keeps this server, and so this credential, while it is
+        // loaded. Only this key is set, so the user's own servers stay; the
+        // endpoint enforces the caller's permission ceiling, so its tools run
+        // without asking in every mode (GEN-300).
+        params["config"][AGENT_SERVER_KEY] = json!({
+            "url": grant.url,
+            "http_headers": {"Authorization": grant.authorization},
+            "default_tools_approval_mode": "approve",
+        });
     }
     let method = if let Some(reference) = &request.conversation_reference {
         params["threadId"] = json!(reference);

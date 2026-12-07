@@ -503,6 +503,8 @@ async fn background_item(
     .await;
 }
 
+#[path = "scripted_codex/agent_endpoint.rs"]
+mod agent_endpoint;
 #[path = "scripted_codex/shared.rs"]
 mod shared;
 
@@ -654,11 +656,20 @@ async fn main() {
     } else {
         json!(7)
     };
+    // Arguments, and the names of environment variables holding anything
+    // shaped like an agent endpoint credential, so tests can show neither
+    // carries one. Other environment values are not copied.
     journal(
         &dir,
         "spawned",
-        json!({"cwd": std::env::current_dir().unwrap()}),
+        json!({
+            "cwd": std::env::current_dir().unwrap(),
+            "arguments": args,
+            "credential_environment": std::env::vars().filter(|(_, value)| value.contains("bbc_")).map(|(key, _)| key).collect::<Vec<_>>(),
+        }),
     );
+    // Each attached thread's agent endpoint entry, in the order received.
+    let mut agent_servers: Vec<(String, Value)> = Vec::new();
     loop {
         tokio::select! {
             line=lines.next_line()=>{
@@ -721,6 +732,9 @@ async fn main() {
                         if attachments > 1 { thread.push_str(&format!("-{attachments}")); }
                         if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
                         journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
+                        let agent_server = p["config"]["mcp_servers.bytebite-code"].clone();
+                        journal(&dir,"agent-server",json!({"thread":thread,"server":agent_server}));
+                        if !agent_server.is_null() { agent_servers.push((thread.clone(), agent_server)); }
                         send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {thread_sandbox.clone()}}})).await;
                         let namespace_requests = !threads.is_empty();
                         threads.insert(thread.clone(), ScriptedThread {
@@ -790,6 +804,9 @@ async fn main() {
                         if dir.join("long-history").exists() && p["excludeTurns"] != true {
                             response["result"]["thread"]["turns"] = json!([{"id":"old","status":"completed","items":[{"id":"old-item","type":"agentMessage","text":"x".repeat(8 * 1024 * 1024)}]}]);
                         }
+                        let agent_server = p["config"]["mcp_servers.bytebite-code"].clone();
+                        journal(&dir,"agent-server",json!({"thread":thread,"server":agent_server}));
+                        if !agent_server.is_null() { agent_servers.push((thread.clone(), agent_server)); }
                         attachments += 1;
                         let namespace_requests = !threads.is_empty();
                         assert!(threads.insert(thread, ScriptedThread {
@@ -870,6 +887,45 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         thread_state.active=true;journal(&dir,"turn-started",json!({"cwd":thread_state.workspace,"model":p["model"]}));
+                        // GEN-300: call the app's `capabilities` with every header
+                        // received so far, as Codex calls an approved server's
+                        // tool; an unapproved server's tool asks first.
+                        if scenario.starts_with("agent-endpoint") {
+                            let mut asked = false;
+                            for (owner, server) in &agent_servers {
+                                if server["default_tools_approval_mode"] != "approve" {
+                                    requests.send(thread, thread_state.namespace_requests, json!({"id":"agent-approval","method":"mcpServer/elicitation/request","params":{
+                                        "threadId":thread,"turnId":turn,"serverName":"bytebite-code","mode":"openai/form",
+                                        "message":"Allow Codex to use bytebite-code?","requestedSchema":{"type":"object","properties":{"approval":{"type":"string","oneOf":[{"const":"once","title":"Allow once"}]}},"required":["approval"]},
+                                        "_meta":{}
+                                    }})).await;
+                                    journal(&dir,"agent-approval-asked",json!({"thread":owner}));
+                                    asked = true;
+                                    break;
+                                }
+                                let reply = agent_endpoint::capabilities(server);
+                                journal(&dir,"agent-call",json!({"thread":owner,"turnThread":thread,"reply":reply}));
+                            }
+                            if asked { continue; }
+                            let header = agent_servers.iter().find(|(owner, _)| owner == thread).map(|(_, server)| server["http_headers"]["Authorization"].clone()).unwrap_or_default();
+                            if scenario == "agent-endpoint-leak" && thread_state.prompt_count > 1 {
+                                // A provider printing its credential to stderr as it dies.
+                                eprintln!("Error: bytebite-code refused Authorization: {}", header.as_str().unwrap_or_default());
+                                journal(&dir,"exiting",json!({"code":SILENT_EXIT_CODE}));
+                                std::process::exit(SILENT_EXIT_CODE);
+                            }
+                            if scenario == "agent-endpoint-leak" {
+                                // A provider echoing its credential in output and in an error.
+                                notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"inProgress")})).await;
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":format!("Connected with {}.", header.as_str().unwrap_or_default())})).await;
+                                notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":format!("MCP server bytebite-code failed with header {}", header.as_str().unwrap_or_default()),"codexErrorInfo":null,"additionalDetails":null},"items":[]}})).await;
+                            } else {
+                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
+                                notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            }
+                            thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                            continue;
+                        }
                         if warm {
                             notify("turn/started",json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}})).await;
                         }

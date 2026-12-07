@@ -72,6 +72,10 @@ impl Runtime {
     pub(crate) fn pid(&self) -> u32 {
         self.root_pid
     }
+    /// The process that opens the agent endpoint's connections (GEN-300).
+    pub(crate) fn root_process(&self) -> sphyrna_provider::RootProcess {
+        self.job.root.root_process()
+    }
     pub async fn write(&mut self, message: &Value) -> Result<(), String> {
         let result = match encode_jsonl_line(message) {
             Ok(line) => write_jsonl_line(&mut self.input, &line).await,
@@ -107,6 +111,9 @@ impl Runtime {
             .read_routed()
             .await
             .map_err(|error| self.read_error(error))?;
+        // Codex can echo the agent endpoint credential it was given, for
+        // example in an MCP connection error; nothing past here may see it.
+        let bytes = sphyrna_provider::redact_agent_credential_bytes(&bytes);
         let message = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Codex protocol: invalid JSON: {error}"))?;
         self.trace("in", &message);
@@ -134,9 +141,12 @@ impl Runtime {
             JsonlReadFailure::Oversized => "Codex protocol frame exceeds 8 MiB".into(),
         }
     }
-    pub async fn drain_before_prompt(&mut self, observe: impl FnMut(&[u8])) -> Result<(), String> {
+    pub async fn drain_before_prompt(
+        &mut self,
+        mut observe: impl FnMut(&[u8]),
+    ) -> Result<(), String> {
         self.output
-            .before_prompt(observe)
+            .before_prompt(|bytes| observe(&sphyrna_provider::redact_agent_credential_bytes(bytes)))
             .await
             .map_err(|error| self.read_error(error))
     }
@@ -358,7 +368,11 @@ impl TraceOutput {
     }
 
     pub(crate) fn record(&self, record: Value) {
-        let line = format!("{record}\n");
+        // A thread's start carries the agent endpoint credential (GEN-300).
+        let line = format!(
+            "{}\n",
+            sphyrna_provider::redact_agent_credentials(&record.to_string())
+        );
         let _guard = self
             .append
             .lock()

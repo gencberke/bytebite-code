@@ -19,6 +19,7 @@ shlex = "2"
 tokio.workspace = true
 
 [dev-dependencies]
+sphyrna-agent-endpoint = { path = "../sphyrna-agent-endpoint" }
 sphyrna-claude = { path = "../sphyrna-claude" }
 libc = "0.2"
 sphyrna-provider-test-support = { path = "../sphyrna-provider-test-support" }

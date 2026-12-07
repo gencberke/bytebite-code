@@ -230,6 +230,8 @@ pub(crate) struct Host {
     stop: watch::Sender<bool>,
     version: String,
     rate_limits: RateLimits,
+    /// Every thread's agent endpoint connection comes from this process.
+    root: sphyrna_provider::RootProcess,
 }
 
 impl Host {
@@ -238,6 +240,7 @@ impl Host {
         let (stop, closing) = watch::channel(false);
         let (status, current) = watch::channel(Status::Running);
         let rate_limits = RateLimits::default();
+        let root = runtime.root_process();
         tokio::spawn(serve(
             runtime,
             receive,
@@ -251,6 +254,7 @@ impl Host {
             stop,
             version,
             rate_limits,
+            root,
         }
     }
 }
@@ -275,6 +279,9 @@ impl SharedProviderRuntime for Host {
         };
         let modes = launch.work_modes.clone().unwrap_or_else(default_modes);
         let policy = ModePolicy::for_id(&modes.runtime_mode)?;
+        if let Some(grant) = &launch.agent_endpoint {
+            grant.origin.bind(self.root);
+        }
         events
             .send(ProviderEvent::VersionDetected {
                 version: self.version.clone(),

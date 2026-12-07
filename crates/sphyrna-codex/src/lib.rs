@@ -706,6 +706,9 @@ impl Provider for CodexProvider {
         .await?;
         #[cfg(feature = "measure")]
         measurement::provider_spawned(runtime.pid(), &request.workspace);
+        if let Some(grant) = &request.agent_endpoint {
+            grant.origin.bind(runtime.root_process());
+        }
         Ok(Box::new(AttachedRuntime::new(
             runtime.into(),
             request,
