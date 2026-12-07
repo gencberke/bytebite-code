@@ -1281,6 +1281,23 @@ async fn a_caller_in_plan_has_the_narrowest_ceiling_whatever_its_runtime_mode() 
     fixture.script.release("hold:target");
 }
 
+/// `capabilities` describes the calling Turn, which the mutations enforce,
+/// not the settings the user chose meanwhile for the Session's next Turn
+/// (GEN-300, second outside review item 8).
+#[tokio::test]
+async fn capabilities_reports_the_calling_turns_settings() {
+    let fixture = fixture();
+    let (caller, token) = fixture.session_in("edits", "hold:caller").await;
+    fixture.configure(&caller, modes("full"));
+    match fixture.call(&token, AgentCall::Capabilities).await {
+        Ok(Some(AgentReply::Capabilities(capabilities))) => {
+            assert_eq!(capabilities.caller.runtime_mode.as_deref(), Some("edits"));
+        }
+        other => panic!("unexpected answer {other:?}"),
+    }
+    fixture.script.release("hold:caller");
+}
+
 /// An explicit title is kept, and no title generation is ever scheduled for
 /// it, not even one cancelled at once (GEN-300, second outside review
 /// item 6).

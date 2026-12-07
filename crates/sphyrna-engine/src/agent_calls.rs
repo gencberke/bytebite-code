@@ -789,15 +789,11 @@ fn capabilities(state: &State, scope: &CallerScope) -> Result<AgentCapabilities,
         .get(&scope.session_id)
         .ok_or(AgentCallFailure::InvalidCredential)?
         .detail;
+    // The calling Turn's settings, which `start_session` and `stop_session`
+    // hold the caller to, not those the user chose for its next Turn.
     let latest = session.turns.last();
-    let selection = session
-        .next_model_selection
-        .as_ref()
-        .or(latest.map(|turn| &turn.model_selection));
-    let modes = session
-        .next_work_modes
-        .as_ref()
-        .or(latest.and_then(|turn| turn.work_modes.as_ref()));
+    let selection = latest.map(|turn| &turn.model_selection);
+    let modes = latest.and_then(|turn| turn.work_modes.as_ref());
     Ok(AgentCapabilities {
         caller: AgentCaller {
             session_id: session.id.clone(),
