@@ -68,7 +68,8 @@ impl Script {
     }
 }
 
-/// The second instance offers two runtime modes and no Plan.
+/// The second instance offers two runtime modes and no Plan, other efforts,
+/// and like Claude Code and Antigravity refuses a Turn without an effort.
 #[derive(Clone)]
 struct Peer(Arc<Script>, bool);
 
@@ -141,7 +142,17 @@ impl Provider for Peer {
             version: "1.0.0".into(),
             compatibility: Default::default(),
             title_unavailable_reason: None,
-            models: vec![model("model-a", &["low", "high"]), model("model-b", &[])],
+            models: vec![
+                model(
+                    "model-a",
+                    if self.1 {
+                        &["medium", "high"]
+                    } else {
+                        &["low", "high"]
+                    },
+                ),
+                model("model-b", &[]),
+            ],
         })
     }
 
@@ -166,6 +177,9 @@ impl Provider for Peer {
         launch: RuntimeLaunch,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        if self.1 && launch.model_selection.effort.is_none() {
+            return Err("Peer requires an explicit effort".into());
+        }
         if launch.conversation_reference.is_none() {
             events
                 .send(ProviderEvent::ConversationConfirmed { reference: id() })
@@ -1127,4 +1141,85 @@ async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
     );
     assert_eq!(fixture.session_count(), sessions);
     fixture.script.release("hold:caller again");
+}
+
+/// Claude Code and Antigravity fail a Turn without an effort, so a start
+/// never commits one its target cannot run: an inherited effort the target's
+/// model does not offer steps to the model's default, as the user's own
+/// selection does (GEN-300, second outside review item 1).
+#[tokio::test]
+async fn start_session_never_commits_an_effort_its_target_cannot_run() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session_in("edits", "hold:caller").await;
+    // The caller works at `low`, which the second instance's model lacks.
+    let elsewhere = fixture
+        .start_session(
+            &token,
+            StartSessionCall {
+                provider_instance: Some("second".into()),
+                ..start_call("elsewhere")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.effort.as_deref(), Some("medium"));
+    fixture.settled(&elsewhere.session_id, 0).await;
+    assert_eq!(
+        fixture.latest_status(&elsewhere.session_id),
+        TurnStatus::Completed
+    );
+    // Named explicitly, an effort the model lacks is refused.
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &token,
+                    StartSessionCall {
+                        provider_instance: Some("second".into()),
+                        effort: Some("low".into()),
+                        ..start_call("explicit low")
+                    },
+                )
+                .await
+        ),
+        AgentErrorCode::ModelUnavailable
+    );
+    // The caller's own model, gone from the catalog: only the effort its
+    // Turn runs with is known to work there.
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .provider_checks
+        .get_mut("default")
+        .and_then(|check| check.availability.as_mut())
+        .unwrap()
+        .models
+        .retain(|model| model.id != "model-a");
+    let before = fixture.session_count();
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &token,
+                    StartSessionCall {
+                        effort: Some("high".into()),
+                        ..start_call("unlisted high")
+                    },
+                )
+                .await
+        ),
+        AgentErrorCode::ModelUnavailable
+    );
+    assert_eq!(fixture.session_count(), before);
+    let inherited = fixture
+        .start_session(&token, start_call("unlisted inherited"))
+        .await
+        .unwrap();
+    assert_eq!(
+        (inherited.model.as_str(), inherited.effort.as_deref()),
+        ("model-a", Some("low"))
+    );
+    fixture.script.release("hold:caller");
 }

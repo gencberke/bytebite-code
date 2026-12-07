@@ -403,14 +403,20 @@ fn plan(
             "There is no such provider instance. Call capabilities for the available ones.",
         ));
     };
+    // A recheck clears the catalog it replaces, so while one runs there is
+    // nothing to choose from: the user's first message waits for it too.
     let check = state.provider_checks.get(&instance);
     let models: &[ModelInfo] = match check {
-        Some(check) if check.availability.is_some() && check.error.is_none() && !check.checking => {
-            check
-                .availability
-                .as_ref()
-                .map_or(&[][..], |availability| &availability.models)
+        Some(check) if check.checking => {
+            return Err(provider_unavailable(
+                "The app is checking that provider. Try again in a moment, or call \
+                 capabilities for the available providers.",
+            ));
         }
+        Some(check) if check.availability.is_some() && check.error.is_none() => check
+            .availability
+            .as_ref()
+            .map_or(&[][..], |availability| &availability.models),
         _ => {
             return Err(provider_unavailable(format!(
                 "{} Call capabilities for the available providers.",
@@ -443,18 +449,7 @@ fn plan(
             }
         },
     };
-    let offers = |effort: &String| info.is_none_or(|info| info.efforts.contains(effort));
-    let effort = match &start.effort {
-        Some(effort) if !offers(effort) => {
-            return Err(model_unavailable(format!(
-                "That model offers the efforts {}.",
-                info.map(|info| info.efforts.join(", ")).unwrap_or_default()
-            )));
-        }
-        Some(effort) => Some(effort.clone()),
-        // An inherited effort the model does not offer leaves its default.
-        None => inherited.effort.clone().filter(offers),
-    };
+    let effort = effort(info, inherited, start.effort.as_ref())?;
     let caller_level = permission_level(
         state,
         &caller.provider_instance,
@@ -565,6 +560,48 @@ fn plan(
             .map(|title| title.trim().to_string())
             .unwrap_or_else(|| session_title::fallback(&start.message)),
     })
+}
+
+/// The new Session's effort, resolved as the user's own selection is
+/// (`draft::select`), so the target never receives an effort it cannot run:
+/// Claude Code and Antigravity fail a Turn without one. An explicit effort
+/// must be one the model offers; an inherited one it does not offer steps
+/// to the model's default. A model missing from the catalog (only the
+/// caller's own, inherited) lists no efforts, so only the effort the
+/// caller's Turn already runs it with is known to work.
+fn effort(
+    info: Option<&ModelInfo>,
+    inherited: &ModelSelection,
+    asked: Option<&String>,
+) -> Result<Option<String>, AgentCallFailure> {
+    let Some(info) = info else {
+        return match asked {
+            Some(asked) if Some(asked) != inherited.effort.as_ref() => Err(model_unavailable(
+                "Your model is not in the provider's catalog, so only your own effort is known \
+                 to work with it. Leave `effort` out, or name a model from capabilities.",
+            )),
+            _ => Ok(inherited.effort.clone()),
+        };
+    };
+    let offered = |effort: &String| info.efforts.contains(effort);
+    let effort = match asked {
+        Some(asked) => Some(asked.clone()),
+        None => inherited
+            .effort
+            .clone()
+            .filter(offered)
+            .or_else(|| Some(info.default_effort.clone())),
+    };
+    match effort {
+        Some(effort) if offered(&effort) => Ok(Some(effort)),
+        _ if info.efforts.is_empty() => Err(model_unavailable(
+            "That model offers no effort the app can use. Call capabilities for another model.",
+        )),
+        _ => Err(model_unavailable(format!(
+            "That model offers the efforts {}.",
+            info.efforts.join(", ")
+        ))),
+    }
 }
 
 /// The digest of everything but the `request_id` itself, which tells a
