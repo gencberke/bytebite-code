@@ -267,6 +267,56 @@ pub fn encode_jsonl_line(message: &Value) -> Result<Vec<u8>, JsonlWriteFailure> 
     Ok(bytes)
 }
 
+/// Lines queued for a provider's stdin, written whole and in order. Writing
+/// is cancel-safe: a write dropped part way keeps what it had not written,
+/// and the next write sends that first, so no frame is torn or lost
+/// (GEN-302, fifth outside review).
+#[derive(Default)]
+pub struct PendingLines {
+    bytes: Vec<u8>,
+    written: usize,
+}
+
+impl PendingLines {
+    /// Queue one encoded line after whatever is still unwritten.
+    pub fn push(&mut self, line: &[u8]) {
+        self.bytes.drain(..self.written);
+        self.written = 0;
+        self.bytes.extend_from_slice(line);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.written == self.bytes.len()
+    }
+
+    /// Write everything queued within 1 second. Each single write either
+    /// writes some bytes, which are then counted, or none, so dropping this
+    /// at any await point loses nothing.
+    pub async fn write_to<W: AsyncWrite + Unpin>(
+        &mut self,
+        input: &mut W,
+    ) -> Result<(), JsonlWriteFailure> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        timeout(WRITE_TIMEOUT, async {
+            while !self.is_empty() {
+                let written = input.write(&self.bytes[self.written..]).await?;
+                if written == 0 {
+                    return Err(io::Error::from(io::ErrorKind::WriteZero));
+                }
+                self.written += written;
+            }
+            self.bytes.clear();
+            self.written = 0;
+            Ok(())
+        })
+        .await
+        .map_err(|_| JsonlWriteFailure::TimedOut)?
+        .map_err(JsonlWriteFailure::Io)
+    }
+}
+
 /// Write one encoded line to the provider's stdin within 1 second.
 pub async fn write_jsonl_line<W: AsyncWrite + Unpin>(
     input: &mut W,

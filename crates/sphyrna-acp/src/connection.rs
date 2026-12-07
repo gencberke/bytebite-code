@@ -5,11 +5,10 @@ use sphyrna_provider::{
     redact_agent_credential_bytes,
 };
 use sphyrna_runtime::{
-    Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
-    write_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RuntimeOutput, encode_jsonl_line,
 };
 use std::{path::Path, sync::Arc, time::Duration};
-use tokio::time::{self, MissedTickBehavior};
+use tokio::time::{self, Interval, MissedTickBehavior};
 
 const IDLE_EXIT_POLL: Duration = Duration::from_secs(2);
 /// JSON-RPC "method not found", the reply to an agent request nothing here serves.
@@ -66,6 +65,8 @@ pub struct Connection {
     agent: String,
     job: Job,
     input: Option<Input>,
+    /// What a dropped write left unwritten, sent before anything else.
+    unsent: PendingLines,
     output: RuntimeOutput,
     next_request: u64,
     transport_failed: bool,
@@ -108,6 +109,7 @@ impl Connection {
             agent: agent.into(),
             job,
             input: Some(input),
+            unsent: PendingLines::default(),
             output: RuntimeOutput::new(output),
             next_request: 1,
             transport_failed: false,
@@ -303,37 +305,48 @@ impl Connection {
         Ok(())
     }
 
-    /// Watch an idle connection until the agent is gone. Cancel-safe.
+    /// Watch an idle connection until the agent is gone, refusing its
+    /// requests: no prompt is running. Cancel-safe.
     pub async fn wait_for_exit(&mut self) -> String {
-        self.wait_for_exit_observing(|_, _| {}).await
+        let mut monitor = Self::idle_monitor();
+        loop {
+            match self.read_idle(&mut monitor).await {
+                Err(detail) => return detail,
+                Ok(Incoming::Request { id, .. }) => {
+                    if let Err(error) = self.refuse(&id).await {
+                        return error;
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
     }
 
-    /// `wait_for_exit`, handing each notification to `notified` with its
-    /// method and params. Requests are still refused: no prompt is running.
-    /// Cancel-safe.
-    pub async fn wait_for_exit_observing(
-        &mut self,
-        mut notified: impl FnMut(&str, &Value),
-    ) -> String {
+    /// The timer `read_idle` checks the agent's process with, every 2 s.
+    pub fn idle_monitor() -> Interval {
         let mut monitor = time::interval_at(time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
         monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        monitor
+    }
+
+    /// The next frame while no prompt runs, or how the agent ended: its
+    /// output closed or, as `monitor` checks at each tick, its process gone.
+    /// Cancel-safe. A caller that waits again and again keeps one `monitor`
+    /// for every wait, so no wait starts a timer of its own (GEN-302, fifth
+    /// outside review).
+    pub async fn read_idle(&mut self, monitor: &mut Interval) -> Result<Incoming, String> {
         loop {
             tokio::select! {
                 biased;
-                frame = self.read() => match frame {
-                    Err(_) if self.stdout_closed => return self.exited(),
-                    Err(error) => return error,
-                    Ok(Incoming::Request { id, .. }) => {
-                        if let Err(error) = self.refuse(&id).await {
-                            return error;
-                        }
-                    }
-                    Ok(Incoming::Notification { method, params }) => notified(&method, &params),
-                    Ok(Incoming::Response { .. }) => {}
-                },
+                frame = self.read() => {
+                    return match frame {
+                        Err(_) if self.stdout_closed => Err(self.exited()),
+                        frame => frame,
+                    };
+                }
                 _ = monitor.tick() => {
                     if self.job.root_exited() {
-                        return self.exited();
+                        return Err(self.exited());
                     }
                 }
             }
@@ -393,17 +406,30 @@ impl Connection {
             JsonlWriteFailure::Encode(error) => error,
             _ => format!("{agent} request exceeds 8 MiB"),
         })?;
-        let input = self
-            .input
-            .as_mut()
-            .ok_or_else(|| format!("{agent} stdin closed"))?;
+        if self.input.is_none() {
+            return Err(format!("{agent} stdin closed"));
+        }
         if let Some(readiness) = guard.map(|guard| guard())
             && readiness != PromptReadiness::Ready
         {
             return Ok(readiness);
         }
-        match write_jsonl_line(input, &line).await {
-            Ok(()) => Ok(PromptReadiness::Ready),
+        // Queued before the first await: once this write starts, its line
+        // reaches the agent whole even if the caller is dropped.
+        self.unsent.push(&line);
+        self.flush().await.map(|()| PromptReadiness::Ready)
+    }
+
+    /// Send what earlier writes left unwritten, such as a refusal whose
+    /// caller was dropped. Cancel-safe.
+    pub async fn flush(&mut self) -> Result<(), String> {
+        let agent = &self.agent;
+        let input = self
+            .input
+            .as_mut()
+            .ok_or_else(|| format!("{agent} stdin closed"))?;
+        match self.unsent.write_to(input).await {
+            Ok(()) => Ok(()),
             Err(JsonlWriteFailure::Io(error)) => {
                 self.transport_failed = true;
                 Err(format!("{agent} pipe write: {error}"))

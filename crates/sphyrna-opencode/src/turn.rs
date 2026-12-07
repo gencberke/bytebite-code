@@ -53,9 +53,6 @@ pub(crate) async fn run_turn(
         .session
         .clone()
         .ok_or("OpenCode has no open conversation")?;
-    // A child working in the background may have reported since the last
-    // read between Turns.
-    attached.pass_on_between();
     let mut reported = vec![];
     let (children, workspace) = (&mut attached.children, &attached.launch.workspace);
     attached

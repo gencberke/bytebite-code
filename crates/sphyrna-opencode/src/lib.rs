@@ -16,7 +16,7 @@ mod subagent;
 mod turn;
 
 use async_trait::async_trait;
-use sphyrna_acp::{CallFailure, ConfigOption, Connection};
+use sphyrna_acp::{CallFailure, ConfigOption, Connection, Incoming};
 use sphyrna_contracts::{
     InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
     ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
@@ -372,7 +372,7 @@ impl Provider for OpenCodeProvider {
             prompt_guard: None,
             children: subagent::Children::default(),
             background: None,
-            between: mpsc::unbounded_channel(),
+            idle_monitor: Connection::idle_monitor(),
         }))
     }
 }
@@ -403,13 +403,9 @@ struct AttachedRuntime {
     children: subagent::Children,
     /// Where a child working in the background reports between Turns.
     background: Option<BackgroundChannel>,
-    /// A child's reports read while waiting between Turns and not yet passed
-    /// on. The wait is dropped whenever the engine takes an event, so they
-    /// outlive it, and go on before anything read later.
-    between: (
-        mpsc::UnboundedSender<ProviderEvent>,
-        mpsc::UnboundedReceiver<ProviderEvent>,
-    ),
+    /// Checks the process while waiting between Turns, one timer for every
+    /// wait.
+    idle_monitor: time::Interval,
 }
 
 /// OpenCode's effort setting, which exists only once a model offering it is
@@ -560,7 +556,6 @@ impl AttachedRuntime {
             _ => {}
         }
         let config_id = known.map_or(id, |option| option.id.as_str()).to_owned();
-        self.pass_on_between();
         let session = self
             .session
             .clone()
@@ -611,9 +606,8 @@ fn emit_between_turns(channel: &BackgroundChannel, event: ProviderEvent) {
 
 /// What happened while the runtime waited between Turns.
 enum Waited {
-    Report(Box<ProviderEvent>),
+    Frame(Result<Incoming, String>),
     Control(BackgroundControl),
-    Exited(String),
 }
 
 /// Resolves when the Turn is stopped or its controls end.
@@ -637,19 +631,9 @@ impl AttachedRuntime {
         }
     }
 
-    /// Pass on the child's reports read between Turns that are still held.
-    fn pass_on_between(&mut self) {
-        while let Ok(event) = self.between.1.try_recv() {
-            if let Some(channel) = &self.background {
-                emit_between_turns(channel, event);
-            }
-        }
-    }
-
     /// Settle what arrived since the last exchange, passing a child's
     /// reports to the background channel.
     async fn leave_idle(&mut self) -> Result<(), String> {
-        self.pass_on_between();
         let Some(session) = self.session.as_deref() else {
             return self.connection.leave_idle().await;
         };
@@ -750,6 +734,11 @@ impl ProviderRuntime for AttachedRuntime {
     /// requests are refused, as no Turn can answer them (GEN-68). Stopping
     /// the task that carries a child ends every child: OpenCode cannot stop
     /// one, so the runtime retires and its process closes (D-76).
+    ///
+    /// The engine drops this wait whenever it takes an event, so all that
+    /// outlives one wait lives with the runtime: the timer that checks the
+    /// process, and a refusal not yet written, which goes first in the next
+    /// wait or exchange (GEN-302, fifth outside review).
     async fn wait_for_activity(&mut self) -> RuntimeActivity {
         let Some(session) = self.session.clone() else {
             return RuntimeActivity::Exited(self.connection.wait_for_exit().await);
@@ -758,32 +747,36 @@ impl ProviderRuntime for AttachedRuntime {
             return RuntimeActivity::Exited(self.connection.wait_for_exit().await);
         }
         loop {
-            let waited = {
-                let (children, workspace) = (&mut self.children, &self.launch.workspace);
-                let (reported, reports) = (&self.between.0, &mut self.between.1);
-                let observe = |method: &str, params: &serde_json::Value| {
-                    if method == subagent::CHILD_UPDATE {
-                        for event in children.notification(&session, params, workspace) {
-                            let _ = reported.send(event);
-                        }
-                    }
-                };
-                // Each wait is cancel-safe, so the one that loses is dropped.
-                tokio::select! {
-                    biased;
-                    Some(event) = reports.recv() => Waited::Report(Box::new(event)),
-                    control = BackgroundChannel::recv(&mut self.background) => Waited::Control(control),
-                    detail = self.connection.wait_for_exit_observing(observe) => Waited::Exited(detail),
-                }
+            if let Err(error) = self.connection.flush().await {
+                return RuntimeActivity::Exited(error);
+            }
+            // Each wait is cancel-safe, so the one that loses is dropped.
+            let waited = tokio::select! {
+                biased;
+                control = BackgroundChannel::recv(&mut self.background) => Waited::Control(control),
+                frame = self.connection.read_idle(&mut self.idle_monitor) => Waited::Frame(frame),
             };
             match waited {
-                Waited::Report(event) => {
-                    if let Some(channel) = &self.background {
-                        emit_between_turns(channel, *event);
+                Waited::Frame(Ok(Incoming::Notification { method, params })) => {
+                    if method == subagent::CHILD_UPDATE
+                        && let Some(channel) = &self.background
+                    {
+                        for event in
+                            self.children
+                                .notification(&session, &params, &self.launch.workspace)
+                        {
+                            emit_between_turns(channel, event);
+                        }
                     }
                 }
+                Waited::Frame(Ok(Incoming::Request { id, .. })) => {
+                    if let Err(error) = self.connection.refuse(&id).await {
+                        return RuntimeActivity::Exited(error);
+                    }
+                }
+                Waited::Frame(Ok(Incoming::Response { .. })) => {}
+                Waited::Frame(Err(detail)) => return RuntimeActivity::Exited(detail),
                 Waited::Control(BackgroundControl::Stop(_)) => {
-                    self.pass_on_between();
                     let stopped = self.children.stop_all(&self.launch.workspace);
                     if let Some(channel) = &self.background
                         && !stopped.is_empty()
@@ -796,10 +789,6 @@ impl ProviderRuntime for AttachedRuntime {
                 }
                 // A child's output is its own work, not a task's output.
                 Waited::Control(_) => {}
-                Waited::Exited(detail) => {
-                    self.pass_on_between();
-                    return RuntimeActivity::Exited(detail);
-                }
             }
         }
     }

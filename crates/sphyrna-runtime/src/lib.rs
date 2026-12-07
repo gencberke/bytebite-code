@@ -13,8 +13,8 @@ mod stderr_tail;
 pub use connection_owner::{holds_connection, running_process};
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
 pub use jsonl_transport::{
-    JsonlReadFailure, JsonlReader, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
-    write_jsonl_line,
+    JsonlReadFailure, JsonlReader, JsonlWriteFailure, PendingLines, RuntimeOutput,
+    encode_jsonl_line, write_jsonl_line,
 };
 pub use probe::{
     LISTING_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, ProbeFailure, ProbeOutput, probe, probe_bounded,
