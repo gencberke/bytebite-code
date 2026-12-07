@@ -374,6 +374,10 @@ pub struct Subagent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    /// The reasoning effort a delegated child runs with, when its model has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub progress: Option<String>,
@@ -574,6 +578,12 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub archive_wait: Option<Box<ArchiveWait>>,
+    /// How many tasks this Session delegated still run (GEN-69): once its
+    /// own Turn has ended, its row shows them as background work. Live only,
+    /// never saved: the running tasks are read again at startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub running_delegated_tasks: Option<u32>,
 }
 
 /// The open Requests of one delegated child, as its parent shows them
@@ -654,6 +664,7 @@ impl Session {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            running_delegated_tasks: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),

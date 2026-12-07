@@ -23,14 +23,19 @@ pub(super) struct SavedHistory {
 // the saved form without copying the transient text, output or diffs.
 /// A Session's summary as saved: its delegated children's open Requests are
 /// live only, since a restart expires every Request, and so is a request to
-/// archive it once its delegated tasks end, which a restart drops (GEN-69).
+/// archive it once its delegated tasks end, which a restart drops, and the
+/// count of its running tasks, read again at startup (GEN-69).
 fn saved_summary(summary: &SessionSummary) -> Cow<'_, SessionSummary> {
-    if summary.child_requests.is_none() && summary.archive_wait.is_none() {
+    if summary.child_requests.is_none()
+        && summary.archive_wait.is_none()
+        && summary.running_delegated_tasks.is_none()
+    {
         return Cow::Borrowed(summary);
     }
     Cow::Owned(SessionSummary {
         child_requests: None,
         archive_wait: None,
+        running_delegated_tasks: None,
         ..summary.clone()
     })
 }
@@ -1450,6 +1455,7 @@ mod tests {
                 role: None,
                 brief: Some("Look around".into()),
                 model: None,
+                effort: None,
                 progress: None,
                 result: Some("Found it".into()),
                 failure: None,

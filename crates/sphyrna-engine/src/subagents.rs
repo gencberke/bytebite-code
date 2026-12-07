@@ -495,6 +495,7 @@ impl Engine {
                     role: None,
                     brief: None,
                     model: None,
+                    effort: None,
                     progress: None,
                     result: None,
                     failure: None,

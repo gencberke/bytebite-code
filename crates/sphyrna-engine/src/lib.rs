@@ -992,6 +992,12 @@ impl Engine {
                 state.order.push(summary.id.clone());
                 state.sessions.insert(summary.id.clone(), SessionState::from_summary(summary, next_turn, next_item));
             }
+            // A parent shows the tasks it delegated that still run (GEN-69).
+            let parents: Vec<String> = state.running_tasks.parents().map(str::to_owned).collect();
+            for parent in parents {
+                let shown = state.running_tasks.shown_for_parent(&parent);
+                if let Some(session) = state.sessions.get_mut(&parent) { session.summary.running_delegated_tasks = shown; }
+            }
             if let Some(storage) = &mut state.storage { storage.path = store.path.to_string_lossy().into_owned(); }
             Ok(store)
         });
@@ -1525,9 +1531,18 @@ impl Engine {
         agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
         let children = delegated_children::ChildChanges::of(state, &changes);
+        // The parents whose running tasks the commit may change.
+        let task_parents: Vec<String> = agent.map_or_else(Vec::new, |agent| {
+            agent
+                .tasks
+                .iter()
+                .map(|task| task.parent_session_id.clone())
+                .collect()
+        });
         if !durable {
             let committed = self.commit_transition(state, changes, receipt, durable, agent);
             if committed {
+                self.show_running_tasks(state, task_parents);
                 self.show_delegated_children(state, children);
             }
             return committed;
@@ -1558,6 +1573,7 @@ impl Engine {
             for session_id in archive_requests {
                 self.end_archive_request(state, &session_id);
             }
+            self.show_running_tasks(state, task_parents);
             self.show_delegated_children(state, children);
         }
         committed
@@ -3064,6 +3080,7 @@ impl Engine {
                                 delegated_by: None,
                                 child_requests: None,
                                 archive_wait: None,
+                                running_delegated_tasks: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([

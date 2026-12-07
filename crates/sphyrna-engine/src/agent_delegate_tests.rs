@@ -198,6 +198,8 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
         assert_eq!(entry.role.as_deref(), role);
         assert_eq!(entry.brief.as_deref(), Some(brief));
         assert_eq!(entry.model.as_deref(), Some(reply.model.as_str()));
+        assert!(reply.effort.is_some());
+        assert_eq!(entry.effort, reply.effort);
 
         assert_eq!(task.id, reply.task_id);
         assert_eq!(task.origin_turn_id, caller_turn);
@@ -220,7 +222,16 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
     // The caller's Turn ending leaves its delegated children running: they
     // are Sessions of their own, not the caller's runtime's work.
     fixture.script.release("hold:caller");
-    fixture.settled(&caller, 1).await;
+    // The settled review's delivery Turn may start at once after it.
+    until(|| {
+        fixture
+            .engine
+            .read_session_control(&caller)
+            .ok()
+            .and_then(|control| control.latest_turn)
+            .is_some_and(|turn| turn.position > 1 || !turn.status.is_active())
+    })
+    .await;
     let (item, entry) = &fixture.entries(&caller)[1];
     assert!(!item.completed);
     assert_eq!((entry.state, entry.lost_at), (SubagentState::Running, None));

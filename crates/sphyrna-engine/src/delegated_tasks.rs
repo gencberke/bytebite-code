@@ -407,6 +407,22 @@ impl RunningTasks {
         self.0.values().any(|task| task.parent == session)
     }
 
+    /// How many tasks `session` delegated still run, as its summary shows
+    /// them: none is `None`.
+    pub(super) fn shown_for_parent(&self, session: &str) -> Option<u32> {
+        let count = self
+            .0
+            .values()
+            .filter(|task| task.parent == session)
+            .count();
+        u32::try_from(count).ok().filter(|count| *count > 0)
+    }
+
+    /// The parent Sessions of the running tasks.
+    pub(super) fn parents(&self) -> impl Iterator<Item = &str> {
+        self.0.values().map(|task| task.parent.as_str())
+    }
+
     /// Whether `session` is the child of a task that still runs.
     pub(super) fn of_child(&self, session: &str) -> bool {
         self.task_of_child(session).is_some()

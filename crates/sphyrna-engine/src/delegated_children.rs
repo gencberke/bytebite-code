@@ -71,6 +71,30 @@ impl Engine {
         }
     }
 
+    /// Each parent's summary counts the tasks it delegated that still run,
+    /// after a commit that wrote tasks of theirs: once a parent's own Turn
+    /// has ended, its row shows them as background work.
+    pub(super) fn show_running_tasks(&self, state: &mut State, mut parents: Vec<String>) {
+        parents.sort_unstable();
+        parents.dedup();
+        let mut changes = vec![];
+        for parent in parents {
+            let shown = state.running_tasks.shown_for_parent(&parent);
+            let Some(session) = state.sessions.get(&parent) else {
+                continue;
+            };
+            if session.summary.running_delegated_tasks == shown {
+                continue;
+            }
+            let mut summary = session.summary.clone();
+            summary.running_delegated_tasks = shown;
+            changes.push(EntityUpdate::SessionChanged { session: summary });
+        }
+        if !changes.is_empty() {
+            self.transition(state, changes, None, false);
+        }
+    }
+
     /// The child entry of a running task reports the child's latest work.
     fn show_progress(
         &self,

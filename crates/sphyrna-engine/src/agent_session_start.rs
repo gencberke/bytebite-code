@@ -336,6 +336,7 @@ impl Engine {
             delegated_by: None,
             child_requests: None,
             archive_wait: None,
+            running_delegated_tasks: None,
         };
         let mut changes = vec![];
         let mut tasks = vec![];

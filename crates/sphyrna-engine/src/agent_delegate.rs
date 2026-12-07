@@ -196,6 +196,7 @@ pub(super) fn delegated_parts(
             role: delegation.role.map(|role| role_name(role).to_string()),
             brief: Some(delegation.brief),
             model: Some(started.model.clone()),
+            effort: started.effort.clone(),
             progress: None,
             result: None,
             failure: None,

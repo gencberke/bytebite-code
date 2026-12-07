@@ -129,3 +129,49 @@ async fn a_childs_work_and_request_show_in_its_parent_until_one_answer() {
     assert_eq!(entry.progress, None, "a settled child reports no progress");
     fixture.script.release("hold:parent");
 }
+
+/// A parent counts the tasks it delegated that still run, live only, so its
+/// row can show them once its own Turn has ended; the count goes when the
+/// task settles.
+#[tokio::test]
+async fn a_parent_counts_its_running_tasks_past_its_own_turn() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, delegate_call("hold:child"))
+        .await
+        .unwrap();
+    let running = || {
+        fixture
+            .engine
+            .read_session_control(&parent)
+            .unwrap()
+            .summary
+            .running_delegated_tasks
+    };
+    until(|| running() == Some(1)).await;
+
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    assert_eq!(
+        running(),
+        Some(1),
+        "the parent's ended Turn leaves its task running"
+    );
+    {
+        let state = fixture.engine.0.lock_state().unwrap();
+        let saved = state.store.as_ref().unwrap().summaries().unwrap();
+        let saved = saved.iter().find(|summary| summary.id == parent).unwrap();
+        assert_eq!(saved.running_delegated_tasks, None, "live only");
+    }
+
+    fixture.script.release("hold:child");
+    until(|| {
+        fixture
+            .tasks(&parent)
+            .iter()
+            .all(|task| task.state == TaskState::Completed)
+    })
+    .await;
+    until(|| running().is_none()).await;
+}
