@@ -562,10 +562,18 @@ impl Provider for ClaudeProvider {
         .await?;
         let auth: Value =
             serde_json::from_slice(&auth).map_err(|_| "Claude authentication status is invalid")?;
-        if auth["loggedIn"] != true {
-            return Err(
-                "Claude Code is not signed in; sign in from Settings → Providers and retry".into(),
-            );
+        // Only Claude's own `loggedIn: false` says it is signed out, as for a
+        // failed status; a status without the field is not read as one
+        // (GEN-298, sixth outside review).
+        match auth["loggedIn"] {
+            Value::Bool(true) => {}
+            Value::Bool(false) => {
+                return Err(
+                    "Claude Code is not signed in; sign in from Settings → Providers and retry"
+                        .into(),
+                );
+            }
+            _ => return Err("Claude authentication status is invalid".into()),
         }
         let mut rt = Runtime::spawn(
             &path,

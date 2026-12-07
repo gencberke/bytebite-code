@@ -9,7 +9,8 @@
 //! `malformed-output`, or `resume`.
 //! Additional scenarios: `initialize-error`, `mode-mismatch`, `cwd-mismatch`,
 //! `model-mismatch`, `session-mismatch`, `oversized-output`, `fragmented-output`,
-//! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
+//! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, `auth-unknown`
+//! (a sign-in status without `loggedIn`), and
 //! `catalog-failure`, `interleaved-streams`, `invalid-stream-order`,
 //! `early-permission`, `orphan-tool-result`, `child-plan` (a child proposes a
 //! plan before its sibling reports), `child-malformed` (a child's reply
@@ -2015,6 +2016,14 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     if args == ["auth", "status", "--json"] {
+        // A status in a shape this app does not know, without `loggedIn`.
+        if env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() == Ok("auth-unknown") {
+            println!(
+                "{}",
+                json!({"authMethod":"claude.ai","apiProvider":"firstParty"})
+            );
+            return Ok(());
+        }
         let bad = env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() == Ok("bad-auth");
         println!(
             "{}",

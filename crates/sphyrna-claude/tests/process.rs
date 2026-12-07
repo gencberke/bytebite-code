@@ -592,6 +592,19 @@ async fn signed_out_setup_explains_the_cause() {
     assert!(error.contains("not signed in"), "{error}");
     assert!(!f.root.join("user-received").exists());
 }
+/// A status that does not say `loggedIn` is not taken for a sign-out, which
+/// would send the user to sign in again for nothing (GEN-298, sixth outside
+/// review).
+#[tokio::test]
+async fn an_unknown_sign_in_status_is_not_a_sign_out() {
+    let f = Fixture::new("auth-unknown");
+    let error = f
+        .provider
+        .inspect(f.root.join("workspace"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(error, "Claude authentication status is invalid");
+}
 #[tokio::test]
 async fn stop_cleans_up_descendant() {
     let f = Fixture::new("descendant");
