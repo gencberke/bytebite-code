@@ -86,6 +86,12 @@ pub(crate) struct Children {
     /// to forget the oldest past `SETTLED_CHILDREN`.
     settled: VecDeque<(u64, String)>,
     ends: u64,
+    /// How many runs tasks have carried, for task names no other task of
+    /// the runtime has.
+    runs: u64,
+    /// Whether a child a task carried has been forgotten: a child of that
+    /// name seen again cannot know its earlier tasks' names.
+    forgot_carried: bool,
 }
 
 /// One channel, reused for every report, that gathers what a child's
@@ -532,8 +538,9 @@ impl Children {
                 .known
                 .get(&child)
                 .is_some_and(|known| !known.open && known.ended == end)
+                && let Some(known) = self.known.remove(&child)
             {
-                self.known.remove(&child);
+                self.forgot_carried |= known.tasks > 0;
             }
         }
     }
@@ -627,8 +634,13 @@ impl Children {
     }
 
     /// Mark a working child as background work, carried by a background task
-    /// of kind `agent` until it ends (D-76). Each run takes its own task.
+    /// of kind `agent` until it ends (D-76). Each run takes its own task: the
+    /// first is named after the child, a later one, or any once a carried
+    /// child has been forgotten, after the runtime's count of runs, so no two
+    /// tasks of the runtime share a name (GEN-302, sixth outside review).
     fn carry(&mut self, child: &str, events: &mut Vec<ProviderEvent>) {
+        let forgot_carried = self.forgot_carried;
+        let runs = &mut self.runs;
         let Some(known) = self.known.get_mut(child).filter(|known| known.open) else {
             return;
         };
@@ -643,9 +655,11 @@ impl Children {
             return;
         }
         known.tasks += 1;
-        let id = match known.tasks {
-            1 => child.to_owned(),
-            run => format!("{child}#{run}"),
+        *runs += 1;
+        let id = if known.tasks == 1 && !forgot_carried {
+            child.to_owned()
+        } else {
+            format!("{child}#{runs}")
         };
         known.task = Some(id.clone());
         events.push(ProviderEvent::BackgroundTask {
@@ -866,6 +880,46 @@ mod tests {
             Some(SubagentState::Stopped),
             "a later Stop still ends it"
         );
+    }
+
+    /// A child forgotten among the oldest that ended and later working again
+    /// between Turns is carried by a task no earlier task of the runtime
+    /// shares a name with; one that did would be taken for the old, ended
+    /// task and hold nothing (GEN-302, sixth outside review).
+    #[test]
+    fn a_forgotten_child_working_again_takes_a_task_of_its_own() {
+        let mut children = Children::default();
+        let workspace = Path::new("/");
+        let observed = |events: &[ProviderEvent]| -> Vec<String> {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ProviderEvent::BackgroundTask {
+                        event: BackgroundEvent::Observed(task),
+                    } => Some(task.id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        children.notification(ROOT, &status("ses_x", ROOT, "running"), workspace);
+        let mut ids = observed(&children.turn_ended());
+        children.notification(ROOT, &status("ses_x", ROOT, "completed"), workspace);
+        for index in 0..SETTLED_CHILDREN + 1 {
+            let child = format!("ses_{index}");
+            ids.extend(observed(&children.notification(
+                ROOT,
+                &status(&child, ROOT, "running"),
+                workspace,
+            )));
+            children.notification(ROOT, &status(&child, ROOT, "completed"), workspace);
+        }
+        assert!(!children.known.contains_key("ses_x"), "forgotten");
+        let again =
+            observed(&children.notification(ROOT, &status("ses_x", ROOT, "running"), workspace));
+        let [id] = &again[..] else {
+            panic!("one task carries the run: {again:?}");
+        };
+        assert!(!ids.contains(id), "{id} was already a task's name");
     }
 
     #[test]
