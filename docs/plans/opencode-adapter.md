@@ -678,7 +678,10 @@ behaviour):
    after 30 minutes or by a change of launch (Full access), which ends the
    child unseen (its entry then shows lost). Emitting an `agent` background
    task per child would hold it; no `Stop` reaches an OpenCode child, so
-   "Stop tasks and send" could not end one.
+   "Stop tasks and send" could not end one. The fourth outside review adds
+   that OpenCode caps quiet runtimes (five, `caps_quiet_runtimes`), so
+   finishing Turns in five other Sessions can close an idle OpenCode
+   runtime while its child still works, not only after 30 minutes.
 4. *Agents defined in Markdown files* are not listed by `debug config`, so
    their own rules are not repeated in Manual (see decision A).
 
@@ -767,6 +770,24 @@ Questions A and B are decided (see
 
 ## Implementation review
 
+- **Fourth outside review (2026-12-07,
+  `artifacts/night-shift/gemini-review-4.md`, local), OpenCode part:**
+  fixed with a test that failed before each behaviour fix: a probe dropped
+  by Stop or Quit cleans up without holding an async worker
+  (`block_in_place` in `Job::drop`, Quit still awaits it); model reports
+  and the catalog are read in linear time (3003 models, debug build:
+  catalog 33.1 to 6.2 ms, an unchanged report 40.4 to 1.9 ms, prune 19.4
+  to 1.8 ms); a report that drops the draft's effort keeps its model at
+  the default effort or none; a user's global edit denial holds in Plan
+  (lead decision, spec Runtime modes); a child's reports while a later
+  Turn's settings are applied are kept (also slice 4b's known gap); a
+  launch cut short by its Turn no longer blocks the next launch's brief;
+  a no-op `subagent` update no longer splits the reply; per-child state
+  (diffs, denials, questions, open launches) is released when the child
+  ends, and child updates are read without copying them. The background
+  child that does not hold the runtime, with the quiet-runtime cap, stays
+  with the owner (open point 3). The `send_message` findings belong to
+  GEN-69.
 - **Slice 4b state:** `review required`. Built and checked on 2026-12-07
   (see slice 4b); no independent review yet. Points for the reviewer: the
   runtime keeping frames between Turns when it has a background channel
