@@ -19,8 +19,10 @@ pub const AGENT_SERVER: &str = "bytebite-code";
 
 /// The endpoint's tools, as its `tools/list` names them. An adapter lets a
 /// call to exactly these run without a Request in every mode (GEN-300,
-/// decision 1). A tool the endpoint adds without a name here still asks,
-/// which fails safe.
+/// decision 1). Where an adapter matches names (Antigravity, Claude Code in
+/// Plan), a tool the endpoint adds without a name here still asks, which
+/// fails safe; Claude Code's allowed-tools rule elsewhere and Codex's approval
+/// mode cover every tool of the server.
 pub const AGENT_TOOLS: &[&str] = &["capabilities"];
 
 /// Whether `name` is one of the endpoint's tools as a provider spells a

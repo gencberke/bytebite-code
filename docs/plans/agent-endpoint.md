@@ -119,7 +119,9 @@ Nothing here opens a window.
      never presented an admitted credential, so clients without one cannot
      keep agents waiting in the listen backlog
      (`clients_without_a_credential_cannot_keep_an_agent_out`); admitted
-     connections keep their slots.
+     connections keep their slots. After the Gemini 4 Neon High review of
+     slice 2, one at the gate or younger than 250 ms keeps its slot too, and
+     a client that finds no slot to free waits at most the header limit.
 2. **Injection and approvals, one adapter at a time** (Codex, Claude Code,
    Antigravity). Checks per adapter with its scripted peer: the peer receives
    the server entry in the spec's shape when an attachment opens and on a cold
@@ -230,16 +232,83 @@ Session, durable, with `replayed`.
   `agent_credentials`, `agent_calls`, the attachment hook in
   `provider_runtime`, Quit revocation in `lib.rs`, the host's
   `agent_endpoint.rs`. Slice 2 is on `main` (2026-12-07): the origin check
-  and the Codex, Claude Code and Antigravity injection, unreviewed.
-- **Last review:** the strict review of the assembled M2 work on 2026-12-07.
-  Its only endpoint finding, clients without a credential holding every
-  connection slot, is fixed in GEN-309. Before it, Gemini 4 Neon High
-  reviewed slice 1 (fixes applied, listed under slice 1), and an advisor
-  reviewed the spec and plan at `a938b44b` on 2026-12-06.
-- **Open findings:** none for slice 1. Slice 2: an independent review, and
-  a refused server entry failing the Turn on Codex and Antigravity (see the
-  spec's endpoint failure modes) where the attachment should go on without
-  the tools.
+  and the Codex, Claude Code and Antigravity injection, reviewed by Gemini 4
+  Neon High and fixed as below.
+- **Last review:** Gemini 4 Neon High, read-only, of the range after
+  `5b7c0fe5` to `1f05fdf2` (2026-12-07; it ran nothing). Each finding was
+  checked against the code before acting. Fixed, each with a test seen to
+  fail without its change:
+  1. The origin lookup ran twice per request on tokio workers. The handler
+     trait's gate is now async and returns what it accepted; the engine runs
+     the lookup once on a blocking thread and the answer only checks that
+     the credential is still live
+     (`a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answer`).
+     One query sizes the descriptor list and sockets are read newest first.
+  2. Stop and Quit now interrupt Claude's `mcp_set_servers` handover as they
+     interrupt `initialize`
+     (`stop_does_not_wait_for_claude_to_answer_the_agent_tools`).
+  3. A provider behind a wrapper that does not `exec` it was refused
+     silently. By the lead's decision a process below the runtime's root is
+     admitted, in a bounded walk (four levels, 64 processes) with the unique
+     ID and parent checks on every process trusted
+     (`a_connection_held_below_the_root_process_is_the_roots`). The
+     refusal is still not logged: see open findings.
+  4. A refused server entry failed the Turn on Codex and Antigravity. The
+     adapter now withdraws the credential and opens the conversation once
+     more without the entry; a timeout or broken connection still fails
+     (`a_refused_server_entry_costs_the_tools_not_the_turn`, both adapters).
+  5. A credential streamed across deltas reached the assembled Item. The
+     engine now scrubs each delta with the last 46 bytes of its live Item
+     (`a_credential_split_across_deltas_never_reaches_a_live_item_or_history`,
+     one engine test for assistant text, reasoning, output and unreferenced
+     text).
+  6. Eviction could cut an agent's connection during its first acceptance,
+     and a client found with every slot admitted was held with no limit
+     (GEN-309). A connection at the gate or younger than 250 ms is never
+     evicted, and a waiting client is closed after the header limit (three
+     tests in `sphyrna-agent-endpoint::endpoint`).
+  7. Claude Plan allowed an endpoint tool for a background child before the
+     Turn's `init` verified it; the allow now needs a verified Turn
+     (`plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified`).
+  8. An unapplied ACP setting now names the latest value the agent reported
+     (GEN-302, `an_unapplied_change_names_the_latest_value_the_agent_reported`).
+
+  Declined: `memchr` for the credential scan (not a direct dependency of any
+  crate here, and adding one is out of scope; the scan is linear and borrows
+  when nothing matches); skipping the second scan in Codex's trace output
+  (an opt-in diagnostics sink that should not depend on every caller having
+  scrubbed); and moving `Job::drop`'s fallback cleanup off the async worker
+  for an aborted slash-menu read, which is not contained: every uncleaned
+  `Job` dropped in async code (cancelled attachments, adapter error paths,
+  panics) would clean up later on a blocking thread instead of before the
+  drop returns, so it needs an audit of those paths and the Quit flow, or an
+  engine change that awaits the reads' `cleanup_async` within the catalog
+  grace before aborting. Left as decided by the lead: `subagent_working`
+  blocking archive (the comment in `session_archive.rs` claims no more than
+  the behavior), `WORKTREE_STOP_WAIT` against the host's Quit limit, and the
+  approval breadth and server name collision, now stated in the spec.
+- **Measured** with the live runs below, against the real provider process
+  holding the connection, seven lookups each: Codex 0.172.0 (60 to 74
+  descriptors, 5 to 8 internet sockets) 7 to 12 µs median; Claude Code
+  2.1.330 (32 to 36, 13) 11 to 16 µs; Antigravity 1.5.25 (90 to 98, 13)
+  4 to 6 µs; the slowest single lookup 31 µs. The gate end to end, with its blocking
+  hop, took 52 to 290 µs. The reviewer's estimate was 0.5 to 5 ms; a test
+  process measured 0.1 to 0.35 ms on its first, cold lookup.
+- **Live, after these fixes** (2026-12-07, one Turn each, staged binaries
+  outside `~/Documents`): Codex on GPT-6 Luna at medium in Read only and
+  Antigravity on Gemini 4 Hydrogen at medium in Manual called
+  `capabilities` as their own Session with no Request. Claude Code on Claude
+  Haiku 5.5 at medium in Plan reached the endpoint (every protocol request
+  accepted at the gate) but the Turn failed with "OAuth session expired and
+  could not be refreshed"; not retried, since signing in again is the
+  owner's.
+- **Open findings:** a live credential refused for its origin is not logged,
+  because the only endpoint kind in the local error log describes a bind
+  failure that relaunching fixes; logging it needs a new local error kind,
+  the lead's call. Seen while testing item 7: a background child's request
+  that opens before the next Turn's `init` becomes a Request that expires
+  when that Turn ends, and the scripted Claude received no denial for it
+  within two seconds; not investigated.
 
 ## Next step
 

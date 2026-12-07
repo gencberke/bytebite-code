@@ -256,6 +256,14 @@ as a normal approval and never overridden, with one known departure: in
 Claude Code's Plan mode every such request is allowed, because there it
 cannot be told apart from Plan's own ask (decided on 2026-12-07, below).
 
+Two known properties of this mechanism: on Claude Code outside Plan (the
+`mcp__bytebite-code__*` rule) and on Codex (the approval mode on the server
+entry) the approval covers every tool the `bytebite-code` server lists, not
+only the endpoint's named tools; and a user's own server named
+`bytebite-code` collides with the app's: Codex replaces it on the app's
+threads, Claude Code's rule would allow its tools, and what Antigravity does
+with two entries of one name has not been probed.
+
 | Provider | How | Probe |
 | --- | --- | --- |
 | Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names, once the Turn's `init` has verified its mode and workspace; a background child's request that arrives before then is shown as a normal approval. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request. With the Plan allow added, a second live run in Plan (same model and version) called `capabilities` as its own Session with no Request. |
