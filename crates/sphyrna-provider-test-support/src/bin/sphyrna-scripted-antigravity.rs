@@ -8,6 +8,7 @@
 //! Set `SPHYRNA_ANTIGRAVITY_SCENARIO` to what a prompt does: `text`,
 //! `fragmented`, `progress`, `approval`, `approval-number-id`, `command`,
 //! `question`, `question-interaction`, `stop-command`, `stop-exit-on-cancel`,
+//! `stop-ignored` (a cancel never answered), `redundant-update`,
 //! `exit-without-result`, `malformed`, `oversized`, `prompt-error`, `silent` or
 //! `quota` (the first prompt ends with `refusal`, as a used-up quota does).
 //! `subagents` runs one child that asks for permission; `subagent-outlives` ends
@@ -607,6 +608,25 @@ impl Peer {
                         exit(0);
                     }
                 }
+            }
+            // A cancel this agent never answers: the prompt stays open.
+            "stop-ignored" => {
+                notify(json!({"sessionUpdate":"tool_call","toolCallId":TOOL,
+                              "title":"Running run_command","kind":"execute","status":"in_progress",
+                              "rawInput":{"CommandLine":"sleep 15"}}));
+                while self.receive().is_some() {}
+            }
+            // An update repeating what the call already holds, inside a reply.
+            "redundant-update" => {
+                let call = json!({"sessionUpdate":"tool_call","toolCallId":TOOL,
+                                  "title":"Running run_command","kind":"execute",
+                                  "status":"in_progress","rawInput":{"CommandLine":"ls"}});
+                notify(call);
+                notify(text("agent_message_chunk", "Hel"));
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"in_progress"}));
+                notify(text("agent_message_chunk", "lo"));
+                self.end(id, "end_turn");
             }
             "exit-without-result" => {
                 notify(text("agent_message_chunk", "Partial"));

@@ -234,6 +234,7 @@ The differences:
 | --- | --- | --- | --- |
 | Waiting | User denies an approval | Running, then Ready | The response is written once. OpenCode then ends the prompt with stop reason `cancelled` although no Stop was asked. The Turn settles Interrupted with a notice that the denied step ended it |
 | Running or Waiting | Stop | Stopping | `session/cancel` sent. OpenCode withdraws open requests itself with `$/cancel_request`; the adapter marks them cancelled and writes no answer to a withdrawn request |
+| Stopping | `session/request_permission` or `elicitation/create` already sent before the cancel arrived | Stopping | Not shown and not answered, since OpenCode withdraws it with `$/cancel_request` like any open request; one still open at the prompt result is answered cancelled there (GEN-302, outside review 3) |
 | Stopping | `session/update` | Stopping | Read as while Running: OpenCode fails the calls the cancel ended ("Command interrupted by the user", observed), and a call failed after Stop shows interrupted, as T3 Code shows it |
 | Waiting | `$/cancel_request` for a shown Request without a Stop | Running | The Request closes as withdrawn |
 

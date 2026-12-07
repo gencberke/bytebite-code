@@ -19,6 +19,7 @@ use sphyrna_provider::{
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     path::Path,
     time::Duration,
@@ -95,6 +96,7 @@ pub(crate) async fn run_turn(
         tools: ToolCalls::default(),
         diffs: HashMap::new(),
         pending: HashMap::new(),
+        withheld: HashMap::new(),
         seen: HashSet::new(),
         submitted: HashMap::new(),
         denied: HashSet::new(),
@@ -121,6 +123,9 @@ struct Turn<'a> {
     diffs: HashMap<String, Vec<Value>>,
     /// Requests shown to the user and not yet answered, by app reference.
     pending: HashMap<String, Pending>,
+    /// Requests that arrived after Stop, never shown, with the cancelled
+    /// answer each gets unless OpenCode withdraws it, by app reference.
+    withheld: HashMap<String, (Value, Value)>,
     seen: HashSet<String>,
     /// Answered requests the agent has not yet acted on, with their tool call.
     submitted: HashMap<String, String>,
@@ -170,7 +175,9 @@ impl Turn<'_> {
         loop {
             let event = tokio::select! {
                 biased;
-                control = controls.recv(), if !self.stopping => Event::Control(control),
+                // Controls stay read while stopping, so Quit is not held up
+                // by the Stop limit.
+                control = controls.recv() => Event::Control(control),
                 _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
@@ -189,6 +196,13 @@ impl Turn<'_> {
                 // The agent did not confirm the stop; its process tree is ended.
                 Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
                 Event::Control(control) => match control {
+                    Some(ProviderControl::Shutdown) | None => return Ok(None),
+                    // Stop was sent; nothing is answered after it (invariant 3).
+                    Some(
+                        ProviderControl::Interrupt
+                        | ProviderControl::Answer { .. }
+                        | ProviderControl::AnswerQuestion { .. },
+                    ) if self.stopping => {}
                     // OpenCode withdraws its open requests itself after the
                     // cancel (`$/cancel_request`), so none is answered here;
                     // the engine already closed them as cancelled.
@@ -199,7 +213,6 @@ impl Turn<'_> {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                     }
-                    Some(ProviderControl::Shutdown) | None => return Ok(None),
                     Some(ProviderControl::Steer { command_id, .. }) => {
                         let _ = self.events.send(ProviderEvent::SteerResult {
                             command_id,
@@ -256,6 +269,9 @@ impl Turn<'_> {
                             .respond(&request.native_id, request.cancelled())
                             .await;
                     }
+                    for (_, (id, response)) in self.withheld.drain() {
+                        let _ = connection.respond(&id, response).await;
+                    }
                     return self.finish(result).map(Some);
                 }
                 // A reply to an earlier exchange; nothing waits for it.
@@ -270,15 +286,19 @@ impl Turn<'_> {
                 }
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {
                     let refused = match method.as_str() {
+                        // A request already on its way when Stop was sent is
+                        // withdrawn by OpenCode like any other, so it is held
+                        // unanswered and unshown; one still open at the
+                        // prompt's end is cancelled there.
                         "session/request_permission" if self.stopping => {
-                            connection.respond(&id, permission_cancelled()).await
+                            self.withhold(id, permission_cancelled())
                         }
                         "session/request_permission" => {
                             self.permission(connection, &id, &params).await?;
                             Ok(())
                         }
                         "elicitation/create" if self.stopping => {
-                            connection.respond(&id, elicitation_cancelled()).await
+                            self.withhold(id, elicitation_cancelled())
                         }
                         "elicitation/create" => {
                             self.form(connection, &id, &params).await?;
@@ -310,11 +330,23 @@ impl Turn<'_> {
             .send(ProviderEvent::ResponseSubmitted { reference });
     }
 
+    /// Hold a request that arrived after Stop, with the answer it gets if
+    /// OpenCode never withdraws it.
+    fn withhold(&mut self, id: Value, cancelled: Value) -> Result<(), String> {
+        let reference = request::reference(&id);
+        if !self.seen.insert(reference.clone()) {
+            return Err("Duplicate OpenCode request id".into());
+        }
+        self.withheld.insert(reference, (id, cancelled));
+        Ok(())
+    }
+
     /// OpenCode withdrew one of its requests. It gets no response; its
     /// Request closes as cancelled, with or without a Stop.
     fn withdrawn(&mut self, params: &Value) -> Result<(), String> {
         let id = withdrawn_request(params).map_err(protocol)?;
         let reference = request::reference(&id);
+        self.withheld.remove(&reference);
         if self.pending.remove(&reference).is_some() || self.submitted.remove(&reference).is_some()
         {
             let _ = self
@@ -402,19 +434,12 @@ impl Turn<'_> {
     }
 
     fn tool_call(&mut self, id: &str, fields: &Value) {
-        self.streams.finish(self.events);
         self.produced = true;
-        let unchanged = self.tools.get(id).is_some_and(|known| {
-            fields.as_object().is_some_and(|incoming| {
-                incoming
-                    .iter()
-                    .filter(|(_, value)| !value.is_null())
-                    .all(|(name, value)| known.field(name) == value)
-            })
-        });
-        if unchanged {
+        // A repeated update changes nothing, so it leaves an open reply open.
+        if self.tools.repeats(id, fields) {
             return;
         }
+        self.streams.finish(self.events);
         let call = self.tools.merge(id, fields);
         let shown = with_diff(call.fields(), self.diffs.get(id));
         let (item_kind, text, mut work) =
@@ -648,15 +673,15 @@ fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
 
 /// An edit as shown: its diff from the permission request or, when no
 /// request was made, from `rawInput {path, content}`, the whole new text
-/// (observed with a `write`). Other calls are shown as reported.
-fn with_diff(fields: &Value, requested: Option<&Vec<Value>>) -> Value {
-    let mut shown = fields.clone();
+/// (observed with a `write`).
+/// Every other call is shown as reported, borrowed rather than copied.
+fn with_diff<'a>(fields: &'a Value, requested: Option<&Vec<Value>>) -> Cow<'a, Value> {
     if fields["kind"] != "edit"
         || fields["content"]
             .as_array()
             .is_some_and(|content| content.iter().any(|entry| entry["type"] == "diff"))
     {
-        return shown;
+        return Cow::Borrowed(fields);
     }
     let input = &fields["rawInput"];
     let diffs = match (requested, input["path"].as_str(), input["content"].as_str()) {
@@ -664,12 +689,13 @@ fn with_diff(fields: &Value, requested: Option<&Vec<Value>>) -> Value {
         (None, Some(path), Some(content)) if !path.is_empty() => {
             vec![json!({"type": "diff", "path": path, "oldText": null, "newText": content})]
         }
-        _ => return shown,
+        _ => return Cow::Borrowed(fields),
     };
+    let mut shown = fields.clone();
     let mut content = diffs;
     content.extend(fields["content"].as_array().into_iter().flatten().cloned());
     shown["content"] = Value::Array(content);
-    shown
+    Cow::Owned(shown)
 }
 
 #[cfg(test)]

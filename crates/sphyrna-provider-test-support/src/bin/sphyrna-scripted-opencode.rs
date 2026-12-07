@@ -14,7 +14,10 @@
 //! `cancelled`, as OpenCode does after a denial), `command`,
 //! `edit-and-command`, `question`, `withdrawn` (a request withdrawn without a
 //! Stop), `stop-approval`, `stop-question`, `stop-command`, `stop-unreported`
-//! (Stop during a command whose end is never reported),
+//! (Stop during a command whose end is never reported), `stop-ignored` (a
+//! cancel never answered), `stop-race` (requests already sent when the cancel
+//! arrives; answers after the result go to `late-answers.jsonl`),
+//! `redundant-update`,
 //! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
 //! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
 //! `missing-conversation`, `late-acknowledgement` (each setting's reply
@@ -491,6 +494,60 @@ impl Peer {
                                   "content":text_content("Command interrupted by the user")}));
                 }
                 self.end(id, "cancelled");
+            }
+            // A cancel this agent never answers: the prompt stays open.
+            "stop-ignored" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                              "title":"sleep 90","kind":"execute","status":"in_progress",
+                              "rawInput":{"command":"sleep 90","timeout":120000,"cwd":self.cwd}}),
+                );
+                while self.receive().is_some() {}
+                exit(0);
+            }
+            // Two requests already on their way when the cancel arrives: OpenCode
+            // withdraws the first, and the second is still open at the result.
+            "stop-race" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                              "title":"sleep 90","kind":"execute","status":"in_progress",
+                              "rawInput":{"command":"sleep 90","timeout":120000,"cwd":self.cwd}}),
+                );
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        break;
+                    }
+                }
+                let path = self.cwd.join("hello.txt");
+                for request_id in [0, 1] {
+                    send(
+                        json!({"jsonrpc":"2.0","id":request_id,"method":"session/request_permission",
+                               "params":{"sessionId":SESSION,"toolCall":self.write_call(&path, "pending"),
+                               "options":options()}}),
+                    );
+                }
+                self.withdraw(json!(0));
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed",
+                              "content":text_content("Command interrupted by the user")}));
+                self.end(id, "cancelled");
+                // Only the request left open is answered, and only after the result.
+                let Some(answer) = self.receive() else { return };
+                journal("late-answers.jsonl", &answer);
+            }
+            // An update repeating what the call already holds, inside a reply.
+            "redundant-update" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                              "title":"ls","kind":"execute","status":"in_progress",
+                              "rawInput":{"command":"ls","timeout":120000,"cwd":self.cwd}}),
+                );
+                notify(text("agent_message_chunk", "Hel"));
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"in_progress"}));
+                notify(text("agent_message_chunk", "lo"));
+                self.end(id, "end_turn");
             }
             "exit-without-result" => {
                 notify(text("agent_message_chunk", "Partial"));

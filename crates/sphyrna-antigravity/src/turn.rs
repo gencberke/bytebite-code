@@ -183,7 +183,9 @@ impl Turn<'_> {
         loop {
             let event = tokio::select! {
                 biased;
-                control = controls.recv(), if !self.stopping => Event::Control(control),
+                // Controls stay read while stopping, so Quit is not held up
+                // by the Stop limit.
+                control = controls.recv() => Event::Control(control),
                 _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
@@ -202,6 +204,14 @@ impl Turn<'_> {
                 // The agent did not confirm the stop; its process tree is ended.
                 Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
                 Event::Control(control) => match control {
+                    Some(ProviderControl::Shutdown) | None => return Ok(None),
+                    // Stop was sent and answered every open request; nothing
+                    // is answered after it.
+                    Some(
+                        ProviderControl::Interrupt
+                        | ProviderControl::Answer { .. }
+                        | ProviderControl::AnswerQuestion { .. },
+                    ) if self.stopping => {}
                     Some(ProviderControl::Interrupt) => {
                         self.stopping = true;
                         stop_deadline = Some(Instant::now() + STOP_LIMIT);
@@ -219,7 +229,6 @@ impl Turn<'_> {
                             }
                         }
                     }
-                    Some(ProviderControl::Shutdown) | None => return Ok(None),
                     Some(ProviderControl::Steer { command_id, .. }) => {
                         let _ = self.events.send(ProviderEvent::SteerResult {
                             command_id,
@@ -477,21 +486,14 @@ impl Turn<'_> {
 
     fn tool_call(&mut self, id: &str, fields: &Value) {
         let child = self.call_owner(id);
+        self.produced = true;
+        // A repeated update changes nothing, so it leaves an open reply open.
+        if self.tools.repeats(id, fields) {
+            return;
+        }
         // A child's call does not end the parent's streaming message or thought.
         if child.is_none() {
             self.streams.finish(self.events);
-        }
-        self.produced = true;
-        let unchanged = self.tools.get(id).is_some_and(|known| {
-            fields.as_object().is_some_and(|incoming| {
-                incoming
-                    .iter()
-                    .filter(|(_, value)| !value.is_null())
-                    .all(|(name, value)| known.field(name) == value)
-            })
-        });
-        if unchanged {
-            return;
         }
         let call = self.tools.merge(id, fields);
         let (item_kind, text, mut work) =

@@ -157,6 +157,19 @@ impl ToolCalls {
         self.0.get(id)
     }
 
+    /// Whether `fields` only repeats what the known call already holds. The
+    /// update's own kind (`tool_call` or `tool_call_update`) is no change.
+    pub fn repeats(&self, id: &str, fields: &Value) -> bool {
+        self.0.get(id).is_some_and(|known| {
+            fields.as_object().is_some_and(|incoming| {
+                incoming
+                    .iter()
+                    .filter(|(name, value)| !value.is_null() && name.as_str() != "sessionUpdate")
+                    .all(|(name, value)| known.field(name) == value)
+            })
+        })
+    }
+
     /// Forget a call that reached its end.
     pub fn remove(&mut self, id: &str) -> Option<ToolCall> {
         self.0.remove(id)

@@ -1144,3 +1144,75 @@ async fn a_missing_executable_names_the_folders_searched() {
         )
     );
 }
+
+/// Quit after Stop ends the Turn at once, though OpenCode never answers the
+/// cancel: the Stop limit does not hold up shutdown.
+#[tokio::test]
+async fn quit_after_stop_does_not_wait_for_the_stop_limit() {
+    let fixture = Fixture::new("stop-ignored");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1")
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let quit = std::time::Instant::now();
+    controls.send(ProviderControl::Shutdown).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert!(
+        quit.elapsed() < Duration::from_secs(5),
+        "shutdown waited {:?}",
+        quit.elapsed()
+    );
+    assert_eq!(result, Ok(()));
+    assert!(outcome(&events).is_none(), "{:?}", outcome(&events));
+}
+
+/// Requests already on their way when Stop is sent are never shown; the one
+/// OpenCode withdraws gets no answer, and the one still open at the result
+/// is cancelled there.
+#[tokio::test]
+async fn requests_arriving_after_stop_are_held_until_withdrawn_or_the_result() {
+    let fixture = Fixture::new("stop-race");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1")
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Approval { .. })),
+        "a request after Stop was shown"
+    );
+    assert_eq!(fixture.violation(), None);
+    let late: Vec<Value> = fixture
+        .lines("late-answers.jsonl")
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(late.len(), 1, "{late:?}");
+    assert_eq!(late[0]["id"], 1);
+    assert_eq!(
+        late[0]["result"],
+        json!({"outcome":{"outcome":"cancelled"}})
+    );
+    let responses = fixture.responses();
+    assert_eq!(responses.len(), 1, "{responses:?}");
+}
+
+/// An update that repeats what a call already holds leaves the reply that
+/// streams around it whole.
+#[tokio::test]
+async fn a_repeated_tool_update_leaves_the_streaming_reply_whole() {
+    let fixture = Fixture::new("redundant-update");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(replies(&events), ["Hello"]);
+}

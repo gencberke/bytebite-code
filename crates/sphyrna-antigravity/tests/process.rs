@@ -1170,3 +1170,50 @@ async fn a_childs_own_launch_never_splits_the_parents_reply() {
     );
     assert_eq!(replies, ["Part one and part two."]);
 }
+
+/// Quit after Stop ends the Turn at once, though Antigravity never answers
+/// the cancel: the Stop limit does not hold up shutdown.
+#[tokio::test]
+async fn quit_after_stop_does_not_wait_for_the_stop_limit() {
+    let fixture = Fixture::new("stop-ignored");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "tool-1")
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let quit = std::time::Instant::now();
+    controls.send(ProviderControl::Shutdown).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert!(
+        quit.elapsed() < std::time::Duration::from_secs(5),
+        "shutdown waited {:?}",
+        quit.elapsed()
+    );
+    assert_eq!(result, Ok(()));
+    assert!(outcome(&events).is_none(), "{:?}", outcome(&events));
+}
+
+/// An update that repeats what a call already holds leaves the reply that
+/// streams around it whole.
+#[tokio::test]
+async fn a_repeated_tool_update_leaves_the_streaming_reply_whole() {
+    let fixture = Fixture::new("redundant-update");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let replies: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies, ["Hello"]);
+}
