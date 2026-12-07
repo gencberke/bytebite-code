@@ -108,23 +108,18 @@ Built:
 - Steering: only Codex declares the `steering` capability. A steer has a
   durable receipt: submitting, applied, rejected or uncertain
   ([steer](session-continuation.md#steer-an-active-turn)).
-- UI: the child-work composite already has delegated samples
-  (`delegatedReview`, `delegatedLongNarrow`: the same entry with the child's
-  provider mark) and its panel an "Open Session" action (`onOpenSession`).
-  Today every child line takes the parent Session's provider mark
-  (`screens/subagent-lines.tsx`), the sidebar mapping sets `childCount: 0`
-  (`screens/session-list-mapping.ts`) and no screen reads
-  `createdBySessionId`.
+- The child in the parent's chat (GEN-69 slice 7): the entry's live
+  progress, the child's open Requests counted on the parent, a delivery
+  Turn recording its tasks, and the UI that shows them on the child-work
+  composite, with Open Session; a delegated child is off the sidebar while
+  its parent is active (D-77). See the [as-built notes](#how-a-child-appears-in-the-parent-chat).
 
 Missing: the steered delivery to a working Codex parent (plan slice 6,
-after probe P2); the child entry's live progress, waiting state and
-Requests in the parent's chat, and the panel's Open Session (slice 7); the
-archive dialog (design); keeping a delegated child out of the sidebar's
-top level ([answer 3](#open-questions), which needs the lead's decision
-recorded there); a task held open for a child's armed automatic
-continuation ([answer 6](#open-questions)); a tool for the parent's agent to
-answer a child's question; and the presentation of a message's sender, of
-a child Session's parent and of a delivery Turn's opening line.
+after probe P2); the archive dialog (its variants wait for the owner); a
+task held open for a child's armed automatic continuation
+([answer 6](#open-questions)); a tool for the parent's agent to answer a
+child's question; and the presentation of a message's sender and of a
+child Session's parent in its own view (slice 10).
 
 ## What the agent and the user can do
 
@@ -426,7 +421,7 @@ As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
 - The title and a failure are cut at 500 characters; the result is cut to
   the room the result's 16 KiB leaves.
 - Only the child's own open Requests count for `waiting` and
-  `open_requests`; a descendant's wait for slice 7.
+  `open_requests`: at depth 1 a child has no descendants.
 - No tool answers a child's question. T3 Code's `t3_pending_request` is one
   of its thread tools, not a task tool, and answers questions in any
   thread; the user answers a child's question in the parent's chat or in
@@ -566,8 +561,10 @@ where the rules above leave a detail open:
   (fifth outside review). Its visible text, and the opening notice of the Turn it starts,
   is "Delegated task ended: `<title>`" or "Delegated tasks ended:
   `<title>`, `<title>`". The delivery Turn is a provider-origin Turn like a
-  background task's; the Turn records no task IDs (the tasks record their
-  delivery). Its provider input is the T3 Code form above; a task with
+  background task's; since slice 7 it records the tasks it delivers
+  (`delegated_task_ids` on the Turn), so the parent's chat opens it with
+  each child's end line, the notice standing only for a task no entry
+  shows. Its provider input is the T3 Code form above; a task with
   neither result nor failure, like one whose result does not fit, points to
   `read_session`.
 - **Held.** A delivery waits in a held or paused queue. Queued after a
@@ -622,10 +619,37 @@ The child entry is the provider subagents entry
 - **Several children.** Children delegated in one Turn are siblings in launch
   order; children delegated together may share one group header as provider
   children do.
-- **Where a child Session is listed** ([answer 3](#open-questions)): not in
-  the sidebar or anywhere outside its parent; the Session info popover and
-  the side panel lead to it. As built, a child Session is still a row of
-  the sidebar's top level: see the answer for why and what it needs.
+- **Where a child Session is listed** ([answer 3](#open-questions), D-77):
+  not in the sidebar or anywhere outside its parent; the Session info
+  popover and the side panel lead to it. A child whose parent is no longer
+  an active Session (deleted or archived) is listed like any Session, since
+  nothing else leads to it.
+
+As built (GEN-69 slice 7; `crates/sphyrna-engine/src/delegated_children.rs`
+and the desktop's child-work screens), where the rules above leave a detail
+open:
+
+- **Progress.** The title of the work Item a running child Session last
+  changed is its entry's progress, live only, as a provider child's; a
+  settled task's entry carries none.
+- **Requests.** The parent's summary carries `child_requests`: per child
+  Session, its entry and its open Requests and questions, its own
+  children's included. It is live only and never saved. The parent's row
+  waits on it, its agent's `read_session` reads it waiting, and its chat
+  shows the child's approvals and questions in the dock, named with the
+  child, answered as the child Session's own Request. `task_status` still
+  counts the child's own Requests only; at depth 1 there is nothing below.
+- **The panel.** The Subagents tab reads the child Session's own Turns page
+  by page and each Turn's work as that Turn reads it, never the parent's
+  subagent activity. Open Session selects the child while it exists.
+- **The line** has the child's provider mark and the kind `Task`, as the
+  approved `delegatedReview` sample shows; the task's role is not shown.
+- **After the parent's Turn** a running child stays below the folded Turn
+  and counts in the Session popover's trigger; the parent's sidebar row
+  does not show it working, since nothing of the parent's runtime runs.
+- **Listing.** The sidebar's mapping leaves out a Session whose
+  `delegatedBy` names an active Session; the Session store keeps it, so
+  selection, the composer and notifications work as for any Session.
 
 ## Messages between Sessions
 
@@ -1302,18 +1326,11 @@ Code or covered a case it has no answer for. The owner answered them on
    recommended, the lead's choice, the owner informed.
 3. **Where a child Session is listed.** "No need to show children outside
    the Session; the Session info popover and the right panel are enough."
-   No sidebar nesting is built. As built, a delegated child is still a row
-   of the sidebar's top level: the engine's Session list (`Snapshot`
-   `sessions` and every `sessionChanged` event) carries every unarchived
-   Session, and the desktop keeps that same list as its store of Sessions,
-   which selection, the composer, the queue and notifications read. Leaving
-   the child out of the engine's list would make it unselectable and its
-   events would put it back, and the side panel's Open Session that would
-   lead to it is not wired yet (slice 7), so today the sidebar row is the
-   only way to it. Keeping it off the sidebar's top level waits for the
-   lead's decision on where the listing is decided (the engine marking the
-   listed Sessions apart from the store, or the sidebar's mapping reading
-   `delegatedBy`), and for Open Session.
+   No sidebar nesting is built. Built with slice 7: the sidebar's mapping
+   leaves a child out while its parent is an active Session, and the
+   engine's Session list still carries it, so selection, the composer and
+   notifications keep working; Open Session in the side panel leads to it.
+   A child whose parent was deleted or archived is listed like any Session.
 4. **Archive of a parent with a running child.** "Options: archive when it
    finishes, stop and archive, or cancel." Built in the engine: the
    blocker naming the running tasks and `ArchiveWithDelegatedTasks` with

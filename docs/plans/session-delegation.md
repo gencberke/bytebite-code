@@ -210,6 +210,9 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    tests on the scripted connection for the line, the panel's reads and
    Open Session; `pnpm check:ui`; a fixture comparison against
    `session-timeline/child-work` (`delegatedReview`).
+   State: built (`e1e63fee`, `849721ab`, then the UI commits up to
+   `0a15f65b`), with the sidebar part of question 3; compared on scripted
+   captures against the fixtures, not native, waiting for the owner.
 8. **`isolation: worktree`** (after probe P1). A new linked worktree from the
    parent checkout's commit; refusals without Git or without the commit.
    Checks in `sphyrna-engine::session_worktrees`: the child works in its own
@@ -219,8 +222,8 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    and eight running per tree), question 4's engine part (`87bea41d`; the
    dialog waits for design), question 5 (`bdf81a82`) and question 6 (the
    built recovery, held by `6d9a46cc`; the armed-continuation exception is
-   not built) are on `main`. Question 3 needs no slice-9 part, but a child
-   still lists at the sidebar's top level: see the spec's answer 3.
+   not built) are on `main`. Question 3 needs no slice-9 part; slice 7
+   keeps a child off the sidebar while its parent is active.
    Planned: question 2: depth and count limits
    with `limit_reached` and `capabilities`, tests at the boundary. Question 4:
    archive of a parent with a running child (`archive_blocker` and
@@ -364,8 +367,6 @@ the narrowest level), and GEN-309's archive rule for provider children.
 
 ## Next step
 
-The lead decides where a delegated child is kept off the sidebar's top
-level (spec, answer 3) and prepares the archive dialog's variants (answer
-4). Run probes P1 to P4; slice 6's steered delivery waits for P2, slice 8
-for P1. Slice 7 (the child in the parent's chat, with Open Session) and
-slice 10's design come next.
+The owner chooses between the archive dialog's variants (answer 4) and
+reviews slice 7's pairs. Run probes P1 to P4; slice 6's steered delivery
+waits for P2, slice 8 for P1. Slice 10's design comes next.

@@ -100,10 +100,13 @@ Use the affected revision and its issue when comparing a changed surface.
   answered the spec's six questions on 2026-12-07; the task tools
   `task_status` and `task_cancel`, depth 1 with eight running tasks per
   tree, the archive blocker with its two engine actions and the child
-  notification rules followed the same day. The UI does not show delegated
-  children yet, and a child still lists at the sidebar's top level until
-  the lead decides how (spec, answer 3). The next steps are GEN-300 slices
-  4 to 6, GEN-69 slice 7 and the archive dialog's design. The other M2 specs are still drafts in the
+  notification rules followed the same day. Slice 7 (2026-12-07) shows a
+  child in its parent's chat: its line with its own provider's mark and
+  live progress, its Requests answered from the parent, its own history in
+  the Subagents tab, Open Session, and a delivery Turn naming each child; a
+  child is off the sidebar while its parent is active (D-77). It waits for
+  the owner In Review, compared only on scripted captures, not native. The
+  next steps are GEN-300 slices 4 to 6 and the archive dialog's choice. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.

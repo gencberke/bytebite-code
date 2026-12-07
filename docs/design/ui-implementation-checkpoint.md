@@ -256,6 +256,16 @@ Compact/Keep choice (the drawing agent recommends A, the review B) and the
 resource popover (the agent A, the review C). On the other eight both
 recommend A.
 
+**A delegated child in its parent's chat (2026-12-07).** GEN-69 slice 7
+wires the child-work composite (pending owner review on GEN-68 and GEN-308)
+for a delegated child: it compares with `session-timeline/child-work:delegatedChild`
+for the line and its detail, `waitingForApproval` for the child's approval
+in the parent's dock, and the end lines of `allStates` for the line that
+opens a delivery Turn, which may stack one per delivered task (no fixture
+shows several). The comparison so far is scripted DOM against fixtures in
+Chrome, not native, waiting for the owner on
+[GEN-69](https://linear.app/gencberke/issue/GEN-69).
+
 **Archive with delegated tasks running (2026-12-07).** The choice D-77
 offers when Archive meets running delegated tasks (archive when they end,
 stop and archive, or cancel), the waiting archive and its end have no
