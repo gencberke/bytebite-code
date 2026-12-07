@@ -8,6 +8,7 @@ export const engineTestPackages = [
   'sphyrna-claude',
   'sphyrna-acp',
   'sphyrna-antigravity',
+  'sphyrna-opencode',
   'sphyrna-runtime',
   'sphyrna-provider',
   'sphyrna-provider-test-support'

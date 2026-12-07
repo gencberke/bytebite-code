@@ -526,6 +526,22 @@ export const DOMAINS = [
   },
 
   {
+    id: 'providers-opencode',
+    title: 'OpenCode Provider Adapter',
+    spec: 'docs/specs/opencode.md',
+    description:
+      'OpenCode checks (version, models without a conversation, executable search); Turns over ACP follow (GEN-302).',
+    tags: ['providers', 'opencode'],
+    appTests: [],
+    componentTests: [],
+    toolingTests: [],
+    engineSuites: ['sphyrna-opencode::sphyrna_opencode', 'sphyrna-opencode::process'],
+    nativeCases: [],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
     id: 'approvals-and-questions',
     title: 'Approvals & Blocking Question Requests',
     spec: 'docs/specs/question-requests-draft.md',

@@ -1,7 +1,9 @@
 # OpenCode
 
-Status: agreed; the ACP client additions are on `main`, the adapter itself is
-not built. The adapter is in M2 (D-71, D-74,
+Status: agreed; the ACP client additions and the adapter's checks, descriptor
+and work-mode catalog are on `main` (GEN-302 slice 2). Turns are not built,
+and only acceptance builds register the provider until its visible rows exist
+(slice 3). The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
 build plan the same day, and the lead decided the last two on 2026-12-07 (see
@@ -168,7 +170,7 @@ live (see the [plan](../plans/opencode-adapter.md#subagents-on-opencode)).
 | --- | --- |
 | Install | Search `PATH` and `~/.opencode/bin` for `opencode`, or use the instance's configured path. |
 | Version | `opencode --version` prints `opencode v2.4.2`; the version is the part after `v` (observed 2026-12-06; corrected from "the bare version"). 2.4.2 is the floor. |
-| Models | `opencode --standalone models` lists the `provider/model` ids (D-74); whether it proves a sign-in is not known. It gives no effort values: a model offers effort only after a first Session has reported its values in an ACP session. Plain `opencode models` starts OpenCode's detached background service and leaves it running; with `--standalone` it lists the same ids and leaves no process (observed 2026-12-06; correction from the GEN-302 plan). |
+| Models | `opencode --standalone models` lists the `provider/model` ids (D-74); whether it proves a sign-in is not known. It gives no effort values: a model offers effort only after a first Session has reported its values in an ACP session. Until then a model is chosen without an effort, and an effort named for it is refused. The listing has no display names and no default marker: each model is labelled with its id until a Session reports more, and the first listed model is the default (assumption, as for Antigravity). Plain `opencode models` starts OpenCode's detached background service and leaves it running; with `--standalone` it lists the same ids and leaves no process (observed 2026-12-06; correction from the GEN-302 plan). |
 
 Checks never start a Turn, write a transcript or start a login.
 

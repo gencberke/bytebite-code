@@ -65,7 +65,9 @@ export function checkRustBoundaries(metadata) {
     graph.set(pkg.name, edges)
   }
   const adapters = new Set(
-    ['sphyrna-codex', 'sphyrna-claude', 'sphyrna-antigravity', 'sphyrna-acp'].filter((name) => byName.has(name))
+    ['sphyrna-codex', 'sphyrna-claude', 'sphyrna-antigravity', 'sphyrna-opencode', 'sphyrna-acp'].filter((name) =>
+      byName.has(name)
+    )
   )
   const engineRoots = ['sphyrna-engine', 'sphyrna-queue'].filter((name) => byName.has(name))
   const violations = []

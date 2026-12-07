@@ -87,6 +87,7 @@ mod enabled {
     use sphyrna_codex::{CodexProvider, ExecutableSearch};
     use sphyrna_contracts::ProviderDriver;
     use sphyrna_engine::ProviderRegistry;
+    use sphyrna_opencode::OpenCodeProvider;
     use sphyrna_provider::Provider;
     use sphyrna_provider_test_support::ProcessProvider;
     use std::{
@@ -216,6 +217,14 @@ mod enabled {
                     Arc::new(AntigravityProvider::new(PathBuf::from(executable))),
                 )
                 .expect("Antigravity acceptance provider");
+        }
+        if let Some(executable) = std::env::var_os("SPHYRNA_OPENCODE_EXECUTABLE") {
+            providers
+                .register(
+                    "opencode",
+                    Arc::new(OpenCodeProvider::new(PathBuf::from(executable))),
+                )
+                .expect("OpenCode acceptance provider");
         }
         Some((provider, providers, workspace))
     }

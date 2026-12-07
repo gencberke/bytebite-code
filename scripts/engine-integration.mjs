@@ -90,7 +90,8 @@ const stage = await stageProcesses([
     'bytebite-code-launcher',
     'sphyrna-scripted-codex',
     'sphyrna-scripted-claude',
-    'sphyrna-scripted-antigravity'
+    'sphyrna-scripted-antigravity',
+    'sphyrna-scripted-opencode'
   ].map((name) => resolve('target/debug', name))
 ])
 const output = resolve('artifacts/engine', new Date().toISOString().replaceAll(':', '-'))
@@ -134,8 +135,8 @@ try {
       ...(artifact.test ? [artifact.test, '--exact'] : []),
       '--nocapture',
       // These suites start one owned provider process per test.
-      ...(['/sphyrna-claude/Cargo.toml', '/sphyrna-antigravity/Cargo.toml'].some((manifest) =>
-        artifact.manifest_path.endsWith(manifest)
+      ...(['/sphyrna-claude/Cargo.toml', '/sphyrna-antigravity/Cargo.toml', '/sphyrna-opencode/Cargo.toml'].some(
+        (manifest) => artifact.manifest_path.endsWith(manifest)
       )
         ? ['--test-threads=1']
         : [])
@@ -148,7 +149,8 @@ try {
         TMPDIR: `${stage.temporary}/`,
         SPHYRNA_FAKE_PROVIDER: join(stage.bin, 'sphyrna-fake-provider'),
         SPHYRNA_TEST_CLAUDE: join(stage.bin, 'sphyrna-scripted-claude'),
-        SPHYRNA_TEST_ANTIGRAVITY: join(stage.bin, 'sphyrna-scripted-antigravity')
+        SPHYRNA_TEST_ANTIGRAVITY: join(stage.bin, 'sphyrna-scripted-antigravity'),
+        SPHYRNA_TEST_OPENCODE: join(stage.bin, 'sphyrna-scripted-opencode')
       },
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024

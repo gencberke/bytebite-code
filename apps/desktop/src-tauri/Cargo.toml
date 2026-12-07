@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support", "sphyrna-codex/acceptance"]
+acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support", "dep:sphyrna-opencode", "sphyrna-codex/acceptance"]
 # Measurement builds only (GEN-62); see docs/testing-native.md.
 measure = ["sphyrna-engine/measure", "sphyrna-codex/measure"]
 
@@ -18,6 +18,8 @@ serde.workspace = true
 serde_json.workspace = true
 sphyrna-antigravity = { path = "../../../crates/sphyrna-antigravity" }
 sphyrna-claude = { path = "../../../crates/sphyrna-claude" }
+# Registered only in acceptance builds until the OpenCode rows exist (GEN-302 slice 3).
+sphyrna-opencode = { path = "../../../crates/sphyrna-opencode", optional = true }
 tauri = { version = "2", features = [] }
 tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 

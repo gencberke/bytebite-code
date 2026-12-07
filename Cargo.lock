@@ -3790,6 +3790,7 @@ dependencies = [
  "sphyrna-codex",
  "sphyrna-contracts",
  "sphyrna-engine",
+ "sphyrna-opencode",
  "sphyrna-provider",
  "sphyrna-provider-test-support",
  "sphyrna-runtime",
@@ -3827,6 +3828,18 @@ dependencies = [
  "tokio",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "sphyrna-opencode"
+version = "0.1.16"
+dependencies = [
+ "async-trait",
+ "sphyrna-contracts",
+ "sphyrna-provider",
+ "sphyrna-runtime",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

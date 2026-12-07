@@ -356,7 +356,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
 | `sphyrna-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the tool definitions. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
 | `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations. It names no agent. | provider, runtime |
-| adapter crates | `sphyrna-codex`, `sphyrna-claude` and `sphyrna-antigravity`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`. | contracts, provider, runtime |
+| adapter crates | `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity` and `sphyrna-opencode`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`; the OpenCode adapter has its checks only so far and will use it for Turns (GEN-302). | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
 Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude and Antigravity adapters and supplies the
@@ -573,6 +573,14 @@ its public entry and the modules listed after it.
 | `compatibility` | Antigravity's version policy |
 | `attached_input` | Prompt content blocks for attachments |
 
+**`sphyrna-opencode`** (the OpenCode adapter, `OpenCodeProvider`; checks only until GEN-302 slice 4)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor and work-mode catalog; `open_runtime` refuses until Turns are built |
+| `catalog` | The model catalog from `opencode --standalone models` |
+| `compatibility` | OpenCode's version policy and reading `opencode --version` |
+
 **`sphyrna-provider-test-support`** (test providers)
 
 | Module | Owns |
@@ -583,6 +591,7 @@ its public entry and the modules listed after it.
 | `bin/sphyrna-fake-provider` | The scripted fake provider |
 | `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
 | `bin/sphyrna-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
+| `bin/sphyrna-scripted-opencode` | A scripted OpenCode peer for tests: `--version` and `--standalone models` so far |
 
 **`sphyrna-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
 

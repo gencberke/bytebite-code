@@ -8,7 +8,8 @@ choices are [D-74](../decisions.md#d-74-opencode-is-in-m2-over-acp-asking-in-man
 Evidence is in the [protocol findings](../reference/opencode-protocol-findings.md)
 and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 2026-12-06 from `main` `1374b036`. Slice 1, the ACP client additions, is on
-`main` since 2026-12-07; nothing else of the adapter is built.
+`main` since 2026-12-07, and slice 2, the checks, followed the same day
+(registered in acceptance builds only; see slice 2).
 
 ## Goal and user outcome
 
@@ -183,7 +184,8 @@ windows: run only the named ones, after saying so.
    sphyrna-acp::setting_update`, `--suite sphyrna-acp::launch_environment`,
    `--suite sphyrna-runtime`, `--suite sphyrna-antigravity::process`
    (Antigravity unchanged), `pnpm check:rust-boundaries`.
-2. **Provider, checks and registration** (next, after GEN-300 slice 2). New crate with executable
+2. **Provider, checks and registration** (on `main` since 2026-12-07; the
+   production registration waits for slice 3, see below). New crate with executable
    search, `opencode --version` parsing, compatibility, `opencode --standalone
    models` catalog, descriptor and work-mode catalog; `open_runtime` returns an
    error until slice 4. Scripted peer answers `--version` and `models`.
@@ -193,7 +195,29 @@ windows: run only the named ones, after saying so.
    conversation; missing executable names the folders; an older version
    warns), `pnpm test:engine --suite sphyrna-engine::provider_checks` and
    `sphyrna-engine::model_memory` for a model with no efforts.
-3. **Visible provider rows** (with slice 2; mark as the owner chose). UI unions, provider
+
+   Built: `crates/sphyrna-opencode` (`lib.rs`, `catalog.rs`,
+   `compatibility.rs`; no `sphyrna-acp` dependency until slice 4), the peer
+   `sphyrna-scripted-opencode` (it refuses plain `models`), `draft::select`
+   and the agent endpoint's `start_session` choosing a model without efforts
+   with no effort and refusing a named one, and the registration in
+   `acceptance.rs` behind `SPHYRNA_OPENCODE_EXECUTABLE`. Not registered in
+   `main.rs`: the UI drops a provider kind it has no row for
+   (`real-source/provider-source.ts` `instance()` returns nothing for it), so
+   OpenCode would be checked at every launch without being shown, while the
+   agent endpoint's `capabilities` would offer it and `start_session` would
+   commit a Session that can only fail until slice 4. Slice 3 adds the
+   `main.rs` registration with its rows; doing it before slice 4 still lets
+   an agent or the user start Sessions that fail with "OpenCode Turns are not
+   available in this build yet". The check reads `opencode v<version>`, takes
+   the first listed model as the default and labels models with their ids.
+   `runtime_reuse_key` and `prepare_version_owned` are left to slice 4, which
+   needs them for the launch.
+   Output shapes confirmed on 2026-12-07 against the installed CLI, now
+   2.4.5, from a folder in `/tmp`: `--version` printed `opencode v2.4.5`, and
+   `--standalone models` printed 43 ids on stdout, nothing on stderr, exit 0.
+3. **Visible provider rows** (mark as the owner chose), with the `main.rs`
+   registration slice 2 left out. UI unions, provider
    order, onboarding wording (no install or sign-in command, as Antigravity),
    missing-check prefixes, `opencode` fallback command, mark. Checks: `tests/app/real-provider-source.test.mjs` through the repo's
    test runner, `pnpm
@@ -566,8 +590,9 @@ afterwards, and `ps` showed no OpenCode process left.
 GEN-68 and GEN-300 slice 1 are on `main` (2026-12-06), and slice 1 here
 followed on 2026-12-07 (fast-forward ending at `97613415`); `pnpm check
 --quick` passed on the merged tree (`artifacts/check/2026-12-06T23-19-19.439Z`).
-Next: slices 2 and 3, built on `main` after GEN-300 slice 2, which changes the
-same crates. Questions A and B are decided (see
+Slice 2 followed on 2026-12-07 (see its entry under [Slices](#slices)). Next:
+slice 3, the visible rows, together with the `main.rs` registration, then
+slice 4. Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
 ## Implementation review
