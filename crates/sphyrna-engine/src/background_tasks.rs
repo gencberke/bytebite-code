@@ -288,9 +288,14 @@ impl Engine {
                     &durable_generation,
                     &id,
                     |record| {
+                        // A running task is confirmed stopped when the stop
+                        // of another ended it too: one OpenCode process runs
+                        // every child, so stopping one task or the Turn ends
+                        // them all (D-76, fifth outside review).
                         if matches!(
                             record.task.state,
-                            BackgroundTaskState::Stopping { .. }
+                            BackgroundTaskState::Running
+                                | BackgroundTaskState::Stopping { .. }
                                 | BackgroundTaskState::Ended {
                                     reason: BackgroundTaskEnd::Exited | BackgroundTaskEnd::Unknown,
                                     ..

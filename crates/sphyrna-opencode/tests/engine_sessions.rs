@@ -872,6 +872,139 @@ async fn stopping_a_background_child_closes_the_process_and_the_next_turn_resume
     engine.shutdown().await;
 }
 
+/// Whether the task ended because the user stopped it.
+fn ended_stopped(task: &sphyrna_contracts::BackgroundTask) -> bool {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+    matches!(
+        task.state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Stopped,
+            ..
+        }
+    )
+}
+
+/// A child a background child starts between Turns works in the background
+/// from the start, so a task carries it too; stopping the first child's
+/// task ends both children and both tasks end stopped, as the user stopped
+/// them, and the next Turn reopens the conversation (D-76, GEN-302 fifth
+/// outside review).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_grandchild_started_between_turns_is_carried_and_one_stop_ends_every_child() {
+    use sphyrna_contracts::{BackgroundTaskState, SubagentState};
+    let fixture = Fixture::new("subagent-grandchild");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+    wait(|| children(&engine, &session).len() == 2).await;
+    wait(|| agent_tasks(&engine, &session).len() == 2).await;
+    let tasks = agent_tasks(&engine, &session);
+    assert!(
+        tasks
+            .iter()
+            .all(|task| task.state == BackgroundTaskState::Running),
+        "{tasks:?}"
+    );
+    let entries = children(&engine, &session);
+    for entry in &entries {
+        assert!(entry.subagent.as_ref().unwrap().background, "{entry:?}");
+        assert!(
+            tasks
+                .iter()
+                .any(|task| task.item_id.as_deref() == Some(entry.id.as_str())),
+            "no task carries {entry:?}"
+        );
+    }
+    let first = tasks
+        .iter()
+        .find(|task| task.item_id.as_deref() == Some(entries[0].id.as_str()))
+        .unwrap();
+
+    let stop = engine.dispatch(Command::StopBackgroundTask {
+        command_id: "stop-child".into(),
+        session_id: session.clone(),
+        task_id: first.id.clone(),
+    });
+    assert!(stop.accepted, "{stop:?}");
+    wait(|| {
+        agent_tasks(&engine, &session)
+            .iter()
+            .all(|task| !task.state.is_live())
+    })
+    .await;
+    let tasks = agent_tasks(&engine, &session);
+    assert!(tasks.iter().all(ended_stopped), "{tasks:?}");
+    let states: Vec<_> = children(&engine, &session)
+        .into_iter()
+        .map(|entry| entry.subagent.unwrap().state)
+        .collect();
+    assert_eq!(states, [SubagentState::Stopped; 2]);
+    let pid = fixture.acp_launches()[0];
+    wait(|| !running(pid)).await;
+
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    assert!(fixture.methods().contains(&"session/load".to_owned()));
+    assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
+}
+
+/// Stopping a later Turn while a child from an earlier one still works in
+/// the background ends the child and its task stopped, as the user stopped
+/// it, not exited, and closes the process (D-76).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_a_turn_ends_the_background_child_it_carries_as_stopped() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-linger");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start_with(&engine, "linger", "linger please");
+    wait_turn(&engine, &session, 1).await;
+    wait(|| agent_tasks(&engine, &session).len() == 1).await;
+    let sent = engine.dispatch(Command::SendMessage {
+        command_id: "wait".into(),
+        session_id: session.clone(),
+        text: "wait please".into(),
+    });
+    assert!(sent.accepted, "{sent:?}");
+    let working = || {
+        engine.detail(&session).is_ok_and(|detail| {
+            detail.session.turns.len() == 2
+                && detail.session.items.iter().any(|item| {
+                    item.kind == ItemKind::CommandExecution
+                        && item.child_item_id.is_none()
+                        && item
+                            .work
+                            .as_ref()
+                            .is_some_and(|work| work.title.contains("sleep 90"))
+                })
+        })
+    };
+    wait(working).await;
+    let turn = engine.detail(&session).unwrap().session.turns[1].id.clone();
+    let stopped = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(stopped.accepted, "{stopped:?}");
+    wait_turn(&engine, &session, 2).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[1].status, TurnStatus::Interrupted);
+    let child = children(&engine, &session)[0].subagent.clone().unwrap();
+    assert_eq!(child.state, SubagentState::Stopped);
+    wait(|| !agent_tasks(&engine, &session)[0].state.is_live()).await;
+    let task = agent_tasks(&engine, &session).remove(0);
+    assert!(ended_stopped(&task), "{task:?}");
+    let pid = fixture.acp_launches()[0];
+    wait(|| !running(pid)).await;
+    assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
+}
+
 /// A working background child keeps its runtime: finishing Turns in five
 /// other Sessions fills OpenCode's cap of quiet runtimes, and the cap closes
 /// none that carries a child (D-76). The same pin holds the runtime past

@@ -24,7 +24,11 @@
 //! pieces of one reply), `subagent-stop` (a cancel would leave the child
 //! running, as OpenCode 2.4.5 did; a reopened conversation answers like
 //! `text`), `subagent-linger` (a prompt starting `linger` leaves a child
-//! working until the process ends; other prompts answer like `text`),
+//! working until the process ends; one starting `wait` runs a command until
+//! the app stops it or closes the process; other prompts answer like
+//! `text`), `subagent-grandchild` (the first prompt leaves a child working,
+//! which starts a child of its own between Turns; both work until the
+//! process ends; a reopened conversation answers like `text`),
 //! `subagent-failed` (a launch that fails and a child that fails),
 //! `large-listings` (models over 64 KiB), `large-version` (a version over
 //! 64 KiB), `exit-without-result`, `malformed` or `prompt-error`. Launch
@@ -652,6 +656,72 @@ impl Peer {
                 self.child_work("tool_call", "call_c1", "sleep 600", "in_progress", None);
                 notify(text("agent_message_chunk", "launched"));
                 self.end(id, "end_turn");
+            }
+            "subagent-linger"
+                if params["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("wait")) =>
+            {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                              "title":"sleep 90","kind":"execute","status":"in_progress",
+                              "rawInput":{"command":"sleep 90","timeout":120000,"cwd":self.cwd}}),
+                );
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        break;
+                    }
+                }
+                self.end(id, "cancelled");
+            }
+            "subagent-grandchild" if !self.loaded => {
+                self.launch_child(LAUNCH, "Run sleep 600.");
+                self.child_work("tool_call", "call_c1", "sleep 600", "in_progress", None);
+                notify(text("agent_message_chunk", "launched"));
+                self.end(id, "end_turn");
+                // Between Turns the child starts one of its own (observed
+                // shapes, as in `subagent`), and both work on.
+                thread::sleep(Duration::from_millis(300));
+                let inner = |update: Value| self.child(CHILD, SESSION, 1, "Echo probe", update);
+                inner(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"call_c2","name":"subagent",
+                             "title":"subagent","kind":"think","status":"pending","rawInput":{}}),
+                );
+                inner(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":"call_c2",
+                             "status":"in_progress","kind":"think","title":"subagent",
+                             "rawInput":{"agent":"explore","description":"Inner look",
+                                         "prompt":"Run sleep 600 too."}}),
+                );
+                self.child_status(
+                    GRANDCHILD,
+                    CHILD,
+                    2,
+                    "Inner look",
+                    json!({"status":"created"}),
+                );
+                inner(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":"call_c2",
+                             "status":"completed",
+                             "rawOutput":{"metadata":{"sessionID":GRANDCHILD,"status":"running"}}}),
+                );
+                self.child_status(
+                    GRANDCHILD,
+                    CHILD,
+                    2,
+                    "Inner look",
+                    json!({"status":"running"}),
+                );
+                self.child(
+                    GRANDCHILD,
+                    CHILD,
+                    2,
+                    "Inner look",
+                    json!({"sessionUpdate":"tool_call","toolCallId":"call_g1","name":"shell",
+                           "title":"sleep 600","kind":"execute","status":"in_progress",
+                           "rawInput":{"command":"sleep 600","cwd":self.cwd}}),
+                );
             }
             "subagent-failed" => {
                 // A launch naming no agent fails without a child.

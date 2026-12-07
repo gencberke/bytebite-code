@@ -95,6 +95,7 @@ pub(crate) async fn run_turn(
             ));
         }
     };
+    attached.children.turn_started();
     let _ = events.send(ProviderEvent::ModelResolved {
         model: settings.model.clone(),
     });

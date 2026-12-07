@@ -515,12 +515,16 @@ impl Engine {
                     }
                 }
             };
-            if !reusable && let Some(inner) = engine.upgrade() {
-                Self(inner).mark_attachment_closing(&session_id, generation, false);
-            }
-            // Buffered adapter events precede the outcome returned by the driver.
+            // Buffered adapter events precede the outcome returned by the
+            // driver, and the attachment closing: a task a closing Turn ended,
+            // such as an OpenCode child its Stop ended, ends as it reported
+            // rather than lost with the attachment (GEN-302, fifth outside
+            // review).
             while let Ok(event) = receiver.try_recv() {
                 ingest(event, true);
+            }
+            if !reusable && let Some(inner) = engine.upgrade() {
+                Self(inner).mark_attachment_closing(&session_id, generation, false);
             }
             let (outcome, confirmed) = match end {
                 Ok(Some(terminal)) => {

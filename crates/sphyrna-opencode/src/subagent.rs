@@ -23,7 +23,7 @@ use sphyrna_provider::{
     protocol::{ProviderEvent, SubagentEvent},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::Path,
 };
 use tokio::sync::mpsc;
@@ -38,6 +38,9 @@ const CHILD_META: &str = "opencode/child-session";
 /// model?, sessionID?}` (observed with 2.4.5).
 const LAUNCH_TOOL: &str = "subagent";
 const QUESTION_TOOL: &str = "question";
+/// Ended children the runtime remembers, as the engine's live index does;
+/// past it the oldest are forgotten (GEN-302, fifth outside review).
+const SETTLED_CHILDREN: usize = 256;
 
 /// The child an update or a request's tool call names in its `_meta`.
 pub(crate) fn child_meta(value: &Value) -> Option<&Value> {
@@ -76,6 +79,13 @@ pub(crate) struct Children {
     /// Stop ended every child and the process is closing: nothing it still
     /// reports is believed.
     stopped: bool,
+    /// Whether the last Turn has ended and no other runs: a child that
+    /// starts working now is carried by a background task at once.
+    between_turns: bool,
+    /// Children in the order they ended, each with the count of its end,
+    /// to forget the oldest past `SETTLED_CHILDREN`.
+    settled: VecDeque<(u64, String)>,
+    ends: u64,
 }
 
 /// One channel, reused for every report, that gathers what a child's
@@ -114,8 +124,13 @@ struct Child {
     title: Option<String>,
     /// Whether OpenCode has not yet reported its end.
     open: bool,
-    /// Whether a background task carries it past its Turn.
-    task: bool,
+    /// The background task carrying this run of the child past its Turn.
+    task: Option<String>,
+    /// How many tasks have carried it: each run reopened between Turns
+    /// takes a task of its own, as an ended task never runs again.
+    tasks: u32,
+    /// The count of its last end, while it is among the settled.
+    ended: u64,
     streams: Streams,
     tools: ToolCalls,
 }
@@ -212,12 +227,19 @@ impl Children {
             Child {
                 title,
                 open: true,
-                task: false,
+                task: None,
+                tasks: 0,
+                ended: 0,
                 streams: Streams::default(),
                 tools: ToolCalls::default(),
             },
         );
         events.push(ProviderEvent::Subagent { event });
+        // A child first seen between Turns, such as a grandchild a
+        // background child started, works in the background from the start.
+        if self.between_turns {
+            self.carry(child, events);
+        }
     }
 
     /// One `child_update` notification, as events. `root` is this runtime's
@@ -247,14 +269,18 @@ impl Children {
                     if !known.open {
                         // New work on a child that had ended: a follow-up.
                         known.open = true;
+                        known.ended = 0;
                         events.push(ProviderEvent::Subagent {
                             event: SubagentEvent {
-                                reference: child,
+                                reference: child.clone(),
                                 state: Some(SubagentState::Running),
                                 reopen: true,
                                 ..SubagentEvent::default()
                             },
                         });
+                        if self.between_turns {
+                            self.carry(&child, &mut events);
+                        }
                     }
                 }
                 Some("completed") => self.end(
@@ -450,7 +476,10 @@ impl Children {
             return;
         };
         known.open = false;
-        let task = std::mem::take(&mut known.task);
+        let task = known.task.take();
+        self.ends += 1;
+        known.ended = self.ends;
+        self.settled.push_back((self.ends, child.to_owned()));
         // What was kept for the child's calls goes with its end, and so does
         // a launch of its own that never ended. The child itself stays
         // known: a follow-up can reopen it.
@@ -467,15 +496,45 @@ impl Children {
                 ..SubagentEvent::default()
             },
         });
-        if task {
+        if let Some(id) = task {
+            // `stop_all` ends children only for the user's Stop, also of the
+            // Turn or of another child's task: the task ends stopped, not
+            // exited. It ends after the child, as the runtime may close once
+            // its last task ends.
+            if state == SubagentState::Stopped && self.stopped {
+                events.push(ProviderEvent::BackgroundTask {
+                    event: BackgroundEvent::StopConfirmed {
+                        id: id.clone(),
+                        awaits_output: false,
+                    },
+                });
+            }
             events.push(ProviderEvent::BackgroundTask {
                 event: BackgroundEvent::Ended {
-                    id: child.into(),
+                    id,
                     exit_code: None,
                     stopped: state == SubagentState::Stopped,
                     request_continuation: false,
                 },
             });
+        }
+        self.forget_oldest_settled();
+    }
+
+    /// Forget the children that ended longest ago past `SETTLED_CHILDREN`.
+    /// A child that works again is not among them.
+    fn forget_oldest_settled(&mut self) {
+        while self.settled.len() > SETTLED_CHILDREN {
+            let Some((end, child)) = self.settled.pop_front() else {
+                return;
+            };
+            if self
+                .known
+                .get(&child)
+                .is_some_and(|known| !known.open && known.ended == end)
+            {
+                self.known.remove(&child);
+            }
         }
     }
 
@@ -543,6 +602,7 @@ impl Children {
     /// role when the child is created.
     pub fn turn_ended(&mut self) -> Vec<ProviderEvent> {
         self.forget_launches(None);
+        self.between_turns = true;
         let mut events = vec![];
         let mut open: Vec<String> = self
             .known
@@ -555,27 +615,48 @@ impl Children {
             self.work(&child, &mut events, |known, sender| {
                 known.streams.finish(sender)
             });
-            events.push(ProviderEvent::Subagent {
-                event: SubagentEvent {
-                    reference: child.clone(),
-                    background: Some(true),
-                    ..SubagentEvent::default()
-                },
-            });
-            let known = self.known.get_mut(&child).unwrap();
-            if !std::mem::replace(&mut known.task, true) {
-                events.push(ProviderEvent::BackgroundTask {
-                    event: BackgroundEvent::Observed(DescribedTask {
-                        id: child.clone(),
-                        item_reference: Some(child),
-                        kind: BackgroundTaskKind::Agent,
-                        label: known.title.clone().unwrap_or_else(|| "Subagent".into()),
-                        output_while_running: false,
-                    }),
-                });
-            }
+            self.carry(&child, &mut events);
         }
         events
+    }
+
+    /// A Turn's prompt was accepted: children started from now on belong to
+    /// it until it ends.
+    pub fn turn_started(&mut self) {
+        self.between_turns = false;
+    }
+
+    /// Mark a working child as background work, carried by a background task
+    /// of kind `agent` until it ends (D-76). Each run takes its own task.
+    fn carry(&mut self, child: &str, events: &mut Vec<ProviderEvent>) {
+        let Some(known) = self.known.get_mut(child).filter(|known| known.open) else {
+            return;
+        };
+        events.push(ProviderEvent::Subagent {
+            event: SubagentEvent {
+                reference: child.into(),
+                background: Some(true),
+                ..SubagentEvent::default()
+            },
+        });
+        if known.task.is_some() {
+            return;
+        }
+        known.tasks += 1;
+        let id = match known.tasks {
+            1 => child.to_owned(),
+            run => format!("{child}#{run}"),
+        };
+        known.task = Some(id.clone());
+        events.push(ProviderEvent::BackgroundTask {
+            event: BackgroundEvent::Observed(DescribedTask {
+                id,
+                item_reference: Some(child.into()),
+                kind: BackgroundTaskKind::Agent,
+                label: known.title.clone().unwrap_or_else(|| "Subagent".into()),
+                output_while_running: false,
+            }),
+        });
     }
 
     /// Whether a child is still working.
@@ -595,12 +676,12 @@ impl Children {
             .map(|(child, _)| child.clone())
             .collect();
         open.sort();
+        self.stopped = true;
         let mut events = vec![];
         for child in open {
             self.end(&child, SubagentState::Stopped, None, workspace, &mut events);
         }
         self.forget_launches(None);
-        self.stopped = true;
         events
     }
 }
@@ -713,6 +794,7 @@ mod tests {
             None,
         );
         assert!(children.turn_ended().is_empty(), "no child was working");
+        children.turn_started();
         let mut next = launch(json!({"agent": "explore", "prompt": "Look around."}));
         next["toolCallId"] = json!("call_2");
         children.launch("call_2", &next, None);
@@ -723,6 +805,37 @@ mod tests {
         };
         assert_eq!(event.role.as_deref(), Some("explore"));
         assert_eq!(event.brief.as_deref(), Some("Look around."));
+    }
+
+    /// A long-lived runtime forgets the children that ended longest ago,
+    /// as the engine's live index does, and never one still working
+    /// (GEN-302, fifth outside review).
+    #[test]
+    fn only_the_latest_ended_children_are_remembered() {
+        let mut children = Children::default();
+        let workspace = Path::new("/");
+        children.notification(ROOT, &status("ses_working", ROOT, "running"), workspace);
+        children.notification(ROOT, &status("ses_again", ROOT, "completed"), workspace);
+        for index in 0..SETTLED_CHILDREN + 40 {
+            let child = format!("ses_{index}");
+            children.notification(ROOT, &status(&child, ROOT, "running"), workspace);
+            children.notification(ROOT, &status(&child, ROOT, "completed"), workspace);
+            if index == 100 {
+                // Worked again and ended later: remembered from that end.
+                children.notification(ROOT, &status("ses_again", ROOT, "running"), workspace);
+                children.notification(ROOT, &status("ses_again", ROOT, "completed"), workspace);
+            }
+        }
+        assert_eq!(children.known.len(), SETTLED_CHILDREN + 1);
+        assert!(children.known["ses_working"].open);
+        assert!(!children.known.contains_key("ses_0"));
+        assert!(children.known.contains_key("ses_again"));
+        assert!(
+            children
+                .known
+                .contains_key(&format!("ses_{}", SETTLED_CHILDREN + 39))
+        );
+        assert!(children.prefixed("ses_working:call_1").is_some());
     }
 
     #[test]
