@@ -407,6 +407,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `session_archive` | Archive and restore, and the inactivity sweep that archives quiet Sessions (GEN-45) | sessions, settings, order, selection, closing, store | the archive sweep |
 | `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
 | `model_memory` | The model and effort last chosen per provider instance and model, recalled for a new draft or follow-up | settings | nothing; proposes the saved setting |
+| `reported_model_options` | Efforts and labels a Session reported for models its catalog lists without them (OpenCode, GEN-302), saved per instance, merged into each check and shown at once | settings, provider checks, draft | listed models per instance |
 | `branches` | Branch list, switch and create for an open Session's or the draft's workspace (D-65): Git runs outside the lock and the binding is checked again; a switching worktree root is claimed so no Turn starts under it | sessions, draft, epoch | branch switches |
 | `default_runtime_mode` | The runtime mode a new draft starts in, from the per-provider setting, and moving an untouched draft when it changes | draft, providers, settings | nothing; proposes changes |
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
@@ -581,7 +582,8 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor, work-mode catalog and runtime reuse key, and the attached runtime with its conversation and settings |
-| `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context use, Requests, withdrawn requests, denials and Stop |
+| `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context and Turn usage, Requests, withdrawn requests, denials and Stop |
+| `model_options` | What a Session reports about the model it set: its efforts and every model's display name (slice 5) |
 | `request` | Approvals answered per mode and OpenCode's form wording, on the shared Request code |
 | `launch_rules` | The `OPENCODE_CONFIG_CONTENT` value: the app's asks, the user's denials read from `opencode --standalone debug config`, and Plan's policy |
 | `permission_mode` | The app's permission modes, OpenCode's agents and the two launches |

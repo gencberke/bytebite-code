@@ -1,11 +1,11 @@
 # OpenCode
 
 Status: agreed; the ACP client additions, the adapter's checks, descriptor
-and work-mode catalog (GEN-302 slice 2) and Turns (slice 4: launch per mode,
-settings, approvals, questions, withdrawn requests, Stop and resume, scripted
-and live acceptance) are on `main`. Subagents (slice 4b), learned effort
-(slice 5), the slash menu list (slice 6) and the agent endpoint (slice 7) are
-not built. Its visible rows exist (slice 3) and wait for the owner, and the
+and work-mode catalog (GEN-302 slice 2), Turns (slice 4: launch per mode,
+settings, approvals, questions, withdrawn requests, Stop and resume, Turn
+usage, scripted and live acceptance) and efforts learned from Sessions
+(slice 5) are on `main`. Subagents (slice 4b), the slash menu list (slice 6)
+and the agent endpoint (slice 7) are not built. Its visible rows exist (slice 3) and wait for the owner, and the
 real app registers the provider since 2026-12-07. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
@@ -209,6 +209,22 @@ live (see the [plan](../plans/opencode-adapter.md#subagents-on-opencode)).
 
 Checks never start a Turn, write a transcript or start a login.
 
+(Settled by the slice 5 build, 2026-12-07.) Each time a Session sets its
+model, the adapter reports what OpenCode then lists for it: the model's
+effort values in OpenCode's order, `default` included (`low`, `high`, `max`,
+`default` for the free model, observed live), with `default` as the default,
+and the display name of every model in the model option (for example
+`OpenCode API / DeepSeek V4.1 Flash Free`, observed live with 2.4.5). A model
+without an effort option reports none, which also forgets efforts learned
+for it earlier. The engine saves the reports per provider instance in the
+setting `bytebite-code.reportedModelOptions`, for listed models only, and
+merges them into the instance's model list at once and on every check: a
+model with no listed efforts takes the learned ones, and a model labelled
+with its bare id takes the reported name. A check that no longer lists a
+model forgets what was learned about it. Learned values survive a restart.
+The effort control is absent for a model until then, with no notice
+(plan, Design).
+
 ## States and transitions
 
 The states are those of [Antigravity](antigravity.md#states-and-transitions).
@@ -243,7 +259,7 @@ stays declined. A shutdown leaves them to startup recovery.
 | `tool_call` named `question` | No item |
 | Other tool calls | Tool activity, titled from `title` |
 | `usage_update {used, size, cost}` | Latest context usage. The cost is not shown |
-| Prompt result `usage` | Turn usage (source `openCodePromptResult`), complete for a completed Turn and partial for a stopped one. OpenCode counts it for the Turn alone (`usage.turn`, summed over the Turn's steps). Its `inputTokens` leave out cached reads and cache writes and its `outputTokens` leave out thinking (read from the 2.4.5 bundle, where input is `nonCachedInputTokens` and output the visible output), so input is `inputTokens + cachedReadTokens + cachedWriteTokens` and output `outputTokens + thoughtTokens`, with reads, writes and thinking as their subsets (GEN-302, 2026-12-07) |
+| Prompt result `usage` | Turn usage (source `openCodePromptResult`), complete for a completed Turn and partial for a stopped one. OpenCode counts it for the Turn alone (`usage.turn`, summed over the Turn's steps). Its `inputTokens` leave out cached reads and cache writes and its `outputTokens` leave out thinking (read from the 2.4.5 bundle, where input is `nonCachedInputTokens` and output the visible output; the cache-read part confirmed live), so input is `inputTokens + cachedReadTokens + cachedWriteTokens` and output `outputTokens + thoughtTokens`, with reads, writes and thinking as their subsets (GEN-302, 2026-12-07) |
 | `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind |
 | `config_option_update` | No item |
 
@@ -310,9 +326,18 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
 - A process exiting without a result, a malformed frame and a provider
   failure fail the Turn; the failure carries no usage limit.
 
+A Session's model report reaches the engine, and the reported efforts are
+offered for the next Turn without a recheck; learned efforts survive a
+restart and are forgotten with their model (`sphyrna-engine::provider_checks`).
+The prompt result's usage is saved as the Turn's.
+
 Live, on `opencode/deepseek-v4.1-flash-free` at `low` with OpenCode 2.4.5,
 2026-12-07, through the engine (ignored tests in `engine_sessions`, run from
-staged binaries; each conversation deleted afterwards with `session/delete`):
+staged binaries; each conversation deleted afterwards with `session/delete`).
+A first Session would teach the engine the free model's efforts at
+`default`, which the owner's rule forbids, so each case starts from a store
+holding the efforts OpenCode reported in GEN-288 under the engine's own
+setting (slice 4 used a test-only provider wrapper instead):
 
 | Case | What engine state showed |
 | --- | --- |
@@ -326,6 +351,16 @@ OL4 then showed the stopped command's item as running: updates that arrived
 between Stop and the prompt result were dropped, as for Antigravity. Fixed on
 2026-12-07 (GEN-302): both adapters read those updates and settle every call
 still open when the Turn ends. Subagents (OL6) belong to slice 4b.
+
+Rerun of OL1/OL2 and OL4 after slice 5, the usage source and the Stop fix
+(2026-12-07): the same results, plus each Turn's usage saved from OpenCode
+(complete, input 8162, 8175 and 8188 with 1152, 8064 and 8064 cached reads;
+the stopped Turn partial), OpenCode's own report replacing the stored seed
+(efforts `low`, `high`, `max`, `default`, and 43 model labels), and the
+stopped `sleep 47` saved interrupted and completed. Had `inputTokens`
+already held the cached reads, the second Turn's input would be 111 against
+8064 cached reads, so `inputTokens` leaves cached reads out, as read from
+the bundle.
 
 ## Owner decisions
 

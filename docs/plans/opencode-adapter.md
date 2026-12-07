@@ -10,7 +10,8 @@ and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 2026-12-06 from `main` `1374b036`. Slice 1, the ACP client additions, is on
 `main` since 2026-12-07, and slice 2, the checks, followed the same day
 (registered in acceptance builds only at first; see slice 2), then slice 3's
-rows and slice 4, Turns, after which `main.rs` registers the provider.
+rows and slice 4, Turns, after which `main.rs` registers the provider, then
+slice 5, learned effort, with Turn usage and the Stop fix.
 
 ## Goal and user outcome
 
@@ -287,9 +288,13 @@ windows: run only the named ones, after saying so.
    check:rust-boundaries`. Each new behaviour's test was seen failing with
    its code removed. Live OL1–OL5 passed once each (OL1/OL2 after one retry
    for a test-harness fault), recorded in the spec's acceptance scenarios.
-   Not done: Turn usage needs `TurnUsageSource::OpenCodePromptResult`, a
-   contract change that regenerates TypeScript, left to the lead; the
-   `main.rs` registration waits for slice 3's rows.
+   Not done then: Turn usage needed `TurnUsageSource::OpenCodePromptResult`,
+   a contract change, added with slice 5 (`7b2e515a`: input adds back the
+   cached reads and writes `inputTokens` leaves out, read from the 2.4.5
+   bundle and confirmed live); the `main.rs` registration followed slice 3's
+   rows. OL4 found the stopped command left running because updates between
+   Stop and the result were dropped; fixed for OpenCode and Antigravity in
+   `c5d35b33` (spec, States and transitions).
 4b. **Subagents** (after slice 4). See
    [Subagents on OpenCode](#subagents-on-opencode). Checks: scripted peer
    cases for a child created, running, completed, failed and interrupted by
@@ -310,6 +315,29 @@ windows: run only the named ones, after saying so.
    Checks: `pnpm test:engine --suite sphyrna-engine::provider_checks`
    (learned effort appears without a recheck, survives restart, drops with
    the model), adapter process case for the event.
+
+   Built (2026-12-07). `ProviderEvent::ModelOptionsReported {model, efforts,
+   default_effort, labels}` is sent each time a Session sets its model (from
+   `attach` and follow-up settings, also when a later setting fails), with
+   OpenCode's own `default` as the default and every listed model's display
+   name; a model without an effort option reports none. The engine handles it
+   before Turn ingestion in `reported_model_options.rs` (setting
+   `bytebite-code.reportedModelOptions`, no schema change), records only
+   listed models, merges on every check from the unmerged listing it keeps
+   per instance, and shows a report at once in the check, its last
+   successful catalog and the draft (reselected through model memory). The
+   catalog revision is not changed by a report, so a picker choice made just
+   before stays valid. Labels are sent for any model, not only one with
+   efforts. The live cases' `LearnedEffort` wrapper is gone: the first
+   Session that would teach the engine the free model's efforts runs at
+   `default`, which the owner's rule forbids, so the live store is seeded
+   with those efforts through the engine's own setting and OpenCode's real
+   report replaces them (seen live). Checks: `sphyrna-engine::provider_checks`
+   (11; the new case failed with the immediate merge removed and, separately,
+   with the check-time merge removed), `sphyrna-opencode::process` (the
+   report case failed without the send), `sphyrna-opencode::engine_sessions`
+   (a follow-up runs at the learned `low`), unit tests; live OL1/OL2 and OL4
+   rerun once each (spec, Acceptance scenarios).
 6. **Slash menu commands.** `lists_commands` and `read_command_catalog` as
    Antigravity's: `session/new` in the folder, the
    `available_commands_update` that follows (observed today without a
@@ -641,12 +669,19 @@ followed on 2026-12-07 (fast-forward ending at `97613415`); `pnpm check
 --quick` passed on the merged tree (`artifacts/check/2026-12-06T23-19-19.439Z`).
 Slice 2 followed on 2026-12-07 (see its entry under [Slices](#slices)), and
 slice 4, Turns, the same day, beside slice 3's rows. With Turns working and
-the rows built, OpenCode is ready to be registered in `main.rs` beside
-Antigravity (left by both slices). Then slices 4b, 5, 6 and 7. Questions A and B are decided (see
+the rows built, OpenCode was registered in `main.rs` beside Antigravity,
+and slice 5 followed with Turn usage and the Stop fix. Next: slices 4b, 6
+and 7. Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
 ## Implementation review
 
+- **Slice 5 state:** `review required`. Built and checked on 2026-12-07
+  (see slice 5), with Turn usage (`7b2e515a`) and the fix that settles tool
+  calls a stopped Turn leaves open (`c5d35b33`); no independent review yet.
+  Points for the reviewer: the report merged without a catalog revision
+  change, `default` offered as an effort, the seeded live store, and both
+  ACP Turn loops now reading updates after Stop.
 - **Slice 4 state:** `review required`. Built and checked on 2026-12-07 (see
   slice 4); no independent review yet. Points for the reviewer: the code
   moved into `sphyrna-acp` (Antigravity's suites passed unchanged), Stop
