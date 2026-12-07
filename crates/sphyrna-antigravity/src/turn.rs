@@ -11,7 +11,7 @@ use sphyrna_acp::{
 };
 use sphyrna_contracts::{
     ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
-    TurnUsageCoverage, TurnUsageScope, TurnUsageSource,
+    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
 };
 use sphyrna_provider::{
     ProviderControl, TurnEnd, TurnRequest,
@@ -106,8 +106,10 @@ pub(crate) async fn run_turn(
         produced: false,
         reported_lists: Default::default(),
         subagents: Subagents::default(),
+        stopping: false,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
+    turn.settle_open_tools(&end);
     // agy reports no child's end: each ends with this Turn, before its terminal (GEN-68).
     let completed = matches!(&end, Ok(Some(end)) if matches!(end.outcome, Outcome::Completed));
     for event in turn.subagents.finish(completed) {
@@ -146,6 +148,9 @@ struct Turn<'a> {
     reported_lists: sphyrna_provider::catalog_reports::CatalogReports,
     /// The children this Turn launched (GEN-68).
     subagents: Subagents,
+    /// Whether Stop was sent. Antigravity still reports the calls it ends
+    /// after the cancel, before its result (observed).
+    stopping: bool,
 }
 
 enum Event {
@@ -170,7 +175,6 @@ impl Turn<'_> {
         prompt: u64,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     ) -> Result<Option<TurnEnd>, String> {
-        let mut stopping = false;
         let mut stop_deadline = None;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
@@ -179,8 +183,8 @@ impl Turn<'_> {
         loop {
             let event = tokio::select! {
                 biased;
-                control = controls.recv(), if !stopping => Event::Control(control),
-                _ = at(stop_deadline), if stopping => Event::StopDeadline,
+                control = controls.recv(), if !self.stopping => Event::Control(control),
+                _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
@@ -191,7 +195,7 @@ impl Turn<'_> {
                         exit_deadline = Some(Instant::now() + EXIT_DRAIN);
                     }
                 }
-                Event::ExitDeadline if stopping => {
+                Event::ExitDeadline if self.stopping => {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::ExitDeadline => return Err("Antigravity ended without a result".into()),
@@ -199,7 +203,7 @@ impl Turn<'_> {
                 Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
                 Event::Control(control) => match control {
                     Some(ProviderControl::Interrupt) => {
-                        stopping = true;
+                        self.stopping = true;
                         stop_deadline = Some(Instant::now() + STOP_LIMIT);
                         if connection.cancel(self.session).await.is_err() {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
@@ -260,7 +264,7 @@ impl Turn<'_> {
                         }
                     }
                 },
-                Event::Frame(Err(_)) if stopping => {
+                Event::Frame(Err(_)) if self.stopping => {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::Frame(Err(error)) => return Err(error),
@@ -272,18 +276,19 @@ impl Turn<'_> {
                             .respond(&request.native_id, request.cancelled())
                             .await;
                     }
-                    return self.finish(result, stopping).map(Some);
+                    return self.finish(result).map(Some);
                 }
                 // A reply to an earlier exchange; nothing waits for it.
                 Event::Frame(Ok(Incoming::Response { .. })) => {}
                 Event::Frame(Ok(Incoming::Notification { method, params })) => {
-                    if method == "session/update" && !stopping {
+                    // Updates after a Stop still settle the calls it ended.
+                    if method == "session/update" {
                         self.update(&params)?;
                     }
                 }
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {
                     match method.as_str() {
-                        "session/request_permission" if stopping => {
+                        "session/request_permission" if self.stopping => {
                             if connection
                                 .respond(&id, permission_cancelled())
                                 .await
@@ -295,7 +300,7 @@ impl Turn<'_> {
                         "session/request_permission" => {
                             self.permission(connection, &id, &params).await?;
                         }
-                        "elicitation/create" if stopping => {
+                        "elicitation/create" if self.stopping => {
                             if connection
                                 .respond(&id, elicitation_cancelled())
                                 .await
@@ -305,7 +310,7 @@ impl Turn<'_> {
                             }
                         }
                         "elicitation/create" => self.form(connection, &id, &params).await?,
-                        _ if stopping => {
+                        _ if self.stopping => {
                             if connection.reject_method(&id).await.is_err() {
                                 return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                             }
@@ -449,13 +454,29 @@ impl Turn<'_> {
         let _ = self.events.send(ProviderEvent::TasksUpdated { tasks });
     }
 
-    fn tool_call(&mut self, id: &str, fields: &Value) {
-        let child = self.subagents.owner(id).map(|(child, recorded)| {
+    /// The child a call belongs to, sending the child's record first if it
+    /// is new here.
+    fn call_owner(&mut self, id: &str) -> Option<String> {
+        self.subagents.owner(id).map(|(child, recorded)| {
             if let Some(event) = recorded {
                 let _ = self.events.send(event);
             }
             child
+        })
+    }
+
+    fn send_for(&self, child: Option<String>, event: ProviderEvent) {
+        let _ = self.events.send(match child {
+            Some(child) => ProviderEvent::Child {
+                child,
+                event: Box::new(event),
+            },
+            None => event,
         });
+    }
+
+    fn tool_call(&mut self, id: &str, fields: &Value) {
+        let child = self.call_owner(id);
         // A child's call does not end the parent's streaming message or thought.
         if child.is_none() {
             self.streams.finish(self.events);
@@ -473,8 +494,13 @@ impl Turn<'_> {
             return;
         }
         let call = self.tools.merge(id, fields);
-        let (item_kind, text, work) =
+        let (item_kind, text, mut work) =
             tool_item::item(call.fields(), self.workspace, self.denied.contains(id));
+        // A call Antigravity fails after Stop was interrupted, as T3 Code
+        // shows it.
+        if self.stopping && work.status == WorkStatus::Failed {
+            work.status = WorkStatus::Interrupted;
+        }
         let completed = call.ended();
         let event = ProviderEvent::ItemUpdated {
             completed,
@@ -483,15 +509,39 @@ impl Turn<'_> {
             text,
             work: Some(work),
         };
-        let _ = self.events.send(match child {
-            Some(child) => ProviderEvent::Child {
-                child,
-                event: Box::new(event),
-            },
-            None => event,
-        });
+        self.send_for(child, event);
         if completed {
             self.tools.remove(id);
+        }
+    }
+
+    /// A Turn that ends leaves no call running. One Antigravity never ended
+    /// is interrupted when the Turn was, as T3 Code shows it, and otherwise
+    /// unconfirmed, since nothing reported its result; a denied one stays
+    /// declined. A shutdown leaves them to startup recovery.
+    fn settle_open_tools(&mut self, end: &Result<Option<TurnEnd>, String>) {
+        let status = match end {
+            Ok(Some(TurnEnd {
+                outcome: Outcome::Interrupted,
+                ..
+            })) => WorkStatus::Interrupted,
+            Ok(Some(_)) | Err(_) => WorkStatus::Unconfirmed,
+            Ok(None) => return,
+        };
+        for (id, call) in self.tools.take_open() {
+            let child = self.call_owner(&id);
+            let denied = self.denied.contains(&id);
+            let (item_kind, text, mut work) =
+                tool_item::item(call.fields(), self.workspace, denied);
+            work.status = if denied { WorkStatus::Declined } else { status };
+            let event = ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: id,
+                item_kind,
+                text,
+                work: Some(work),
+            };
+            self.send_for(child, event);
         }
     }
 
@@ -565,14 +615,10 @@ impl Turn<'_> {
         }
     }
 
-    fn finish(
-        &mut self,
-        result: Result<Value, sphyrna_acp::RpcError>,
-        stopping: bool,
-    ) -> Result<TurnEnd, String> {
+    fn finish(&mut self, result: Result<Value, sphyrna_acp::RpcError>) -> Result<TurnEnd, String> {
         let result = match result {
             Ok(result) => result,
-            Err(_) if stopping => return Ok(Outcome::Interrupted.into()),
+            Err(_) if self.stopping => return Ok(Outcome::Interrupted.into()),
             Err(error) => {
                 let message = match error.message.trim() {
                     "" => format!("Antigravity failed this Turn (code {})", error.code),
@@ -747,6 +793,7 @@ mod tests {
             produced: false,
             reported_lists: Default::default(),
             subagents: Subagents::default(),
+            stopping: false,
         };
 
         // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.

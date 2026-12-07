@@ -13,7 +13,8 @@
 //! `fragmented`, `progress`, `approval` (a new file; `reject` ends the prompt
 //! `cancelled`, as OpenCode does after a denial), `command`,
 //! `edit-and-command`, `question`, `withdrawn` (a request withdrawn without a
-//! Stop), `stop-approval`, `stop-question`, `stop-command`,
+//! Stop), `stop-approval`, `stop-question`, `stop-command`, `stop-unreported`
+//! (Stop during a command whose end is never reported),
 //! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
 //! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
 //! `missing-conversation`, `late-acknowledgement` (each setting's reply
@@ -472,7 +473,7 @@ impl Peer {
                     _ => self.violation("the stopped form was answered"),
                 }
             }
-            "stop-command" => {
+            "stop-command" | "stop-unreported" => {
                 notify(
                     json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
                               "title":"sleep 90","kind":"execute","status":"in_progress",
@@ -484,9 +485,11 @@ impl Peer {
                         break;
                     }
                 }
-                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
-                              "status":"failed",
-                              "content":text_content("Command interrupted by the user")}));
+                if self.scenario == "stop-command" {
+                    notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                  "status":"failed",
+                                  "content":text_content("Command interrupted by the user")}));
+                }
                 self.end(id, "cancelled");
             }
             "exit-without-result" => {

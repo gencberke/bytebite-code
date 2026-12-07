@@ -9,7 +9,7 @@ use sphyrna_acp::{
     elicitation_declined, form_elicitation, permission_cancelled, permission_request,
     permission_selected, prompt_blocks, session_update, tool_item, withdrawn_request,
 };
-use sphyrna_contracts::{ItemKind, TaskStatus, TurnContextUsage, TurnTask, TurnTasks};
+use sphyrna_contracts::{ItemKind, TaskStatus, TurnContextUsage, TurnTask, TurnTasks, WorkStatus};
 use sphyrna_provider::{
     ProviderControl, TurnEnd, TurnRequest,
     execution::PromptReadiness,
@@ -98,8 +98,11 @@ pub(crate) async fn run_turn(
         question_tools: HashSet::new(),
         last_tasks: None,
         produced: false,
+        stopping: false,
     };
-    turn.read(&mut attached.connection, prompt, controls).await
+    let end = turn.read(&mut attached.connection, prompt, controls).await;
+    turn.settle_open_tools(&end);
+    end
 }
 
 /// The state of one running prompt.
@@ -125,6 +128,9 @@ struct Turn<'a> {
     last_tasks: Option<TurnTasks>,
     /// Whether the agent replied or worked at all.
     produced: bool,
+    /// Whether Stop was sent. OpenCode still reports the calls it ends after
+    /// the cancel, before its result (observed).
+    stopping: bool,
 }
 
 enum Event {
@@ -153,7 +159,6 @@ impl Turn<'_> {
         prompt: u64,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     ) -> Result<Option<TurnEnd>, String> {
-        let mut stopping = false;
         let mut stop_deadline = None;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
@@ -162,8 +167,8 @@ impl Turn<'_> {
         loop {
             let event = tokio::select! {
                 biased;
-                control = controls.recv(), if !stopping => Event::Control(control),
-                _ = at(stop_deadline), if stopping => Event::StopDeadline,
+                control = controls.recv(), if !self.stopping => Event::Control(control),
+                _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
@@ -174,7 +179,7 @@ impl Turn<'_> {
                         exit_deadline = Some(Instant::now() + EXIT_DRAIN);
                     }
                 }
-                Event::ExitDeadline if stopping => {
+                Event::ExitDeadline if self.stopping => {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::ExitDeadline => return Err("OpenCode ended without a result".into()),
@@ -185,7 +190,7 @@ impl Turn<'_> {
                     // cancel (`$/cancel_request`), so none is answered here;
                     // the engine already closed them as cancelled.
                     Some(ProviderControl::Interrupt) => {
-                        stopping = true;
+                        self.stopping = true;
                         stop_deadline = Some(Instant::now() + STOP_LIMIT);
                         if connection.cancel(self.session).await.is_err() {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
@@ -235,7 +240,7 @@ impl Turn<'_> {
                         }
                     }
                 },
-                Event::Frame(Err(_)) if stopping => {
+                Event::Frame(Err(_)) if self.stopping => {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::Frame(Err(error)) => return Err(error),
@@ -248,27 +253,28 @@ impl Turn<'_> {
                             .respond(&request.native_id, request.cancelled())
                             .await;
                     }
-                    return self.finish(result, stopping).map(Some);
+                    return self.finish(result).map(Some);
                 }
                 // A reply to an earlier exchange; nothing waits for it.
                 Event::Frame(Ok(Incoming::Response { .. })) => {}
                 Event::Frame(Ok(Incoming::Notification { method, params })) => {
                     match method.as_str() {
                         "$/cancel_request" => self.withdrawn(&params)?,
-                        "session/update" if !stopping => self.update(&params)?,
+                        // Updates after a Stop still settle the calls it ended.
+                        "session/update" => self.update(&params)?,
                         _ => {}
                     }
                 }
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {
                     let refused = match method.as_str() {
-                        "session/request_permission" if stopping => {
+                        "session/request_permission" if self.stopping => {
                             connection.respond(&id, permission_cancelled()).await
                         }
                         "session/request_permission" => {
                             self.permission(connection, &id, &params).await?;
                             Ok(())
                         }
-                        "elicitation/create" if stopping => {
+                        "elicitation/create" if self.stopping => {
                             connection.respond(&id, elicitation_cancelled()).await
                         }
                         "elicitation/create" => {
@@ -278,7 +284,7 @@ impl Turn<'_> {
                         _ => connection.reject_method(&id).await,
                     };
                     match refused {
-                        Err(_) if stopping => {
+                        Err(_) if self.stopping => {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                         result => result?,
@@ -408,8 +414,13 @@ impl Turn<'_> {
         }
         let call = self.tools.merge(id, fields);
         let shown = with_diff(call.fields(), self.diffs.get(id));
-        let (item_kind, text, work) =
+        let (item_kind, text, mut work) =
             tool_item::item(&shown, self.workspace, self.denied.contains(id));
+        // A call OpenCode fails after Stop ("Command interrupted by the
+        // user", observed) was interrupted, as T3 Code shows it.
+        if self.stopping && work.status == WorkStatus::Failed {
+            work.status = WorkStatus::Interrupted;
+        }
         let completed = call.ended();
         let _ = self.events.send(ProviderEvent::ItemUpdated {
             completed,
@@ -493,14 +504,10 @@ impl Turn<'_> {
         }
     }
 
-    fn finish(
-        &mut self,
-        result: Result<Value, sphyrna_acp::RpcError>,
-        stopping: bool,
-    ) -> Result<TurnEnd, String> {
+    fn finish(&mut self, result: Result<Value, sphyrna_acp::RpcError>) -> Result<TurnEnd, String> {
         let result = match result {
             Ok(result) => result,
-            Err(_) if stopping => return Ok(Outcome::Interrupted.into()),
+            Err(_) if self.stopping => return Ok(Outcome::Interrupted.into()),
             // OpenCode fails a prompt whose provider failed with -32603 and the
             // provider's message (read from the 2.4.2 source). No failure is
             // read as a usage limit, so Resume is never offered (decision 9).
@@ -521,7 +528,7 @@ impl Turn<'_> {
             .as_str()
             .ok_or_else(|| protocol("prompt result has no stop reason"))?;
         if reason == "cancelled" {
-            if !stopping && !self.denied.is_empty() {
+            if !self.stopping && !self.denied.is_empty() {
                 self.streams.finish(self.events);
                 self.notice(DENIAL_NOTICE);
                 self.settle_answers();
@@ -561,6 +568,34 @@ impl Turn<'_> {
             text: text.into(),
             work: None,
         });
+    }
+
+    /// A Turn that ends leaves no call running. One OpenCode never ended is
+    /// interrupted when the Turn was, as T3 Code shows it, and otherwise
+    /// unconfirmed, since nothing reported its result; a denied one stays
+    /// declined. A shutdown leaves them to startup recovery.
+    fn settle_open_tools(&mut self, end: &Result<Option<TurnEnd>, String>) {
+        let status = match end {
+            Ok(Some(TurnEnd {
+                outcome: Outcome::Interrupted,
+                ..
+            })) => WorkStatus::Interrupted,
+            Ok(Some(_)) | Err(_) => WorkStatus::Unconfirmed,
+            Ok(None) => return,
+        };
+        for (id, call) in self.tools.take_open() {
+            let shown = with_diff(call.fields(), self.diffs.get(&id));
+            let denied = self.denied.contains(&id);
+            let (item_kind, text, mut work) = tool_item::item(&shown, self.workspace, denied);
+            work.status = if denied { WorkStatus::Declined } else { status };
+            let _ = self.events.send(ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: id,
+                item_kind,
+                text,
+                work: Some(work),
+            });
+        }
     }
 
     /// An answer the agent never referred to again is settled by its result.

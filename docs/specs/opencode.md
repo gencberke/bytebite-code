@@ -218,12 +218,19 @@ The differences:
 | --- | --- | --- | --- |
 | Waiting | User denies an approval | Running, then Ready | The response is written once. OpenCode then ends the prompt with stop reason `cancelled` although no Stop was asked. The Turn settles Interrupted with a notice that the denied step ended it |
 | Running or Waiting | Stop | Stopping | `session/cancel` sent. OpenCode withdraws open requests itself with `$/cancel_request`; the adapter marks them cancelled and writes no answer to a withdrawn request |
+| Stopping | `session/update` | Stopping | Read as while Running: OpenCode fails the calls the cancel ended ("Command interrupted by the user", observed), and a call failed after Stop shows interrupted, as T3 Code shows it |
 | Waiting | `$/cancel_request` for a shown Request without a Stop | Running | The Request closes as withdrawn |
 
 During `session/load`, OpenCode replays saved history as updates before it
 replies. The adapter drops every update that arrives before the load reply.
 Model and effort are applied again after a load even though OpenCode restores
 them, so the acknowledged values are always the Turn's.
+
+A Turn that ends leaves no tool call running (GEN-302, 2026-12-07). A call
+OpenCode never ended is settled before the Turn: interrupted when the Turn
+is, as T3 Code shows a stopped command, otherwise unconfirmed, since nothing
+reported its result ([durable history](durable-history.md)); a denied call
+stays declined. A shutdown leaves them to startup recovery.
 
 ## Events
 
@@ -298,7 +305,8 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
 - A question form is one card answered under `q0`/`q0_custom`, and the
   `question` tool is not work; a withdrawn request closes as cancelled
   without an answer; Stop during an approval, a question or a command sends
-  `session/cancel`, and nothing answers the withdrawn request.
+  `session/cancel`, and nothing answers the withdrawn request. The stopped
+  command ends interrupted, also when OpenCode never reports its end.
 - A process exiting without a result, a malformed frame and a provider
   failure fail the Turn; the failure carries no usage limit.
 
@@ -314,9 +322,10 @@ staged binaries; each conversation deleted afterwards with `session/delete`):
 | OL4 Stop during a command (Full access) | Turn Interrupted; the `sleep 47` process present before Stop and gone after it |
 | OL5 one question | One question card, answered Blue; Request Resolved; reply `Blue`; no `question` work item |
 
-The engine still shows the stopped command's item as running: updates that
-arrive between Stop and the prompt result are dropped, as for Antigravity.
-Subagents (OL6) belong to slice 4b.
+OL4 then showed the stopped command's item as running: updates that arrived
+between Stop and the prompt result were dropped, as for Antigravity. Fixed on
+2026-12-07 (GEN-302): both adapters read those updates and settle every call
+still open when the Turn ends. Subagents (OL6) belong to slice 4b.
 
 ## Owner decisions
 

@@ -145,6 +145,7 @@ Checks never start a Turn, write a transcript or start a login.
 | Running | `session/request_permission` or a form `elicitation/create` | Waiting | Approval or question shown. Stop remains available |
 | Waiting | User answers and the response is written | Running | Response submitted once |
 | Running or Waiting | Stop | Stopping | `session/cancel` sent. Each pending approval is answered `cancelled` and each pending form `cancel` |
+| Stopping | `session/update` | Stopping | Read as while Running: the agent fails the calls the cancel ended (observed), and a call failed after Stop shows interrupted, as T3 Code shows it |
 | Stopping | Prompt result `cancelled` | Ready | Turn settles Interrupted |
 | Stopping | 10 seconds pass without the result | Closing | Settle Interrupted, then end the process tree |
 | Running | Prompt result `end_turn`, `max_tokens` or `max_turn_requests` | Ready | The Turn completes, as in T3 Code, and usage is published. A reason other than `end_turn` adds a notice naming it |
@@ -155,6 +156,12 @@ Checks never start a Turn, write a transcript or start a login.
 
 During `session/load`, the agent replays saved history as updates before it
 replies. The adapter drops every update that arrives before the load reply.
+
+A Turn that ends leaves no tool call running (GEN-302, 2026-12-07). A call
+the agent never ended is settled before the Turn: interrupted when the Turn
+is, as T3 Code shows a stopped command, otherwise unconfirmed, since nothing
+reported its result ([durable history](durable-history.md)); a denied call
+stays declined. A shutdown leaves them to startup recovery.
 
 ## Events
 
@@ -205,7 +212,8 @@ Tool text is bounded as for the other adapters.
 A scripted ACP peer exercises the production client and adapter through a real
 process. It covers fragmented lines, string and number request ids, approvals
 answered each way, a question form and a question through the permission
-method, Stop during a pending approval, a pending form and a command, exit
+method, Stop during a pending approval, a pending form and a command (the
+command ending interrupted), exit
 without a result, load replay and a missing conversation on load.
 
 Live acceptance needs the owner's word for the model (D-63 covers only Claude

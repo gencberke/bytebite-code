@@ -898,6 +898,22 @@ async fn stop_during_a_running_command_settles_interrupted() {
     assert_eq!(result, Ok(()));
     assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
     assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+    // Antigravity fails the command after the cancel, before its result; the
+    // command ends interrupted, never left running.
+    let last = events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                completed,
+                reference,
+                work: Some(work),
+                ..
+            } if reference == "tool-1" => Some((*completed, work.status)),
+            _ => None,
+        })
+        .expect("the command settles");
+    assert_eq!(last, (true, WorkStatus::Interrupted));
 }
 
 #[tokio::test]

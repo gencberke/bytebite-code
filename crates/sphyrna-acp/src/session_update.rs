@@ -161,6 +161,14 @@ impl ToolCalls {
     pub fn remove(&mut self, id: &str) -> Option<ToolCall> {
         self.0.remove(id)
     }
+
+    /// Take every call that never reached its end, ordered by id, so the
+    /// Turn that ends can settle each one.
+    pub fn take_open(&mut self) -> Vec<(String, ToolCall)> {
+        let mut open: Vec<_> = self.0.drain().collect();
+        open.sort_by(|(left, _), (right, _)| left.cmp(right));
+        open
+    }
 }
 
 impl ToolCall {

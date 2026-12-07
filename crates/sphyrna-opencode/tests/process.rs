@@ -797,6 +797,54 @@ async fn stop_during_a_running_command_settles_interrupted() {
     assert_eq!(result, Ok(()));
     assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
     assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+    // OpenCode fails the command after the cancel, before its result; the
+    // command ends interrupted, never left running.
+    let ended = work(&events, "call_tool_1");
+    let (_, last) = ended.last().expect("the command settles");
+    assert_eq!(last.status, WorkStatus::Interrupted);
+    assert_eq!(last.output, "Command interrupted by the user");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ItemUpdated { completed: true, reference, .. } if reference == "call_tool_1"
+    )));
+}
+
+/// A call OpenCode never ends before a stopped prompt's result is settled
+/// interrupted with the Turn, not left running.
+#[tokio::test]
+async fn a_call_left_open_by_a_stopped_prompt_ends_interrupted() {
+    let fixture = Fixture::new("stop-unreported");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1")
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    let settled: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                completed,
+                reference,
+                work: Some(work),
+                ..
+            } if reference == "call_tool_1" => Some((*completed, work.status)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(settled, [(true, WorkStatus::Interrupted)]);
+    let settled_at = events
+        .iter()
+        .position(|event| matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1"))
+        .unwrap();
+    let terminal_at = events
+        .iter()
+        .position(|event| matches!(event, ProviderEvent::Terminal { .. }))
+        .unwrap();
+    assert!(settled_at < terminal_at, "the call settles before the Turn");
 }
 
 /// `session/load` replays history before its reply and keeps the effort the
