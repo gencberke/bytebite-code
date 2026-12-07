@@ -58,6 +58,8 @@ pub enum LocalError {
     StorageWrite,
     Recovery,
     ProviderCheck(ErrorProvider),
+    /// A check found the provider's CLI signed out (GEN-298).
+    ProviderSignedOut(ErrorProvider),
     ProviderAdmission(ErrorProvider),
     ProviderTurn(ErrorProvider),
     TitleGeneration(ErrorProvider),
@@ -101,6 +103,15 @@ impl LocalError {
                     "provider.check",
                     format!(
                         "{} check failed. Check its installation and sign-in, then retry in Settings.",
+                        provider.label()
+                    ),
+                );
+            }
+            Self::ProviderSignedOut(provider) => {
+                return (
+                    "provider.signed_out",
+                    format!(
+                        "{} reported it is not signed in. Sign in from Settings → Providers, then retry the check.",
                         provider.label()
                     ),
                 );

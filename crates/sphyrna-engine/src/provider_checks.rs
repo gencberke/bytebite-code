@@ -571,9 +571,14 @@ impl Engine {
                         check.availability = Some(availability.clone());
                     }
                     Err(error) => {
-                        engine.record_local_error(LocalError::ProviderCheck(
-                            ErrorProvider::from_name(&check.provider),
-                        ));
+                        let provider = ErrorProvider::from_name(&check.provider);
+                        engine.record_local_error(
+                            if sphyrna_provider::sign_in::reports_signed_out(error) {
+                                LocalError::ProviderSignedOut(provider)
+                            } else {
+                                LocalError::ProviderCheck(provider)
+                            },
+                        );
                         check.error = Some(error.clone());
                     }
                 }

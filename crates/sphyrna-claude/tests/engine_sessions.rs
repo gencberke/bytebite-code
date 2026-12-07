@@ -2684,3 +2684,57 @@ async fn a_childs_requests_by_task_are_its_own_and_stop_declines_them() {
 fn invocations(control: &Path) -> String {
     fs::read_to_string(control.join("invocations")).unwrap_or_default()
 }
+
+#[tokio::test]
+async fn a_signed_out_check_is_logged_as_signed_out_without_the_clis_output() {
+    // GEN-298: a sign-out shows in the local error log as its own reason.
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "bad-auth").unwrap();
+    let data = fixture.root.path().join("store");
+    let log = sphyrna_engine::ErrorLog::start(&data).unwrap();
+    let registry = ProviderRegistry::new(
+        "claude",
+        Arc::new(ClaudeProvider::new(fixture.executable.clone())),
+    )
+    .unwrap();
+    let engine = Engine::open_with_managed_workspaces_and_errors(
+        fixture.workspace.clone(),
+        registry,
+        data,
+        Some(log.clone()),
+    );
+    engine.start_provider_checks();
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| {
+                check
+                    .error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("not signed in"))
+            })
+    })
+    .await;
+    engine.shutdown().await;
+    log.flush().unwrap();
+    let read = log.read().unwrap();
+    assert!(
+        read.content
+            .contains("[provider.signed_out] Claude reported it is not signed in."),
+        "{}",
+        read.content
+    );
+    assert!(
+        !read.content.contains("[provider.check]"),
+        "{}",
+        read.content
+    );
+    // The CLI's own answer, which names the account, never reaches the log.
+    let stored = fs::read_to_string(read.path).unwrap();
+    for private in ["loggedIn", "claude.ai", "firstParty"] {
+        assert!(!stored.contains(private), "{stored}");
+    }
+}
