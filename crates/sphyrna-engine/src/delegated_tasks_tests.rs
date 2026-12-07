@@ -861,6 +861,7 @@ async fn stopping_the_tasks_and_archiving_cancels_them_and_archives_now() {
 
     fixture.script.release("hold:parent");
     fixture.settled(&parent, 0).await;
+    let mut updates = fixture.engine.subscribe().events;
     let archived = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::StopThem);
     assert!(archived.accepted, "{archived:?}");
     assert!(fixture.archived(&parent));
@@ -876,6 +877,16 @@ async fn stopping_the_tasks_and_archiving_cancels_them_and_archives_now() {
     );
     assert!(fixture.queue_of(&parent).entries.is_empty());
     assert!(fixture.delivery_prompts().is_empty());
+    // The archive is announced once: its commit already carries no
+    // running task (sixth outside review).
+    let mut announced = 0;
+    while let Ok(event) = updates.try_recv() {
+        if matches!(&event.update, EngineUpdate::SessionArchived { session_id } if *session_id == parent)
+        {
+            announced += 1;
+        }
+    }
+    assert_eq!(announced, 1);
 }
 
 /// Archive when they end: the parent stays until its last task ends, each

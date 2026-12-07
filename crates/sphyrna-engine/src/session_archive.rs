@@ -485,6 +485,12 @@ impl Engine {
             reason: ArchiveReason::Manual,
         });
         summary.archive_wait = None;
+        // No task of its runs once this commits: its live counts go with
+        // the archive rather than in a second announcement of it.
+        if !cancelled.stopping.is_empty() {
+            summary.running_delegated_tasks = None;
+            summary.child_requests = None;
+        }
         changes.extend(entries);
         changes.push(EntityUpdate::SessionChanged { session: summary });
         *archived_tasks = cancelled;
