@@ -71,14 +71,21 @@ Use the affected revision and its issue when comparing a changed surface.
   checks, native cases and gaps. Step 4, provider subagents
   ([GEN-68](https://linear.app/gencberke/issue/GEN-68), with the
   [GEN-308](https://linear.app/gencberke/issue/GEN-308) redesign), is on
-  `main` (it moved the store to schema 14; the agent endpoint's slice 3 moved it to 15) and waits for the owner's review. Slice 1 of the
-  agent endpoint ([GEN-300](https://linear.app/gencberke/issue/GEN-300): the
-  loopback listener and per-connection credentials, no provider receives it
-  yet) is on `main`; the [plan](plans/agent-endpoint.md) holds slices 2–6.
+  `main` (it moved the store to schema 14; the agent endpoint's slice 3 moved it to 15) and waits for the owner's review. The agent endpoint
+  ([GEN-300](https://linear.app/gencberke/issue/GEN-300)) has slices 1 to 3 on
+  `main` (store schema 15): the loopback listener and per-connection
+  credentials, the endpoint handed to Codex, Claude Code and Antigravity, and
+  its tools, with which an agent reads, waits for, stops and starts other
+  Sessions; the [plan](plans/agent-endpoint.md) holds slices 4 to 6 and the
+  two outside reviews of 2026-12-07 with what they changed.
   A review of the assembled work on 2026-12-07 found it whole; the defects it
   found where features meet are fixed under
-  [GEN-309](https://linear.app/gencberke/issue/GEN-309). The next steps are
-  GEN-300 slice 2, GEN-302 slices 2 and 3, then GEN-69 and GEN-301. The other M2 specs are still drafts in the
+  [GEN-309](https://linear.app/gencberke/issue/GEN-309). The specs of step 7
+  (fork, compaction, resource usage and Keep awake) were revised from the
+  findings the same day and stay drafts; their new surfaces have pending
+  design variants in the [checkpoint](design/ui-implementation-checkpoint.md).
+  The next steps are GEN-302 slices 2 and 3, GEN-300 slices 4 to 6, then
+  GEN-69 and GEN-301. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
