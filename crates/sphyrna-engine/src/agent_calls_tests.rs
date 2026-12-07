@@ -663,14 +663,19 @@ impl Fixture {
     }
 }
 
-async fn until(mut done: impl FnMut() -> bool) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "engine did not reach the expected state"
-        );
-        tokio::time::sleep(Duration::from_millis(2)).await;
+/// Wait up to 5 s for `done`; a timeout names the caller that waited.
+#[track_caller]
+fn until(mut done: impl FnMut() -> bool) -> impl std::future::Future<Output = ()> {
+    let caller = std::panic::Location::caller();
+    async move {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "engine did not reach the expected state, waited for at {caller}"
+            );
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
     }
 }
 
