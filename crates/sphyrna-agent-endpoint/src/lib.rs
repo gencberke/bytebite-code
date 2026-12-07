@@ -29,6 +29,14 @@ pub trait AgentCallHandler: Send + Sync + 'static {
     /// The answer, for every accepted request that carries an id: with `None`
     /// for the protocol's own requests, which need only the credential still
     /// live, and with the call for a tool.
+    ///
+    /// The returned future is the call's whole life. The listener drops it,
+    /// unpolled, as soon as the client's connection closes before the answer
+    /// (a provider stopping the call because its Turn stopped) or the
+    /// endpoint closes: that drop is the call's cancellation. A call that
+    /// waits, such as `wait`, must therefore keep everything it holds inside
+    /// the future (no detached task, no thread, no lock across an await) so
+    /// that nothing outlives it.
     async fn handle(
         &self,
         caller: &Self::Caller,

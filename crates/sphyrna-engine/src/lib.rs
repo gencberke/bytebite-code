@@ -3918,6 +3918,8 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
 }
 
 #[cfg(test)]
+mod agent_calls_tests;
+#[cfg(test)]
 mod agent_credentials_tests;
 #[cfg(test)]
 mod continuation_tests;

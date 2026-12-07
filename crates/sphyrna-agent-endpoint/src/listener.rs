@@ -202,8 +202,13 @@ impl AgentEndpoint {
                         )
                     }
                 });
+                // Half-close stays off: a client that closes its side while
+                // its call is in flight has gone away, and the connection
+                // ends with the call's future dropped. That drop is how a
+                // `wait` learns its caller stopped (GEN-300).
                 let _ = http1::Builder::new()
                     .timer(TokioTimer::new())
+                    .half_close(false)
                     .header_read_timeout(limits.header_read)
                     .serve_connection(TokioIo::new(stream), service)
                     .await;

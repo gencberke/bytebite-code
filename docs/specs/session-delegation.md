@@ -190,7 +190,7 @@ each provider offers them.
 | --- | --- | --- |
 | `capabilities` | none | The caller (Session, provider instance, model, permission level, interaction mode); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds` (50). |
 | `start_session` | `message` (literal text, required); optional `provider_instance`, `model`, `effort`, `permission_level`, `title`, `request_id` | `session_id`, `turn_id`, the effective provider instance, model, effort, permission level and interaction mode, and `replayed`. |
-| `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. |
+| `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
 | `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (1 to 50, default 50) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
 | `stop_session` | `session_id`; optional `turn_id` | `turn_id` and `stopping`, `interrupted` or `already_settled`. |
 
@@ -230,7 +230,10 @@ Rules:
   caller's own Session is `invalid_request`. The deadline is capped at 50 s so
   the call ends before Claude Code's 60 s tool limit; Antigravity allows three
   minutes and Codex longer. A dropped HTTP request (the caller's Turn stopped)
-  is the cancel: the wait ends with no effect.
+  is the cancel: the wait ends with no effect. The endpoint drops the call
+  when its client closes the connection, and the wait holds nothing outside
+  that call: between its reads it keeps only its event subscription and a
+  timer, never a thread or the engine lock.
 - **`stop_session`** is the user's Stop on that Session, through the same
   command. A target with a wider permission level than the caller's is
   `permission_escalation_denied`; a Session with no active Turn is

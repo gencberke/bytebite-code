@@ -50,7 +50,7 @@ an address and a token. No new edge crosses the existing boundaries.
 
 | Path | Owns | May depend on |
 | --- | --- | --- |
-| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler`: a gate it awaits once per request before reading the body, with the raw token and the client socket's address, and an answer that receives what the gate accepted and the call. The drop-on-disconnect signal `wait` needs is not built yet: `handle` has no such parameter, and slice 3a adds it. It knows nothing about Sessions. | contracts |
+| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler`: a gate it awaits once per request before reading the body, with the raw token and the client socket's address, and an answer that receives what the gate accepted and the call. The drop-on-disconnect signal is the answer's future itself: the listener drops it when the client's connection closes mid-call (half-close stays off) or the endpoint closes, as the trait documents, so a `wait` that keeps everything inside that future ends holding nothing. It knows nothing about Sessions. | contracts |
 | `sphyrna-contracts`, new module `agent_calls` | Serializable call and reply types, error codes and admission `reason` codes for the five tools. Not generated into TypeScript until a screen needs them. `SessionSummary` gains the creator attribution (user or agent with the creating Session), which is generated. | nothing of ours |
 | `sphyrna-engine`, new module `agent_credentials` | Issuing a `bbc_` token in `open_attachment`; a registration guard kept on the attachment record whose drop removes the hash from the index, so every path that ends an attachment revokes it; the hash-to-scope index behind its own lock, outside the engine lock; resolving a token to a caller with the attachment-generation check. | adds `sha2` and `getrandom` (both in the lockfile) |
 | `sphyrna-engine`, new module `agent_calls` | `Engine::accept_agent_credential`, the gate, which runs the origin lookup on a blocking thread, and `Engine::agent_call`, the one entry for the answer, which takes the blocking hop off the async runtime (the command dispatcher blocks its thread on the admission worker). The five operations: caller and Turn fences, permission and interaction-mode ceilings, request receipts, the history read, and Stop through the user's command. `wait` subscribes to the event broadcast before reading and reads again on lag. All changes go through `Engine::transition`. | existing engine modules |
@@ -151,6 +151,21 @@ Nothing here opens a window.
      when the request is dropped, and refuses the caller's own Session. The
      drop-on-disconnect signal that last case needs is built here: the
      handler trait gains it and the listener supplies it.
+     Built on 2026-12-07. The signal needed no new parameter: hyper already
+     drops a call's future when its client closes the connection, so the
+     listener pins half-close off and the trait documents the drop as the
+     cancel; `wait` subscribes, reads under the lock on a blocking thread,
+     and otherwise waits on the async runtime holding only its subscription
+     and a timer. Messages page through a new partial index of a Session's
+     own completed user and assistant Items, created on every store open as
+     `paging_items_own` is. Checks: `sphyrna-agent-endpoint::endpoint`
+     (`a_client_that_goes_away_drops_its_call`, failing with half-close on;
+     each error code an `isError` result; unfit arguments refused before the
+     handler) and `agent_calls_tests` in the engine library (paging within
+     16 KiB, failing without the byte bound; settlement; deadline with the
+     Turn still working; an idle Session at once; own Session, unknown Turn
+     and Session refused; the lag case, failing when a lag is ignored; a
+     dropped wait releasing its subscription).
    - 3b, `stop_session`: the user's Stop, `no_active_turn`,
      `already_settled`, the permission ceiling, and the Turn fence when the
      caller's Turn settles between entry and commit.
@@ -312,4 +327,4 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-Slice 3a, the read tools.
+Slice 3b, `stop_session`.

@@ -88,6 +88,12 @@ impl From<String> for CommitError {
 
 const CURRENT_SCHEMA: u32 = 14;
 
+/// A Session's own completed user and assistant messages, the Items an
+/// agent's `read_session` pages through (GEN-300). A query must repeat this
+/// condition exactly to read through the partial index made from it.
+pub(super) const MESSAGE_ITEMS: &str = "child_item_id IS NULL AND completed=1 \
+     AND kind IN ('\"userMessage\"','\"assistantMessage\"')";
+
 const SCHEMA: &str = "
 CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
 INSERT INTO metadata VALUES (1, 0);
@@ -432,6 +438,14 @@ impl HistoryStore {
              CREATE INDEX IF NOT EXISTS paging_items_own
                ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;",
             )
+            .map_err(|error| error.to_string())?;
+        // An agent pages a Session's messages without stepping over its other
+        // Items (GEN-300); any store gets this index, as it gets the one above.
+        connection
+            .execute_batch(&format!(
+                "CREATE INDEX IF NOT EXISTS paging_items_messages
+                   ON paging_items(session_id,position) WHERE {MESSAGE_ITEMS};"
+            ))
             .map_err(|error| error.to_string())?;
         // Unsent drafts are scoped to an application run. Queued and
         // message-owned files remain durable.

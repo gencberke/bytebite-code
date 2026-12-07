@@ -6,7 +6,10 @@ use crate::request_checks::{Reply, closing, json_reply, status, unauthorized};
 use bytes::Bytes;
 use hyper::StatusCode;
 use serde_json::{Value, json};
-use sphyrna_contracts::agent_calls::{AgentCall, AgentCallError, AgentCallFailure, AgentErrorCode};
+use sphyrna_contracts::agent_calls::{
+    AGENT_READ_MAX_LIMIT, AGENT_WAIT_MAX_SECONDS, AgentCall, AgentCallError, AgentCallFailure,
+    AgentErrorCode,
+};
 
 /// The name providers see for this server.
 pub(crate) const SERVER_NAME: &str = "bytebite-code";
@@ -72,23 +75,36 @@ pub(crate) async fn respond<H: AgentCallHandler>(
     rpc(StatusCode::OK, id, result)
 }
 
-/// The call a `tools/call` names, or the tool error for an unknown name.
+/// The call a `tools/call` names, or the tool error for an unknown name or
+/// arguments that do not fit its input schema.
 fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
     let name = params.get("name")?.as_str()?;
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => json!({}),
+        Some(arguments) => arguments.clone(),
+    };
     Some(match name {
         "capabilities" => Ok(AgentCall::Capabilities),
+        "read_session" => serde_json::from_value(arguments)
+            .map(AgentCall::ReadSession)
+            .map_err(unfit),
+        "wait" => serde_json::from_value(arguments)
+            .map(AgentCall::Wait)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
     })
 }
 
+fn unfit(error: serde_json::Error) -> AgentCallError {
+    invalid(&format!(
+        "The arguments do not fit the tool's input schema: {error}."
+    ))
+}
+
 fn invalid(message: &str) -> AgentCallError {
-    AgentCallError {
-        code: AgentErrorCode::InvalidRequest,
-        message: message.into(),
-        retryable: false,
-    }
+    AgentCallError::new(AgentErrorCode::InvalidRequest, message)
 }
 
 fn initialize(params: &Value) -> Value {
@@ -103,12 +119,46 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
+/// The tools as the model sees them. Every description and schema is paid
+/// for in each provider's context, so they stay short.
 fn tools() -> Value {
-    json!([{
-        "name": "capabilities",
-        "description": "Who you are to ByteBite Code, and which providers and models can run work.",
-        "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-    }])
+    let session = json!({ "type": "string", "description": "A Session id." });
+    let turn = json!({ "type": "string", "description": "A Turn id; default: the active or latest Turn." });
+    json!([
+        {
+            "name": "capabilities",
+            "description": "Who you are to ByteBite Code, and which providers and models can run work.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+        },
+        {
+            "name": "read_session",
+            "description": "A Session's state and its messages, oldest first, a page at a time.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": session,
+                    "after": { "type": "string", "description": "The `next` of the previous page." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": AGENT_READ_MAX_LIMIT },
+                },
+                "required": ["session_id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "wait",
+            "description": "Wait for another Session's Turn to settle. On timed_out the work goes on; call again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": session,
+                    "turn_id": turn,
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": AGENT_WAIT_MAX_SECONDS },
+                },
+                "required": ["session_id"],
+                "additionalProperties": false,
+            },
+        },
+    ])
 }
 
 fn tool_result(content: Value, is_error: bool) -> Value {

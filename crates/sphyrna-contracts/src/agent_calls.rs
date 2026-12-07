@@ -1,7 +1,7 @@
 //! What an agent asks the app through the agent endpoint and what it gets
 //! back (GEN-300). These travel to agents as MCP tool results, never to the
 //! UI, so they are not generated into TypeScript.
-use crate::InteractionMode;
+use crate::{InteractionMode, TurnStatus};
 use serde::{Deserialize, Serialize};
 
 /// The longest a `wait` call holds before returning, so it ends inside Claude
@@ -12,16 +12,51 @@ pub const AGENT_WAIT_MAX_SECONDS: u32 = 50;
 /// counts the rest.
 pub const AGENT_LISTED_MODELS: usize = 8;
 
+/// The most characters of one message a result carries before it is cut.
+pub const AGENT_TEXT_CHARACTERS: usize = 4_000;
+
+/// The most bytes one tool result's JSON takes.
+pub const AGENT_RESULT_BYTES: usize = 16 * 1024;
+
+/// Messages `read_session` returns per page by default, and at most.
+pub const AGENT_READ_LIMIT: u32 = 20;
+pub const AGENT_READ_MAX_LIMIT: u32 = 50;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum AgentCall {
     Capabilities,
+    ReadSession(ReadSessionCall),
+    Wait(WaitCall),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadSessionCall {
+    pub session_id: String,
+    /// The `next` of an earlier page.
+    #[serde(default)]
+    pub after: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitCall {
+    pub session_id: String,
+    #[serde(default)]
+    pub turn_id: Option<String>,
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AgentReply {
     Capabilities(AgentCapabilities),
+    ReadSession(Box<AgentSessionRead>),
+    Wait(AgentWait),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,10 +97,104 @@ pub struct AgentModel {
     pub label: String,
 }
 
+/// What a Session is doing, as `read_session` reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSessionStatus {
+    Idle,
+    Running,
+    /// Running with a Request waiting for the user.
+    Waiting,
+    Stopping,
+}
+
+/// A Turn and how it ended, when it has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTurn {
+    pub turn_id: String,
+    pub status: TurnStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentRequestKind {
+    Approval,
+    Question,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentRequest {
+    pub request_id: String,
+    pub kind: AgentRequestKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentMessageRole {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentMessage {
+    pub turn_id: String,
+    pub role: AgentMessageRole,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentSessionRead {
+    pub session_id: String,
+    pub title: String,
+    pub provider_instance: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_mode: Option<InteractionMode>,
+    pub status: AgentSessionStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_turn: Option<AgentTurn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_settled_turn: Option<AgentTurn>,
+    pub open_requests: Vec<AgentRequest>,
+    /// The Session whose agent started this one; absent when the user did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by_session_id: Option<String>,
+    pub messages: Vec<AgentMessage>,
+    /// Pass as `after` for the messages that follow; absent at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentWait {
+    pub turn_id: String,
+    pub status: TurnStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub settled: bool,
+    pub timed_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_reply: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub final_reply_truncated: bool,
+    pub open_requests: u32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentErrorCode {
     InvalidRequest,
+    SessionNotFound,
+    TurnNotFound,
     EndpointError,
 }
 
@@ -77,10 +206,27 @@ pub struct AgentCallError {
     pub retryable: bool,
 }
 
+impl AgentCallError {
+    /// A refusal that trying again does not change.
+    pub fn new(code: AgentErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retryable: false,
+        }
+    }
+}
+
 /// Why a call was not answered. A credential failure is a transport answer
 /// (`401`) that tells the caller nothing more; anything else is a tool error.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AgentCallFailure {
     InvalidCredential,
     Refused(AgentCallError),
+}
+
+impl From<AgentCallError> for AgentCallFailure {
+    fn from(error: AgentCallError) -> Self {
+        Self::Refused(error)
+    }
 }

@@ -3,14 +3,33 @@
 //! which reads the runtime's sockets on a blocking thread); `agent_call` is
 //! the one entry for the answer: it takes the engine lock on a blocking
 //! thread, so the endpoint's async tasks never block on the lock themselves.
+//! `wait` alone stays on the async runtime between its reads: it holds a
+//! subscription to the engine's events and a timer, never a thread or the
+//! lock, and dropping its future (the endpoint does when the client goes
+//! away) ends it.
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::{Engine, State};
-use sphyrna_contracts::ProviderCheck;
+use rusqlite::{Connection, OptionalExtension, params};
 use sphyrna_contracts::agent_calls::{
-    AGENT_LISTED_MODELS, AGENT_WAIT_MAX_SECONDS, AgentCall, AgentCallError, AgentCallFailure,
-    AgentCaller, AgentCapabilities, AgentErrorCode, AgentModel, AgentProvider, AgentReply,
+    AGENT_LISTED_MODELS, AGENT_READ_LIMIT, AGENT_READ_MAX_LIMIT, AGENT_RESULT_BYTES,
+    AGENT_TEXT_CHARACTERS, AGENT_WAIT_MAX_SECONDS, AgentCall, AgentCallError, AgentCallFailure,
+    AgentCaller, AgentCapabilities, AgentErrorCode, AgentMessage, AgentMessageRole, AgentModel,
+    AgentProvider, AgentReply, AgentRequest, AgentRequestKind, AgentSessionRead,
+    AgentSessionStatus, AgentTurn, AgentWait, ReadSessionCall, WaitCall,
 };
+use sphyrna_contracts::{EngineUpdate, ProviderCheck, TurnStatus};
 use std::net::SocketAddr;
+use std::time::Duration;
+use tokio::sync::broadcast::error::RecvError;
+
+/// A title or a Turn's error is cut to this many characters and bytes in a
+/// result, so the fixed part of a result stays a small share of its bound.
+const LABEL_CHARACTERS: usize = 500;
+const LABEL_BYTES: usize = 1024;
+/// The most open Requests `read_session` lists.
+const LISTED_REQUESTS: usize = 20;
+/// Room kept in a result's byte bound for `next` and the list separators.
+const RESULT_SLACK: usize = 128;
 
 impl Engine {
     /// The bound endpoint's address; attachments opened afterwards receive it.
@@ -43,44 +62,343 @@ impl Engine {
 
     /// Answer a request whose credential the gate accepted. `None` asks only
     /// whether the credential is still accepted, for the protocol's own
-    /// requests.
+    /// requests. Dropping the future ends the call; a `wait` then holds
+    /// nothing.
     pub async fn agent_call(
         &self,
         credential: &AcceptedCredential,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        let (scope, hash) = (credential.scope.clone(), credential.hash);
-        let engine = self.clone();
-        tokio::task::spawn_blocking(move || engine.answer_agent(&scope, &hash, call))
-            .await
-            .unwrap_or_else(|_| Err(endpoint_error()))
+        match call {
+            Some(AgentCall::Wait(wait)) => self
+                .agent_wait(credential, wait)
+                .await
+                .map(|reply| Some(AgentReply::Wait(reply))),
+            call => {
+                self.locked(credential, move |engine, state, scope| {
+                    engine.answer_agent(state, scope, call)
+                })
+                .await
+            }
+        }
     }
 
-    fn answer_agent(
+    /// Run `answer` under the engine lock on a blocking thread, once the
+    /// credential has passed the attachment check there.
+    async fn locked<T: Send + 'static>(
         &self,
+        credential: &AcceptedCredential,
+        answer: impl FnOnce(&Engine, &mut State, &CallerScope) -> Result<T, AgentCallFailure>
+        + Send
+        + 'static,
+    ) -> Result<T, AgentCallFailure> {
+        let (scope, hash) = (credential.scope.clone(), credential.hash);
+        let engine = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut state = engine.0.lock_state().map_err(|_| endpoint_error())?;
+            engine.check_caller(&state, &scope, &hash)?;
+            answer(&engine, &mut state, &scope)
+        })
+        .await
+        .unwrap_or_else(|_| Err(endpoint_error()))
+    }
+
+    /// The index drops a credential when its attachment's teardown begins,
+    /// also after the gate accepted it for this request; this also refuses
+    /// one whose attachment is no longer that live one.
+    pub(super) fn check_caller(
+        &self,
+        state: &State,
         scope: &CallerScope,
         hash: &TokenHash,
-        call: Option<AgentCall>,
-    ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        let state = self.0.lock_state().map_err(|_| endpoint_error())?;
-        // The index drops a credential when its attachment's teardown begins,
-        // also after the gate accepted it for this request; this also refuses
-        // one whose attachment is no longer that live one.
+    ) -> Result<(), AgentCallFailure> {
         if state.closing
             || !self.0.agent_credentials.is_live(hash)
-            || Self::storage_failed(&state)
+            || Self::storage_failed(state)
             || state.runtime(&scope.session_id).is_none_or(|runtime| {
                 runtime.generation != scope.generation || runtime.shutdown.is_none()
             })
         {
             return Err(AgentCallFailure::InvalidCredential);
         }
+        Ok(())
+    }
+
+    fn answer_agent(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        call: Option<AgentCall>,
+    ) -> Result<Option<AgentReply>, AgentCallFailure> {
         match call {
             None => Ok(None),
             Some(AgentCall::Capabilities) => {
-                capabilities(&state, scope).map(|reply| Some(AgentReply::Capabilities(reply)))
+                capabilities(state, scope).map(|reply| Some(AgentReply::Capabilities(reply)))
             }
+            Some(AgentCall::ReadSession(read)) => self
+                .read_session(state, read)
+                .map(|reply| Some(AgentReply::ReadSession(Box::new(reply)))),
+            // Answered on the async runtime by `agent_call`.
+            Some(AgentCall::Wait(_)) => Err(endpoint_error()),
         }
+    }
+
+    fn read_session(
+        &self,
+        state: &mut State,
+        read: ReadSessionCall,
+    ) -> Result<AgentSessionRead, AgentCallFailure> {
+        let limit = read.limit.unwrap_or(AGENT_READ_LIMIT);
+        if !(1..=AGENT_READ_MAX_LIMIT).contains(&limit) {
+            return Err(invalid(format!("`limit` is 1 to {AGENT_READ_MAX_LIMIT}.")));
+        }
+        let after = match read.after.as_deref() {
+            None => None,
+            Some(cursor) => Some(cursor.parse::<u32>().map_err(|_| {
+                invalid("Pass the `next` of an earlier page as `after`, or leave it out.")
+            })?),
+        };
+        let session = state
+            .sessions
+            .get(&read.session_id)
+            .ok_or_else(|| session_not_found(&read.session_id))?;
+        let summary = &session.summary;
+        let open_requests = session
+            .detail
+            .requests
+            .iter()
+            .take(LISTED_REQUESTS)
+            .map(|request| AgentRequest {
+                request_id: request.id.clone(),
+                kind: if request.question.is_some() {
+                    AgentRequestKind::Question
+                } else {
+                    AgentRequestKind::Approval
+                },
+            })
+            .collect();
+        let status = match summary.latest_turn_status {
+            TurnStatus::Working if summary.pending_requests > 0 => AgentSessionStatus::Waiting,
+            TurnStatus::Working => AgentSessionStatus::Running,
+            TurnStatus::Stopping => AgentSessionStatus::Stopping,
+            _ => AgentSessionStatus::Idle,
+        };
+        let mut reply = AgentSessionRead {
+            session_id: summary.id.clone(),
+            title: cut(&summary.title, LABEL_CHARACTERS, LABEL_BYTES).0,
+            provider_instance: summary.provider_instance.clone(),
+            provider: summary.provider.clone(),
+            model: summary.latest_model_selection.model.clone(),
+            effort: summary.latest_model_selection.effort.clone(),
+            runtime_mode: summary
+                .next_work_modes
+                .as_ref()
+                .map(|modes| modes.runtime_mode.clone()),
+            interaction_mode: summary
+                .next_work_modes
+                .as_ref()
+                .map(|modes| modes.interaction_mode),
+            status,
+            active_turn: None,
+            latest_settled_turn: None,
+            open_requests,
+            created_by_session_id: None,
+            messages: vec![],
+            next: None,
+        };
+        let session_id = summary.id.clone();
+        let read_history = |store: &super::HistoryStore| -> Result<_, String> {
+            let connection = &store.connection;
+            let latest = latest_turn(connection, &session_id, false)?;
+            let settled = match &latest {
+                Some(turn) if !turn.status.is_active() => latest.clone(),
+                _ => latest_turn(connection, &session_id, true)?,
+            };
+            let rows = message_rows(connection, &session_id, after, limit + 1)?;
+            Ok((latest.filter(|turn| turn.status.is_active()), settled, rows))
+        };
+        let (active, settled, rows) = match state.store.as_ref().map(read_history) {
+            Some(Ok(read)) => read,
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                return Err(endpoint_error());
+            }
+            None => return Err(endpoint_error()),
+        };
+        reply.active_turn = active;
+        reply.latest_settled_turn = settled;
+        let mut room = AGENT_RESULT_BYTES
+            .saturating_sub(encoded_size(&reply))
+            .saturating_sub(RESULT_SLACK);
+        let fetched = rows.len();
+        let mut last = None;
+        for row in rows.into_iter().take(limit as usize) {
+            let (text, truncated) = cut(&row.text, AGENT_TEXT_CHARACTERS, usize::MAX);
+            let mut message = AgentMessage {
+                turn_id: row.turn_id,
+                role: row.role,
+                text,
+                truncated: truncated || row.truncated,
+            };
+            let size = encoded_size(&message) + 1;
+            if size > room {
+                if !reply.messages.is_empty() {
+                    break;
+                }
+                // The first message is always shown, cut to the room left.
+                let overhead = size - encoded_size(&message.text);
+                (message.text, _) = cut(&message.text, usize::MAX, room.saturating_sub(overhead));
+                message.truncated = true;
+                reply.messages.push(message);
+                last = Some(row.position);
+                break;
+            }
+            room -= size;
+            reply.messages.push(message);
+            last = Some(row.position);
+        }
+        // A page that stops before the rows read ends names where to go on.
+        if fetched > reply.messages.len() {
+            reply.next = last.map(|position| position.to_string());
+        }
+        Ok(reply)
+    }
+
+    /// `wait`: pin the Turn, then return when it settles or at the deadline.
+    /// It subscribes before its first read and reads again on each change to
+    /// that Turn and whenever it fell behind the broadcast.
+    async fn agent_wait(
+        &self,
+        credential: &AcceptedCredential,
+        wait: WaitCall,
+    ) -> Result<AgentWait, AgentCallFailure> {
+        let seconds = wait.timeout_seconds.unwrap_or(AGENT_WAIT_MAX_SECONDS);
+        if !(1..=AGENT_WAIT_MAX_SECONDS).contains(&seconds) {
+            return Err(invalid(format!(
+                "`timeout_seconds` is 1 to {AGENT_WAIT_MAX_SECONDS}."
+            )));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(u64::from(seconds));
+        let mut events = self.0.updates.subscribe();
+        let session_id = wait.session_id.clone();
+        let mut seen = self
+            .locked(credential, move |engine, state, scope| {
+                if wait.session_id == scope.session_id {
+                    return Err(invalid(
+                        "A Session cannot wait for itself. Name another Session.",
+                    ));
+                }
+                engine.waited_turn(state, &wait.session_id, wait.turn_id.as_deref())
+            })
+            .await?;
+        loop {
+            if seen.settled {
+                return Ok(seen);
+            }
+            tokio::select! {
+                event = events.recv() => match event {
+                    Ok(event) if !concerns(&event.update, &session_id, &seen.turn_id) => continue,
+                    Err(RecvError::Closed) => return Err(endpoint_error()),
+                    // The Turn changed, or events were missed: read again.
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                },
+                _ = tokio::time::sleep_until(deadline) => {
+                    let mut last = self.reread(credential, &session_id, &seen.turn_id).await?;
+                    last.timed_out = !last.settled;
+                    return Ok(last);
+                }
+            }
+            seen = self.reread(credential, &session_id, &seen.turn_id).await?;
+        }
+    }
+
+    async fn reread(
+        &self,
+        credential: &AcceptedCredential,
+        session_id: &str,
+        turn_id: &str,
+    ) -> Result<AgentWait, AgentCallFailure> {
+        let (session_id, turn_id) = (session_id.to_string(), turn_id.to_string());
+        self.locked(credential, move |engine, state, _| {
+            engine.waited_turn(state, &session_id, Some(&turn_id))
+        })
+        .await
+    }
+
+    /// The Turn a wait follows and where it stands: `turn_id`, or else the
+    /// Session's active Turn, or else its latest.
+    fn waited_turn(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        turn_id: Option<&str>,
+    ) -> Result<AgentWait, AgentCallFailure> {
+        let open_requests = state
+            .sessions
+            .get(session_id)
+            .ok_or_else(|| session_not_found(session_id))?
+            .summary
+            .pending_requests;
+        let read = |store: &super::HistoryStore| -> Result<_, String> {
+            let connection = &store.connection;
+            let turn = match turn_id {
+                Some(turn_id) => turn(connection, session_id, turn_id)?,
+                None => latest_turn(connection, session_id, false)?,
+            };
+            let reply = match &turn {
+                Some(turn) if !turn.status.is_active() => {
+                    final_reply(connection, session_id, &turn.turn_id)?
+                }
+                _ => None,
+            };
+            Ok((turn, reply))
+        };
+        let (turn, reply) = match state.store.as_ref().map(read) {
+            Some(Ok(read)) => read,
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                return Err(endpoint_error());
+            }
+            None => return Err(endpoint_error()),
+        };
+        let turn = turn.ok_or_else(|| {
+            AgentCallError::new(
+                AgentErrorCode::TurnNotFound,
+                "That Session has no such Turn. Call read_session for its Turns.",
+            )
+        })?;
+        let settled = !turn.status.is_active();
+        let mut wait = AgentWait {
+            turn_id: turn.turn_id,
+            status: turn.status,
+            error: turn.error,
+            settled,
+            timed_out: false,
+            final_reply: None,
+            final_reply_truncated: false,
+            open_requests,
+        };
+        if let Some((text, cut_short)) = reply {
+            let room = AGENT_RESULT_BYTES
+                .saturating_sub(encoded_size(&wait))
+                .saturating_sub(RESULT_SLACK);
+            let (text, truncated) = cut(&text, AGENT_TEXT_CHARACTERS, room);
+            wait.final_reply = Some(text);
+            wait.final_reply_truncated = truncated || cut_short;
+        }
+        Ok(wait)
+    }
+}
+
+/// Whether an engine event can change what a wait on this Turn returns.
+fn concerns(update: &EngineUpdate, session: &str, turn: &str) -> bool {
+    match update {
+        EngineUpdate::TurnChanged {
+            session_id,
+            turn: changed,
+        } => session_id == session && changed.id == turn,
+        EngineUpdate::SessionRemoved { session_id } => session_id == session,
+        _ => false,
     }
 }
 
@@ -90,6 +408,177 @@ fn endpoint_error() -> AgentCallFailure {
         message: "The app could not answer this call. Try again.".into(),
         retryable: true,
     })
+}
+
+fn invalid(message: impl Into<String>) -> AgentCallFailure {
+    AgentCallError::new(AgentErrorCode::InvalidRequest, message).into()
+}
+
+fn session_not_found(session_id: &str) -> AgentCallFailure {
+    AgentCallError::new(
+        AgentErrorCode::SessionNotFound,
+        format!("There is no Session {session_id}. Check the id."),
+    )
+    .into()
+}
+
+fn encoded_size(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |encoded| encoded.len())
+}
+
+/// `text` cut to at most `characters` characters and `bytes` bytes of JSON
+/// string content, and whether anything was cut.
+pub(super) fn cut(text: &str, characters: usize, bytes: usize) -> (String, bool) {
+    let mut size = 0;
+    for (count, (index, character)) in text.char_indices().enumerate() {
+        size += match character {
+            '"' | '\\' | '\n' | '\r' | '\t' | '\u{8}' | '\u{c}' => 2,
+            character if character < ' ' => 6,
+            character => character.len_utf8(),
+        };
+        if count == characters || size > bytes {
+            return (text[..index].to_string(), true);
+        }
+    }
+    (text.to_string(), false)
+}
+
+/// A Turn as a wait or a read reports it.
+fn turn(connection: &Connection, session: &str, turn: &str) -> Result<Option<AgentTurn>, String> {
+    connection
+        .query_row(
+            "SELECT id,status,json_extract(header,'$.error.preview') FROM paging_turns
+             WHERE session_id=?1 AND id=?2",
+            params![session, turn],
+            turn_row,
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .transpose()
+}
+
+/// The Session's latest Turn, or its latest settled one. Only the latest
+/// Turn can be active, so either reads at most two rows of the position index.
+fn latest_turn(
+    connection: &Connection,
+    session: &str,
+    settled: bool,
+) -> Result<Option<AgentTurn>, String> {
+    let filter = if settled {
+        "AND status NOT IN ('\"working\"','\"stopping\"')"
+    } else {
+        ""
+    };
+    connection
+        .query_row(
+            &format!(
+                "SELECT id,status,json_extract(header,'$.error.preview') FROM paging_turns
+                 WHERE session_id=?1 {filter} ORDER BY position DESC LIMIT 1"
+            ),
+            [session],
+            turn_row,
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .transpose()
+}
+
+fn turn_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<AgentTurn, String>> {
+    let (id, status, error): (String, String, Option<String>) =
+        (row.get(0)?, row.get(1)?, row.get(2)?);
+    Ok(serde_json::from_str::<TurnStatus>(&status)
+        .map_err(|error| format!("Invalid saved Turn status: {error}"))
+        .map(|status| AgentTurn {
+            turn_id: id,
+            status,
+            error: error.map(|error| cut(&error, LABEL_CHARACTERS, LABEL_BYTES).0),
+        }))
+}
+
+/// The first characters of a stored text, one past the cut, so a caller can
+/// tell a cut text from a complete one. Every text's first part is at most
+/// 64 KiB, so no read takes more than that.
+const TEXT_HEAD: &str = "substr(part.content,1,4001)";
+
+/// A settled Turn's final reply, the start of it, and whether it is longer.
+fn final_reply(
+    connection: &Connection,
+    session: &str,
+    turn: &str,
+) -> Result<Option<(String, bool)>, String> {
+    connection
+        .query_row(
+            &format!(
+                "SELECT coalesce({TEXT_HEAD},''),text.byte_length FROM paging_turns turn
+                 JOIN paging_texts text ON text.session_id=turn.session_id
+                   AND text.owner_id=turn.final_item_id AND text.field='text'
+                 LEFT JOIN paging_text_parts part ON part.text_id=text.id AND part.position=0
+                 WHERE turn.session_id=?1 AND turn.id=?2"
+            ),
+            params![session, turn],
+            |row| Ok(head(row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())
+}
+
+/// A text's head as read, and whether the stored text goes on past it.
+fn head(text: String, byte_length: i64) -> (String, bool) {
+    let longer = usize::try_from(byte_length).is_ok_and(|length| length > text.len());
+    (text, longer)
+}
+
+struct MessageRow {
+    position: u32,
+    turn_id: String,
+    role: AgentMessageRole,
+    text: String,
+    truncated: bool,
+}
+
+/// A Session's own completed user and assistant messages after `after`, by
+/// position, through the partial index of exactly those Items.
+fn message_rows(
+    connection: &Connection,
+    session: &str,
+    after: Option<u32>,
+    limit: u32,
+) -> Result<Vec<MessageRow>, String> {
+    let mut statement = connection
+        .prepare(&format!(
+            "SELECT item.position,item.turn_id,item.kind,coalesce({TEXT_HEAD},''),
+                    coalesce(text.byte_length,0)
+             FROM paging_items item
+             LEFT JOIN paging_texts text ON text.session_id=item.session_id
+               AND text.owner_id=item.id AND text.field='text'
+             LEFT JOIN paging_text_parts part ON part.text_id=text.id AND part.position=0
+             WHERE item.session_id=?1 AND item.position>?2 AND {}
+             ORDER BY item.position LIMIT ?3",
+            super::history_store::MESSAGE_ITEMS
+        ))
+        .map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(
+            params![session, after.map_or(-1, i64::from), limit],
+            |row| {
+                let kind: String = row.get(2)?;
+                let (text, truncated) = head(row.get(3)?, row.get(4)?);
+                Ok(MessageRow {
+                    position: row.get(0)?,
+                    turn_id: row.get(1)?,
+                    role: if kind == "\"userMessage\"" {
+                        AgentMessageRole::User
+                    } else {
+                        AgentMessageRole::Assistant
+                    },
+                    text,
+                    truncated,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())?;
+    rows.collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())
 }
 
 fn capabilities(state: &State, scope: &CallerScope) -> Result<AgentCapabilities, AgentCallFailure> {

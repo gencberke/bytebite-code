@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
-    AgentCall, AgentCallFailure, AgentCaller, AgentCapabilities, AgentReply,
+    AgentCall, AgentCallError, AgentCallFailure, AgentCaller, AgentCapabilities, AgentErrorCode,
+    AgentReply, WaitCall,
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -28,6 +29,19 @@ struct Handler {
     /// When set, the gate waits here, as a slow origin lookup would.
     hold_gate: Option<Arc<Notify>>,
     at_gate: Notify,
+    /// Every tool call that reached the answer.
+    calls: Mutex<Vec<AgentCall>>,
+    /// Told when a held call's future is dropped.
+    dropped: Arc<Notify>,
+}
+
+/// Tells its `Notify` when the future holding it is dropped.
+struct OnDrop(Arc<Notify>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
 }
 
 #[async_trait]
@@ -57,12 +71,24 @@ impl AgentCallHandler for Handler {
             SECOND => "session-second",
             _ => return Err(AgentCallFailure::InvalidCredential),
         };
-        let Some(AgentCall::Capabilities) = call else {
+        let Some(call) = call else {
             return Ok(None);
         };
+        self.calls.lock().unwrap().push(call.clone());
         if let Some(hold) = &self.hold {
+            let _dropped = OnDrop(self.dropped.clone());
             self.entered.notify_one();
             hold.notified().await;
+        }
+        // A wait names the error code its answer should be.
+        if let AgentCall::Wait(WaitCall { session_id, .. }) = &call {
+            let code: AgentErrorCode =
+                serde_json::from_value(json!(session_id)).expect("a test names an error code");
+            return Err(AgentCallFailure::Refused(AgentCallError {
+                code,
+                message: "refused".into(),
+                retryable: code == AgentErrorCode::EndpointError,
+            }));
         }
         Ok(Some(AgentReply::Capabilities(AgentCapabilities {
             caller: AgentCaller {
@@ -595,7 +621,13 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
         )
         .await;
     let tools = reply.unwrap()["result"]["tools"].clone();
-    assert_eq!(tools[0]["name"], "capabilities");
+    let names: Vec<_> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["capabilities", "read_session", "wait"]);
 
     let (_, _, reply) = running
         .rpc(FIRST, json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}))
@@ -659,4 +691,92 @@ async fn close_drops_calls_in_flight_and_refuses_new_connections() {
         .expect("the dropped connection closed");
     assert!(read.is_err() || response.is_empty(), "{response:?}");
     assert!(TcpStream::connect(&host).await.is_err());
+}
+
+/// A provider that stops a call closes its connection; the call's future is
+/// dropped then, which is how a `wait` learns to end and let go (GEN-300).
+#[tokio::test]
+async fn a_client_that_goes_away_drops_its_call() {
+    let hold = Arc::new(Notify::new());
+    let running = start(Handler {
+        hold: Some(hold.clone()),
+        ..Handler::default()
+    });
+    let raw = running.request(
+        "POST",
+        &[("Authorization", &format!("Bearer {FIRST}"))],
+        &call(1, "capabilities").to_string(),
+    );
+    let mut stream = TcpStream::connect(running.host()).await.unwrap();
+    stream.write_all(raw.as_bytes()).await.unwrap();
+    running.handler.entered.notified().await;
+    drop(stream);
+    tokio::time::timeout(Duration::from_secs(5), running.handler.dropped.notified())
+        .await
+        .expect("the call was dropped when its client went away");
+}
+
+fn tool_call(id: u64, name: &str, arguments: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+           "params": {"name": name, "arguments": arguments}})
+}
+
+#[tokio::test]
+async fn every_refusal_is_a_tool_error_with_its_code() {
+    let running = start(Handler::default());
+    for code in [
+        "invalid_request",
+        "session_not_found",
+        "turn_not_found",
+        "endpoint_error",
+    ] {
+        let (status, _, reply) = running
+            .rpc(FIRST, tool_call(1, "wait", json!({"session_id": code})))
+            .await;
+        assert_eq!(status, 200);
+        let result = &reply.unwrap()["result"];
+        assert_eq!(result["isError"], true, "{code}");
+        let error = &result["structuredContent"]["error"];
+        assert_eq!(error["code"], code);
+        assert_eq!(error["retryable"], code == "endpoint_error");
+        let text: Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, result["structuredContent"]);
+    }
+}
+
+#[tokio::test]
+async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it() {
+    let running = start(Handler::default());
+    let (_, _, reply) = running
+        .rpc(
+            FIRST,
+            tool_call(
+                1,
+                "read_session",
+                json!({"session_id": "s", "after": "4", "limit": 5}),
+            ),
+        )
+        .await;
+    assert_eq!(reply.unwrap()["result"].get("isError"), None);
+    for (name, arguments) in [
+        ("read_session", json!({})),
+        ("read_session", json!({"session_id": "s", "extra": true})),
+        ("wait", json!({"session_id": 7})),
+    ] {
+        let (_, _, reply) = running.rpc(FIRST, tool_call(2, name, arguments)).await;
+        let result = &reply.unwrap()["result"];
+        assert_eq!(result["isError"], true);
+        assert_eq!(
+            result["structuredContent"]["error"]["code"],
+            "invalid_request"
+        );
+    }
+    let calls = running.handler.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(matches!(
+        &calls[0],
+        AgentCall::ReadSession(read) if read.session_id == "s"
+            && read.after.as_deref() == Some("4") && read.limit == Some(5)
+    ));
 }
