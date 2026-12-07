@@ -511,6 +511,60 @@ async fn a_new_connection_keeps_its_slot_for_the_grace() {
     assert!(matches!(gone, Ok(0) | Err(_)), "{gone:?}");
 }
 
+/// An admitted connection kept alive between calls, as an agent's HTTP
+/// client keeps it, gives its slot to a new client once idle past its
+/// grace, rather than keeping every new agent out until the header read
+/// limit (sixth outside review).
+#[tokio::test]
+async fn an_idle_kept_alive_connection_gives_its_slot_to_a_new_client() {
+    let running = start_with(
+        Handler::default(),
+        EndpointLimits {
+            connections: 1,
+            idle_grace: Duration::from_millis(300),
+            ..EndpointLimits::default()
+        },
+    );
+    let body = call(1, "capabilities").to_string();
+    let kept = format!(
+        "POST /mcp HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAuthorization: Bearer {FIRST}\r\n\r\n{body}",
+        running.host(),
+        body.len()
+    );
+    let mut idle = TcpStream::connect(running.host()).await.unwrap();
+    idle.write_all(kept.as_bytes()).await.unwrap();
+    // Its answer, read without waiting for the connection to close.
+    let mut answer = Vec::new();
+    let mut chunk = [0; 4096];
+    while !String::from_utf8_lossy(&answer).contains("\"result\"") {
+        let read = tokio::time::timeout(Duration::from_secs(5), idle.read(&mut chunk))
+            .await
+            .expect("answered")
+            .unwrap();
+        assert!(read > 0, "closed after one call");
+        answer.extend_from_slice(&chunk[..read]);
+    }
+    assert_eq!(parse(&answer).0, 200);
+
+    let started = std::time::Instant::now();
+    let (code, ..) = tokio::time::timeout(
+        Duration::from_secs(5),
+        running.rpc(FIRST, call(2, "capabilities")),
+    )
+    .await
+    .expect("answered once the idle connection's grace passed");
+    assert_eq!(code, 200);
+    assert!(
+        started.elapsed() >= Duration::from_millis(200),
+        "took the slot after {:?}",
+        started.elapsed()
+    );
+    let gone = tokio::time::timeout(Duration::from_secs(1), idle.read(&mut chunk))
+        .await
+        .expect("the idle connection was closed");
+    assert!(matches!(gone, Ok(0) | Err(_)), "{gone:?}");
+}
+
 /// While every slot holds an admitted connection, a new client waits for at
 /// most the header read limit and is then closed unanswered (GEN-309).
 #[tokio::test]

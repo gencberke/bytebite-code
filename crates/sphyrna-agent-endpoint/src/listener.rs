@@ -9,11 +9,15 @@
 //! oldest one that has never presented an accepted credential, once that one
 //! is past a short grace and not in the middle of its first acceptance, so a
 //! legitimate agent's new connection is never cut before its first request
-//! is answered. While no slot can be freed that way, the new connection
-//! waits, for at most the header read limit, and further clients wait in the
-//! listen backlog. What remains: holders of a live credential (the app's own
-//! agents) can still fill every slot, and a sustained flood of new
-//! connections can keep a new agent connection waiting behind it.
+//! is answered. Failing that, it closes the admitted connection idle the
+//! longest between requests, once idle past its own grace: agents' HTTP
+//! clients keep connections alive between calls, and idle ones must not
+//! keep a new agent out (sixth outside review). While no slot can be freed
+//! either way, the new connection waits, for at most the header read limit,
+//! and further clients wait in the listen backlog. What remains: holders of
+//! a live credential (the app's own agents) can still fill every slot with
+//! calls in flight, and a sustained flood of new connections can keep a new
+//! agent connection waiting behind it.
 use crate::AgentCallHandler;
 use crate::mcp_protocol::respond;
 use crate::request_checks::{
@@ -30,7 +34,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener as StdListener};
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -62,6 +66,10 @@ pub struct EndpointLimits {
     /// take it, so an agent's request, which arrives at once over loopback,
     /// reaches the gate first.
     pub fresh_grace: Duration,
+    /// How long an admitted connection idle between requests keeps its slot
+    /// before a new client may take it. A client sends its next call on a
+    /// kept-alive connection at once, so one this long idle is unused.
+    pub idle_grace: Duration,
 }
 
 impl Default for EndpointLimits {
@@ -76,6 +84,7 @@ impl Default for EndpointLimits {
             header_read: Duration::from_secs(30),
             body_read: Duration::from_secs(10),
             fresh_grace: Duration::from_millis(250),
+            idle_grace: Duration::from_secs(5),
         }
     }
 }
@@ -84,12 +93,49 @@ impl Default for EndpointLimits {
 const FRESH: u8 = 0;
 /// Its first request's credential is at the gate.
 const ACCEPTING: u8 = 1;
-/// A request on it presented a credential the gate accepted.
+/// A request on it presented a credential the gate accepted, and that
+/// request, or a later one, is being answered.
 const ADMITTED: u8 = 2;
+/// Admitted, and waiting for its next request.
+const IDLE: u8 = 3;
+/// Admitted and idle, and closing to free its slot.
+const EVICTED: u8 = 4;
+
+/// What the listener and a connection's requests share of it.
+struct ConnectionState {
+    stage: AtomicU8,
+    /// Since when it is `IDLE`, in milliseconds from the listener's start.
+    idle_since: AtomicU64,
+}
+
+impl ConnectionState {
+    fn new() -> Self {
+        Self {
+            stage: AtomicU8::new(FRESH),
+            idle_since: AtomicU64::new(0),
+        }
+    }
+
+    /// A request arrived: an idle admitted connection is no longer idle.
+    fn request_started(&self) {
+        let _ = self
+            .stage
+            .compare_exchange(IDLE, ADMITTED, Ordering::AcqRel, Ordering::Acquire);
+    }
+
+    /// Its answer is out: an admitted connection waits for its next request.
+    fn request_answered(&self, started: Instant) {
+        if self.stage.load(Ordering::Acquire) == ADMITTED {
+            let idle = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            self.idle_since.store(idle, Ordering::Release);
+            self.stage.store(IDLE, Ordering::Release);
+        }
+    }
+}
 
 /// An open connection, in the order it was accepted.
 struct OpenConnection {
-    stage: Arc<AtomicU8>,
+    state: Arc<ConnectionState>,
     accepted_at: Instant,
     task: AbortHandle,
 }
@@ -104,16 +150,44 @@ enum Eviction {
     Never,
 }
 
-fn eviction(open: &VecDeque<OpenConnection>, grace: Duration, now: Instant) -> Eviction {
-    let mut fresh = open
+fn eviction(
+    open: &VecDeque<OpenConnection>,
+    limits: &EndpointLimits,
+    started: Instant,
+    now: Instant,
+) -> Eviction {
+    let stage = |connection: &OpenConnection| connection.state.stage.load(Ordering::Acquire);
+    // The oldest new one is the first to pass its grace.
+    let fresh = open
         .iter()
         .enumerate()
-        .filter(|(_, connection)| connection.stage.load(Ordering::Acquire) == FRESH);
-    match fresh.next() {
-        // The oldest is the first to pass its grace.
-        Some((index, connection)) if connection.accepted_at + grace <= now => Eviction::Now(index),
-        Some((_, connection)) => Eviction::At(connection.accepted_at + grace),
-        None => Eviction::Never,
+        .find(|(_, connection)| stage(connection) == FRESH)
+        .map(|(index, connection)| (index, connection.accepted_at + limits.fresh_grace));
+    // Then the admitted one idle the longest.
+    let idle = open
+        .iter()
+        .enumerate()
+        .filter(|(_, connection)| stage(connection) == IDLE)
+        .map(|(index, connection)| {
+            let since = connection.state.idle_since.load(Ordering::Acquire);
+            (
+                index,
+                started + Duration::from_millis(since) + limits.idle_grace,
+            )
+        })
+        .min_by_key(|(_, due)| *due);
+    match (fresh, idle) {
+        (Some((index, due)), _) if due <= now => Eviction::Now(index),
+        (_, Some((index, due))) if due <= now => Eviction::Now(index),
+        (None, None) => Eviction::Never,
+        (fresh, idle) => Eviction::At(
+            fresh
+                .into_iter()
+                .chain(idle)
+                .map(|(_, due)| due)
+                .min()
+                .expect("one is due later"),
+        ),
     }
 }
 
@@ -174,6 +248,7 @@ impl AgentEndpoint {
         let mut closed = self.closed.subscribe();
         let mut connections = JoinSet::new();
         let mut open = VecDeque::<OpenConnection>::new();
+        let started = Instant::now();
         while !*closed.borrow_and_update() {
             let accepted = tokio::select! {
                 _ = closed.changed() => continue,
@@ -193,25 +268,33 @@ impl AgentEndpoint {
             // Without a slot the client is closed unanswered; one at a time
             // waits here, the rest in the listen backlog.
             let Some(slot) = self
-                .slot(&slots, &mut open, &mut connections, &mut closed)
+                .slot(&slots, &mut open, &mut connections, &mut closed, started)
                 .await
             else {
                 continue;
             };
             let handler = handler.clone();
             let (port, limits) = (self.port, self.limits);
-            let stage = Arc::new(AtomicU8::new(FRESH));
-            let marked = stage.clone();
+            let state = Arc::new(ConnectionState::new());
+            let marked = state.clone();
             let task = connections.spawn(async move {
                 let _slot = slot;
                 let service = service_fn(move |request| {
                     let handler = handler.clone();
-                    let stage = marked.clone();
+                    let state = marked.clone();
                     async move {
-                        Ok::<_, Infallible>(
-                            answer(request, &*handler, client, port, limits.body_read, &stage)
-                                .await,
+                        state.request_started();
+                        let reply = answer(
+                            request,
+                            &*handler,
+                            client,
+                            port,
+                            limits.body_read,
+                            &state.stage,
                         )
+                        .await;
+                        state.request_answered(started);
+                        Ok::<_, Infallible>(reply)
                     }
                 });
                 // Half-close stays off: a client that closes its side while
@@ -226,7 +309,7 @@ impl AgentEndpoint {
                     .await;
             });
             open.push_back(OpenConnection {
-                stage,
+                state,
                 accepted_at: Instant::now(),
                 task,
             });
@@ -246,6 +329,7 @@ impl AgentEndpoint {
         open: &mut VecDeque<OpenConnection>,
         connections: &mut JoinSet<()>,
         closed: &mut watch::Receiver<bool>,
+        started: Instant,
     ) -> Option<OwnedSemaphorePermit> {
         let deadline = Instant::now() + self.limits.header_read;
         let mut evicted = false;
@@ -258,13 +342,30 @@ impl AgentEndpoint {
             // ending returns the slot.
             if !evicted {
                 open.retain(|connection| !connection.task.is_finished());
-                match eviction(open, self.limits.fresh_grace, Instant::now()) {
+                match eviction(open, &self.limits, started, Instant::now()) {
                     Eviction::Now(index) => {
-                        open.remove(index)
-                            .expect("a listed connection")
-                            .task
-                            .abort();
-                        evicted = true;
+                        let connection = &open[index].state.stage;
+                        // An idle one whose next request has just begun
+                        // keeps its slot; the next pass looks again.
+                        let stage = connection.load(Ordering::Acquire);
+                        if stage == FRESH
+                            || connection
+                                .compare_exchange(
+                                    IDLE,
+                                    EVICTED,
+                                    Ordering::AcqRel,
+                                    Ordering::Acquire,
+                                )
+                                .is_ok()
+                        {
+                            open.remove(index)
+                                .expect("a listed connection")
+                                .task
+                                .abort();
+                            evicted = true;
+                        } else {
+                            continue;
+                        }
                     }
                     Eviction::At(time) => wake = wake.min(time),
                     Eviction::Never => {}
