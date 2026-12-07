@@ -236,7 +236,8 @@ export class SessionController {
   private readonly childHistoryBudget = new HistoryCacheBudget()
   /** The delegated children's own histories, read in the Subagents tab (GEN-69). */
   readonly childHistories = new DelegatedChildHistories((sessionId, failed) => {
-    const epoch = this.state.snapshot?.epoch
+    // A gap's snapshot is stale: its epoch reads nothing the replacing snapshot does not read again.
+    const epoch = this.awaitingHistorySnapshot ? undefined : this.state.snapshot?.epoch
     if (!epoch || this.closed) return undefined
     return new SessionHistoryState(
       this.source.historyReader,
@@ -322,8 +323,8 @@ export class SessionController {
           // A Session selected during the renewal read its control before this
           // snapshot; retire that read like the one the gap interrupted.
           this.currentHistory?.disconnect()
-          this.childHistories.reset()
           this.awaitingHistorySnapshot = false
+          this.childHistories.reset()
           const selected = this.state.selected
           if (
             selected &&
@@ -816,8 +817,10 @@ export class SessionController {
     const { control, selected, snapshot } = this.state
     const current = control?.sessionId === selected && control?.epoch === snapshot?.epoch ? control : undefined
     const children = current?.summary.childRequests?.map((child) => child.sessionId) ?? []
+    const before = this.source.conversation?.read()
     this.connection.childControls?.(current ? this.childRequests.read(children) : [], current?.sessionId)
-    this.update(this.conversationUpdate())
+    // A conversation that took the children published its change, and the window with it.
+    if (this.source.conversation?.read() === before) this.update(this.conversationUpdate())
   }
   /** A newer app-wide error replaces the errors of the target in view, so the latest error is the one shown. */
   setError = (error?: string) => {

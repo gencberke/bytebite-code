@@ -12,6 +12,8 @@ type Held = { view: SessionHistoryState; mounts: number; error?: string }
 export class DelegatedChildHistories {
   private held = new Map<string, Held>()
   private revisionValue = 0
+  /** A reader asked while the connection had no history to give; the next reset hands it one. */
+  private waiting = false
   private listeners = new Set<() => void>()
   private readonly make: (sessionId: string, failed: (error: unknown) => void) => SessionHistoryState | undefined
 
@@ -39,6 +41,7 @@ export class DelegatedChildHistories {
       this.changed()
     })
     if (view) this.held.set(sessionId, { view, mounts: 0 })
+    else this.waiting = true
     return view
   }
 
@@ -80,7 +83,8 @@ export class DelegatedChildHistories {
 
   /** A connection gap: every view goes, and its readers take new ones. */
   reset() {
-    if (!this.held.size) return
+    if (!this.held.size && !this.waiting) return
+    this.waiting = false
     for (const { view } of this.held.values()) view.close()
     this.held.clear()
     this.changed()

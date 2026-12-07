@@ -36,6 +36,8 @@ type Engine = {
   latestTurn(id: string): TurnOverview | null
   changeTurn(turn: TurnOverview): void
   emit(update: EngineUpdate): void
+  resync(): void
+  hold(match: string): { release(): void }
   decide: (command: { kind: string }) => string | undefined
   items: Map<string, HistoryItem[]>
   controls: Map<string, Partial<Pick<SessionControl, 'pendingRequests' | 'runtimePresent'>>>
@@ -451,6 +453,27 @@ test("a delegated child's later Turns load in the Subagents tab, on a budget apa
     app.controller.historyBudget.usage(),
     parentRetained,
     "the child's history counts against a budget of its own, never the parent timeline's"
+  )
+
+  // A connection gap reads the open child's history again from the snapshot that ends the gap,
+  // never from the snapshot the gap made stale (sixth outside review).
+  const historyReads = () =>
+    engine.calls.filter((call) => call.name === 'read_session_history' && call.args.sessionId === child.id).length
+  const reconnect = engine.hold('connect')
+  const beforeGap = historyReads()
+  await ui.act(async () => {
+    engine.resync()
+    for (let step = 0; step < 4; step++) await settle()
+  })
+  assert.equal(historyReads(), beforeGap, "nothing reads the child's history while the gap lasts")
+  await ui.act(async () => {
+    reconnect.release()
+    for (let step = 0; step < 4; step++) await settle()
+  })
+  assert.ok(historyReads() > beforeGap, "the snapshot that ends the gap reads the child's history again")
+  assert.ok(
+    ui.container.querySelector('[data-slot="child-work-panel"][data-child-id="entry"] [data-history-entry]'),
+    "and the child's Turns show again"
   )
 })
 
