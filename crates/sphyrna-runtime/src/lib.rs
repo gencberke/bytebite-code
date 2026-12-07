@@ -646,7 +646,16 @@ mod mac {
                 registry,
                 stderr: None,
                 retry_off_worker: false,
-                exit_grace: policy.exit_grace,
+                // A probe's or installer's child reads no input, so closing
+                // ours asks it nothing: it is asked to end at once instead
+                // (GEN-298, sixth outside review).
+                exit_grace: policy.exit_grace.map(|grace| match mode {
+                    JobMode::Protocol | JobMode::Request => grace,
+                    JobMode::Probe | JobMode::Installer => ExitGrace {
+                        after_input_closed: Duration::ZERO,
+                        ..grace
+                    },
+                }),
             };
             // Persist the unique job before registration, then its kernel identity
             // before the launcher is allowed to execute the provider.
@@ -874,35 +883,61 @@ mod mac {
             }
         }
         /// Let the job end by itself within its exit grace: wait for the root
-        /// to exit, its input already closed by the caller, then send SIGTERM
-        /// to every process still in the job and wait for all of them. The
-        /// kill sweep that follows ends whatever is left (GEN-298).
+        /// to exit, its input already closed by the caller, then `terminate`.
+        /// The kill sweep that follows ends whatever is left (GEN-298).
         fn let_exit(&self, grace: ExitGrace) {
             if self.root.coalition == 0 {
                 return;
             }
-            let until = |limit: Duration, ended: &dyn Fn() -> bool| {
-                let deadline = Instant::now() + limit;
-                loop {
-                    if ended() {
-                        return true;
-                    }
-                    if Instant::now() >= deadline {
-                        return false;
-                    }
-                    std::thread::sleep(Duration::from_millis(10));
+            let deadline = Instant::now() + grace.after_input_closed;
+            while !self.root_exited() {
+                if Instant::now() >= deadline {
+                    self.terminate(grace.after_terminate);
+                    return;
                 }
-            };
-            if until(grace.after_input_closed, &|| self.root_exited()) {
+                std::thread::sleep(EXIT_POLL);
+            }
+        }
+        /// Send SIGTERM to every process of the job and wait up to `limit`
+        /// for all of them to exit. Only the processes signalled are watched,
+        /// one kernel query each, and the job is searched again for any it
+        /// started meanwhile once they are gone: searching it means asking
+        /// about every process on the Mac, about 250 µs with 760 of them
+        /// (GEN-298, sixth outside review).
+        fn terminate(&self, limit: Duration) {
+            if self.root.coalition == 0 {
                 return;
             }
-            let Ok(owned) = self.members() else { return };
-            for process in &owned {
+            let deadline = Instant::now() + limit;
+            // A process that execs or exits mid-search fails one search; the
+            // next one decides.
+            let mut watched = loop {
+                match self.members() {
+                    Ok(owned) => break owned,
+                    Err(_) if Instant::now() < deadline => std::thread::sleep(EXIT_POLL),
+                    Err(_) => return,
+                }
+            };
+            for process in &watched {
                 let _ = signal(process, libc::SIGTERM);
             }
-            until(grace.after_terminate, &|| {
-                self.members().is_ok_and(|owned| owned.is_empty())
-            });
+            loop {
+                watched.retain(|process| {
+                    info::<UniqueInfo>(process.pid, 17)
+                        .is_some_and(|id| id.unique_id == process.unique_id)
+                });
+                if watched.is_empty() {
+                    match self.members() {
+                        Ok(owned) if owned.is_empty() => return,
+                        Ok(owned) => watched = owned,
+                        Err(_) => {}
+                    }
+                }
+                if Instant::now() >= deadline {
+                    return;
+                }
+                std::thread::sleep(EXIT_POLL);
+            }
         }
         fn cleanup_with_observer(
             &mut self,
@@ -1013,6 +1048,8 @@ mod mac {
             }
         }
     }
+    /// How often a job's processes are checked while it ends by itself.
+    const EXIT_POLL: Duration = Duration::from_millis(10);
     pub fn launcher() -> Result<(), String> {
         let mut arguments = std::env::args_os().skip(1);
         let directory = PathBuf::from(
@@ -1444,6 +1481,36 @@ mod mac {
             );
             // Cleaned up before the dropping task went on.
             assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the probe still runs");
+        }
+
+        /// A probe's child reads no input, so a probe that fails, here by
+        /// printing too much, is not given the wait for its closed input
+        /// before it is asked to end (GEN-298, sixth outside review).
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_failed_probe_is_not_left_its_input_wait() {
+            let workspace = tempfile::tempdir().unwrap();
+            let started = Instant::now();
+            let result = crate::probe_bounded(
+                Path::new("/bin/sh"),
+                workspace.path(),
+                &["-c", "head -c 70000 /dev/zero; exec sleep 30"],
+                None,
+                None,
+                crate::PROBE_OUTPUT_LIMIT,
+                crate::ProcessPolicy {
+                    withheld_environment: None,
+                    exit_grace: Some(ExitGrace {
+                        after_input_closed: Duration::from_secs(3),
+                        after_terminate: Duration::from_secs(2),
+                    }),
+                },
+                |_| "probe failed".to_owned(),
+                |_| Ok(()),
+            )
+            .await;
+            assert_eq!(result, Err("probe failed".to_owned()));
+            let took = started.elapsed();
+            assert!(took < Duration::from_secs(2), "took {took:?}");
         }
 
         #[tokio::test]
