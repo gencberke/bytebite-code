@@ -63,6 +63,8 @@ struct Peer {
     forms: bool,
     /// The `bytebite-code` entry of the session's `mcpServers`.
     agent_server: Value,
+    /// An entry refused with the `refuse-agent-server` control file.
+    refused_server: Value,
     input: io::Lines<io::StdinLock<'static>>,
 }
 
@@ -115,6 +117,7 @@ fn main() {
                 prompts: 0,
                 forms: false,
                 agent_server: Value::Null,
+                refused_server: Value::Null,
                 input: io::stdin().lines(),
             }
             .serve()
@@ -220,6 +223,10 @@ impl Peer {
                         }),
                     )
                 }
+                Some("session/new" | "session/load") if self.refuses_agent_server(params) => {
+                    send(json!({"jsonrpc":"2.0","id":id,"error":{
+                        "code":-32602,"message":"Invalid mcpServers: unsupported transport"}}));
+                }
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
                     self.receive_servers("session/new", params);
@@ -278,6 +285,32 @@ impl Peer {
         }
     }
 
+    /// GEN-300: with the `refuse-agent-server` control file, a session
+    /// request carrying the app's server is refused, as an agent that does
+    /// not support the entry would.
+    fn refuses_agent_server(&mut self, params: &Value) -> bool {
+        let refuses = self
+            .control
+            .as_ref()
+            .is_some_and(|control| control.join("refuse-agent-server").exists());
+        let server = params["mcpServers"].as_array().and_then(|servers| {
+            servers
+                .iter()
+                .find(|server| server["name"] == "bytebite-code")
+        });
+        match server {
+            Some(server) if refuses => {
+                journal(
+                    "agent-servers-refused.jsonl",
+                    &json!({"pid": std::process::id()}),
+                );
+                self.refused_server = server.clone();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn receive_servers(&mut self, method: &str, params: &Value) {
         journal(
             "agent-servers.jsonl",
@@ -297,6 +330,19 @@ impl Peer {
     /// GEN-300: ask for the app's tool as Antigravity does, then call the
     /// app's endpoint from this process with the header the session received.
     fn agent_endpoint_turn(&mut self, id: &Value) {
+        if !self.refused_server.is_null() {
+            // No server, no tool; the refused entry's credential, presented
+            // from this process, must not be accepted.
+            let url = self.refused_server["url"].as_str().unwrap_or_default();
+            let header = self.refused_server["headers"][0]["value"]
+                .as_str()
+                .unwrap_or_default();
+            let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(url, header);
+            journal("refused-server-calls.jsonl", &json!({"reply": reply}));
+            notify(text("agent_message_chunk", "Done."));
+            self.end(id, "end_turn");
+            return;
+        }
         let url = self.agent_server["url"]
             .as_str()
             .unwrap_or_default()

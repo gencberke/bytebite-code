@@ -3,6 +3,7 @@
 //! scrubbing every adapter applies to provider text so the credential never
 //! leaves the adapter.
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 /// Every agent endpoint credential starts with this, so adapters can scrub
@@ -46,17 +47,35 @@ pub struct RootProcess {
 /// once the adapter names it. Every copy shares the one value, so the engine
 /// keeps a copy with the credential's hash while the adapter holds the grant.
 #[derive(Clone, Debug, Default)]
-pub struct CredentialOrigin(Arc<OnceLock<RootProcess>>);
+pub struct CredentialOrigin(Arc<OriginState>);
+
+#[derive(Debug, Default)]
+struct OriginState {
+    root: OnceLock<RootProcess>,
+    withdrawn: AtomicBool,
+}
 
 impl CredentialOrigin {
     /// Name the process that will connect with the credential. Only the
     /// first call counts: an attachment's root process does not change.
     pub fn bind(&self, process: RootProcess) {
-        let _ = self.0.set(process);
+        let _ = self.0.root.set(process);
     }
 
+    /// The provider refused the server entry that carried the credential,
+    /// and the attachment goes on without it: from now on no process is
+    /// accepted with it, as if it were revoked.
+    pub fn withdraw(&self) {
+        self.0.withdrawn.store(true, Ordering::Release);
+    }
+
+    /// The process the credential is accepted from, or `None` before the
+    /// adapter names it and after the adapter withdraws it.
     pub fn root_process(&self) -> Option<RootProcess> {
-        self.0.get().copied()
+        if self.0.withdrawn.load(Ordering::Acquire) {
+            return None;
+        }
+        self.0.root.get().copied()
     }
 }
 
@@ -206,5 +225,8 @@ mod tests {
         });
         assert_eq!(copy.origin.root_process(), Some(root));
         assert!(!format!("{copy:?}").contains(&token));
+        // A withdrawn credential names no process for any copy.
+        grant.origin.withdraw();
+        assert_eq!(copy.origin.root_process(), None);
     }
 }

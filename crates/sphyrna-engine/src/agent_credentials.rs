@@ -436,6 +436,9 @@ mod tests {
             "b"
         );
         assert!(index.resolve(token(&theirs), own).is_none());
+        // Withdrawn by the adapter when the provider refused its entry.
+        theirs.origin.withdraw();
+        assert!(index.resolve(token(&theirs), foreign).is_none());
     }
 
     #[test]

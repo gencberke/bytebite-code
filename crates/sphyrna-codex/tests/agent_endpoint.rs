@@ -455,6 +455,28 @@ async fn a_credential_codex_echoes_never_reaches_history_or_failure_detail() {
     fixture.finish().await;
 }
 
+/// The app's tools are optional: when Codex refuses the request that carries
+/// their server, the conversation opens once more without it, the Turn goes
+/// on, and the refused entry's credential is never accepted (GEN-300).
+#[tokio::test]
+async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
+    let fixture = Fixture::new("agent-endpoint");
+    std::fs::write(fixture.control.join("refuse-agent-server"), "").unwrap();
+    fixture.ready().await;
+    let session = fixture.start("first").await;
+    assert_eq!(fixture.settled(&session, 0).await, TurnStatus::Completed);
+    assert_eq!(fixture.journal("agent-server-refused").len(), 1);
+    // The second request carried no entry and opened the conversation.
+    let servers = fixture.servers();
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    assert!(servers[0].1.is_null(), "{servers:?}");
+    // The refused credential, presented from the runtime's own process.
+    let refused = fixture.journal("refused-server-call");
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0]["value"]["reply"]["status"], 401, "{refused:?}");
+    fixture.finish().await;
+}
+
 /// Answers like the host does and keeps the caller each `capabilities` reply
 /// named, which is what the engine decided the call's Session was.
 struct RecordingCalls(Engine, std::sync::Mutex<Vec<String>>);

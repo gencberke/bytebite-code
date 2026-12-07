@@ -218,6 +218,22 @@ impl TurnConnection {
         .await
     }
 
+    /// As [`rpc`](Self::rpc), with Codex's refusal kept apart from a failed
+    /// request: `Ok(Err(refusal))` when Codex answered with an error, `Err`
+    /// when it did not answer in time, the connection failed or a Stop won.
+    pub async fn rpc_or_refusal(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Result<Value, String>, String> {
+        self.reply_if_permitted(id, method, params, Duration::from_secs(15))
+            .await?
+            .ok_or_else(|| {
+                "The provider changed before this Turn could start. Send the message again.".into()
+            })
+    }
+
     async fn rpc_if_permitted(
         &mut self,
         id: &str,
@@ -225,6 +241,20 @@ impl TurnConnection {
         params: Value,
         response_timeout: Duration,
     ) -> Result<Option<Value>, String> {
+        self.reply_if_permitted(id, method, params, response_timeout)
+            .await?
+            .transpose()
+    }
+
+    /// The result, or Codex's refusal as the inner error; `None` when a Stop
+    /// withheld the request.
+    async fn reply_if_permitted(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: Value,
+        response_timeout: Duration,
+    ) -> Result<Option<Result<Value, String>>, String> {
         let preparing = matches!(method, "thread/start" | "thread/settings/update")
             || (method == "thread/resume" && params.get("cwd").is_some());
         let request = json!({"id": id, "method": method, "params": params});
@@ -251,11 +281,11 @@ impl TurnConnection {
                 if message.get("method").is_none() {
                     if message["id"] == wire_id.as_str() {
                         if let Some(error) = message.get("error") {
-                            return Err(format!("Codex {method}: {error}"));
+                            return Ok(Some(Err(format!("Codex {method}: {error}"))));
                         }
                         return message
                             .get_mut("result")
-                            .map(|result| Some(result.take()))
+                            .map(|result| Some(Ok(result.take())))
                             .ok_or_else(|| format!("Codex {method}: response has no result"));
                     }
                     if synchronous_reply(&message) {

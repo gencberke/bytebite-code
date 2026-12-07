@@ -218,16 +218,31 @@ pub(crate) async fn attach(
         params["ephemeral"] = json!(false);
         "thread/start"
     };
-    let thread = runtime
-        .rpc("sphyrna:thread", method, params)
-        .await
-        .map_err(|error| {
-            if method == "thread/resume" && error.contains("no rollout found for thread id") {
-                "Provider conversation is no longer available. No replacement conversation was started.".to_string()
-            } else {
-                error
-            }
-        })?;
+    let mut reply = runtime
+        .rpc_or_refusal("sphyrna:thread", method, params.clone())
+        .await?;
+    if reply.is_err()
+        && let Some(grant) = &request.agent_endpoint
+    {
+        // The app's tools are optional: when Codex refuses the request that
+        // carries their server, open the conversation once more without it,
+        // and the credential it carried is never accepted (GEN-300).
+        grant.origin.withdraw();
+        if let Some(config) = params["config"].as_object_mut() {
+            config.remove(AGENT_SERVER_KEY);
+        }
+        reply = runtime
+            .rpc_or_refusal("sphyrna:thread", method, params)
+            .await?;
+    }
+    let thread = reply.map_err(|error| {
+        if method == "thread/resume" && error.contains("no rollout found for thread id") {
+            "Provider conversation is no longer available. No replacement conversation was started."
+                .to_string()
+        } else {
+            error
+        }
+    })?;
     policy.verify_thread(&thread, request)?;
     let thread_id = str_field(&thread["thread"], "id")?.to_string();
     if let Some(reference) = &request.conversation_reference {

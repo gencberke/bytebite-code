@@ -412,6 +412,32 @@ async fn a_credential_antigravity_echoes_never_reaches_history_or_failure_detail
     fixture.finish().await;
 }
 
+/// The app's tools are optional: when Antigravity refuses the session request
+/// that carries their server, the conversation opens once more without it,
+/// the Turn goes on, and the refused entry's credential is never accepted
+/// (GEN-300). The same holds for `session/load`, which takes the same path.
+#[tokio::test]
+async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
+    let scripted = Scripted::new("agent-endpoint");
+    std::fs::write(scripted.control.join("refuse-agent-server"), "").unwrap();
+    let fixture = scripted.open();
+    fixture.ready("scripted-model").await;
+    let session = fixture.start("first").await;
+    assert_eq!(
+        fixture.settled(&session, 0, SCRIPTED).await,
+        TurnStatus::Completed
+    );
+    assert_eq!(scripted.journal("agent-servers-refused.jsonl").len(), 1);
+    let servers = scripted.servers();
+    assert_eq!(servers.len(), 1, "{servers:?}");
+    assert_eq!(servers[0].1, "session/new");
+    assert!(servers[0].2.is_null(), "{servers:?}");
+    let refused = scripted.journal("refused-server-calls.jsonl");
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0]["reply"]["status"], 401, "{refused:?}");
+    fixture.finish().await;
+}
+
 /// Live evidence (GEN-300 slice 2), run explicitly with the installed
 /// Antigravity from staged binaries: Gemini 4 Hydrogen at medium (D-73), one
 /// short Turn in Manual asked to call `capabilities` once.

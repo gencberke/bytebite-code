@@ -453,6 +453,18 @@ impl AttachedRuntime {
             .collect()
     }
 
+    /// The app's tools are optional: when the agent refuses the request that
+    /// carries their server, the conversation opens once more without it,
+    /// and the credential it carried is never accepted. Whether there was a
+    /// server to withdraw.
+    fn withdraw_agent_server(&self) -> bool {
+        let Some(grant) = &self.launch.agent_endpoint else {
+            return false;
+        };
+        grant.origin.withdraw();
+        true
+    }
+
     /// Initialize, open the conversation and apply the launch settings.
     async fn open(&mut self) -> Result<(), String> {
         let agent = self
@@ -473,33 +485,47 @@ impl AttachedRuntime {
                 self.version
             ));
         }
-        let servers = self.agent_servers();
+        let mut servers = self.agent_servers();
         match self.launch.conversation_reference.clone() {
             Some(reference) => {
                 // A failed load never falls back to a new conversation.
-                self.options = self
+                let mut loaded = self
                     .connection
                     .load_session(&reference, &self.launch.workspace, &servers)
-                    .await
-                    .map_err(|failure| match failure {
-                        CallFailure::Refused(message) => {
-                            format!("Antigravity could not reopen this conversation: {message}")
-                        }
-                        CallFailure::Broken(message) => message,
-                    })?;
+                    .await;
+                if matches!(loaded, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
+                    servers.clear();
+                    loaded = self
+                        .connection
+                        .load_session(&reference, &self.launch.workspace, &servers)
+                        .await;
+                }
+                self.options = loaded.map_err(|failure| match failure {
+                    CallFailure::Refused(message) => {
+                        format!("Antigravity could not reopen this conversation: {message}")
+                    }
+                    CallFailure::Broken(message) => message,
+                })?;
                 self.session = Some(reference);
             }
             None => {
-                let session = self
+                let mut started = self
                     .connection
                     .new_session(&self.launch.workspace, &servers)
-                    .await
-                    .map_err(|failure| match failure {
-                        CallFailure::Refused(message) => {
-                            format!("Antigravity could not start a conversation: {message}")
-                        }
-                        CallFailure::Broken(message) => message,
-                    })?;
+                    .await;
+                if matches!(started, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
+                    servers.clear();
+                    started = self
+                        .connection
+                        .new_session(&self.launch.workspace, &servers)
+                        .await;
+                }
+                let session = started.map_err(|failure| match failure {
+                    CallFailure::Refused(message) => {
+                        format!("Antigravity could not start a conversation: {message}")
+                    }
+                    CallFailure::Broken(message) => message,
+                })?;
                 self.options = session.config_options;
                 self.session = Some(session.id);
                 self.fresh = true;

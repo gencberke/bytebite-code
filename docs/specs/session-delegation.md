@@ -278,20 +278,23 @@ get its own credential like any new attachment.
 | Target provider unavailable or model unknown | `provider_unavailable` or `model_unavailable` before anything is committed. |
 | Admission refuses | `not_admitted` with its `reason`; nothing committed. |
 | Quit | Credentials revoked, open calls dropped, listener closed; the provider reports a tool error to its model if its Turn is still alive. |
-| Provider ignores or rejects the injected server | Intended: the attachment still works without the tools and the Turn is not failed for it. Today (2026-12-07), per provider below; nothing is written to the local error log. |
+| Provider ignores or rejects the injected server | The attachment works without the tools and the Turn is not failed for it, per provider below; the refused entry's credential is never accepted. Nothing is written to the local error log. |
 | Internal error | `endpoint_error`, retryable; the chat goes on. |
 | Malformed JSON-RPC, oversized or stalled body | JSON-RPC parse error, `413` or `408`; a size or time refusal closes the connection. |
 | A `tools/call` with no `id` | A notification: `202` and nothing runs. |
 
-What happens today when a provider refuses the injected server or cannot
-reach it (from the adapters as built in slice 2):
+What happens when a provider refuses the injected server or cannot reach it:
 
 - **Codex.** The entry is part of `thread/start` or the cold `thread/resume`,
-  which the adapter waits on for up to 15 s. If Codex refuses that request,
-  the attachment fails and the Turn fails with Codex's message, scrubbed.
-  If Codex accepts the entry and then cannot connect, the adapter is not told;
-  the Turn runs on Codex's own handling, without the tools, which has not been
-  probed.
+  which the adapter waits on for up to 15 s. If Codex answers that request
+  with an error, the adapter withdraws the credential, so it is refused like
+  a revoked one, and sends the same request once more without the entry; the
+  attachment goes on without the tools, or fails with Codex's message,
+  scrubbed, if the second request is refused too. No reply within 15 s or a
+  failed connection fails the attachment and the Turn without a second try.
+  If Codex accepts the entry and then cannot connect, the adapter is not
+  told; the Turn runs on Codex's own handling, without the tools, which has
+  not been probed.
 - **Claude Code.** The first prompt waits up to 15 s for the reply to
   `mcp_set_servers`. Any reply, success or error, lets the attachment go on;
   after an error it works without the tools and the user sees nothing. No
@@ -300,11 +303,15 @@ reach it (from the adapters as built in slice 2):
   "Claude ended while receiving the app's agent tools". Stop and Quit end the
   wait at once, as they end the wait for `initialize`.
 - **Antigravity.** The entry is part of `session/new` or `session/load`,
-  waited on for up to 60 s. A refusal fails the attachment and the Turn fails
-  with "Antigravity could not start a conversation" or "could not reopen this
-  conversation" and the agent's reason, scrubbed; no reply within 60 s fails
-  it the same way. If the agent accepts the entry and then cannot connect,
-  the adapter is not told.
+  waited on for up to 60 s. If the agent refuses that request, the adapter
+  withdraws the credential and sends the same request once more without the
+  entry (a refused load is loaded again, never replaced by a new
+  conversation); the attachment goes on without the tools, or fails with
+  "Antigravity could not start a conversation" or "could not reopen this
+  conversation" and the agent's reason, scrubbed, if the second request is
+  refused too. No reply within 60 s or a broken connection fails it without a
+  second try. If the agent accepts the entry and then cannot connect, the
+  adapter is not told.
 
 The endpoint is unreachable while a grant exists only in a race with Quit or
 with serving failing: credentials are issued only while the listener serves.

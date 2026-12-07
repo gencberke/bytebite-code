@@ -670,6 +670,8 @@ async fn main() {
     );
     // Each attached thread's agent endpoint entry, in the order received.
     let mut agent_servers: Vec<(String, Value)> = Vec::new();
+    // Server entries refused with `refuse-agent-server`, called at the next prompt.
+    let mut refused_servers: Vec<Value> = Vec::new();
     loop {
         tokio::select! {
             line=lines.next_line()=>{
@@ -722,6 +724,13 @@ async fn main() {
                     },
                     Some("thread/start")=>{
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
+                        // A Codex that refuses the app's server entry (GEN-300).
+                        if dir.join("refuse-agent-server").exists() && !p["config"]["mcp_servers.bytebite-code"].is_null() {
+                            journal(&dir,"agent-server-refused",json!({"method":"thread/start"}));
+                            refused_servers.push(p["config"]["mcp_servers.bytebite-code"].clone());
+                            send(json!({"id":id,"error":{"code":-32600,"message":"Invalid mcp_servers.bytebite-code: unsupported transport"}})).await;
+                            continue;
+                        }
                         assert_eq!(p["approvalsReviewer"],"user");
                         let shared=p["config"]["thread_unload_delay_secs"]==0;
                         if !shared { assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["sandbox"],sandbox); }
@@ -766,6 +775,12 @@ async fn main() {
                     },
                     Some("thread/resume")=>{
                         let thread=p["threadId"].as_str().unwrap().to_owned();
+                        if dir.join("refuse-agent-server").exists() && !p["config"]["mcp_servers.bytebite-code"].is_null() {
+                            journal(&dir,"agent-server-refused",json!({"method":"thread/resume"}));
+                            refused_servers.push(p["config"]["mcp_servers.bytebite-code"].clone());
+                            send(json!({"id":id,"error":{"code":-32600,"message":"Invalid mcp_servers.bytebite-code: unsupported transport"}})).await;
+                            continue;
+                        }
                         journal(&dir,"conversation-resume",json!({"id":thread,"params":p}));
                         if dir.join("resume-missing").exists() || !dir.join(format!("conversation-{thread}")).exists() {
                             send(json!({"id":id,"error":{"code":-32600,"message":format!("no rollout found for thread id {thread}")}})).await;
@@ -891,6 +906,11 @@ async fn main() {
                         // received so far, as Codex calls an approved server's
                         // tool; an unapproved server's tool asks first.
                         if scenario.starts_with("agent-endpoint") {
+                            // A refused entry's credential, presented from this process.
+                            for server in refused_servers.drain(..) {
+                                let reply = agent_endpoint::capabilities(&server);
+                                journal(&dir,"refused-server-call",json!({"reply":reply}));
+                            }
                             let mut asked = false;
                             for (owner, server) in &agent_servers {
                                 if server["default_tools_approval_mode"] != "approve" {
