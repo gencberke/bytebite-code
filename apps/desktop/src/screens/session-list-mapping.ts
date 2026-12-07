@@ -9,7 +9,7 @@ import { providerMark } from './provider-mapping'
  * The state a Session's row, card and tab show, most pressing first: a Request waiting on the
  * user, a Turn at work, a failed Turn (its queue holds too, and the open Session shows Queue
  * paused), a held queue whose messages wait for Resume (after Stop or a restart, D-51),
- * background tasks, a finished Turn.
+ * background tasks or delegated tasks still running, a finished Turn.
  */
 function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): SessionState {
   if (session.pendingRequests > 0)
@@ -22,7 +22,8 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
   // A usage limit waits on time, not on a fix (GEN-72).
   if (session.latestTurnStatus === 'failed') return session.limit ? 'limited' : 'failed'
   if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
-  if (hasBackgroundTasks) return 'background'
+  // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
+  if (hasBackgroundTasks || session.runningDelegatedTasks) return 'background'
   return session.latestTurnStatus === 'completed' ? 'done' : 'idle'
 }
 

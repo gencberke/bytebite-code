@@ -1,5 +1,5 @@
-// View types for a child in the parent's conversation: a provider's own subagent (GEN-68) or,
-// later, a delegated task (GEN-69). They describe what the entry shows, not engine state.
+// View types for a child in the parent's conversation: a provider's own subagent (GEN-68) or a
+// delegated task (GEN-69). They describe what the entry shows, not engine state.
 
 /**
  * The spec's child states (docs/specs/provider-subagents.md). `ended`: the provider reports no
@@ -16,6 +16,8 @@ export type ChildWorkView = {
   title: string
   /** The provider's kind for it when reported ("Explore"); the entry says "Subagent" otherwise. */
   role?: string
+  /** A delegated task's child (GEN-69): its title alone names it, with no kind before it. */
+  delegated?: boolean
   state: ChildWorkState
   /** What the child waits on while `waiting`. */
   waitingFor?: 'approval' | 'answer'
@@ -35,7 +37,10 @@ export type ChildWorkView = {
   result?: string
   /** Why it failed, when the provider said. */
   failure?: string
-  /** Model and usage when the provider reported them: "Haiku 5.5 · 18k tokens". */
+  /**
+   * Model and usage when the provider reported them: "Haiku 5.5 · 18k tokens". A delegated child
+   * shows its model id and effort: "claude-opus-5-5 · High".
+   */
   usageLabel?: string
   /** The facts its provider cannot report, named with the provider: "Antigravity". */
   unreported?: { providerName: string; facts: readonly ChildWorkUnreportedFact[] }

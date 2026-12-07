@@ -12,10 +12,12 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-work-panel'
-import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
+import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMark, ChildWorkMessage, ChildWorkRow } from './child-work-row'
 import {
   childApproval,
   childWork,
+  deliveredTasks,
+  deliveryConversation,
   exploreActivity,
   exploreText,
   parentAnswers,
@@ -28,7 +30,8 @@ import {
   severalLive,
   severalSettled
 } from './child-work-samples'
-import { childRequestTitle } from './child-work-wording'
+import { childRequestTitle, childWorkGroupCounts } from './child-work-wording'
+import { DisclosureRow } from './disclosure-row'
 import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
@@ -387,7 +390,7 @@ export const delegatedChild = defineFixture({
       tabTitle={childWork.delegatedReview.title}
       chat={
         <SessionTurn
-          user={<UserMessage message={parentPrompts.codex} />}
+          user={<UserMessage message={parentPrompts.delegated} />}
           bar={parentBars.working}
           work={
             <ChildWorkRow child={childWork.delegatedReview} providerMark={delegatedMark} selected onSelect={noop} />
@@ -418,4 +421,64 @@ export const narrowColumn = defineFixture({
       </div>
     </div>
   )
+})
+
+const deliveredMarks = { claude: claudeMark, codex: codexMark }
+
+/** The Turn that delegated the three tasks, settled above their delivery. */
+function DeliveryChat({ opening }: { opening: ReactNode }) {
+  return (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={deliveryConversation.prompt} />}
+        bar={deliveryConversation.launchBar}
+        work={null}
+        answer={<AssistantMessage message={deliveryConversation.launchAnswer} />}
+      />
+      <SessionTurn
+        user={opening}
+        bar={deliveryConversation.deliveryBar}
+        work={null}
+        answer={<AssistantMessage message={deliveryConversation.deliveryAnswer} />}
+      />
+    </ChatFrame>
+  )
+}
+
+const deliveredLines = deliveredTasks.map(({ provider, ...child }) => (
+  <ChildWorkEndLine key={child.id} child={child} providerMark={deliveredMarks[provider]} onSelect={noop} />
+))
+
+/**
+ * Pending (GEN-69): one Turn delivers three delegated tasks. A: one end line per task, stacked as the
+ * app opens the delivery Turn today, each opening its child in the Subagents tab.
+ */
+export const deliveryStackedA = defineFixture({
+  render: () => <DeliveryChat opening={<>{deliveredLines}</>} />
+})
+
+/** Drawn by fixture support: B's header, in the shape of a group of children launched together. */
+function DeliveredGroup() {
+  const [expanded, setExpanded] = useState(true)
+  const counts = childWorkGroupCounts(deliveredTasks)
+  return (
+    <div className="flex flex-col">
+      <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)}>
+        <ChildWorkMark state="failed" />
+        <span className="shrink-0">{deliveredTasks.length} delegated tasks ended</span>
+        {counts ? <span className="min-w-0 truncate text-xs">· {counts}</span> : null}
+      </DisclosureRow>
+      {expanded ? (
+        <div className="ml-3 flex flex-col border-l border-chat-code-border pl-3">{deliveredLines}</div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Pending (GEN-69): B, the same delivery under one header, as children launched together are
+ * grouped: the count and what needs a look, then the end lines on the nesting rail.
+ */
+export const deliveryGroupedB = defineFixture({
+  render: () => <DeliveryChat opening={<DeliveredGroup />} />
 })

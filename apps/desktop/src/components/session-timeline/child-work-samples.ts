@@ -116,23 +116,27 @@ export const childWork = {
     elapsedLabel: '2s',
     failure: 'invoke_subagent: subagent type "Researcher" is not available in this workspace.'
   },
-  /** A delegated child on another provider (GEN-69): the same entry with the provider's mark. */
+  /**
+   * A delegated child on another provider (GEN-69): the same entry with the provider's mark, named
+   * by its title alone, with its model id and effort (owner, 2026-12-07).
+   */
   delegatedReview: {
     id: 'review',
-    role: 'Task',
+    delegated: true,
     title: 'Review the queue change',
     state: 'running',
     elapsedLabel: '2m 15s',
     progress: 'Reading crates/sphyrna-queue/src/pause.rs',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
+    usageLabel: 'claude-opus-5-5 · High'
   },
   delegatedLongNarrow: {
     id: 'review-long',
-    role: 'Task',
+    delegated: true,
     title: 'Review the pause and resume change for missed restart cases',
     state: 'running',
     elapsedLabel: '2m 15s',
-    progress: 'Reading crates/sphyrna-queue/src/pause_and_resume_after_restart.rs',
+    progress: 'Reading crates/sphyrna-queue/src/pause_and_resume_after_restart.rs'
   }
 } satisfies Record<string, ChildWorkView>
 
@@ -290,6 +294,11 @@ export const parentPrompts = {
     timeLabel: '4:31 PM',
     delivery: 'sent'
   },
+  delegated: {
+    text: 'Have Claude Code review the queue change for missed restart cases while you update the docs.',
+    timeLabel: '4:52 PM',
+    delivery: 'sent'
+  },
   several: {
     text: 'Split the review: one subagent per crate (queue, engine, runtime). Summarize their findings.',
     timeLabel: '4:40 PM',
@@ -356,6 +365,71 @@ export const severalSettled: ChildWorkView[] = [
     failure: 'The subagent stopped: You have hit your usage limit. Try again at 7:20 PM.'
   }
 ]
+
+/**
+ * Three delegated tasks delivered by one Turn (GEN-69, pending): two on Claude Code and one on
+ * Codex; one failed and one has a long title.
+ */
+export const deliveredTasks: (ChildWorkView & { provider: 'claude' | 'codex' })[] = [
+  {
+    id: 'review-queue',
+    delegated: true,
+    provider: 'claude',
+    title: 'Review the queue change',
+    state: 'completed',
+    elapsedLabel: '4m 2s',
+    result: 'Two restart cases are missed: a held head after a restart, and a resume while the queue is empty.',
+    usageLabel: 'claude-opus-5-5 · High'
+  },
+  {
+    id: 'engine-tests',
+    delegated: true,
+    provider: 'codex',
+    title: 'Run the engine tests against the pause and resume branch and list every failure with its first assertion',
+    state: 'completed',
+    elapsedLabel: '6m 18s',
+    result: 'All 281 engine tests pass on the branch.',
+    usageLabel: 'gpt-6-luna · Medium'
+  },
+  {
+    id: 'review-runtime',
+    delegated: true,
+    provider: 'claude',
+    title: 'Check the runtime crate for missed restart cases',
+    state: 'failed',
+    elapsedLabel: '9s',
+    failure: 'You have hit your usage limit. Try again at 7:20 PM.',
+    usageLabel: 'claude-opus-5-5 · High'
+  }
+]
+
+export const deliveryConversation = {
+  prompt: {
+    text: 'Delegate three checks of the pause and resume change: review the queue crate, run the engine tests, and review the runtime crate. Tell me what they find.',
+    timeLabel: '5:02 PM',
+    delivery: 'sent'
+  } satisfies UserMessageView,
+  launchBar: {
+    status: 'completed',
+    durationLabel: '18s',
+    model: 'GPT-6 Luna',
+    tokensLabel: '7k tokens'
+  } satisfies TurnBarView,
+  launchAnswer: {
+    text: 'I delegated the three checks. Their results come back here as they finish.',
+    timeLabel: '5:02 PM'
+  } satisfies AssistantMessageView,
+  deliveryBar: {
+    status: 'completed',
+    durationLabel: '24s',
+    model: 'GPT-6 Luna',
+    tokensLabel: '12k tokens'
+  } satisfies TurnBarView,
+  deliveryAnswer: {
+    text: 'The queue review found two missed restart cases: a held head after a restart, and a resume while the queue is empty. All engine tests pass. The runtime review stopped on a usage limit, so that crate is not reviewed yet; I can run it again after 7:20 PM.',
+    timeLabel: '5:09 PM'
+  } satisfies AssistantMessageView
+}
 
 /** The parent's own work beside a background child. */
 export const parentDocsRun: ToolRunView = {

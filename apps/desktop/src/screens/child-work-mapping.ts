@@ -1,6 +1,6 @@
 import { createContext, type ReactNode } from 'react'
 import type { ChildWorkView } from '@/components/session-timeline/child-work-view'
-import { delegatedChildKind } from '@/components/session-timeline/child-work-wording'
+import { effortLabel } from '@/components/composer/effort-wording'
 import type { ApprovalRequest, BackgroundTask, ChildRequests, HistoryItem } from '@/generated/contracts'
 import { elapsedLabel } from './background-task-mapping'
 
@@ -101,11 +101,18 @@ export function childWorkView(
   const waiting = child.state === 'running' && context.waitingFor
   const state = waiting ? 'waiting' : child.state
   const taskState = context.task?.state
-  const usage = [child.model, child.totalTokens === undefined ? undefined : tokens(child.totalTokens)].filter(Boolean)
+  const delegated = child.origin === 'delegated'
+  // A delegated child's model id with its effort, as the owner chose (2026-12-07).
+  const usage = [
+    child.model,
+    child.effort === undefined ? undefined : effortLabel(child.effort),
+    child.totalTokens === undefined ? undefined : tokens(child.totalTokens)
+  ].filter(Boolean)
   return {
     id: item.id,
     title: child.title,
-    role: child.origin === 'delegated' ? delegatedChildKind : child.role,
+    role: delegated ? undefined : child.role,
+    ...(delegated ? { delegated } : {}),
     state,
     waitingFor: waiting ? context.waitingFor : undefined,
     background: child.background,

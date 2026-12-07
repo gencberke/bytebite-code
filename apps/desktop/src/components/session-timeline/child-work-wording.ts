@@ -1,10 +1,11 @@
 import type { ChildWorkState, ChildWorkUnreportedFact, ChildWorkView } from './child-work-view'
 
-/** The kind a delegated task's child shows before its title (GEN-69). */
-export const delegatedChildKind = 'Task'
-
-/** The muted kind before a child's title: its role when the provider reported one. */
-export const childWorkKind = (child: Pick<ChildWorkView, 'role'>) => child.role ?? 'Subagent'
+/**
+ * The muted kind before a child's title: its role when the provider reported one. A delegated
+ * task's child has none: its title names it (owner, 2026-12-07).
+ */
+export const childWorkKind = (child: Pick<ChildWorkView, 'role' | 'delegated'>) =>
+  child.delegated ? undefined : (child.role ?? 'Subagent')
 
 /** The four visible states shown on a subagent row (GEN-308). */
 export type ChildWorkVisualState = 'running' | 'waiting' | 'done' | 'failed'

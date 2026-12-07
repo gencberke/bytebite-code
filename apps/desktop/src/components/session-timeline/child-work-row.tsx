@@ -107,7 +107,7 @@ export function ChildWorkMeta({
   )
 }
 
-/** The muted kind, then the title, which keeps its room before any progress does. */
+/** The muted kind, if any, then the title, which keeps its room before any progress does. */
 export function ChildWorkLabel({ child, inGroup = false }: { child: ChildWorkView; inGroup?: boolean }) {
   const kind = inGroup && !child.role ? null : childWorkKind(child)
   return (
@@ -349,6 +349,7 @@ export function ChildWorkEndLine({
 }) {
   const phrase = childWorkEndPhrase(child)
   const visual = childWorkVisualState(child.state)
+  const kind = childWorkKind(child)
   return (
     <div data-slot="child-work-end-line" className="flex flex-col">
       <RowButton
@@ -361,10 +362,15 @@ export function ChildWorkEndLine({
         )}
       >
         <ChildWorkMark state={childWorkBadge(child.state)} providerMark={providerMark} />
-        <span className="min-w-0 flex-1 truncate">
-          {childWorkKind(child)} <span className="text-chat-foreground">{child.title}</span>{' '}
-          <span className={cn(visual === 'failed' && 'text-destructive')}>{phrase.verb}</span>
-          {phrase.after}
+        {/* A long title truncates; how the child ended stays in sight. */}
+        <span className="flex min-w-0 flex-1 items-baseline">
+          {kind ? <span className="shrink-0 whitespace-pre">{`${kind} `}</span> : null}
+          <span className="min-w-0 truncate text-chat-foreground">{child.title}</span>
+          <span className="shrink-0 whitespace-pre">
+            {' '}
+            <span className={cn(visual === 'failed' && 'text-destructive')}>{phrase.verb}</span>
+            {phrase.after}
+          </span>
         </span>
         <ChevronRightMdIcon
           aria-hidden="true"

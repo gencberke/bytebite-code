@@ -18,9 +18,11 @@ import type {
 
 /**
  * A delegated child through the real app on the scripted connection (GEN-69): its line in the
- * parent's Turn carries its own provider's mark and follows it, its approval is answered from the
- * parent as the child's own Request, the Subagents tab reads its own Session's history, its result
- * opens one delivery Turn, Open Session goes to it, and the sidebar never lists it (D-77).
+ * parent's Turn is its title with its own provider's mark and follows it, its approval is answered
+ * from the parent as the child's own Request, the Subagents tab reads its own Session's history and
+ * shows its model with its effort, the parent's row shows it as background work once the parent's
+ * own Turn has ended, its result opens one delivery Turn, Open Session goes to it, and the sidebar
+ * never lists it (D-77).
  */
 
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
@@ -138,7 +140,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
   const engine = new ScriptedEngine({})
   let parent = engine.addSession('parent', {
     status: 'working',
-    summary: { title: 'Queue work', workspace: '/projects/queue', provider: 'Codex' }
+    summary: { title: 'Queue work', workspace: '/projects/queue', provider: 'Codex', runningDelegatedTasks: 1 }
   })
   const title = 'Review the queue change'
   let child = engine.addSession('child', {
@@ -166,6 +168,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
     role: 'review',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
     model: 'claude-haiku-5-5',
+    effort: 'high',
     background: false,
     startedAtMs,
     unreported: []
@@ -240,9 +243,9 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.ok(sidebarRow(parent.id), 'the parent is listed')
   assert.equal(sidebarRow(child.id), null, 'its delegated child is not')
 
-  // One line in the parent's Turn, with the child's own provider's mark.
-  assert.match(line().textContent!, /Task/)
-  assert.match(line().textContent!, new RegExp(title))
+  // One line in the parent's Turn: the task's title alone, with the child's own provider's mark.
+  assert.match(line().textContent!, new RegExp(`^Claude${title}running`), "the mark's name, then the title")
+  assert.doesNotMatch(line().textContent!, /\bTask\b|\breview\b/, 'no kind or role before the title')
   assert.match(line().textContent!, /running/)
   assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
@@ -316,14 +319,31 @@ test('a delegated child is followed, answered and opened from its parent, never 
     'never as a provider child of the parent'
   )
   assert.match(panel().textContent!, /Activity\s*Used 1 tool/, "the child's own work shows as its activity")
+  assert.match(panel().textContent!, /claude-haiku-5-5 · High/, 'its model id with its effort')
   assert.ok(panel().querySelector('[data-slot="provider-mark"][title="Claude"]'))
 
-  // The parent's Turn ends while the child runs: it stays in view and lights Session details.
-  await act(() => engine.changeTurn({ ...engine.latestTurn(parent.id)!, status: 'completed', settledAtMs: Date.now() }))
+  // The parent's Turn ends while the child runs: it stays in view and lights Session details, and
+  // the parent's row shows background work, not a working agent.
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'working')
+  await act(() => {
+    engine.changeTurn({ ...engine.latestTurn(parent.id)!, status: 'completed', settledAtMs: Date.now() })
+    changeSession((parent = { ...parent, latestTurnStatus: 'completed' }))
+  })
   assert.ok(
     ui.container.querySelector('button[aria-label="Session details, 1 subagent running"]'),
     'a child running after its Turn lights Session details'
   )
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'background', 'the background-task mark')
+
+  // A question from the child still wins over the mark.
+  await act(() =>
+    changeSession(
+      (parent = { ...parent, childRequests: [{ sessionId: child.id, itemId: 'entry', requests: 1, questions: 1 }] })
+    )
+  )
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'needs-answer')
+  await act(() => changeSession((parent = { ...parent, childRequests: undefined })))
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'background')
 
   // The child settles and its result is delivered once, by a Turn that names it.
   await act(() => {
@@ -346,7 +366,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
   const delivery = turnElement('parent-delivery')
   const endLines = delivery.querySelectorAll('[data-slot="child-work-end-line"]')
   assert.equal(endLines.length, 1, 'the delivery names its child once')
-  assert.match(endLines[0]!.textContent!, new RegExp(`Task ${title} finished`))
+  assert.match(endLines[0]!.textContent!, new RegExp(`^Claude${title} finished`), 'named by its title alone')
   assert.doesNotMatch(delivery.textContent!, /Delegated task ended/, 'not as a bare notice')
   assert.equal(ui.container.querySelectorAll('[data-slot="child-work-end-line"]').length, 1)
   assert.match(panel().textContent!, /No missed restart cases\./, 'the detail shows the result')
