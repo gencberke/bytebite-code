@@ -139,9 +139,14 @@ impl Connection {
     ) -> Result<(u64, PromptReadiness), String> {
         let id = self.next_request;
         let message = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-        let readiness = self.write(&message, guard).await?;
+        let readiness = self.queue(&message, guard)?;
         if readiness == PromptReadiness::Ready {
+            // The id is spent once its line is queued: the line reaches the
+            // agent even when this caller is dropped before the flush ends,
+            // so the next request may never reuse it (GEN-302, sixth outside
+            // review).
             self.next_request += 1;
+            self.flush().await?;
         }
         Ok((id, readiness))
     }
@@ -401,6 +406,19 @@ impl Connection {
         message: &Value,
         guard: Option<&PromptGuard>,
     ) -> Result<PromptReadiness, String> {
+        let readiness = self.queue(message, guard)?;
+        if readiness == PromptReadiness::Ready {
+            self.flush().await?;
+        }
+        Ok(readiness)
+    }
+
+    /// Queue `message` for the next flush unless `guard` holds it back.
+    fn queue(
+        &mut self,
+        message: &Value,
+        guard: Option<&PromptGuard>,
+    ) -> Result<PromptReadiness, String> {
         let agent = &self.agent;
         let line = encode_jsonl_line(message).map_err(|failure| match failure {
             JsonlWriteFailure::Encode(error) => error,
@@ -417,7 +435,7 @@ impl Connection {
         // Queued before the first await: once this write starts, its line
         // reaches the agent whole even if the caller is dropped.
         self.unsent.push(&line);
-        self.flush().await.map(|()| PromptReadiness::Ready)
+        Ok(PromptReadiness::Ready)
     }
 
     /// Send what earlier writes left unwritten, such as a refusal whose

@@ -6,10 +6,13 @@
 //! and then copies everything it receives to a file.
 use serde_json::{Value, json};
 use sphyrna_acp::Connection;
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-#[tokio::test]
-async fn a_write_dropped_part_way_reaches_the_agent_whole_before_the_next() {
+/// An agent that reads nothing for 0.6 s, then copies its input to a file.
+async fn slow_reader() -> (Connection, PathBuf) {
     let received = std::env::temp_dir().join(format!(
         "sphyrna-acp-dropped-write-{}-{}",
         std::process::id(),
@@ -19,7 +22,7 @@ async fn a_write_dropped_part_way_reaches_the_agent_whole_before_the_next() {
             .as_nanos()
     ));
     let script = format!("sleep 0.6; cat > '{}'", received.display());
-    let mut connection = Connection::spawn(
+    let connection = Connection::spawn(
         "Agent",
         Path::new("/bin/sh"),
         &std::env::temp_dir(),
@@ -29,6 +32,31 @@ async fn a_write_dropped_part_way_reaches_the_agent_whole_before_the_next() {
     )
     .await
     .expect("launch");
+    (connection, received)
+}
+
+/// Every frame the agent received, once it has ended.
+async fn received_frames(mut connection: Connection, received: &Path) -> Vec<Value> {
+    connection.close();
+    let ended = connection.wait_for_exit().await;
+    connection.cleanup().await.expect("cleanup");
+    let text = std::fs::read_to_string(received).unwrap_or_default();
+    let _ = std::fs::remove_file(received);
+    text.lines()
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|_| {
+                panic!(
+                    "a torn frame ({ended}): {}",
+                    line.chars().take(120).collect::<String>()
+                )
+            })
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_write_dropped_part_way_reaches_the_agent_whole_before_the_next() {
+    let (mut connection, received) = slow_reader().await;
     let pad = "x".repeat(4 << 20);
     let dropped = tokio::time::timeout(
         Duration::from_millis(100),
@@ -40,29 +68,46 @@ async fn a_write_dropped_part_way_reaches_the_agent_whole_before_the_next() {
         .notify("second", json!({}))
         .await
         .expect("the next frame is written");
-    connection.close();
-    let ended = connection.wait_for_exit().await;
-    connection.cleanup().await.expect("cleanup");
-    let text = std::fs::read_to_string(&received).unwrap_or_default();
-    let _ = std::fs::remove_file(&received);
-    let frames: Vec<Value> = text
-        .lines()
-        .map(|line| {
-            serde_json::from_str(line).unwrap_or_else(|_| {
-                panic!(
-                    "a torn frame: {}",
-                    line.chars().take(120).collect::<String>()
-                )
-            })
-        })
-        .collect();
+    let frames = received_frames(connection, &received).await;
     let methods: Vec<&str> = frames
         .iter()
         .map(|frame| frame["method"].as_str().unwrap_or_default())
         .collect();
-    assert_eq!(methods, ["first", "second"], "{ended}");
+    assert_eq!(methods, ["first", "second"]);
     assert_eq!(
         frames[0]["params"]["pad"].as_str().map(str::len),
         Some(pad.len())
     );
+}
+
+/// A request dropped part way still reaches the agent, so its id is spent:
+/// the next request must not reuse it, or the agent's reply to the dropped
+/// one would answer it (GEN-302, sixth outside review).
+#[tokio::test]
+async fn a_request_dropped_part_way_keeps_its_id_from_the_next() {
+    let (mut connection, received) = slow_reader().await;
+    let pad = "x".repeat(4 << 20);
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(100),
+        connection.request("first", json!({"pad": pad})),
+    )
+    .await;
+    assert!(dropped.is_err(), "the agent took the frame before it read");
+    let next = connection
+        .request("second", json!({}))
+        .await
+        .expect("the next request is written");
+    let frames = received_frames(connection, &received).await;
+    let ids: Vec<(&str, u64)> = frames
+        .iter()
+        .map(|frame| {
+            (
+                frame["method"].as_str().unwrap_or_default(),
+                frame["id"].as_u64().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_ne!(ids[0].1, ids[1].1, "two requests share an id: {ids:?}");
+    assert_eq!(ids[1], ("second", next));
 }
