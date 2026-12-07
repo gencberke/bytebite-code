@@ -566,9 +566,10 @@ fn plan(
 /// (`draft::select`), so the target never receives an effort it cannot run:
 /// Claude Code and Antigravity fail a Turn without one. An explicit effort
 /// must be one the model offers; an inherited one it does not offer steps
-/// to the model's default. A model missing from the catalog (only the
-/// caller's own, inherited) lists no efforts, so only the effort the
-/// caller's Turn already runs it with is known to work.
+/// to the model's default. A model that offers no effort (OpenCode's until
+/// a Session reports them) runs without one. A model missing from the
+/// catalog (only the caller's own, inherited) lists no efforts, so only the
+/// effort the caller's Turn already runs it with is known to work.
 fn effort(
     info: Option<&ModelInfo>,
     inherited: &ModelSelection,
@@ -586,6 +587,8 @@ fn effort(
     let offered = |effort: &String| info.efforts.contains(effort);
     let effort = match asked {
         Some(asked) => Some(asked.clone()),
+        // As `draft::select`: a model that offers no effort runs without one.
+        None if info.efforts.is_empty() => return Ok(None),
         None => inherited
             .effort
             .clone()
@@ -595,7 +598,7 @@ fn effort(
     match effort {
         Some(effort) if offered(&effort) => Ok(Some(effort)),
         _ if info.efforts.is_empty() => Err(model_unavailable(
-            "That model offers no effort the app can use. Call capabilities for another model.",
+            "That model offers no effort; leave `effort` out.",
         )),
         _ => Err(model_unavailable(format!(
             "That model offers the efforts {}.",

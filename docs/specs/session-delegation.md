@@ -241,7 +241,8 @@ Rules:
   resolved as the user's own selection is, so the target never receives one
   it cannot run (Claude Code and Antigravity fail a Turn without one): an
   inherited effort the model does not offer steps to the model's default,
-  and a model with no effort the app can use is `model_unavailable`. The
+  and a model that offers no effort (OpenCode's until a Session reports
+  them) runs without one, refusing a named effort (`model_unavailable`). The
   caller's own model missing from the catalog lists no efforts, so there
   only the caller's own effort is accepted, inherited or named. The Session
   shares the caller's ready linked worktree, recorded as reused. An explicit

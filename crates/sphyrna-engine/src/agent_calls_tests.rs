@@ -1199,6 +1199,43 @@ async fn start_session_never_commits_an_effort_its_target_cannot_run() {
         ),
         AgentErrorCode::ModelUnavailable
     );
+    // A model that offers no effort (OpenCode's until a Session reports
+    // them) runs without one, as the user's own selection does; naming an
+    // effort for it is refused.
+    let plain = fixture
+        .start_session(
+            &token,
+            StartSessionCall {
+                model: Some("model-b".into()),
+                ..start_call("plain")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (plain.model.as_str(), plain.effort.as_deref()),
+        ("model-b", None)
+    );
+    fixture.settled(&plain.session_id, 0).await;
+    assert_eq!(
+        fixture.latest_status(&plain.session_id),
+        TurnStatus::Completed
+    );
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &token,
+                    StartSessionCall {
+                        model: Some("model-b".into()),
+                        effort: Some("low".into()),
+                        ..start_call("plain low")
+                    },
+                )
+                .await
+        ),
+        AgentErrorCode::ModelUnavailable
+    );
     // The caller's own model, gone from the catalog: only the effort its
     // Turn runs with is known to work there.
     fixture

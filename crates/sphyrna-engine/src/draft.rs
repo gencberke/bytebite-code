@@ -367,13 +367,21 @@ pub(super) fn select(
             .or_else(|| availability.models.first()),
     }
     .ok_or_else(|| format!("Choose an available {provider} model"))?;
-    let effort = effort.unwrap_or_else(|| choice.default_effort.clone());
-    if !choice.efforts.contains(&effort) {
+    // A model that offers no effort runs without one (OpenCode's, until a
+    // Session reports its efforts); an effort named for it is refused.
+    let effort = match effort {
+        None if choice.efforts.is_empty() => None,
+        effort => Some(effort.unwrap_or_else(|| choice.default_effort.clone())),
+    };
+    if effort
+        .as_ref()
+        .is_some_and(|effort| !choice.efforts.contains(effort))
+    {
         return Err("Choose a supported reasoning effort".into());
     }
     Ok(ModelSelection {
         provider: provider.into(),
         model: choice.id.clone(),
-        effort: Some(effort),
+        effort,
     })
 }
