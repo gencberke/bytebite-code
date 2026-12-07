@@ -19,7 +19,8 @@ use sphyrna_contracts::agent_calls::{
     StopSessionCall, WaitCall,
 };
 use sphyrna_contracts::{
-    Command, EngineUpdate, PermissionLevel, ProviderCheck, Turn, TurnStatus, WorkModes,
+    Command, EngineUpdate, InteractionMode, PermissionLevel, ProviderCheck, Turn, TurnStatus,
+    WorkModes,
 };
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -337,7 +338,7 @@ impl Engine {
             &target.summary.provider_instance,
             latest.and_then(|turn| turn.work_modes.as_ref()),
         );
-        let caller_level = permission_level(
+        let caller_level = caller_level(
             state,
             &scope.provider_instance,
             caller_turn.work_modes.as_ref(),
@@ -570,6 +571,31 @@ pub(super) fn permission_level(
         .iter()
         .find(|mode| mode.id == modes.runtime_mode)
         .map(|mode| mode.level)
+}
+
+/// The ceiling a caller's Turn gives its calls. A Turn in Plan counts as the
+/// narrowest level whatever its runtime mode: Claude Code and Antigravity
+/// replace the runtime mode with their own plan mode, which asks for
+/// anything past reading, and on Codex, where Plan only changes how the
+/// agent collaborates, a caller in Plan still never reaches past the
+/// narrowest level through the app (lead decision, 2026-12-07).
+pub(super) fn caller_level(
+    state: &State,
+    provider_instance: &str,
+    modes: Option<&WorkModes>,
+) -> Option<PermissionLevel> {
+    let plan = match modes {
+        Some(modes) => modes.interaction_mode == InteractionMode::Plan,
+        None => state
+            .providers
+            .adapter(provider_instance)
+            .and_then(|adapter| adapter.work_mode_catalog())
+            .is_some_and(|catalog| catalog.default_modes.interaction_mode == InteractionMode::Plan),
+    };
+    if plan {
+        return Some(PermissionLevel::ApprovalRequired);
+    }
+    permission_level(state, provider_instance, modes)
 }
 
 pub(super) fn rank(level: PermissionLevel) -> u8 {

@@ -7,7 +7,7 @@
 //! one transaction, and only while the caller's Turn that asked still works.
 use super::admission::{AdmissionPath, CheckedStart, Obstacle};
 use super::agent_calls::{
-    caller_not_active, endpoint_error, invalid, permission_level, rank, wider, working_turn,
+    caller_level, caller_not_active, endpoint_error, invalid, rank, wider, working_turn,
 };
 use super::agent_credentials::{CallerScope, TokenHash};
 use super::history_store::AgentRequestRecord;
@@ -450,7 +450,9 @@ fn plan(
         },
     };
     let effort = effort(info, inherited, start.effort.as_ref())?;
-    let caller_level = permission_level(
+    // A caller in Plan has the narrowest ceiling, so its Session starts in
+    // Plan at the narrowest runtime mode the target offers.
+    let caller_level = caller_level(
         state,
         &caller.provider_instance,
         caller_turn.work_modes.as_ref(),

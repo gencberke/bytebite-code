@@ -1223,3 +1223,45 @@ async fn start_session_never_commits_an_effort_its_target_cannot_run() {
     );
     fixture.script.release("hold:caller");
 }
+
+/// A Turn in Plan works read-only on Claude Code and Antigravity whatever its
+/// runtime mode says; a caller in Plan has the narrowest ceiling for both
+/// mutations, and what it starts stays in Plan at the narrowest runtime mode
+/// (GEN-300, second outside review item 5).
+#[tokio::test]
+async fn a_caller_in_plan_has_the_narrowest_ceiling_whatever_its_runtime_mode() {
+    let (fixture, _store) = checked_fixture().await;
+    let plan = WorkModes {
+        runtime_mode: "full".into(),
+        interaction_mode: InteractionMode::Plan,
+    };
+    let (_, planner) = fixture.session_with(plan, "hold:planner").await;
+    let (target, _) = fixture.session_in("edits", "hold:target").await;
+    assert_eq!(
+        code(fixture.stop(&planner, &target, None).await),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    assert_eq!(fixture.latest_status(&target), TurnStatus::Working);
+    let started = fixture
+        .start_session(&planner, start_call("planned"))
+        .await
+        .unwrap();
+    assert_eq!(started.runtime_mode.as_deref(), Some("safe"));
+    assert_eq!(started.interaction_mode, Some(InteractionMode::Plan));
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &planner,
+                    StartSessionCall {
+                        permission_level: Some("edits".into()),
+                        ..start_call("planned wider")
+                    },
+                )
+                .await
+        ),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    fixture.script.release("hold:planner");
+    fixture.script.release("hold:target");
+}
