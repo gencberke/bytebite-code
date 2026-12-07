@@ -23,6 +23,7 @@ use sphyrna_contracts::agent_calls::{AgentIsolation, AgentTaskRole};
 use sphyrna_contracts::{
     EntityUpdate, InteractionMode, Item, QueuedMessage, SubagentState, TurnStatus,
 };
+use std::collections::HashMap;
 
 /// The most bytes of results one delivery Turn's provider input carries
 /// (T3 `DELEGATED_RESULT_INLINE_BYTES`).
@@ -273,20 +274,130 @@ pub(super) fn root<'a>(state: &'a State, session_id: &'a str) -> &'a str {
     current
 }
 
-/// The delegated tasks running in the tree below `root`, at any depth.
-pub(super) fn running_in_tree(connection: &Connection, root: &str) -> Result<u32, String> {
-    connection
+/// The delegated tasks running in the tree below `root`, at any depth:
+/// those whose parent Session `root` reaches through task rows, settled or
+/// not, also across a deleted Session. The walk starts from the running
+/// tasks and goes up, so the tasks a tree settled long ago cost nothing.
+pub(super) fn running_in_tree(state: &State, root: &str) -> Result<u32, String> {
+    if state.running_tasks.is_empty() {
+        return Ok(0);
+    }
+    state
+        .store
+        .as_ref()
+        .ok_or("History is unavailable")?
+        .connection
         .query_row(
-            "WITH RECURSIVE tree(session) AS (
-               SELECT ?1
-               UNION SELECT task.child_session_id FROM delegated_tasks task
-                 JOIN tree ON task.parent_session_id = tree.session)
-             SELECT count(*) FROM delegated_tasks
-             WHERE state='running' AND parent_session_id IN tree",
+            "WITH RECURSIVE up(task, session, depth) AS (
+               SELECT id, parent_session_id, 0 FROM delegated_tasks WHERE state='running'
+               UNION SELECT up.task, task.parent_session_id, up.depth + 1
+                 FROM up JOIN delegated_tasks task ON task.child_session_id = up.session
+                 WHERE up.session <> ?1 AND up.depth < 64)
+             SELECT count(DISTINCT task) FROM up WHERE session = ?1",
             [root],
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())
+}
+
+/// The titles of the tasks a Session delegated that still run, oldest
+/// first, read without their records.
+pub(super) fn running_titles(
+    state: &State,
+    parent_session_id: &str,
+) -> Result<Vec<String>, String> {
+    if !state.running_tasks.of_parent(parent_session_id) {
+        return Ok(vec![]);
+    }
+    let connection = &state
+        .store
+        .as_ref()
+        .ok_or("History is unavailable")?
+        .connection;
+    let mut statement = connection
+        .prepare(
+            "SELECT json_extract(record,'$.title') FROM delegated_tasks
+             WHERE parent_session_id=?1 AND state='running' ORDER BY rowid",
+        )
+        .map_err(|error| error.to_string())?;
+    statement
+        .query_map([parent_session_id], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?
+        .map(|title| title.map_err(|error| error.to_string()))
+        .collect()
+}
+
+/// The delegated tasks still running, each with its parent and child
+/// Session. Every commit that writes a task keeps it in step with the store
+/// (`record`), so the checks each commit and each Stop make ask the store
+/// nothing for a Session that runs no task (fifth outside review).
+#[derive(Default)]
+pub(super) struct RunningTasks(HashMap<String, (String, String)>);
+
+impl RunningTasks {
+    /// The running tasks as the store holds them, at startup.
+    pub(super) fn load(connection: &Connection) -> Result<Self, String> {
+        let mut statement = connection
+            .prepare(
+                "SELECT id, parent_session_id, child_session_id FROM delegated_tasks
+                 WHERE state='running'",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<_, _>>()
+            .map(Self)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Follow tasks a commit has just written.
+    pub(super) fn record(&mut self, tasks: &[DelegatedTask]) {
+        for task in tasks {
+            if task.state == TaskState::Running {
+                self.0.insert(
+                    task.id.clone(),
+                    (
+                        task.parent_session_id.clone(),
+                        task.child_session_id.clone(),
+                    ),
+                );
+            } else {
+                self.0.remove(&task.id);
+            }
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether `session` delegated a task that still runs.
+    pub(super) fn of_parent(&self, session: &str) -> bool {
+        self.0.values().any(|(parent, _)| parent == session)
+    }
+
+    /// Whether `session` is the child of a task that still runs.
+    pub(super) fn of_child(&self, session: &str) -> bool {
+        self.0.values().any(|(_, child)| child == session)
+    }
+}
+
+/// The child Sessions of the tasks that still run, oldest task first, read
+/// through the index of running tasks.
+fn running_children(connection: &Connection) -> Result<Vec<String>, String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT child_session_id FROM delegated_tasks
+             WHERE rowid IN (SELECT rowid FROM delegated_tasks WHERE state='running')
+             ORDER BY rowid",
+        )
+        .map_err(|error| error.to_string())?;
+    statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?
+        .map(|child| child.map_err(|error| error.to_string()))
+        .collect()
 }
 
 pub(super) fn by_id(
@@ -530,6 +641,7 @@ impl Engine {
             return Ok(());
         };
         if session.summary.delegated_by.is_none()
+            || !state.running_tasks.of_child(child)
             || session.summary.latest_turn_status.is_active()
             || state.deleting_sessions.contains(child)
             || Self::storage_failed(state)
@@ -551,12 +663,12 @@ impl Engine {
             .as_ref()
             .ok_or("History is unavailable")?
             .connection;
+        if state.running_tasks.of_parent(child) {
+            return Ok(());
+        }
         let Some(mut task) = running_of_child(connection, child)? else {
             return Ok(());
         };
-        if !running_of_parent(connection, child)?.is_empty() {
-            return Ok(());
-        }
         if self.load_latest_turn(state, child).is_err() {
             return Ok(());
         }
@@ -861,6 +973,9 @@ impl Engine {
     /// with no delivery, then its child is stopped as the user's Stop does.
     /// Runs in the Stop's own hold of the lock.
     pub(super) fn stop_delegated_tasks(&self, state: &mut State, parent: &str) {
+        if !state.running_tasks.of_parent(parent) {
+            return;
+        }
         let Some(store) = state.store.as_ref() else {
             return;
         };
@@ -996,15 +1111,18 @@ impl Engine {
         let Some(store) = state.store.as_ref() else {
             return;
         };
-        let owed = select(
+        let read = select(
             &store.connection,
-            "state<>'running' AND delivery='pending'",
+            // Through the index of owed results, which a plain filter
+            // would skip for the rowid order.
+            "rowid IN (SELECT rowid FROM delegated_tasks WHERE delivery='pending')
+               AND state<>'running'",
             [],
-        );
-        let running = select(&store.connection, "state='running'", []);
-        let (owed, running) = match (owed, running) {
-            (Ok(owed), Ok(running)) => (owed, running),
-            (Err(error), _) | (_, Err(error)) => {
+        )
+        .and_then(|owed| running_children(&store.connection).map(|running| (owed, running)));
+        let (owed, children) = match read {
+            Ok(read) => read,
+            Err(error) => {
                 self.fail_storage_read(&mut state, &error);
                 return;
             }
@@ -1014,10 +1132,6 @@ impl Engine {
         for task in owed {
             result = result.and_then(|()| self.commit_settled(&mut state, task));
         }
-        let children: Vec<String> = running
-            .into_iter()
-            .map(|task| task.child_session_id)
-            .collect();
         match result {
             Ok(()) => self.settle_delegated_tasks(&mut state, &children),
             Err(error) => self.fail_storage_read(&mut state, &error),

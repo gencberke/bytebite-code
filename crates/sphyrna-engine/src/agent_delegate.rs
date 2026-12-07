@@ -46,11 +46,7 @@ impl Engine {
         let limits = state.delegation_limits;
         let depth = delegated_tasks::depth(state, &scope.session_id);
         let root = delegated_tasks::root(state, &scope.session_id).to_string();
-        let running = match state.store.as_ref() {
-            Some(store) => delegated_tasks::running_in_tree(&store.connection, &root),
-            None => return Err(endpoint_error()),
-        };
-        let running = match running {
+        let running = match delegated_tasks::running_in_tree(state, &root) {
             Ok(running) => running,
             Err(error) => {
                 self.fail_storage_read(state, &error);

@@ -682,8 +682,14 @@ GEN-301's rules are those of `send_message` above. In addition:
   constants `AGENT_DELEGATION_DEPTH` (1) and `AGENT_RUNNING_TASKS` (8); the
   engine's paths for deeper trees (a child owing its own tasks, the Stop
   walking descendants) stay, and their tests raise the depth through a
-  test-only seam. The tree's running tasks are counted from the store
-  through the `delegated_tasks` parent and child columns.
+  test-only seam. The tree's running tasks are counted from the store,
+  walking up from each running task through the `delegated_tasks` child
+  column, so settled history costs nothing. The engine keeps the running
+  tasks in memory, in step with every commit that writes a task, and
+  partial indexes cover the running tasks and the results still owed (no
+  schema step: an index changes nothing an older reader relies on); a
+  commit, Stop or archive of a Session that runs no task asks the store
+  nothing (fifth outside review).
 - **Sizes:** brief and message at most 120,000 characters, title 512
   characters (T3), within the endpoint's 1 MiB body; results within 16 KiB;
   delivery text within 16,000 bytes (T3 `DELEGATED_RESULT_INLINE_BYTES`).

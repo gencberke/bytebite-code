@@ -214,13 +214,10 @@ impl State {
     /// The delegated tasks this Session runs, named, as the blocker the
     /// archive dialog offers its two ways past (GEN-69).
     fn delegated_tasks_blocker(&self, session_id: &str) -> Option<String> {
-        let store = self.store.as_ref()?;
-        let running = match super::delegated_tasks::running_of_parent(&store.connection, session_id)
-        {
-            Ok(running) => running,
-            Err(_) => return Some("This Session's delegated tasks could not be read.".into()),
+        let titles = match delegated_tasks::running_titles(self, session_id) {
+            Ok(titles) => titles,
+            Err(_) => return Some(TASKS_UNREADABLE.into()),
         };
-        let titles: Vec<&str> = running.iter().map(|task| task.title.as_str()).collect();
         match titles.as_slice() {
             [] => None,
             [title] => Some(format!(
@@ -391,11 +388,15 @@ impl Engine {
             receipt.error = Some(blocker);
             return;
         }
+        let running = state.running_tasks.of_parent(session_id);
         let read = state.store.as_ref().map(|store| {
-            delegated_tasks::running_of_parent(&store.connection, session_id).and_then(|running| {
-                delegated_tasks::owed_of_parent(&store.connection, session_id)
-                    .map(|owed| (running, owed))
-            })
+            let running = if running {
+                delegated_tasks::running_of_parent(&store.connection, session_id)?
+            } else {
+                vec![]
+            };
+            delegated_tasks::owed_of_parent(&store.connection, session_id)
+                .map(|owed| (running, owed))
         });
         let (running, owed) = match read {
             Some(Ok(read)) => read,
@@ -456,19 +457,7 @@ impl Engine {
         if !state.archive_after_tasks.contains(session_id) {
             return;
         }
-        let running = match state
-            .store
-            .as_ref()
-            .map(|store| delegated_tasks::running_of_parent(&store.connection, session_id))
-        {
-            Some(Ok(running)) => running,
-            Some(Err(error)) => {
-                self.fail_storage_read(state, &error);
-                return;
-            }
-            None => return,
-        };
-        if !running.is_empty() {
+        if state.running_tasks.of_parent(session_id) {
             return;
         }
         state.archive_after_tasks.remove(session_id);

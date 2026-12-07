@@ -510,12 +510,21 @@ impl HistoryStore {
         // so startup can resolve orphaned captures without paging settled history.
         // A Turn's own Items page apart from its children's work; a schema 14 store written
         // before this index existed gets it here too (GEN-68).
+        // Delegated tasks are read by those still running and those whose result is still
+        // owed, so startup, a Stop and an archive never step over the settled history (GEN-69,
+        // fifth outside review). An index changes nothing an older reader relies on.
         connection
             .execute_batch(
                 "CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
              WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending';
              CREATE INDEX IF NOT EXISTS paging_items_own
-               ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;",
+               ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;
+             CREATE INDEX IF NOT EXISTS delegated_tasks_running_parent
+               ON delegated_tasks(parent_session_id) WHERE state='running';
+             CREATE INDEX IF NOT EXISTS delegated_tasks_running_child
+               ON delegated_tasks(child_session_id) WHERE state='running';
+             CREATE INDEX IF NOT EXISTS delegated_tasks_owed
+               ON delegated_tasks(parent_session_id) WHERE delivery='pending';",
             )
             .map_err(|error| error.to_string())?;
         // An agent pages a Session's messages without stepping over its other
@@ -1540,7 +1549,16 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        assert_eq!(indexes, ["delegated_tasks_child", "delegated_tasks_parent"]);
+        assert_eq!(
+            indexes,
+            [
+                "delegated_tasks_child",
+                "delegated_tasks_owed",
+                "delegated_tasks_parent",
+                "delegated_tasks_running_child",
+                "delegated_tasks_running_parent"
+            ]
+        );
         let tasks: i64 = store
             .connection
             .query_row("SELECT count(*) FROM delegated_tasks", [], |row| row.get(0))

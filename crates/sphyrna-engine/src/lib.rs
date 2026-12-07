@@ -212,6 +212,8 @@ struct State {
     /// Sessions the user archives once their delegated tasks end (GEN-69).
     /// Kept in memory: a restart drops the request and the Session stays.
     archive_after_tasks: HashSet<String>,
+    /// The delegated tasks still running, in step with the store (GEN-69).
+    running_tasks: delegated_tasks::RunningTasks,
 
     // Per-Session data: saved Session state and its display order.
     sessions: HashMap<String, SessionState>,
@@ -959,6 +961,7 @@ impl Engine {
             holding_deliveries: false,
             delegation_limits: Default::default(),
             archive_after_tasks: HashSet::new(),
+            running_tasks: Default::default(),
             archive_sweep: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,
@@ -974,6 +977,7 @@ impl Engine {
                 state.provider_checks.extend(state.providers.checks());
             }
             let runtimes = store.owned_runtimes()?;
+            state.running_tasks = delegated_tasks::RunningTasks::load(&store.connection)?;
             let positions = summaries.iter().map(|summary|store.positions(&summary.id)).collect::<Result<Vec<_>,_>>()?;
             let (sequence, restart_offers) = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
@@ -1709,6 +1713,9 @@ impl Engine {
             };
             match result {
                 Ok(events) => {
+                    if let Some(agent) = agent {
+                        state.running_tasks.record(&agent.tasks);
+                    }
                     #[cfg(unix)]
                     for session_id in &removed {
                         self.0.workspace_reads.forget(session_id);
