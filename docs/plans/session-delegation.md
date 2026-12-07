@@ -184,8 +184,9 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    answered: the task tools apart from the Session tools). State: the task
    tools and acknowledgement are built (`87b1360e`), and `task_answer`, the
    owner's later yes to answering a child's question, with `task_status`
-   listing the child's Requests (approvals may be denied, never allowed,
-   until the owner answers the spec's question 7); the steered delivery and probe P3, now over ten
+   listing the child's Requests (approvals may be denied, and allowed once
+   at full access outside Plan by the owner's answer of 2026-12-08 to the
+   spec's question 7); the steered delivery and probe P3, now over ten
    tools, are not. Before the answer it read: if answered
    as recommended: `read_session` and `wait` gain `task`, `delegated_by` and
    `sender_session_id`; returning a settled result to its owner acknowledges

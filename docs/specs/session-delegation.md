@@ -1,8 +1,8 @@
 # Local Session communication and delegated tasks
 
-Status: agreed. The owner answered the six questions on 2026-12-07
-([answers](#open-questions)); what remains is listed as missing below and
-in the plan.
+Status: agreed. The owner answered the six questions on 2026-12-07 and
+question 7 on 2026-12-08 ([answers](#open-questions)); what remains is
+listed as missing below and in the plan.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` (the checkout was at the pin on 2026-12-07), `docs/orchestration-v2/orchestrator-mcp-server.md`,
 `apps/server/src/mcp/{OrchestratorMcpService,delegatedTaskModes,McpHttpServer}.ts`,
@@ -115,7 +115,8 @@ Built:
   ([steer](session-continuation.md#steer-an-active-turn)).
 - `task_answer` (GEN-69, agreed by the owner on 2026-12-07): the parent's
   agent answers its task's open Requests, which `task_status` lists with
-  what they ask; see [as built](#taskanswer).
+  what they ask, and allows an approval once only at full access outside
+  Plan (owner's answer of 2026-12-08); see [as built](#taskanswer).
 - The child in the parent's chat (GEN-69 slice 7): the entry's live
   progress, the child's open Requests counted on the parent, a delivery
   Turn recording its tasks, and the UI that shows them on the child-work
@@ -143,7 +144,8 @@ The agent:
 - **Follows** its task with `task_status` and **cancels** it with
   `task_cancel`, tools apart from the Session tools (owner, 2026-12-07).
 - **Answers** its task's open Requests with `task_answer`: any question,
-  and an approval it may deny but never allow ([rules](#taskanswer)).
+  and an approval it may deny, or allow once only where its own Turn would
+  have run the action without asking ([rules](#taskanswer)).
   `read_session`, `wait` and `stop_session` work on a child Session as on
   any Session.
 - **Sends a message** to any Session (D-71): it starts work there, steers the
@@ -461,29 +463,36 @@ tool addressed by task.
 | `task_id` | Required; a task the caller delegated, or `task_not_found`. |
 | `request_id` | Required: the Request, as `task_status` lists it. It is also the answer's receipt key. |
 | `answers` | For a question: `[{question_id, option_ids?, text?}]`, checked as the user's answer is (each required question once, only its own options, text only where it takes free text, one choice unless it takes several). |
-| `decision` | For an approval: `deny`; `allow` is refused ([question 7](#open-questions)). |
+| `decision` | For an approval: `allow` or `deny`. |
 
 Exactly one of `answers` and `decision`, matching the Request's kind, or
-`invalid_request`. Output: `task_id`, `request_id`, `answer` (`answered`
-or `denied`) and `replayed`.
+`invalid_request`. Output: `task_id`, `request_id`, `answer` (`answered`,
+`allowed` or `denied`) and `replayed`.
 
 `task_status` lists each Request with `request_id`, `kind` (`approval`
 or `question`), `title`; an approval's `subject` (its command or path),
-`reason`, `details` and `decisions`, the ones the caller may make
-(`deny`, or none when only the user can answer); a question's
+`reason`, `details` and `decisions`, the ones the caller may make now
+(`allow`, `deny`, or none when only the user can answer); a question's
 `questions`, each with `question_id`, `header`, `prompt`, `options`
 (`option_id`, `label`, `description`), `multi_select`, `allow_free_text`
 and `optional`.
 
-Rules (approvals until the owner answers [question 7](#open-questions)):
+Rules (approvals by the owner's answer to [question 7](#open-questions),
+2026-12-08):
 
 - **A question** takes any answer it allows: answering is not a
   permission.
-- **An approval** may only be denied, with the option its adapter marks
-  as a plain denial. An agent never allows one, at any permission level:
-  `allow` is `permission_escalation_denied`, commits nothing, and the
-  Request stays the user's. An approval with no plain denial is the
-  user's alone (`invalid_request`).
+- **An approval** is denied with the option its adapter marks as a plain
+  denial, and allowed with the option it marks as allowing the one action
+  once, and only while the caller's working Turn is at full access outside
+  Plan: there the caller's provider would run any action unasked, so the
+  parent never grants more than it could do itself. In any narrower mode,
+  or for an approval with no allow-once option, `allow` is
+  `permission_escalation_denied`, commits nothing, and the Request stays
+  the user's. An option that saves a rule, grants more than the one action
+  (for the Turn or session), cancels the Turn or gives an MCP server the
+  user's consent is never chosen by an agent; an approval with no plain
+  denial cannot be denied by one (`invalid_request`).
 - **One Request, one answer.** The answer is the child Session's own
   Request answered through the user's path, in one hold of the engine
   lock with its receipt: the first answer wins. An answered Request,
@@ -503,12 +512,17 @@ Rules (approvals until the owner answers [question 7](#open-questions)):
 
 As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
 
-- **Which option denies** is the adapter's: `ApprovalOption.kind`
-  (`deny`, generated into TypeScript and saved with the Request) names
-  it. Claude Code's and the ACP agents' Deny, Codex's Decline or Deny
-  (also granting no permissions), and an MCP server's Decline name it;
-  Codex's Cancel turn does not. A Request saved before the field has no
-  kind, so only the user answers it.
+- **Which option is which** is the adapter's: `ApprovalOption.kind`
+  (`allowOnce` or `deny`, generated into TypeScript and saved with the
+  Request) names them. Claude Code's and the ACP agents' Allow once and
+  Deny, and Codex's Run once or Allow once (`accept`) and Decline or Deny
+  (also granting no permissions), name a kind; Codex's grants for the
+  Turn, saved command and network rules and Cancel turn name none, and an
+  MCP server's request (Claude Code's or Codex's) names only its Decline.
+  A Request saved without kinds is answered by the user only.
+- **Allowing** was built on 2026-12-07 (`259069ff`), removed the same day
+  until the owner answered (`8f35cb95`), and restored on 2026-12-08 on top
+  of the ceiling, Plan, response-path and receipt rules below.
 - **Only Requests while the task runs.** After the task settles, its
   child's Requests belong to the user's own work there, and the parent
   no longer counts or shows them.
@@ -717,8 +731,8 @@ The child entry is the provider subagents entry
   answer goes to the child's provider request. The parent's agent sees open
   Requests through `read_session` and `wait`, and through `task_status`
   with what they ask; it answers them with [`task_answer`](#taskanswer),
-  and may deny an approval but never allow one (T3 `pendingApproval`:
-  "Grants no approval rights").
+  and may deny an approval, or allow it once at full access outside Plan
+  (owner, 2026-12-08; T3 `pendingApproval`: "Grants no approval rights").
 - **Several children.** Children delegated in one Turn are siblings in launch
   order; children delegated together may share one group header as provider
   children do.
@@ -813,8 +827,9 @@ GEN-301's rules are those of `send_message` above. In addition:
 - **Mutating another Session is capped by the caller's level.** `send_message`
   and `stop_session` refuse a target wider than the caller, and so do
   `task_cancel` and `task_answer` for a task's child.
-- **Approvals are allowed by the user only.** The parent's agent may deny
-  a child's approval ([`task_answer`](#taskanswer)) but never allow one;
+- **An agent allows no more than it could do itself.** The parent's agent
+  may deny a child's approval ([`task_answer`](#taskanswer)) and allow it
+  once only while its own Turn is at full access outside Plan; otherwise
   the user answers it in the parent's chat or the child Session.
 
 ## Limits
@@ -989,7 +1004,8 @@ shows them; they are not delegated tasks and never reach the parent.
   in its history.
 - An agent's message never releases a held queue.
 - No call mutates an archived Session or a Session wider than its caller.
-- An agent never allows an approval, and one Request takes one answer.
+- An agent allows an approval only once and only at full access outside
+  Plan, and one Request takes one answer.
 - The parent's history holds the child entry and delivery Turns, never the
   child's own activity.
 
@@ -1411,7 +1427,8 @@ For delegation and messages, against T3 Code:
 - Requests: `task_answer` takes the place of T3 Code's
   `t3_pending_request` for one's own tasks only, its read folded into
   `task_status`, and departs from it on approvals: T3 Code's agent can
-  answer no approval; here it may deny one ([question 7](#open-questions)). No message wakes the
+  answer no approval; here it may deny one, and allow one once at full
+  access outside Plan ([question 7](#open-questions)). No message wakes the
   parent when its child asks, as T3 Code's question reactor does.
 - Not carried over: T3 Code's `create_threads` batch, `t3_thread_list`, the
   `activity` read view, `t3_thread_update`, `restart`
@@ -1472,11 +1489,12 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
 
 ## Open questions
 
-One for the owner, question 7. Questions 1 to 6, for
+None for the owner. Questions 1 to 7, for
 [GEN-69](https://linear.app/gencberke/issue/GEN-69) and
 [GEN-301](https://linear.app/gencberke/issue/GEN-301), each departed from T3
-Code or covered a case it has no answer for. The owner answered them on
-2026-12-07 (translated); the text above follows the answers:
+Code or covered a case it has no answer for. The owner answered 1 to 6 on
+2026-12-07 and 7 on 2026-12-08 (translated); the text above follows the
+answers:
 
 1. **Tool surface.** "As in T3 Code, the subagent control tools must be
    clearly separate from the normal Session tools." Built: `task_status`
@@ -1522,15 +1540,17 @@ Code or covered a case it has no answer for. The owner answered them on
    continuation's work is ordinary work in the child and its result does
    not reach the parent.
 
-7. **An agent allowing its child's approval** (for the owner). The owner
-   agreed to an agent answering its child's question. T3 Code's agent
-   answers no approval: `t3_pending_request` "cannot approve a permission
-   request". Built: the parent's agent may deny a child's approval and
-   never allows one ([`task_answer`](#taskanswer)). The open choice:
-   never, as now; or allow one once while the parent's own Turn is at full
-   access outside Plan, where its provider would run any action unasked,
-   as built before the lead's correction of 2026-12-07 (commit
-   `259069ff`). Denying also departs from T3 Code.
+7. **An agent allowing its child's approval.** T3 Code's agent answers no
+   approval: `t3_pending_request` "cannot approve a permission request".
+   The owner, 2026-12-08: "If you mean whether the parent agent can give
+   permission in a situation that asks for it: yes, it can." The lead's
+   rule for it, built: the parent's agent allows a child's approval once,
+   with the option the adapter marks as allowing that one action once and
+   never a lasting or wider grant, only while its own working Turn is at
+   full access outside Plan, so never more than it could do itself; in any
+   narrower mode `allow` is `permission_escalation_denied` and the Request
+   stays the user's ([`task_answer`](#taskanswer)). Denying, as built
+   before, also departs from T3 Code.
 
 None for the agent endpoint.
 

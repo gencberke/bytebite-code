@@ -1734,3 +1734,9 @@ answering the six questions of the
 
 The limit of eight running tasks in one tree is the lead's default, not an
 owner choice. The spec holds what is built and what is missing.
+
+Owner, 2026-12-08, answering the spec's question 7: a parent's agent may
+give the permission its child asks for. The lead's rule, built: it allows
+an approval once (never a lasting or wider grant) only while its own Turn
+is at full access outside Plan, never more than it could do itself; in a
+narrower mode the Request stays the user's.
