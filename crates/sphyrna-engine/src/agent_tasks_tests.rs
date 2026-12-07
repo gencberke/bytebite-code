@@ -271,3 +271,39 @@ async fn task_cancel_cancels_a_running_task_and_keeps_an_ended_ones_result() {
         AgentErrorCode::CallerNotActive
     );
 }
+
+/// A cancellation the store refuses is the call's failure: the agent is
+/// not told its task still runs as if it had been asked nothing (fifth
+/// outside review).
+#[tokio::test]
+async fn task_cancel_reports_a_refused_write_as_an_endpoint_error() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .execute_batch(
+            "CREATE TRIGGER reject_task_write BEFORE UPDATE ON delegated_tasks
+             BEGIN SELECT RAISE(ABORT,'injected task failure'); END;",
+        )
+        .unwrap();
+    assert_eq!(
+        code(fixture.task_cancel(&token, &task.task_id).await),
+        AgentErrorCode::EndpointError
+    );
+    assert_eq!(
+        fixture.stored_task(&parent, &task.task_id).state,
+        TaskState::Running
+    );
+}

@@ -518,7 +518,8 @@ The delivery Turn's provider input names each task and its outcome, in this
 form (T3 `delegatedCompletionWakeDetail`):
 `Delegated task <task id> (<title>) [<state>]:` and the result on the next
 line, the tasks together within 16,000 bytes; a result that does not fit is
-replaced by "Use read_session with session_id `<child>` to read the result."
+replaced by "Use read_session with session_id `<child>` to read the result.",
+which follows a failure's error when that still fits (fifth outside review).
 The visible line that opens the delivery Turn names the child, as the line for
 a Turn a provider child's end woke does (GEN-308).
 

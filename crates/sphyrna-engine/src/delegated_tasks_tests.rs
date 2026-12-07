@@ -1002,3 +1002,42 @@ async fn a_child_cut_by_an_unexpected_restart_settles_interrupted_and_waits_held
         "{prompts:?}"
     );
 }
+
+/// A failed child whose partial reply is too long for the delivery still
+/// reports its failure, ahead of the pointer to its Session (fifth outside
+/// review).
+#[test]
+fn a_failure_leads_its_delivery_also_when_the_result_is_cut() {
+    let task = DelegatedTask {
+        id: "task".into(),
+        parent_session_id: "parent".into(),
+        origin_turn_id: "turn".into(),
+        entry_item_id: "entry".into(),
+        child_session_id: "child".into(),
+        child_turn_id: "child turn".into(),
+        parent_task_id: None,
+        brief: "brief".into(),
+        role: None,
+        title: "Failing".into(),
+        provider_instance: "default".into(),
+        provider: "Peer".into(),
+        model: "model-a".into(),
+        effort: None,
+        runtime_mode: None,
+        interaction_mode: None,
+        isolation: Default::default(),
+        state: TaskState::Failed,
+        result: Some("x".repeat(crate::delegated_tasks::DELIVERY_BYTES)),
+        result_truncated: true,
+        failure: Some("The provider stopped".into()),
+        started_at_ms: 0.0,
+        settled_at_ms: Some(1.0),
+        delivery: DeliveryState::Queued,
+        delivery_entry_id: Some("entry".into()),
+    };
+    assert_eq!(
+        crate::delegated_tasks::delivery_prompt(&[task]),
+        "Delegated task task (Failing) [failed]:\nThe provider stopped\n\n\
+         Use read_session with session_id `child` to read the result."
+    );
+}

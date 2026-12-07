@@ -49,7 +49,7 @@ const INIT: &str = "44444444-4444-4444-8444-444444444444";
 const RESULT: &str = "55555555-5555-4555-8555-555555555555";
 const REQUEST: &str = "permission-1";
 /// The app's tools, asked for one after another when Claude asks (GEN-300).
-const APP_TOOLS: [&str; 7] = [
+const APP_TOOLS: [&str; 9] = [
     "capabilities",
     "read_session",
     "wait",
@@ -57,6 +57,8 @@ const APP_TOOLS: [&str; 7] = [
     "start_session",
     "send_message",
     "delegate",
+    "task_status",
+    "task_cancel",
 ];
 const TOOL: &str = "tool-1";
 const RESPONSE: &str = "Hello, world.";

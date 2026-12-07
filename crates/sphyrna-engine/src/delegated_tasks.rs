@@ -485,10 +485,19 @@ pub(super) fn delivery_prompt(tasks: &[DelegatedTask]) -> String {
                     return detail;
                 }
             }
-            format!(
-                "{label}. Use read_session with session_id `{}` to read the result.",
+            let pointer = format!(
+                "Use read_session with session_id `{}` to read the result.",
                 task.child_session_id
-            )
+            );
+            // A failure still leads when its result does not fit.
+            if let Some(failure) = task.failure.as_deref().filter(|text| !text.is_empty()) {
+                let detail = format!("{label}:\n{failure}\n\n{pointer}");
+                if detail.len() <= remaining {
+                    remaining -= detail.len();
+                    return detail;
+                }
+            }
+            format!("{label}. {pointer}")
         })
         .collect::<Vec<_>>()
         .join("\n\n")

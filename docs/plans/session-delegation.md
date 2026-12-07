@@ -346,9 +346,21 @@ the narrowest level), and GEN-309's archive rule for provider children.
   (engine), 5 and 6 (`3e5df74d`, `87bea41d`, `bdf81a82`, `6d9a46cc`). Their
   as-built details are in the spec under each tool, under result delivery,
   limits, and Stop, Quit, restart, archive and delete.
-- **Last review:** none.
-- **Open findings:** not assessed. The tool definitions number nine since
-  slice 6; probe P3 re-measures their cost.
+- **Last review:** the fifth outside review (2026-12-07,
+  `artifacts/night-shift/gemini-review-5.md`), its delegation findings
+  answered: a delivery entry takes the parent's next settings in modes its
+  provider offers (`c242bda0`); archiving after the tasks end keeps their
+  results owed until the archive commits and any new work ends the
+  request, and stopping them and archiving is one commit (`285f2061`);
+  delegated tasks are read through the running and owed ones, with the
+  running tasks kept in memory (`80f95efd`); a failure stays in a delivery
+  whose result is cut, a refused `task_cancel` write is an endpoint error,
+  and the scripted Claude peer asks for all nine tools (finding 5).
+- **Open findings:** a delegated child never notifies its end, also once
+  its parent is deleted or when the user works in it after its task
+  settled (notifications spec); whether those cases should notify is the
+  owner's choice. The tool definitions number nine since slice 6; probe P3
+  re-measures their cost.
 
 ## Next step
 

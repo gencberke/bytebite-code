@@ -120,7 +120,11 @@ impl Engine {
                 .into());
             }
         }
-        self.cancel_task(state, task);
+        // A cancellation the store refused is the call's failure, not a
+        // task still running.
+        if !self.cancel_task(state, task) {
+            return Err(endpoint_error());
+        }
         let task = self.owned_task(state, scope, task_id)?;
         Ok(AgentTaskCancel {
             task_id: task.id,
