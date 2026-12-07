@@ -389,7 +389,6 @@ impl Provider for OpenCodeProvider {
             children: subagent::Children::default(),
             background: None,
             events: None,
-            idle_monitor: Connection::idle_monitor(),
         }))
     }
 }
@@ -423,9 +422,6 @@ struct AttachedRuntime {
     /// Where the runtime reports what concerns no Turn, such as the slash
     /// menu's list, also between Turns; given at `attach`.
     events: Option<mpsc::UnboundedSender<ProviderEvent>>,
-    /// Checks the process while waiting between Turns, one timer for every
-    /// wait.
-    idle_monitor: time::Interval,
 }
 
 /// OpenCode's effort setting, which exists only once a model offering it is
@@ -834,7 +830,7 @@ impl ProviderRuntime for AttachedRuntime {
             let waited = tokio::select! {
                 biased;
                 control = BackgroundChannel::recv(&mut self.background) => Waited::Control(control),
-                frame = self.connection.read_idle(&mut self.idle_monitor) => Waited::Frame(frame),
+                frame = self.connection.read_idle() => Waited::Frame(frame),
             };
             match waited {
                 Waited::Frame(Ok(Incoming::Notification { method, params })) => {

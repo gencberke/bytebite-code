@@ -15,6 +15,8 @@ use tokio::{
 };
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+/// What `PendingLines` keeps of its buffer once everything is written.
+const RETAINED_LINE_CAPACITY: usize = 64 * 1024;
 
 /// Why reading one frame failed, for each provider to word in its own text.
 pub enum JsonlReadFailure {
@@ -308,6 +310,9 @@ impl PendingLines {
                 self.written += written;
             }
             self.bytes.clear();
+            // A large frame, such as a prompt with images, would otherwise
+            // keep its up to 8 MiB buffer for the life of the connection.
+            self.bytes.shrink_to(RETAINED_LINE_CAPACITY);
             self.written = 0;
             Ok(())
         })
@@ -332,6 +337,30 @@ pub async fn write_jsonl_line<W: AsyncWrite + Unpin>(
 mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    /// A connection idle after one large prompt holds no large buffer
+    /// (GEN-302, sixth outside review).
+    #[tokio::test]
+    async fn written_lines_leave_no_large_buffer_behind() {
+        let (mut writer, mut reader) = tokio::io::duplex(64 * 1024);
+        let drained = tokio::spawn(async move {
+            let mut bytes = vec![];
+            tokio::io::AsyncReadExt::read_to_end(&mut reader, &mut bytes)
+                .await
+                .map(|_| bytes.len())
+        });
+        let mut lines = PendingLines::default();
+        lines.push(&vec![b'x'; 4 << 20]);
+        lines.write_to(&mut writer).await.ok().expect("written");
+        assert!(lines.is_empty());
+        assert!(
+            lines.bytes.capacity() <= RETAINED_LINE_CAPACITY,
+            "kept {} bytes",
+            lines.bytes.capacity()
+        );
+        drop(writer);
+        assert_eq!(drained.await.unwrap().unwrap(), 4 << 20);
+    }
 
     #[tokio::test]
     async fn successive_partial_fences_keep_draining_in_order() {

@@ -71,6 +71,11 @@ pub struct Connection {
     next_request: u64,
     transport_failed: bool,
     stdout_closed: bool,
+    /// Checks the process every 2 s while no prompt runs. One timer serves
+    /// every idle wait, so a wait dropped and started again, as the engine
+    /// does whenever it takes an event, never puts the check off (GEN-302,
+    /// fifth and sixth outside reviews).
+    idle_monitor: Interval,
 }
 
 impl Connection {
@@ -114,6 +119,12 @@ impl Connection {
             next_request: 1,
             transport_failed: false,
             stdout_closed: false,
+            idle_monitor: {
+                let mut monitor =
+                    time::interval_at(time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
+                monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                monitor
+            },
         }
     }
 
@@ -311,11 +322,14 @@ impl Connection {
     }
 
     /// Watch an idle connection until the agent is gone, refusing its
-    /// requests: no prompt is running. Cancel-safe.
+    /// requests: no prompt is running. Cancel-safe: a refusal a dropped wait
+    /// left unwritten goes first in the next (GEN-302, sixth outside review).
     pub async fn wait_for_exit(&mut self) -> String {
-        let mut monitor = Self::idle_monitor();
         loop {
-            match self.read_idle(&mut monitor).await {
+            if let Err(error) = self.flush().await {
+                return error;
+            }
+            match self.read_idle().await {
                 Err(detail) => return detail,
                 Ok(Incoming::Request { id, .. }) => {
                     if let Err(error) = self.refuse(&id).await {
@@ -327,33 +341,34 @@ impl Connection {
         }
     }
 
-    /// The timer `read_idle` checks the agent's process with, every 2 s.
-    pub fn idle_monitor() -> Interval {
-        let mut monitor = time::interval_at(time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
-        monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        monitor
-    }
-
     /// The next frame while no prompt runs, or how the agent ended: its
-    /// output closed or, as `monitor` checks at each tick, its process gone.
-    /// Cancel-safe. A caller that waits again and again keeps one `monitor`
-    /// for every wait, so no wait starts a timer of its own (GEN-302, fifth
-    /// outside review).
-    pub async fn read_idle(&mut self, monitor: &mut Interval) -> Result<Incoming, String> {
+    /// output closed or, as the idle monitor checks every 2 s, its process
+    /// gone. Cancel-safe.
+    pub async fn read_idle(&mut self) -> Result<Incoming, String> {
         loop {
-            tokio::select! {
+            let frame = tokio::select! {
                 biased;
-                frame = self.read() => {
-                    return match frame {
-                        Err(_) if self.stdout_closed => Err(self.exited()),
-                        frame => frame,
-                    };
-                }
-                _ = monitor.tick() => {
+                frame = self.output.read_frame() => frame,
+                _ = self.idle_monitor.tick() => {
                     if self.job.root_exited() {
                         return Err(self.exited());
                     }
+                    continue;
                 }
+            };
+            let bytes = match frame {
+                Ok(bytes) => bytes,
+                Err(failure) => {
+                    let error = self.read_error(failure);
+                    return Err(if self.stdout_closed {
+                        self.exited()
+                    } else {
+                        error
+                    });
+                }
+            };
+            if let Some(incoming) = decode(&self.agent, &bytes)? {
+                return Ok(incoming);
             }
         }
     }
@@ -452,7 +467,12 @@ impl Connection {
                 self.transport_failed = true;
                 Err(format!("{agent} pipe write: {error}"))
             }
-            Err(_) => Err(format!("{agent} pipe write timed out")),
+            // An agent that takes no input for a second has failed as surely
+            // as a broken pipe, and its last stderr line may say why.
+            Err(_) => {
+                self.transport_failed = true;
+                Err(format!("{agent} pipe write timed out"))
+            }
         }
     }
 

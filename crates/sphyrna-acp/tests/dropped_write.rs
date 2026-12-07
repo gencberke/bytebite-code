@@ -111,3 +111,62 @@ async fn a_request_dropped_part_way_keeps_its_id_from_the_next() {
     assert_ne!(ids[0].1, ids[1].1, "two requests share an id: {ids:?}");
     assert_eq!(ids[1], ("second", next));
 }
+
+/// An agent's request between prompts is refused by the idle wait, which the
+/// engine drops whenever it takes an event. What a dropped write left
+/// unwritten goes out in the next idle wait, so the agent is never left
+/// waiting on half a line (GEN-302, sixth outside review). The agent here
+/// reads one line and ends.
+#[tokio::test]
+async fn an_idle_wait_sends_what_a_dropped_write_left() {
+    let mut connection = Connection::spawn(
+        "Agent",
+        Path::new("/bin/sh"),
+        &std::env::temp_dir(),
+        &["-c", "sleep 0.6; head -n 1 > /dev/null"],
+        None,
+        None,
+    )
+    .await
+    .expect("launch");
+    let pad = "x".repeat(4 << 20);
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(100),
+        connection.notify("first", json!({"pad": pad})),
+    )
+    .await;
+    assert!(dropped.is_err(), "the agent took the frame before it read");
+    let ended = tokio::time::timeout(Duration::from_secs(5), connection.wait_for_exit()).await;
+    connection.cleanup().await.expect("cleanup");
+    assert_eq!(
+        ended.as_deref(),
+        Ok("Agent runtime exited"),
+        "the agent never received the whole line"
+    );
+}
+
+/// An agent that takes no input for a second has failed, and its last
+/// stderr line is the Turn's detail, as for a broken pipe (GEN-302, sixth
+/// outside review).
+#[tokio::test]
+async fn a_write_the_agent_never_takes_keeps_its_last_words() {
+    let mut connection = Connection::spawn(
+        "Agent",
+        Path::new("/bin/sh"),
+        &std::env::temp_dir(),
+        &["-c", "echo 'agent is stuck' >&2; exec sleep 30"],
+        None,
+        None,
+    )
+    .await
+    .expect("launch");
+    let pad = "x".repeat(4 << 20);
+    let error = connection
+        .notify("first", json!({"pad": pad}))
+        .await
+        .expect_err("the agent read nothing");
+    assert_eq!(error, "Agent pipe write timed out");
+    let detail = connection.failure_detail().await;
+    connection.cleanup().await.expect("cleanup");
+    assert_eq!(detail.as_deref(), Some("agent is stuck"));
+}
