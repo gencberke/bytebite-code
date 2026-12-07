@@ -7,8 +7,9 @@ use sphyrna_contracts::{
     RequestStatus, SessionSummary, TurnOrigin, TurnProgress, TurnStatus, TurnUsageCoverage,
     WorkItem, WorkStatus,
 };
-use sphyrna_provider::RuntimeGeneration;
+use sphyrna_provider::agent_endpoint::AGENT_TOKEN_BODY_LEN;
 use sphyrna_provider::protocol::{Outcome, ProviderEvent};
+use sphyrna_provider::{AGENT_TOKEN_PREFIX, RuntimeGeneration, redact_agent_credentials};
 use std::borrow::Cow;
 
 pub(super) fn valid_failure_detail(detail: &str) -> bool {
@@ -952,7 +953,22 @@ fn referenced_item(
         child_item_id: saved.child_item_id.clone(),
     }))
 }
-/// Returns whether a new Item's metadata must be stored. Existing deltas do no SQL.
+/// The most of an Item's live content a credential completed by the next
+/// delta can start in: the prefix and all but one character of a body.
+const CREDENTIAL_SPAN: usize = AGENT_TOKEN_PREFIX.len() + AGENT_TOKEN_BODY_LEN - 1;
+
+/// Where the last [`CREDENTIAL_SPAN`] bytes of content `length` bytes long
+/// start, moved back to a character boundary.
+fn credential_window(length: usize, boundary: impl Fn(usize) -> bool) -> usize {
+    let mut start = length.saturating_sub(CREDENTIAL_SPAN);
+    while !boundary(start) {
+        start -= 1;
+    }
+    start
+}
+
+/// Returns whether the changes must be committed: a new Item's metadata, or a
+/// live Item rewritten to remove a credential. Other deltas do no SQL.
 fn append(
     session: &SessionState,
     turn_id: &str,
@@ -988,6 +1004,50 @@ fn append(
             return Err("Invalid provider output trim".into());
         }
     }
+    // Adapters remove credentials from each provider frame, but one an agent
+    // echoes or a command prints can stream across deltas. Only the end of
+    // the live content can hold the start of one this fragment completes, so
+    // only that window is read; the rare delta that completes one rewrites
+    // the live Item (GEN-300).
+    let mut fragment = fragment;
+    if let Some(item) = existing {
+        let (start, window, length) = match field {
+            ContentField::Text => {
+                let start = credential_window(item.text.len(), |at| item.text.is_char_boundary(at));
+                (start, Cow::Borrowed(&item.text[start..]), item.text.len())
+            }
+            ContentField::Output => match session.live_outputs.get(&item.id) {
+                Some(tail) => {
+                    let start = credential_window(tail.len(), |at| tail.is_char_boundary(at));
+                    (start, Cow::Owned(tail.slice(start, tail.len())), tail.len())
+                }
+                None => (0, Cow::Borrowed(""), 0),
+            },
+        };
+        let joined = format!("{window}{fragment}");
+        if let Cow::Owned(scrubbed) = redact_agent_credentials(&joined) {
+            // A trim reaching into the fragment counts its original bytes.
+            match scrubbed.strip_prefix(window.as_ref()) {
+                Some(rest) if trim_start_bytes as usize <= length => fragment = rest.to_string(),
+                _ => {
+                    let rewritten = without_credential(
+                        session,
+                        turn_id,
+                        (reference.as_deref(), item),
+                        (field, trim_start_bytes),
+                        start,
+                        &scrubbed,
+                        &fragment,
+                    )?;
+                    changes.push(EntityUpdate::ItemChanged {
+                        session_id: session.summary.id.clone(),
+                        item: rewritten,
+                    });
+                    return Ok(true);
+                }
+            }
+        }
+    }
     let item_id = if let Some(item) = existing {
         item.id.clone()
     } else {
@@ -1017,6 +1077,39 @@ fn append(
         trim_start_bytes,
     });
     Ok(existing.is_none())
+}
+/// The live Item with `fragment` appended and the credential it completed
+/// removed. Text keeps everything before the window, which held no whole
+/// credential; output, which is capped, is scrubbed whole after its trim.
+fn without_credential(
+    session: &SessionState,
+    turn_id: &str,
+    (reference, existing): (Option<&str>, &Item),
+    (field, trim_start_bytes): (ContentField, u32),
+    window_start: usize,
+    scrubbed_window: &str,
+    fragment: &str,
+) -> Result<Item, String> {
+    let mut item =
+        referenced_item(session, turn_id, reference, None, true)?.ok_or("Live Item is missing")?;
+    match field {
+        ContentField::Text => {
+            item.text = format!("{}{scrubbed_window}", &existing.text[..window_start]);
+        }
+        ContentField::Output => {
+            item.text = existing.text.clone();
+            if let Some(work) = &mut item.work {
+                let output = format!("{}{fragment}", work.output);
+                let kept = output
+                    .get(trim_start_bytes as usize..)
+                    .ok_or("Invalid provider output trim")?;
+                work.output = redact_agent_credentials(kept).into_owned();
+                work.output_dropped_bytes =
+                    work.output_dropped_bytes.saturating_add(trim_start_bytes);
+            }
+        }
+    }
+    Ok(item)
 }
 fn new_item(
     session: &SessionState,

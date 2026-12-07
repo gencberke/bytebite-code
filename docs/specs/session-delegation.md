@@ -148,9 +148,18 @@ the app's own data.
   process environment, in a file the app writes, in SQLite, in a log, in an
   event to the UI or in a contract type. Its debug form prints `[redacted]`.
   Processes the agent starts do not inherit it. Each adapter removes anything
-  matching the token pattern from provider text before it becomes an event or
-  saved failure detail, including the stderr tail, which on a shared Codex
-  process can hold another Session's output.
+  matching the token pattern from each provider frame before it becomes an
+  event or saved failure detail, including the stderr tail, which on a shared
+  Codex process can hold another Session's output. A credential that streams
+  across several deltas (an agent echoing it, a command printing it in
+  pieces) is in no single frame, so the engine removes it as the live Item
+  assembles: each assistant, reasoning or output delta is read together with
+  the last 46 bytes of that Item's live text or output, and when it completes
+  a credential there, the live Item is rewritten without it before anything is
+  published or saved. What remains: the leading part of such a credential is
+  shown live until the delta that completes it arrives (never saved: an
+  unfinished Item's text is not stored), and text that reaches the app any
+  other way relies on the adapter's per-frame removal.
 - **Why a second Session cannot borrow it.** Every attachment has its own
   token, identity comes from the token alone, and the app never puts it where
   another Session's agent can read it. Probes found it in no process's
