@@ -84,7 +84,7 @@ pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<Approval
             id: "allow".into(),
             label: "Allow once".into(),
             detail: "Allow this action once.".into(),
-            kind: Some(ApprovalOptionKind::AllowOnce),
+            kind: None,
         });
     }
     if deny.is_some() {

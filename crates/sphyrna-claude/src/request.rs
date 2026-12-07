@@ -163,7 +163,7 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
                 id: "allow".into(),
                 label: "Allow once".into(),
                 detail: "Allow this action once.".into(),
-                kind: Some(ApprovalOptionKind::AllowOnce),
+                kind: None,
             },
             ApprovalOption {
                 id: "deny".into(),
