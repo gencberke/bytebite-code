@@ -451,21 +451,29 @@ impl Engine {
             return;
         }
         let head = &session.summary.queue.entries[0];
-        let continuation = match head.background_task_id.as_deref() {
-            Some(id) => {
-                match super::provider_continuation::queued_prompt(&state, &session_id, id) {
-                    Ok(prompt) => Some(prompt),
-                    Err(reason) => {
-                        self.hold_queue_head(
-                            &mut state,
-                            &session_id,
-                            AdmissionVerdict::Pause(reason),
-                        );
-                        return;
-                    }
-                }
+        // A delegated task's result is delivered by the start that commits
+        // with its Turn (GEN-69).
+        let mut delivered = vec![];
+        let background = head.background_task_id.is_some();
+        let prompt = match (
+            head.background_task_id.as_deref(),
+            head.delegated_task_ids.as_deref(),
+        ) {
+            (Some(id), _) => super::provider_continuation::queued_prompt(&state, &session_id, id),
+            (None, Some(tasks)) => super::delegated_tasks::start_delivery(&state, &entry_id, tasks)
+                .map(|(prompt, tasks)| {
+                    delivered = tasks;
+                    prompt
+                }),
+            (None, None) => Ok(String::new()),
+        };
+        let continuation = match prompt {
+            Ok(prompt) if background || !delivered.is_empty() => Some(prompt),
+            Ok(_) => None,
+            Err(reason) => {
+                self.hold_queue_head(&mut state, &session_id, AdmissionVerdict::Pause(reason));
+                return;
             }
-            None => None,
         };
         let attached = if let Some(expected) = &head.attachments {
             if !provider.descriptor().capabilities.attachments {
@@ -670,7 +678,11 @@ impl Engine {
             self.set_waiting_for_background(&mut state, &session_id, true);
             return;
         }
-        if self.transition(&mut state, changes, None, true) {
+        let records = super::history_store::AgentRecords {
+            request: None,
+            tasks: delivered,
+        };
+        if self.transition_recording(&mut state, changes, None, true, Some(&records)) {
             let observed_version = result
                 .as_ref()
                 .ok()

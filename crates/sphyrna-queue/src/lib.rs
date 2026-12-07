@@ -119,7 +119,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             let Some(entry) = queue.entries.iter_mut().find(|entry| entry.id == entry_id) else {
                 return Err(NO_LONGER_QUEUED);
             };
-            if entry.background_task_id.is_some() {
+            if entry.background_task_id.is_some() || entry.delegated_task_ids.is_some() {
                 return Err("A task follow-up cannot be edited");
             }
             if let Some(skills) = skills {

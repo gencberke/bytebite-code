@@ -26,6 +26,8 @@ const HOLD: &str = "hold:";
 /// A held prompt starting with this also accepts guidance, as a Codex Turn
 /// does, and applies every steer it receives.
 const STEERABLE: &str = "hold:steerable";
+/// A prompt starting with this replies `partial work`, then fails.
+const FAIL: &str = "fail:";
 
 #[derive(Default)]
 struct Script {
@@ -272,6 +274,19 @@ impl ProviderRuntime for Connection {
                     },
                 }
             }
+        }
+        if request.text.starts_with(FAIL) {
+            let _ = events.send(ProviderEvent::TextCompleted {
+                text: "partial work".into(),
+            });
+            return Ok(Some(
+                Outcome::Failed {
+                    message: format!("failed on {}", request.text),
+                    detail: None,
+                    limit: None,
+                }
+                .into(),
+            ));
         }
         let _ = events.send(ProviderEvent::TextCompleted {
             text: format!("reply to {}", request.text),
@@ -1604,3 +1619,6 @@ mod agent_messages_tests;
 
 #[path = "agent_delegate_tests.rs"]
 mod agent_delegate_tests;
+
+#[path = "delegated_tasks_tests.rs"]
+mod delegated_tasks_tests;

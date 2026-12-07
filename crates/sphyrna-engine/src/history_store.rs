@@ -229,6 +229,7 @@ fn migrate_delegated_tasks(tx: &Transaction<'_>) -> Result<(), String> {
 }
 
 /// An agent request's first receipt, committed with the work it started.
+#[derive(Clone, Copy)]
 pub(super) struct AgentRequestRecord<'a> {
     pub(super) caller_session_id: &'a str,
     pub(super) request_id: &'a str,

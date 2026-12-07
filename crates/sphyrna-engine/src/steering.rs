@@ -88,6 +88,10 @@ impl Engine {
                         Some("A background task continuation starts as its own Turn".into());
                     return None;
                 }
+                if entry.delegated_task_ids.is_some() {
+                    receipt.error = Some("A delegated task's result starts as its own Turn".into());
+                    return None;
+                }
                 if entry
                     .attachments
                     .as_ref()

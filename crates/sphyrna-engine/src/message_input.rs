@@ -143,6 +143,7 @@ fn refused_anyway(state: &State, operation: &Command) -> bool {
                         .find(|entry| entry.id == *message_id)
                         .is_none_or(|entry| {
                             entry.background_task_id.is_some()
+                                || entry.delegated_task_ids.is_some()
                                 || entry
                                     .attachments
                                     .as_ref()

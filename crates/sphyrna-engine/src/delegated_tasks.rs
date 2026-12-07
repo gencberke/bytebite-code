@@ -2,13 +2,33 @@
 //! to a child Session, what became of it and whether its outcome reached
 //! the parent's agent. A task commits with its child Session, the child's
 //! first Turn, the child entry in the parent's Turn and the call's receipt
-//! (`agent_delegate`). Settlement and result delivery build on this record.
-#[cfg(test)]
-use rusqlite::Connection;
-use rusqlite::{Transaction, params};
+//! (`agent_delegate`).
+//!
+//! A task settles from its child's last Turn once the child has no active
+//! Turn and owes nothing (no task of its own running, no result delivery
+//! of its own queued and not held). Its settlement, its child entry and its
+//! delivery entry in the parent's queue commit together, so a restart
+//! neither loses nor repeats a result. The entry starts a delivery Turn in
+//! queue order; that start records each task in it delivered. An entry that
+//! leaves the queue unstarted (the user removes it, the parent is stopped or
+//! deleted) disposes its tasks in the same commit.
+use super::history_store::AgentRecords;
+use super::provider_continuation::hold_reason;
+use super::{Engine, State, history_canonical, id, now};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use sphyrna_contracts::InteractionMode;
 use sphyrna_contracts::agent_calls::{AgentIsolation, AgentTaskRole};
+use sphyrna_contracts::{
+    EntityUpdate, InteractionMode, Item, QueuedMessage, SubagentState, TurnStatus,
+};
+
+/// The most bytes of results one delivery Turn's provider input carries
+/// (T3 `DELEGATED_RESULT_INLINE_BYTES`).
+pub(super) const DELIVERY_BYTES: usize = 16_000;
+
+/// Why a result delivery queued at startup waits for the user, as every
+/// queue a restart finds waiting does.
+const RESTART_HOLD: &str = "Application restarted or closed";
 
 /// Where a task stands (session delegation spec, task states). Waiting is
 /// not stored: it is a running task with a Request open below it.
@@ -61,7 +81,12 @@ pub(super) struct DelegatedTask {
     pub interaction_mode: Option<InteractionMode>,
     pub isolation: AgentIsolation,
     pub state: TaskState,
+    /// The final reply of the child's last Turn, at most `DELIVERY_BYTES`.
     pub result: Option<String>,
+    /// Whether the reply was longer than `result` keeps.
+    #[serde(default)]
+    pub result_truncated: bool,
+    /// The error of the child's last Turn, when it did not complete.
     pub failure: Option<String>,
     pub started_at_ms: f64,
     pub settled_at_ms: Option<f64>,
@@ -77,6 +102,17 @@ impl TaskState {
             Self::Failed => "failed",
             Self::Interrupted => "interrupted",
             Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// The child entry's state for a settled task: interrupted and
+    /// cancelled both show as stopped.
+    fn entry_state(self) -> SubagentState {
+        match self {
+            Self::Running => SubagentState::Running,
+            Self::Completed => SubagentState::Completed,
+            Self::Failed => SubagentState::Failed,
+            Self::Interrupted | Self::Cancelled => SubagentState::Stopped,
         }
     }
 }
@@ -114,21 +150,564 @@ pub(super) fn write(tx: &Transaction<'_>, task: &DelegatedTask) -> Result<(), St
     .map_err(|error| error.to_string())
 }
 
-/// The tasks a parent Session delegated, oldest first.
-#[cfg(test)]
-pub(super) fn of_parent(
+fn select(
     connection: &Connection,
-    parent_session_id: &str,
+    filter: &str,
+    arguments: impl rusqlite::Params,
 ) -> Result<Vec<DelegatedTask>, String> {
     let mut statement = connection
-        .prepare("SELECT record FROM delegated_tasks WHERE parent_session_id=?1 ORDER BY rowid")
+        .prepare(&format!(
+            "SELECT record FROM delegated_tasks WHERE {filter} ORDER BY rowid"
+        ))
         .map_err(|error| error.to_string())?;
     let rows = statement
-        .query_map([parent_session_id], |row| row.get::<_, String>(0))
+        .query_map(arguments, |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?;
     rows.map(|row| {
         let record = row.map_err(|error| error.to_string())?;
         serde_json::from_str(&record).map_err(|error| format!("Invalid saved task: {error}"))
     })
     .collect()
+}
+
+/// The tasks a parent Session delegated, oldest first.
+#[cfg(test)]
+pub(super) fn of_parent(
+    connection: &Connection,
+    parent_session_id: &str,
+) -> Result<Vec<DelegatedTask>, String> {
+    select(connection, "parent_session_id=?1", [parent_session_id])
+}
+
+/// The tasks a Session delegated that still run.
+pub(super) fn running_of_parent(
+    connection: &Connection,
+    parent_session_id: &str,
+) -> Result<Vec<DelegatedTask>, String> {
+    select(
+        connection,
+        "parent_session_id=?1 AND state='running'",
+        [parent_session_id],
+    )
+}
+
+/// The running task a child Session works for, if any.
+pub(super) fn running_of_child(
+    connection: &Connection,
+    child_session_id: &str,
+) -> Result<Option<DelegatedTask>, String> {
+    Ok(select(
+        connection,
+        "child_session_id=?1 AND state='running'",
+        [child_session_id],
+    )?
+    .pop())
+}
+
+fn by_id(connection: &Connection, task_id: &str) -> Result<Option<DelegatedTask>, String> {
+    Ok(select(connection, "id=?1", [task_id])?.pop())
+}
+
+/// The final reply of a child's Turn, cut to `DELIVERY_BYTES`, and whether
+/// it was longer.
+fn final_reply(
+    connection: &Connection,
+    session: &str,
+    turn: &str,
+) -> Result<(Option<String>, bool), String> {
+    let text: Option<String> = connection
+        .query_row(
+            "SELECT text.id FROM paging_turns turn
+             JOIN paging_texts text ON text.session_id=turn.session_id
+               AND text.owner_id=turn.final_item_id AND text.field='text'
+             WHERE turn.session_id=?1 AND turn.id=?2",
+            params![session, turn],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    let Some(text) = text else {
+        return Ok((None, false));
+    };
+    let mut statement = connection
+        .prepare("SELECT content FROM paging_text_parts WHERE text_id=?1 ORDER BY position")
+        .map_err(|error| error.to_string())?;
+    let mut rows = statement.query([text]).map_err(|error| error.to_string())?;
+    let mut reply = String::new();
+    while reply.len() <= DELIVERY_BYTES
+        && let Some(row) = rows.next().map_err(|error| error.to_string())?
+    {
+        reply.push_str(&row.get::<_, String>(0).map_err(|error| error.to_string())?);
+    }
+    let truncated = reply.len() > DELIVERY_BYTES;
+    if truncated {
+        let mut end = DELIVERY_BYTES;
+        while !reply.is_char_boundary(end) {
+            end -= 1;
+        }
+        reply.truncate(end);
+    }
+    Ok(((!reply.is_empty()).then_some(reply), truncated))
+}
+
+/// The visible line of a delivery entry and the Turn it starts: the
+/// children it carries the results of.
+fn notice(titles: &[String]) -> String {
+    match titles {
+        [title] => format!("Delegated task ended: {title}"),
+        _ => format!("Delegated tasks ended: {}", titles.join(", ")),
+    }
+}
+
+/// What a delivery Turn's provider receives: each task and its outcome,
+/// the results together within `DELIVERY_BYTES` (T3
+/// `delegatedCompletionWakeDetail`). A failure leads its task's text; a
+/// result that does not fit points to the child Session instead.
+pub(super) fn delivery_prompt(tasks: &[DelegatedTask]) -> String {
+    let mut remaining = DELIVERY_BYTES;
+    tasks
+        .iter()
+        .map(|task| {
+            let label = format!(
+                "Delegated task {} ({}) [{}]",
+                task.id,
+                task.title,
+                task.state.name()
+            );
+            let body: Vec<&str> = [task.failure.as_deref(), task.result.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|text| !text.is_empty())
+                .collect();
+            if !body.is_empty() && !task.result_truncated {
+                let detail = format!("{label}:\n{}", body.join("\n\n"));
+                if detail.len() <= remaining {
+                    remaining -= detail.len();
+                    return detail;
+                }
+            }
+            format!(
+                "{label}. Use read_session with session_id `{}` to read the result.",
+                task.child_session_id
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The tasks a queued delivery entry still carries, marked delivered for
+/// the commit that starts its Turn, and that Turn's provider input.
+pub(super) fn start_delivery(
+    state: &State,
+    entry_id: &str,
+    task_ids: &[String],
+) -> Result<(String, Vec<DelegatedTask>), String> {
+    let connection = &state
+        .store
+        .as_ref()
+        .ok_or("History is unavailable")?
+        .connection;
+    let mut tasks = vec![];
+    for task_id in task_ids {
+        if let Some(task) = by_id(connection, task_id)?
+            && task.delivery == DeliveryState::Queued
+            && task.delivery_entry_id.as_deref() == Some(entry_id)
+        {
+            tasks.push(task);
+        }
+    }
+    if tasks.is_empty() {
+        return Err("The delegated task results could not be found".into());
+    }
+    let prompt = delivery_prompt(&tasks);
+    for task in &mut tasks {
+        task.delivery = DeliveryState::Delivered;
+    }
+    Ok((prompt, tasks))
+}
+
+/// Deliveries a change ends unstarted, to commit with it: a delivery entry
+/// that leaves its queue without starting a Turn (removed by the user,
+/// cleared by a Stop) and every delivery owed to a deleted Session are
+/// disposed. `explicit` names the tasks the change records itself, such as
+/// the ones a starting delivery Turn delivers.
+pub(super) fn disposals(
+    state: &State,
+    changes: &[EntityUpdate],
+    explicit: &[DelegatedTask],
+) -> Result<Vec<DelegatedTask>, String> {
+    let mut disposed: Vec<DelegatedTask> = vec![];
+    let mut dispose = |task: DelegatedTask| {
+        if !explicit.iter().any(|known| known.id == task.id)
+            && !disposed.iter().any(|known| known.id == task.id)
+        {
+            disposed.push(DelegatedTask {
+                delivery: DeliveryState::Disposed,
+                ..task
+            });
+        }
+    };
+    for change in changes {
+        match change {
+            EntityUpdate::SessionChanged { session } => {
+                let Some(before) = state.sessions.get(&session.id) else {
+                    continue;
+                };
+                for entry in &before.summary.queue.entries {
+                    let Some(task_ids) = &entry.delegated_task_ids else {
+                        continue;
+                    };
+                    if session.queue.entries.iter().any(|kept| kept.id == entry.id) {
+                        continue;
+                    }
+                    let connection = &state
+                        .store
+                        .as_ref()
+                        .ok_or("History is unavailable")?
+                        .connection;
+                    for task_id in task_ids {
+                        if let Some(task) = by_id(connection, task_id)?
+                            && task.delivery == DeliveryState::Queued
+                            && task.delivery_entry_id.as_deref() == Some(entry.id.as_str())
+                        {
+                            dispose(task);
+                        }
+                    }
+                }
+            }
+            EntityUpdate::SessionRemoved { session_id } => {
+                let connection = &state
+                    .store
+                    .as_ref()
+                    .ok_or("History is unavailable")?
+                    .connection;
+                // A task still running goes on; its delivery is disposed
+                // when it settles, since its parent is gone.
+                for task in select(
+                    connection,
+                    "parent_session_id=?1 AND state<>'running'
+                       AND delivery IN ('pending','queued')",
+                    [session_id],
+                )? {
+                    dispose(task);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(disposed)
+}
+
+/// The child Sessions a committed change may let settle: those whose Turn
+/// ended or whose summary changed.
+pub(super) fn settling_children(state: &State, changes: &[EntityUpdate]) -> Vec<String> {
+    let mut children: Vec<String> = vec![];
+    for change in changes {
+        let (session_id, delegated) = match change {
+            EntityUpdate::TurnChanged { session_id, turn } if !turn.status.is_active() => (
+                session_id,
+                state
+                    .sessions
+                    .get(session_id)
+                    .is_some_and(|session| session.summary.delegated_by.is_some()),
+            ),
+            EntityUpdate::SessionChanged { session } => {
+                (&session.id, session.delegated_by.is_some())
+            }
+            _ => continue,
+        };
+        if delegated && !children.contains(session_id) {
+            children.push(session_id.clone());
+        }
+    }
+    children
+}
+
+impl Engine {
+    /// Settle the running task of each child Session in `children` that
+    /// has no active Turn and owes nothing. Runs after a committed change,
+    /// under the lock that committed it; each settlement's own commit
+    /// lets the parent, when it is a child too, settle in turn.
+    pub(super) fn settle_delegated_tasks(&self, state: &mut State, children: &[String]) {
+        for child in children {
+            if let Err(error) = self.settle_task_of(state, child) {
+                self.fail_storage_read(state, &error);
+                return;
+            }
+        }
+    }
+
+    fn settle_task_of(&self, state: &mut State, child: &str) -> Result<(), String> {
+        let Some(session) = state.sessions.get(child) else {
+            return Ok(());
+        };
+        if session.summary.delegated_by.is_none()
+            || session.summary.latest_turn_status.is_active()
+            || state.deleting_sessions.contains(child)
+            || Self::storage_failed(state)
+        {
+            return Ok(());
+        }
+        // A result delivery of its own waiting to start is work it owes.
+        let queue = &session.summary.queue;
+        if !queue.paused
+            && queue
+                .entries
+                .iter()
+                .any(|entry| entry.delegated_task_ids.is_some())
+        {
+            return Ok(());
+        }
+        let connection = &state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .connection;
+        let Some(mut task) = running_of_child(connection, child)? else {
+            return Ok(());
+        };
+        if !running_of_parent(connection, child)?.is_empty() {
+            return Ok(());
+        }
+        if self.load_latest_turn(state, child).is_err() {
+            return Ok(());
+        }
+        let Some(turn) = state
+            .sessions
+            .get(child)
+            .and_then(|session| session.detail.turns.last())
+            .cloned()
+        else {
+            return Ok(());
+        };
+        task.state = match turn.status {
+            TurnStatus::Completed => TaskState::Completed,
+            TurnStatus::Failed => TaskState::Failed,
+            TurnStatus::Interrupted => TaskState::Interrupted,
+            TurnStatus::Working | TurnStatus::Stopping => return Ok(()),
+        };
+        let connection = &state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .connection;
+        (task.result, task.result_truncated) = final_reply(connection, child, &turn.id)?;
+        task.failure = (task.state != TaskState::Completed)
+            .then_some(turn.error)
+            .flatten();
+        task.settled_at_ms = Some(now());
+        self.commit_settled(state, task)
+    }
+
+    /// Commit a settled task with its child entry and, while its parent
+    /// exists, its delivery: queued in the parent's queue, joining a
+    /// delivery entry that has not started. Kicks the parent's queue when
+    /// the delivery can start now.
+    pub(super) fn commit_settled(
+        &self,
+        state: &mut State,
+        mut task: DelegatedTask,
+    ) -> Result<(), String> {
+        let parent = task.parent_session_id.clone();
+        if !state.sessions.contains_key(&parent) || state.deleting_sessions.contains(&parent) {
+            task.delivery = DeliveryState::Disposed;
+            self.transition_recording(
+                state,
+                vec![],
+                None,
+                true,
+                Some(&AgentRecords {
+                    request: None,
+                    tasks: vec![task],
+                }),
+            );
+            return Ok(());
+        }
+        let mut changes = vec![];
+        if let Some(entry) = self.settled_entry(state, &task)? {
+            changes.push(entry);
+        }
+        let kick = if task.delivery == DeliveryState::Pending {
+            let queue = self.queue_delivery(state, &mut task)?;
+            let kick = queue.as_ref().is_some_and(|(_, kick)| *kick);
+            changes.extend(queue.map(|(change, _)| change));
+            kick
+        } else {
+            false
+        };
+        let records = AgentRecords {
+            request: None,
+            tasks: vec![task],
+        };
+        if self.transition_recording(state, changes, None, true, Some(&records)) && kick {
+            self.schedule_queue(state, parent);
+        }
+        Ok(())
+    }
+
+    /// The parent's child entry showing the settled task.
+    fn settled_entry(
+        &self,
+        state: &State,
+        task: &DelegatedTask,
+    ) -> Result<Option<EntityUpdate>, String> {
+        let Some(session) = state.sessions.get(&task.parent_session_id) else {
+            return Ok(None);
+        };
+        let mut item: Item = match session
+            .items
+            .get(&task.entry_item_id)
+            .and_then(|index| session.detail.items.get(*index))
+        {
+            Some(item) => item.clone(),
+            None => history_canonical::item(
+                &state
+                    .store
+                    .as_ref()
+                    .ok_or("History is unavailable")?
+                    .connection,
+                &task.entry_item_id,
+            )?,
+        };
+        let Some(entry) = item.subagent.as_mut() else {
+            return Ok(None);
+        };
+        entry.state = task.state.entry_state();
+        entry.result.clone_from(&task.result);
+        entry.failure.clone_from(&task.failure);
+        entry.progress = None;
+        entry.ended_at_ms = task.settled_at_ms;
+        item.completed = true;
+        Ok(Some(EntityUpdate::ItemChanged {
+            session_id: task.parent_session_id.clone(),
+            item,
+        }))
+    }
+
+    /// The parent's queue with the task's delivery in it, and whether the
+    /// queue can start it now. A delivery waits in a held queue with the
+    /// rest (D-51), and is held as a background task's end is after a Turn
+    /// that did not complete, or at startup as every waiting queue is.
+    fn queue_delivery(
+        &self,
+        state: &mut State,
+        task: &mut DelegatedTask,
+    ) -> Result<Option<(EntityUpdate, bool)>, String> {
+        let parent = task.parent_session_id.clone();
+        if self.load_latest_turn(state, &parent).is_err() {
+            return Err("The parent Session's latest Turn could not be read".into());
+        }
+        let Some(session) = state.sessions.get(&parent) else {
+            return Ok(None);
+        };
+        let Some(latest) = session.detail.turns.last() else {
+            return Err("The parent Session has no Turn".into());
+        };
+        let connection = &state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .connection;
+        let mut summary = session.summary.clone();
+        summary.queue = sphyrna_queue::without_stale_pause(&summary.queue);
+        let entry_id = match summary
+            .queue
+            .entries
+            .iter_mut()
+            .find(|entry| entry.delegated_task_ids.is_some())
+        {
+            // Results that settle before the entry starts ride in it.
+            Some(entry) => {
+                let task_ids = entry.delegated_task_ids.get_or_insert_default();
+                let mut titles = vec![];
+                for task_id in task_ids.iter() {
+                    if let Some(earlier) = by_id(connection, task_id)? {
+                        titles.push(earlier.title);
+                    }
+                }
+                titles.push(task.title.clone());
+                task_ids.push(task.id.clone());
+                entry.text = notice(&titles);
+                entry.id.clone()
+            }
+            None => {
+                let entry = QueuedMessage {
+                    skills: None,
+                    id: id(),
+                    background_task_id: None,
+                    sender_session_id: None,
+                    delegated_task_ids: Some(vec![task.id.clone()]),
+                    text: notice(std::slice::from_ref(&task.title)),
+                    attachments: None,
+                    work_modes: latest.work_modes.clone(),
+                    model_selection: latest.model_selection.clone(),
+                    runtime_mode: latest.runtime_mode.clone(),
+                };
+                let entry_id = entry.id.clone();
+                summary.queue.entries.push(entry);
+                entry_id
+            }
+        };
+        if state.holding_deliveries {
+            summary.queue = sphyrna_queue::hold_waiting(&summary.queue, RESTART_HOLD);
+        } else if matches!(
+            latest.status,
+            TurnStatus::Stopping | TurnStatus::Interrupted | TurnStatus::Failed
+        ) {
+            let stopped_by_user = latest.status == TurnStatus::Stopping
+                || (latest.status == TurnStatus::Interrupted && latest.error.is_none());
+            summary.queue = sphyrna_queue::hold_waiting(
+                &summary.queue,
+                hold_reason(latest.status, stopped_by_user),
+            );
+        }
+        let kick = !summary.queue.paused && !latest.status.is_active();
+        task.delivery = DeliveryState::Queued;
+        task.delivery_entry_id = Some(entry_id);
+        Ok(Some((
+            EntityUpdate::SessionChanged { session: summary },
+            kick,
+        )))
+    }
+
+    /// At startup, before any work is admitted: queue each delivery a
+    /// settled task still owes and settle each task whose child has no
+    /// active Turn and owes nothing. A restart interrupted every Turn and
+    /// held every waiting queue, so each delivery queued here waits for
+    /// the user's Resume, as Quit holds every queue.
+    pub(super) fn recover_delegated_tasks(&self) {
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
+        let Some(store) = state.store.as_ref() else {
+            return;
+        };
+        let owed = select(
+            &store.connection,
+            "state<>'running' AND delivery='pending'",
+            [],
+        );
+        let running = select(&store.connection, "state='running'", []);
+        let (owed, running) = match (owed, running) {
+            (Ok(owed), Ok(running)) => (owed, running),
+            (Err(error), _) | (_, Err(error)) => {
+                self.fail_storage_read(&mut state, &error);
+                return;
+            }
+        };
+        state.holding_deliveries = true;
+        let mut result = Ok(());
+        for task in owed {
+            result = result.and_then(|()| self.commit_settled(&mut state, task));
+        }
+        let children: Vec<String> = running
+            .into_iter()
+            .map(|task| task.child_session_id)
+            .collect();
+        match result {
+            Ok(()) => self.settle_delegated_tasks(&mut state, &children),
+            Err(error) => self.fail_storage_read(&mut state, &error),
+        }
+        state.holding_deliveries = false;
+    }
 }

@@ -7,7 +7,7 @@ use crate::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use sphyrna_contracts::agent_calls::{AgentDelegate, AgentIsolation, AgentTaskRole, DelegateCall};
 use sphyrna_contracts::{DelegatedBy, Subagent, SubagentOrigin, SubagentState};
 
-fn delegate_call(brief: &str) -> DelegateCall {
+pub(super) fn delegate_call(brief: &str) -> DelegateCall {
     DelegateCall {
         brief: brief.into(),
         provider_instance: None,
@@ -22,7 +22,7 @@ fn delegate_call(brief: &str) -> DelegateCall {
 }
 
 impl Fixture {
-    async fn delegate(
+    pub(super) async fn delegate(
         &self,
         token: &str,
         delegate: DelegateCall,
@@ -35,13 +35,13 @@ impl Fixture {
     }
 
     /// The tasks the Session delegated, as the store holds them.
-    fn tasks(&self, parent: &str) -> Vec<DelegatedTask> {
+    pub(super) fn tasks(&self, parent: &str) -> Vec<DelegatedTask> {
         let state = self.engine.0.lock_state().unwrap();
         delegated_tasks::of_parent(&state.store.as_ref().unwrap().connection, parent).unwrap()
     }
 
     /// The Session's saved delegated child entries, in order.
-    fn entries(&self, parent: &str) -> Vec<(Item, Subagent)> {
+    pub(super) fn entries(&self, parent: &str) -> Vec<(Item, Subagent)> {
         let mut entries: Vec<_> = self
             .saved_items(parent)
             .into_iter()
@@ -54,7 +54,7 @@ impl Fixture {
         entries
     }
 
-    fn working_turn(&self, session: &str) -> String {
+    pub(super) fn working_turn(&self, session: &str) -> String {
         self.engine
             .read_session_control(session)
             .unwrap()
@@ -63,7 +63,7 @@ impl Fixture {
             .id
     }
 
-    async fn received_all(&self, texts: &[&str]) {
+    pub(super) async fn received_all(&self, texts: &[&str]) {
         until(|| {
             let prompts = self.script.prompts.lock().unwrap();
             texts
@@ -167,7 +167,6 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
         (&tasks[1], &general, Some("general"), "hold:general brief"),
     ]) {
         assert_eq!(item.turn_id, caller_turn);
-        assert!(!item.completed);
         assert_eq!(entry.task_id.as_deref(), Some(reply.task_id.as_str()));
         assert_eq!(
             entry.child_session_id.as_deref(),
@@ -175,7 +174,6 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
         );
         assert_eq!(entry.provider_instance.as_deref(), Some("default"));
         assert_eq!(entry.provider.as_deref(), Some("Peer"));
-        assert_eq!(entry.state, SubagentState::Running);
         assert_eq!(entry.role.as_deref(), role);
         assert_eq!(entry.brief.as_deref(), Some(brief));
         assert_eq!(entry.model.as_deref(), Some(reply.model.as_str()));
@@ -187,11 +185,14 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
         assert_eq!(task.child_turn_id, reply.turn_id);
         assert_eq!(task.parent_task_id, None);
         assert_eq!(task.isolation, AgentIsolation::Shared);
-        assert_eq!(
-            (task.state, task.delivery),
-            (TaskState::Running, DeliveryState::Pending)
-        );
     }
+    // The held child still runs; the other may already have settled.
+    assert!(!entries[1].0.completed);
+    assert_eq!(entries[1].1.state, SubagentState::Running);
+    assert_eq!(
+        (tasks[1].state, tasks[1].delivery),
+        (TaskState::Running, DeliveryState::Pending)
+    );
     assert_eq!(tasks[0].brief, role_prompt);
     assert_eq!(tasks[1].brief, "hold:general brief");
 
@@ -213,10 +214,9 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
     // are Sessions of their own, not the caller's runtime's work.
     fixture.script.release("hold:caller");
     fixture.settled(&caller, 1).await;
-    for (item, entry) in fixture.entries(&caller) {
-        assert!(!item.completed);
-        assert_eq!((entry.state, entry.lost_at), (SubagentState::Running, None));
-    }
+    let (item, entry) = &fixture.entries(&caller)[1];
+    assert!(!item.completed);
+    assert_eq!((entry.state, entry.lost_at), (SubagentState::Running, None));
     fixture.script.release("hold:general brief");
 }
 
@@ -399,6 +399,12 @@ async fn a_delegate_request_id_creates_one_task_also_after_a_restart() {
 
     let fixture = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
     fixture.checked().await;
+    // The child Quit interrupted delivers its result once the user resumes.
+    fixture.engine.dispatch(Command::ResumeQueue {
+        command_id: id(),
+        session_id: caller.clone(),
+    });
+    fixture.settled(&caller, 1).await;
     fixture.follow(&caller, "hold:caller again");
     fixture.received_all(&["hold:caller again"]).await;
     let token = fixture.script.token("hold:caller again");

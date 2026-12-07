@@ -174,6 +174,7 @@ pub(super) fn delegated_parts(
         isolation: delegation.isolation,
         state: TaskState::Running,
         result: None,
+        result_truncated: false,
         failure: None,
         started_at_ms: timestamp,
         settled_at_ms: None,

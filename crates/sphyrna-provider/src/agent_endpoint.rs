@@ -30,6 +30,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     "stop_session",
     "start_session",
     "send_message",
+    "delegate",
 ];
 
 /// Whether `name` is one of the endpoint's tools as a provider spells a
@@ -178,6 +179,7 @@ mod tests {
             "stop_session",
             "start_session",
             "send_message",
+            "delegate",
         ] {
             assert!(is_agent_tool(
                 &format!("mcp__bytebite-code__{tool}"),

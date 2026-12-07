@@ -100,6 +100,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "send_message" => serde_json::from_value(arguments)
             .map(AgentCall::SendMessage)
             .map_err(unfit),
+        "delegate" => serde_json::from_value(arguments)
+            .map(AgentCall::Delegate)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -207,6 +210,25 @@ fn tools() -> Value {
                     "request_id": { "type": "string", "description": "Repeat it to retry without sending twice." },
                 },
                 "required": ["session_id", "message"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "delegate",
+            "description": "Hand a brief to a new child Session you own. Only the brief reaches it; its result comes back to you as a message when it ends.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "brief": { "type": "string" },
+                    "provider_instance": { "type": "string" },
+                    "model": { "type": "string" },
+                    "effort": { "type": "string" },
+                    "permission_level": { "type": "string", "description": "A runtime mode from capabilities." },
+                    "title": { "type": "string" },
+                    "role": { "type": "string", "enum": ["implementation", "research", "review", "design", "test", "general"] },
+                    "request_id": { "type": "string", "description": "Repeat it to retry without starting twice." },
+                },
+                "required": ["brief"],
                 "additionalProperties": false,
             },
         },

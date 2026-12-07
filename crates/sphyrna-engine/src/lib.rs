@@ -203,6 +203,9 @@ struct State {
     startup_checks_started: bool,
     restart_ready: bool,
     closing: bool,
+    /// Startup recovery is queuing delegated task results: each is held, as
+    /// a restart holds every waiting queue (GEN-69).
+    holding_deliveries: bool,
 
     // Per-Session data: saved Session state and its display order.
     sessions: HashMap<String, SessionState>,
@@ -947,6 +950,7 @@ impl Engine {
             draft_generation: 0,
             runtime_recovery_error: None,
             restart_ready: false,
+            holding_deliveries: false,
             archive_sweep: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,
@@ -1040,6 +1044,10 @@ impl Engine {
             error_log,
         }));
         engine.reconcile_worktree_launches();
+        // Before anything is admitted: a task whose child a restart left
+        // with nothing to do settles, and its result waits in its parent's
+        // queue (GEN-69).
+        engine.recover_delegated_tasks();
         if let Some(providers) = recover_runtimes {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
@@ -1490,8 +1498,44 @@ impl Engine {
     }
     /// [`Self::transition`] that also commits an agent request's first
     /// receipt (GEN-300) and its delegated tasks (GEN-69) in the same
-    /// transaction.
+    /// transaction. A result delivery the change ends unstarted is disposed
+    /// in it; once it commits, a child Session it lets settle settles its
+    /// task (`delegated_tasks`).
     fn transition_recording(
+        &self,
+        state: &mut State,
+        changes: Vec<EntityUpdate>,
+        receipt: Option<&CommandReceipt>,
+        durable: bool,
+        agent: Option<&history_store::AgentRecords<'_>>,
+    ) -> bool {
+        if !durable {
+            return self.commit_transition(state, changes, receipt, durable, agent);
+        }
+        let explicit = agent.map_or(&[][..], |agent| &agent.tasks);
+        let disposed = match delegated_tasks::disposals(state, &changes, explicit) {
+            Ok(disposed) => disposed,
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                return false;
+            }
+        };
+        let settling = delegated_tasks::settling_children(state, &changes);
+        let committed = if disposed.is_empty() {
+            self.commit_transition(state, changes, receipt, durable, agent)
+        } else {
+            let records = history_store::AgentRecords {
+                request: agent.and_then(|agent| agent.request),
+                tasks: explicit.iter().cloned().chain(disposed).collect(),
+            };
+            self.commit_transition(state, changes, receipt, durable, Some(&records))
+        };
+        if committed && !settling.is_empty() && !state.closing {
+            self.settle_delegated_tasks(state, &settling);
+        }
+        committed
+    }
+    fn commit_transition(
         &self,
         state: &mut State,
         changes: Vec<EntityUpdate>,
@@ -3040,6 +3084,13 @@ impl Engine {
                                 summary.steerable_turn_id = None;
                                 summary.pending_requests = 0;
                                 summary.pending_questions = 0;
+                                // A Stop disposes the delegated task results
+                                // owed to this Session that have not started
+                                // (GEN-69); the commit records the disposal.
+                                summary
+                                    .queue
+                                    .entries
+                                    .retain(|entry| entry.delegated_task_ids.is_none());
                                 summary.queue = sphyrna_queue::hold_waiting(
                                     &summary.queue,
                                     "Stopped by the user",
