@@ -30,7 +30,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener as StdListener};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -123,6 +123,8 @@ pub struct AgentEndpoint {
     limits: EndpointLimits,
     listener: Mutex<Option<StdListener>>,
     closed: watch::Sender<bool>,
+    /// How many connections the accept loop keeps for eviction.
+    tracked: AtomicUsize,
 }
 
 impl AgentEndpoint {
@@ -142,11 +144,18 @@ impl AgentEndpoint {
             limits,
             listener: Mutex::new(Some(listener)),
             closed: watch::channel(false).0,
+            tracked: AtomicUsize::new(0),
         })
     }
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// How many connections the listener keeps track of: the open ones, and
+    /// those that finished since the last client was accepted.
+    pub fn tracked_connections(&self) -> usize {
+        self.tracked.load(Ordering::Relaxed)
     }
 
     /// Accept and answer requests until [`close`](Self::close). Serves once;
@@ -178,6 +187,9 @@ impl AgentEndpoint {
                 }
                 continue;
             };
+            // Finished connections leave the list as each client arrives, so
+            // it never holds more than the open ones and this one.
+            open.retain(|connection| !connection.task.is_finished());
             // Without a slot the client is closed unanswered; one at a time
             // waits here, the rest in the listen backlog.
             let Some(slot) = self
@@ -218,6 +230,7 @@ impl AgentEndpoint {
                 accepted_at: Instant::now(),
                 task,
             });
+            self.tracked.store(open.len(), Ordering::Relaxed);
         }
         drop(listener);
         connections.shutdown().await;

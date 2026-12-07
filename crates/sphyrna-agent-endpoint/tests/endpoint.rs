@@ -420,6 +420,20 @@ async fn clients_without_a_credential_cannot_keep_an_agent_out() {
     assert!(newer.is_err(), "the newer stalled connection stays open");
 }
 
+/// Under normal load no slot is ever short, yet finished connections still
+/// leave the listener's list: it stays bounded by the open ones however many
+/// clients came and went (GEN-309, second outside review item 3).
+#[tokio::test]
+async fn finished_connections_leave_the_list_as_new_clients_arrive() {
+    let running = start(Handler::default());
+    for id in 0..200 {
+        let (code, _, _) = running.rpc(FIRST, call(id, "capabilities")).await;
+        assert_eq!(code, 200);
+    }
+    let tracked = running.endpoint.tracked_connections();
+    assert!(tracked < 10, "{tracked} connections kept after 200 closed");
+}
+
 /// A new client never closes a connection whose first request is still at
 /// the gate: an agent's own new connection keeps its slot (GEN-309).
 #[tokio::test]
