@@ -79,16 +79,16 @@ Nothing here opens a window.
    [findings](../reference/m2-agent-interface-findings.md#slice-0-probes-for-the-build).
    They settled Claude's handover, Codex's per-thread identity and resume
    behavior, Antigravity's permission naming, the transport, and found
-   Antigravity saving the token on disk. Still open for slice 2: Claude's
-   allowed-tools rule in Plan, and Codex's approval mode in Read only and Full
-   access.
+   Antigravity saving the token on disk. Slice 2 answered the two left open:
+   Claude's allowed-tools rule does not cover Plan, and Codex's approval mode
+   holds in Read only and Full access.
 1. **Listener and credentials.** Built on 2026-12-06. The endpoint crate
    with `capabilities` answered through the handler; `agent_credentials` and
    `Engine::agent_call`; host wiring (`agent_endpoint.rs`, closed when Quit
    begins, `host.agent_endpoint` in the local error log when binding fails);
    `RuntimeLaunch::agent_endpoint` filled when an attachment opens, which no
-   adapter reads until slice 2. The origin check is not built (owner's
-   question). Checks, all passing:
+   adapter reads until slice 2. The origin check came with slice 2. Checks,
+   all passing:
    - `sphyrna-agent-endpoint::endpoint` over a real loopback socket: wrong
      `Host`, any `Origin`, wrong path, `GET` and `DELETE` refused before the
      handler; missing, non-bearer and unknown credentials `401` with nothing
@@ -131,6 +131,16 @@ Nothing here opens a window.
    scripted Sessions on one shared Codex runtime: A acts as A, B as B, and after
    A's release A's token gets `401` while B still works. Each adapter's slice
    ends with one live `capabilities` call on its D-63/D-73 model.
+   Built on 2026-12-07 with the origin check. Each adapter has an
+   `agent_endpoint` suite (Codex, Claude Code, Antigravity) covering the
+   checks above in Manual, Accept edits, Full access and Plan, each seen to
+   fail without its code; the engine library and `connection_owner` test the
+   origin check with a connection held by another process. Live, each on its
+   model: Codex in Read only and Full access and Antigravity in Manual called
+   `capabilities` as their own Session with no Request. Claude Code in Plan
+   asked for the tool despite the rule, which the run showed as a Request;
+   the adapter now allows the endpoint's own tools in Plan, verified with
+   the scripted peer only.
 3. **The tools, in three steps.**
    - 3a, reads: `read_session` pages and cuts text within 16 KiB; `wait`
      returns on settlement, at its deadline with work untouched, at once for
@@ -218,14 +228,16 @@ Session, durable, with `replayed`.
 - **State:** slice 1 is on `main` (since `3e2363f3`): the endpoint crate,
   `agent_credentials`, `agent_calls`, the attachment hook in
   `provider_runtime`, Quit revocation in `lib.rs`, the host's
-  `agent_endpoint.rs`.
+  `agent_endpoint.rs`. Slice 2 is on `main` (2026-12-07): the origin check
+  and the Codex, Claude Code and Antigravity injection, unreviewed.
 - **Last review:** the strict review of the assembled M2 work on 2026-12-07.
   Its only endpoint finding, clients without a credential holding every
   connection slot, is fixed in GEN-309. Before it, Gemini 4 Neon High
   reviewed slice 1 (fixes applied, listed under slice 1), and an advisor
   reviewed the spec and plan at `a938b44b` on 2026-12-06.
-- **Open findings:** none for slice 1.
+- **Open findings:** none for slice 1. Slice 2: a live Claude Code run in
+  Plan after the Plan allow, and an independent review.
 
 ## Next step
 
-Slice 2, starting with Codex. The owner's two open questions still stand.
+Slice 3a, the read tools.
