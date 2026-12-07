@@ -264,6 +264,19 @@ impl Engine {
     }
 }
 
+/// How many of the child's open Requests are not yet answered.
+pub(super) fn unanswered_requests(state: &State, child: &str) -> u32 {
+    state.sessions.get(child).map_or(0, |session| {
+        let count = session
+            .detail
+            .requests
+            .iter()
+            .filter(|request| unanswered(request))
+            .count();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    })
+}
+
 /// The child's open Requests not yet answered, with what each asks, as
 /// many as fit in `room` bytes of a result.
 pub(super) fn open_requests(state: &State, child: &str, mut room: usize) -> Vec<AgentTaskRequest> {

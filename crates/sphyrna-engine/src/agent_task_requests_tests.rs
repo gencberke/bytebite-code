@@ -527,3 +527,43 @@ async fn a_narrowed_parent_cannot_answer_a_wider_child_and_answers_stay_bounded(
     );
     fixture.script.release("hold:parent narrowed");
 }
+
+/// A Request whose answer is submitting is nothing left for the parent to
+/// answer: `task_status` reads the task running, counting no open Request,
+/// as it lists none (sixth outside review).
+#[tokio::test]
+async fn a_request_whose_answer_is_submitting_leaves_the_task_running() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, delegate_call("hold:asking child"))
+        .await
+        .unwrap();
+    let request = fixture.asked(&task.session_id).await;
+    let waiting = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert_eq!(
+        (
+            waiting.status,
+            waiting.open_requests,
+            waiting.requests.len()
+        ),
+        (AgentTaskStatus::Waiting, 1, 1)
+    );
+    // As between the answer's commit and the provider's resolution.
+    {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let session = state.sessions.get_mut(&task.session_id).unwrap();
+        let index = session.requests[&request];
+        session.detail.requests[index].selected_option = Some("deny".into());
+    }
+    let submitting = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert_eq!(
+        (
+            submitting.status,
+            submitting.open_requests,
+            submitting.requests.len()
+        ),
+        (AgentTaskStatus::Running, 0, 0)
+    );
+    fixture.script.release("hold:parent");
+}

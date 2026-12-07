@@ -40,11 +40,14 @@ impl Engine {
                 return Err(endpoint_error());
             }
         };
-        let open_requests = state
-            .sessions
-            .get(&task.child_session_id)
-            .filter(|_| task.state == TaskState::Running)
-            .map_or(0, |child| child.summary.pending_requests);
+        // A Request whose answer is submitting is not the caller's to
+        // answer: it counts neither for `waiting` nor in `open_requests`,
+        // as `requests` leaves it out (sixth outside review).
+        let open_requests = if task.state == TaskState::Running {
+            super::agent_task_requests::unanswered_requests(state, &task.child_session_id)
+        } else {
+            0
+        };
         let mut reply = AgentTask {
             task_id: task.id.clone(),
             session_id: task.child_session_id.clone(),

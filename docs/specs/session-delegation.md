@@ -439,7 +439,9 @@ As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
 - The title and a failure are cut at 500 characters; the result is cut to
   the room the result's 16 KiB leaves.
 - Only the child's own open Requests count for `waiting` and
-  `open_requests`: at depth 1 a child has no descendants.
+  `open_requests`: at depth 1 a child has no descendants. A Request whose
+  answer is submitting counts in neither, as `requests` leaves it out
+  (sixth outside review).
 - `requests` lists the child's Requests that are open and not yet
   answered, as many as fit in the result's 16 KiB after its fixed part;
   `open_requests` still counts them all. Each text in it is cut at 500
@@ -735,8 +737,9 @@ open:
   settled task's entry carries none.
 - **Requests.** The parent's summary carries `child_requests`: per child
   Session, its entry and its open Requests and questions, its own
-  children's included. It is live only and never saved. The parent's row
-  waits on it, its agent's `read_session` reads it waiting, and its chat
+  children's included, while the child's task runs. It is live only and
+  never saved. The parent's row waits on it, its agent's `read_session`
+  reads it waiting, also once its own Turn has ended, and its chat
   shows the child's approvals and questions in the dock, named with the
   child, answered as the child Session's own Request. `task_status` still
   counts the child's own Requests only; at depth 1 there is nothing below.

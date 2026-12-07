@@ -259,14 +259,14 @@ impl Engine {
             })
             .collect();
         let status = match summary.latest_turn_status {
-            // A delegated child's open Request is the parent's wait too (GEN-69).
-            TurnStatus::Working
-                if summary.pending_requests > 0 || summary.child_requests.is_some() =>
-            {
+            TurnStatus::Stopping => AgentSessionStatus::Stopping,
+            // A delegated child's open Request is the parent's wait too
+            // (GEN-69), also once the parent's own Turn has ended, as its
+            // row shows it (sixth outside review).
+            _ if summary.pending_requests > 0 || summary.child_requests.is_some() => {
                 AgentSessionStatus::Waiting
             }
             TurnStatus::Working => AgentSessionStatus::Running,
-            TurnStatus::Stopping => AgentSessionStatus::Stopping,
             _ => AgentSessionStatus::Idle,
         };
         let mut reply = AgentSessionRead {

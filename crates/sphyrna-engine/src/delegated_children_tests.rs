@@ -213,3 +213,30 @@ async fn a_settled_childs_requests_stay_out_of_its_parent() {
     fixture.script.release("hold:parent");
     fixture.script.release("hold:asking the user");
 }
+
+/// Once the parent's own Turn has ended, its child's open Request still
+/// keeps it waiting for the user, as its row shows, and an agent reading it
+/// reads it waiting (sixth outside review).
+#[tokio::test]
+async fn an_idle_parent_whose_child_asks_reads_waiting() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture.delegate(&token, asking("Child")).await.unwrap();
+    until(|| fixture.child_requests(&parent).is_some()).await;
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    let (_, reader) = fixture.session("hold:reader").await;
+    let read = fixture
+        .read(
+            &reader,
+            ReadSessionCall {
+                session_id: parent.clone(),
+                after: None,
+                limit: None,
+            },
+        )
+        .await;
+    assert_eq!(read.status, AgentSessionStatus::Waiting);
+    fixture.script.release("hold:reader");
+    fixture.script.release("hold:asking child");
+}
