@@ -1709,3 +1709,28 @@ the decisions built on it.
   runtimes closes its runtime. Stopping that task closes the process the same
   way.
 - The OpenCode mark is dimmed: the owner found it heavy beside the others.
+
+## D-77: Delegated tasks keep their own tools, one level and the Session's own views
+
+Status: accepted
+
+Owner, 2026-12-07 ([GEN-69](https://linear.app/gencberke/issue/GEN-69)),
+answering the six questions of the
+[delegation spec](specs/session-delegation.md):
+
+- The tools that follow and cancel a delegated task stay apart from the
+  Session tools, as in T3 Code.
+- A delegated child cannot delegate at first: one level.
+- A child is shown inside its parent Session, in the Session details and the
+  right panel; it is not listed outside the Session. A later hover preview on
+  a sidebar row may mention it.
+- Archiving a parent whose child still works offers three choices: archive
+  when it ends, stop it and archive, or cancel.
+- A child that ends or fails sends no notification, because its result
+  reaches the parent; a child waiting for an approval or an answer notifies
+  and opens the parent.
+- A child cut by an unexpected restart is seen inside the Session, with no
+  separate alert.
+
+The limit of eight running tasks in one tree is the lead's default, not an
+owner choice. The spec holds what is built and what is missing.
