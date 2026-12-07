@@ -6,8 +6,8 @@ use super::*;
 use async_trait::async_trait;
 use sphyrna_contracts::agent_calls::{
     AGENT_RESULT_BYTES, AgentCall, AgentCallFailure, AgentErrorCode, AgentMessageRole, AgentReply,
-    AgentSessionRead, AgentSessionStatus, AgentStop, AgentStopResult, AgentWait, ReadSessionCall,
-    StopSessionCall, WaitCall,
+    AgentSessionRead, AgentSessionStatus, AgentStart, AgentStop, AgentStopResult, AgentWait,
+    ReadSessionCall, StartSessionCall, StopSessionCall, WaitCall,
 };
 use sphyrna_contracts::{Command, TurnStatus};
 use sphyrna_provider::execution::RuntimeReuseKey;
@@ -27,6 +27,12 @@ struct Script {
     grants: Mutex<HashMap<RuntimeGeneration, AgentEndpointGrant>>,
     prompts: Mutex<Vec<(RuntimeGeneration, String)>>,
     releases: Mutex<HashMap<String, Arc<Notify>>>,
+    /// When set, the next version check waits for `probe_release`.
+    hold_probe: std::sync::atomic::AtomicBool,
+    /// Whether the peer asks for a provider check, which lists its models.
+    checked: bool,
+    probe_entered: Notify,
+    probe_release: Notify,
 }
 
 impl Script {
@@ -62,8 +68,9 @@ impl Script {
     }
 }
 
+/// The second instance offers two runtime modes and no Plan.
 #[derive(Clone)]
-struct Peer(Arc<Script>);
+struct Peer(Arc<Script>, bool);
 
 #[async_trait]
 impl Provider for Peer {
@@ -75,27 +82,83 @@ impl Provider for Peer {
         Some(RuntimeReuseKey::default())
     }
 
-    /// Three runtime modes, one per permission level, and Plan.
+    /// Three runtime modes, one per permission level, and Plan; the second
+    /// instance has no mode at the middle level and no Plan.
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
-        Some(WorkModeCatalog {
-            plan_runtime_label: None,
-            default_modes: modes("safe"),
-            runtime_modes: [
+        let levels: &[(&str, PermissionLevel)] = if self.1 {
+            &[
+                ("ask", PermissionLevel::ApprovalRequired),
+                ("auto", PermissionLevel::FullAccess),
+            ]
+        } else {
+            &[
                 ("safe", PermissionLevel::ApprovalRequired),
                 ("edits", PermissionLevel::AutoAcceptEdits),
                 ("full", PermissionLevel::FullAccess),
             ]
-            .into_iter()
-            .map(|(id, level)| WorkModeInfo {
-                id: id.into(),
-                label: id.into(),
-                description: id.into(),
-                warning: false,
-                level,
-            })
-            .collect(),
-            supports_plan: true,
+        };
+        Some(WorkModeCatalog {
+            plan_runtime_label: None,
+            default_modes: modes(levels[0].0),
+            runtime_modes: levels
+                .iter()
+                .copied()
+                .map(|(id, level)| WorkModeInfo {
+                    id: id.into(),
+                    label: id.into(),
+                    description: id.into(),
+                    warning: false,
+                    level,
+                })
+                .collect(),
+            supports_plan: !self.1,
         })
+    }
+
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        sphyrna_provider::ProviderDescriptor {
+            name: "Peer".into(),
+            requires_setup: self.0.checked,
+            runtime_mode: "Peer-defined".into(),
+            capabilities: Default::default(),
+        }
+    }
+
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        let model = |id: &str, efforts: &[&str]| ModelInfo {
+            id: id.into(),
+            label: id.into(),
+            efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+            default_effort: efforts.first().unwrap_or(&"").to_string(),
+            is_default: id == "model-a",
+        };
+        Ok(ProviderAvailability {
+            executable: "peer".into(),
+            version: "1.0.0".into(),
+            compatibility: Default::default(),
+            title_unavailable_reason: None,
+            models: vec![model("model-a", &["low", "high"]), model("model-b", &[])],
+        })
+    }
+
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        if self
+            .0
+            .hold_probe
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.0.probe_entered.notify_one();
+            self.0.probe_release.notified().await;
+        }
+        Ok(None)
     }
 
     async fn open_runtime(
@@ -180,25 +243,54 @@ impl ProviderRuntime for Connection {
 struct Fixture {
     engine: Engine,
     script: Arc<Script>,
-    _workspace: tempfile::TempDir,
+    _workspace: Option<tempfile::TempDir>,
 }
 
 fn fixture() -> Fixture {
     let workspace = tempfile::tempdir().unwrap();
-    let script = Arc::new(Script::default());
-    let engine = Engine::new(
-        workspace.path().to_path_buf(),
-        Arc::new(Peer(script.clone())),
-    );
+    fixture_in(workspace.path(), None).keeping(workspace)
+}
+
+/// A fixture whose two instances pass their provider checks, with history
+/// on disk.
+async fn checked_fixture() -> (Fixture, tempfile::TempDir) {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path())).keeping(workspace);
+    fixture.checked().await;
+    (fixture, store)
+}
+
+/// Two instances of the scripted peer, with history in `store` when given.
+fn fixture_in(workspace: &std::path::Path, store: Option<&std::path::Path>) -> Fixture {
+    let script = Arc::new(Script {
+        checked: store.is_some(),
+        ..Script::default()
+    });
+    let mut providers =
+        ProviderRegistry::new("default", Arc::new(Peer(script.clone(), false))).unwrap();
+    providers
+        .register("second", Arc::new(Peer(script.clone(), true)))
+        .unwrap();
+    let path = workspace.to_path_buf();
+    let engine = match store {
+        Some(store) => Engine::open_with_registry(path, providers, store.to_path_buf()),
+        None => Engine::new_with_registry(path, providers),
+    };
     engine.set_agent_endpoint(ENDPOINT.url.clone());
     Fixture {
         engine,
         script,
-        _workspace: workspace,
+        _workspace: None,
     }
 }
 
 impl Fixture {
+    fn keeping(mut self, workspace: tempfile::TempDir) -> Self {
+        self._workspace = Some(workspace);
+        self
+    }
+
     fn start(&self, text: &str) -> String {
         let receipt = self.engine.dispatch(Command::StartSession {
             command_id: id(),
@@ -218,6 +310,36 @@ impl Fixture {
         assert!(receipt.accepted, "{receipt:?}");
     }
 
+    /// Both instances checked, as at startup, so their models are known.
+    async fn checked(&self) {
+        self.engine.start_provider_checks();
+        until(|| {
+            let state = self.engine.0.lock_state().unwrap();
+            ["default", "second"].iter().all(|instance| {
+                state.provider_checks.get(*instance).is_some_and(|check| {
+                    check.availability.is_some() && !check.checking && check.error.is_none()
+                })
+            })
+        })
+        .await;
+    }
+
+    fn session_count(&self) -> usize {
+        self.engine.0.lock_state().unwrap().sessions.len()
+    }
+
+    async fn start_session(
+        &self,
+        token: &str,
+        start: StartSessionCall,
+    ) -> Result<AgentStart, AgentCallFailure> {
+        match self.call(token, AgentCall::StartSession(start)).await {
+            Ok(Some(AgentReply::StartSession(reply))) => Ok(reply),
+            Ok(other) => panic!("unexpected answer {other:?}"),
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// The modes the Session's next Turn starts in.
     fn configure(&self, session: &str, modes: WorkModes) {
         let receipt = self.engine.dispatch(Command::ConfigureWorkModes {
@@ -232,9 +354,13 @@ impl Fixture {
 
     /// A Session whose second Turn, `text`, works in `runtime_mode`.
     async fn session_in(&self, runtime_mode: &str, text: &str) -> (String, String) {
+        self.session_with(modes(runtime_mode), text).await
+    }
+
+    async fn session_with(&self, modes: WorkModes, text: &str) -> (String, String) {
         let session = self.start(&format!("open {text}"));
         self.settled(&session, 0).await;
-        self.configure(&session, modes(runtime_mode));
+        self.configure(&session, modes);
         self.follow(&session, text);
         until(|| {
             self.script
@@ -686,4 +812,319 @@ async fn stop_session_refuses_a_caller_whose_turn_settled_after_the_gate() {
     );
     assert_eq!(fixture.latest_status(&target), TurnStatus::Working);
     fixture.script.release("hold:target");
+}
+
+fn start_call(message: &str) -> StartSessionCall {
+    StartSessionCall {
+        message: message.into(),
+        provider_instance: None,
+        model: None,
+        effort: None,
+        permission_level: None,
+        title: None,
+        request_id: None,
+    }
+}
+
+#[tokio::test]
+async fn start_session_starts_an_independent_session_with_the_callers_settings() {
+    let (fixture, _store) = checked_fixture().await;
+    let (caller, token) = fixture.session_in("edits", "hold:caller").await;
+    let (selected, draft) = {
+        let state = fixture.engine.0.lock_state().unwrap();
+        (state.selected_session.clone(), state.draft.clone())
+    };
+    let caller_model = fixture
+        .engine
+        .read_session_control(&caller)
+        .unwrap()
+        .summary
+        .latest_model_selection;
+    let started = fixture
+        .start_session(&token, start_call("hold:child"))
+        .await
+        .unwrap();
+    assert_eq!(started.provider_instance, "default");
+    assert_eq!(started.model, caller_model.model);
+    assert_eq!(started.effort, caller_model.effort);
+    assert_eq!(started.runtime_mode.as_deref(), Some("edits"));
+    assert_eq!(started.interaction_mode, Some(InteractionMode::Default));
+    assert!(!started.replayed);
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, prompt)| prompt == "hold:child")
+    })
+    .await;
+    let child = fixture
+        .engine
+        .read_session_control(&started.session_id)
+        .unwrap();
+    assert_eq!(
+        child.summary.created_by_session_id.as_deref(),
+        Some(caller.as_str())
+    );
+    assert_eq!(child.latest_turn.unwrap().id, started.turn_id);
+    let read = fixture
+        .read(&token, read_call(&started.session_id, None, None))
+        .await;
+    assert_eq!(read.created_by_session_id.as_deref(), Some(caller.as_str()));
+    assert_eq!(read.status, AgentSessionStatus::Running);
+    {
+        let state = fixture.engine.0.lock_state().unwrap();
+        assert_eq!(state.selected_session, selected);
+        assert_eq!(state.draft, draft);
+    }
+    // Stopping the creator leaves the started Session working.
+    let caller_turn = fixture
+        .engine
+        .read_session_control(&caller)
+        .unwrap()
+        .latest_turn
+        .unwrap()
+        .id;
+    let receipt = fixture.engine.dispatch(Command::Interrupt {
+        command_id: id(),
+        session_id: caller.clone(),
+        turn_id: caller_turn,
+    });
+    assert!(receipt.accepted);
+    fixture.settled(&caller, 1).await;
+    assert_eq!(
+        fixture.latest_status(&started.session_id),
+        TurnStatus::Working
+    );
+    fixture.script.release("hold:child");
+}
+
+#[tokio::test]
+async fn start_session_steps_down_never_widens_and_refuses_what_it_cannot_start() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session_in("edits", "hold:caller").await;
+    let refused = |start: StartSessionCall| {
+        let fixture = &fixture;
+        let token = token.clone();
+        async move { code(fixture.start_session(&token, start).await) }
+    };
+    let before = fixture.session_count();
+    for (start, expected) in [
+        (
+            StartSessionCall {
+                permission_level: Some("full".into()),
+                ..start_call("wider")
+            },
+            AgentErrorCode::PermissionEscalationDenied,
+        ),
+        (
+            StartSessionCall {
+                permission_level: Some("nope".into()),
+                ..start_call("unknown level")
+            },
+            AgentErrorCode::InvalidRequest,
+        ),
+        (
+            StartSessionCall {
+                model: Some("nope".into()),
+                ..start_call("unknown model")
+            },
+            AgentErrorCode::ModelUnavailable,
+        ),
+        (
+            StartSessionCall {
+                model: Some("model-a".into()),
+                effort: Some("max".into()),
+                ..start_call("unknown effort")
+            },
+            AgentErrorCode::ModelUnavailable,
+        ),
+        (
+            StartSessionCall {
+                provider_instance: Some("nope".into()),
+                ..start_call("unknown provider")
+            },
+            AgentErrorCode::ProviderUnavailable,
+        ),
+        (start_call("  "), AgentErrorCode::InvalidRequest),
+    ] {
+        assert_eq!(refused(start).await, expected);
+    }
+    assert_eq!(fixture.session_count(), before);
+
+    // A narrower level and an explicit model are taken as given.
+    let narrow = fixture
+        .start_session(
+            &token,
+            StartSessionCall {
+                permission_level: Some("safe".into()),
+                model: Some("model-a".into()),
+                effort: Some("high".into()),
+                title: Some("Narrow child".into()),
+                ..start_call("narrow")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(narrow.runtime_mode.as_deref(), Some("safe"));
+    assert_eq!(
+        (narrow.model.as_str(), narrow.effort.as_deref()),
+        ("model-a", Some("high"))
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .read_session_control(&narrow.session_id)
+            .unwrap()
+            .summary
+            .title,
+        "Narrow child"
+    );
+    // Another instance without the caller's level steps down to the
+    // broadest it offers below it, on its first model.
+    let other = fixture
+        .start_session(
+            &token,
+            StartSessionCall {
+                provider_instance: Some("second".into()),
+                ..start_call("other")
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(other.provider_instance, "second");
+    assert_eq!(other.runtime_mode.as_deref(), Some("ask"));
+    assert_eq!(other.model, "model-a");
+
+    // Plan is inherited, and refused where the target has none.
+    let plan = WorkModes {
+        runtime_mode: "safe".into(),
+        interaction_mode: InteractionMode::Plan,
+    };
+    let (_, planner) = fixture.session_with(plan, "hold:planner").await;
+    let planned = fixture
+        .start_session(&planner, start_call("planned"))
+        .await
+        .unwrap();
+    assert_eq!(planned.interaction_mode, Some(InteractionMode::Plan));
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &planner,
+                    StartSessionCall {
+                        provider_instance: Some("second".into()),
+                        ..start_call("planned elsewhere")
+                    },
+                )
+                .await
+        ),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    fixture.script.release("hold:caller");
+    fixture.script.release("hold:planner");
+}
+
+/// The version check runs without the lock: a draft that changes meanwhile
+/// does not refuse the start, and a caller whose Turn settles meanwhile
+/// commits nothing.
+#[tokio::test]
+async fn start_session_ignores_the_draft_and_keeps_its_turn_fence() {
+    let (fixture, _store) = checked_fixture().await;
+    let fixture = Arc::new(fixture);
+    let during_check = |token: String, message: &'static str| {
+        let fixture = fixture.clone();
+        fixture
+            .script
+            .hold_probe
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        tokio::spawn(async move { fixture.start_session(&token, start_call(message)).await })
+    };
+
+    let (_, token) = fixture.session("hold:first caller").await;
+    let start = during_check(token, "despite the draft");
+    fixture.script.probe_entered.notified().await;
+    fixture.engine.0.lock_state().unwrap().draft_generation += 1;
+    fixture.script.probe_release.notify_one();
+    let started = start.await.unwrap().unwrap();
+    assert!(!started.replayed);
+
+    let (caller, token) = fixture.session("hold:second caller").await;
+    let before = fixture.session_count();
+    let start = during_check(token, "after the caller settled");
+    fixture.script.probe_entered.notified().await;
+    fixture.script.release("hold:second caller");
+    fixture.settled(&caller, 0).await;
+    fixture.script.probe_release.notify_one();
+    assert_eq!(code(start.await.unwrap()), AgentErrorCode::CallerNotActive);
+    assert_eq!(fixture.session_count(), before);
+    fixture.script.release("hold:first caller");
+}
+
+#[tokio::test]
+async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (caller, token) = fixture.session("hold:caller").await;
+    let call = StartSessionCall {
+        request_id: Some("request-1".into()),
+        ..start_call("child")
+    };
+    let first = fixture.start_session(&token, call.clone()).await.unwrap();
+    assert!(!first.replayed);
+    let again = fixture.start_session(&token, call.clone()).await.unwrap();
+    assert_eq!(
+        again,
+        AgentStart {
+            replayed: true,
+            ..first.clone()
+        }
+    );
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &token,
+                    StartSessionCall {
+                        title: Some("Changed".into()),
+                        ..call.clone()
+                    },
+                )
+                .await
+        ),
+        AgentErrorCode::RequestConflict
+    );
+    let sessions = fixture.session_count();
+    fixture.engine.shutdown().await;
+    drop(fixture);
+
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    assert_eq!(fixture.session_count(), sessions);
+    fixture.follow(&caller, "hold:caller again");
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, prompt)| prompt == "hold:caller again")
+    })
+    .await;
+    let token = fixture.script.token("hold:caller again");
+    let replayed = fixture.start_session(&token, call).await.unwrap();
+    assert_eq!(
+        replayed,
+        AgentStart {
+            replayed: true,
+            ..first
+        }
+    );
+    assert_eq!(fixture.session_count(), sessions);
+    fixture.script.release("hold:caller again");
 }

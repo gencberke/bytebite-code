@@ -77,6 +77,18 @@ impl Engine {
                 .agent_wait(credential, wait)
                 .await
                 .map(|reply| Some(AgentReply::Wait(reply))),
+            // A start holds a blocking thread through its version check, as a
+            // first message does; never the lock while the check runs.
+            Some(AgentCall::StartSession(start)) => {
+                let (scope, hash) = (credential.scope.clone(), credential.hash);
+                let engine = self.clone();
+                tokio::task::spawn_blocking(move || {
+                    engine.agent_start_session(&scope, &hash, start)
+                })
+                .await
+                .unwrap_or_else(|_| Err(endpoint_error()))
+                .map(|reply| Some(AgentReply::StartSession(reply)))
+            }
             call => {
                 self.locked(credential, move |engine, state, scope| {
                     engine.answer_agent(state, scope, call)
@@ -144,8 +156,8 @@ impl Engine {
             Some(AgentCall::StopSession(stop)) => self
                 .stop_session(state, scope, stop)
                 .map(|reply| Some(AgentReply::StopSession(reply))),
-            // Answered on the async runtime by `agent_call`.
-            Some(AgentCall::Wait(_)) => Err(endpoint_error()),
+            // Answered by `agent_call` itself.
+            Some(AgentCall::Wait(_) | AgentCall::StartSession(_)) => Err(endpoint_error()),
         }
     }
 
@@ -208,7 +220,7 @@ impl Engine {
             active_turn: None,
             latest_settled_turn: None,
             open_requests,
-            created_by_session_id: None,
+            created_by_session_id: summary.created_by_session_id.clone(),
             messages: vec![],
             next: None,
         };
@@ -501,15 +513,16 @@ fn concerns(update: &EngineUpdate, session: &str, turn: &str) -> bool {
     }
 }
 
-fn endpoint_error() -> AgentCallFailure {
+pub(super) fn endpoint_error() -> AgentCallFailure {
     AgentCallFailure::Refused(AgentCallError {
         code: AgentErrorCode::EndpointError,
         message: "The app could not answer this call. Try again.".into(),
         retryable: true,
+        reason: None,
     })
 }
 
-fn invalid(message: impl Into<String>) -> AgentCallFailure {
+pub(super) fn invalid(message: impl Into<String>) -> AgentCallFailure {
     AgentCallError::new(AgentErrorCode::InvalidRequest, message).into()
 }
 
@@ -517,6 +530,14 @@ fn turn_not_found() -> AgentCallFailure {
     AgentCallError::new(
         AgentErrorCode::TurnNotFound,
         "That Session has no such Turn. Call read_session for its Turns.",
+    )
+    .into()
+}
+
+pub(super) fn caller_not_active() -> AgentCallFailure {
+    AgentCallError::new(
+        AgentErrorCode::CallerNotActive,
+        "Your Turn is no longer working, so this call cannot change anything.",
     )
     .into()
 }
@@ -529,13 +550,7 @@ pub(super) fn working_turn(state: &State, session_id: &str) -> Result<Turn, Agen
         .and_then(|session| session.detail.turns.last())
         .filter(|turn| turn.status == TurnStatus::Working)
         .cloned()
-        .ok_or_else(|| {
-            AgentCallError::new(
-                AgentErrorCode::CallerNotActive,
-                "Your Turn is no longer working, so this call cannot change anything.",
-            )
-            .into()
-        })
+        .ok_or_else(caller_not_active)
 }
 
 /// Where `modes` sit on the shared permission ladder for this provider
@@ -557,7 +572,7 @@ pub(super) fn permission_level(
         .map(|mode| mode.level)
 }
 
-fn rank(level: PermissionLevel) -> u8 {
+pub(super) fn rank(level: PermissionLevel) -> u8 {
     match level {
         PermissionLevel::ApprovalRequired => 0,
         PermissionLevel::AutoAcceptEdits => 1,

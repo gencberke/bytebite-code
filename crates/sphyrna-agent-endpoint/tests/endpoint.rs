@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
-    AgentCall, AgentCallError, AgentCallFailure, AgentCaller, AgentCapabilities, AgentErrorCode,
-    AgentReply, WaitCall,
+    AgentAdmissionReason, AgentCall, AgentCallError, AgentCallFailure, AgentCaller,
+    AgentCapabilities, AgentErrorCode, AgentReply, WaitCall,
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -88,6 +88,8 @@ impl AgentCallHandler for Handler {
                 code,
                 message: "refused".into(),
                 retryable: code == AgentErrorCode::EndpointError,
+                reason: (code == AgentErrorCode::NotAdmitted)
+                    .then_some(AgentAdmissionReason::ProviderUpdating),
             }));
         }
         Ok(Some(AgentReply::Capabilities(AgentCapabilities {
@@ -629,7 +631,13 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
         .collect();
     assert_eq!(
         names,
-        ["capabilities", "read_session", "wait", "stop_session"]
+        [
+            "capabilities",
+            "read_session",
+            "wait",
+            "stop_session",
+            "start_session"
+        ]
     );
 
     let (_, _, reply) = running
@@ -732,7 +740,11 @@ async fn every_refusal_is_a_tool_error_with_its_code() {
         "caller_not_active",
         "session_not_found",
         "turn_not_found",
+        "provider_unavailable",
+        "model_unavailable",
         "permission_escalation_denied",
+        "not_admitted",
+        "request_conflict",
         "no_active_turn",
         "endpoint_error",
     ] {
@@ -745,6 +757,11 @@ async fn every_refusal_is_a_tool_error_with_its_code() {
         let error = &result["structuredContent"]["error"];
         assert_eq!(error["code"], code);
         assert_eq!(error["retryable"], code == "endpoint_error");
+        if code == "not_admitted" {
+            assert_eq!(error["reason"], "provider_updating");
+        } else {
+            assert_eq!(error.get("reason"), None);
+        }
         let text: Value =
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(text, result["structuredContent"]);

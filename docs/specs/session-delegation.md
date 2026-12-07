@@ -216,11 +216,29 @@ Rules:
   updating, recovery pending, provider changed during its version check) are
   `not_admitted` with a typed `reason`. It returns once the Session and Turn
   are committed, not when the provider starts. Other workspace choices arrive
-  with the worktree package.
+  with the worktree package. As built: `permission_level` is a runtime mode
+  the target lists in `capabilities`; an omitted one is the caller's own
+  mode where the target offers it within the caller's level, otherwise the
+  broadest mode no wider, and `permission_escalation_denied` when it offers
+  none or has no Plan for a caller in Plan. The target instance must have
+  passed its provider check (`provider_unavailable` otherwise); an explicit
+  model must be in its catalog and an explicit effort among that model's
+  (`model_unavailable`); an inherited effort the model does not offer is
+  left to its default. The Session shares the caller's ready linked
+  worktree, recorded as reused. An explicit title is kept and no title is
+  generated for it. The new Session is not selected; its summary names the
+  caller as `created_by_session_id`. `not_admitted` carries `reason`:
+  `provider_updating`, `provider_changed` (setup, profile or version changed
+  during the check), `recovery_pending`, `version_check_failed`,
+  `provider_incompatible` or `workspace_unavailable` (the folder changed or
+  a branch switch is changing it).
 - **`request_id`** makes `start_session` idempotent per calling Session, kept
   durably: the same ID with the same input returns the first receipt with
   `replayed: true`, across runtime replacement and restart; with different
   input it is `request_conflict`. Without one, every call creates new work.
+  Input is compared by a SHA-256 digest of every argument but `request_id`
+  (1 to 256 bytes); receipts are kept in the store (schema 15) until the
+  calling Session is deleted.
 - **`wait`** pins `turn_id`, or the target's active Turn, or else its latest
   Turn, at the time of the call. It subscribes to the engine's events before
   reading state and reads again if it falls behind. It returns as soon as that

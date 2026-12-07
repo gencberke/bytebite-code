@@ -29,6 +29,7 @@ pub enum AgentCall {
     ReadSession(ReadSessionCall),
     Wait(WaitCall),
     StopSession(StopSessionCall),
+    StartSession(StartSessionCall),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,6 +61,27 @@ pub struct StopSessionCall {
     pub turn_id: Option<String>,
 }
 
+/// The new Session's first message, exactly as given, and settings that
+/// default to the caller's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartSessionCall {
+    pub message: String,
+    #[serde(default)]
+    pub provider_instance: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// A runtime mode the provider instance offers, as `capabilities` lists.
+    #[serde(default)]
+    pub permission_level: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum AgentReply {
@@ -67,6 +89,7 @@ pub enum AgentReply {
     ReadSession(Box<AgentSessionRead>),
     Wait(AgentWait),
     StopSession(AgentStop),
+    StartSession(AgentStart),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -215,6 +238,24 @@ pub struct AgentStop {
     pub result: AgentStopResult,
 }
 
+/// The receipt of a `start_session`: the Session and Turn it committed and
+/// the settings they took. `replayed` when a retry of the same request got it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentStart {
+    pub session_id: String,
+    pub turn_id: String,
+    pub provider_instance: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_mode: Option<InteractionMode>,
+    pub replayed: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentErrorCode {
@@ -222,9 +263,29 @@ pub enum AgentErrorCode {
     CallerNotActive,
     SessionNotFound,
     TurnNotFound,
+    ProviderUnavailable,
+    ModelUnavailable,
     PermissionEscalationDenied,
+    NotAdmitted,
+    RequestConflict,
     NoActiveTurn,
     EndpointError,
+}
+
+/// Why `start_session` was `not_admitted`: an obstacle the user's own first
+/// message would meet now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAdmissionReason {
+    ProviderUpdating,
+    /// The provider's setup, profile or version changed during its check.
+    ProviderChanged,
+    /// Cleanup of the previous run's provider work has not finished.
+    RecoveryPending,
+    VersionCheckFailed,
+    ProviderIncompatible,
+    /// The workspace folder changed, or a branch switch is changing it.
+    WorkspaceUnavailable,
 }
 
 /// A refusal the model reads and acts on, returned as an MCP tool error.
@@ -233,6 +294,8 @@ pub struct AgentCallError {
     pub code: AgentErrorCode,
     pub message: String,
     pub retryable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentAdmissionReason>,
 }
 
 impl AgentCallError {
@@ -242,6 +305,7 @@ impl AgentCallError {
             code,
             message: message.into(),
             retryable: false,
+            reason: None,
         }
     }
 }

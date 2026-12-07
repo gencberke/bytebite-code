@@ -362,19 +362,29 @@ impl Peer {
             eprintln!("Error: bytebite-code refused Authorization: {header}");
             exit(23);
         }
+        // Ask for each of the app's tools as Antigravity names them; the
+        // call that follows is `capabilities` (GEN-300).
         let tool = format!("agent-call-{}", self.prompts);
-        let call = json!({"toolCallId":tool,"title":"capabilities","kind":"other",
-                          "status":"pending","name":"mcp_bytebite-code_capabilities","rawInput":{}});
-        let mut announced = call.clone();
-        announced["sessionUpdate"] = json!("tool_call");
-        notify(announced);
-        match self.ask(
-            json!(format!("agent-permission-{}", self.prompts)),
-            call,
-            false,
-        ) {
-            Answer::Selected(option) if option == "allow" => {}
-            _ => self.violation("the app's tool was not allowed"),
+        for name in [
+            "capabilities",
+            "read_session",
+            "wait",
+            "stop_session",
+            "start_session",
+        ] {
+            let call = json!({"toolCallId":tool,"title":name,"kind":"other",
+                              "status":"pending","name":format!("mcp_bytebite-code_{name}"),"rawInput":{}});
+            let mut announced = call.clone();
+            announced["sessionUpdate"] = json!("tool_call");
+            notify(announced);
+            match self.ask(
+                json!(format!("agent-permission-{}-{name}", self.prompts)),
+                call,
+                false,
+            ) {
+                Answer::Selected(option) if option == "allow" => {}
+                _ => self.violation(&format!("the app's tool {name} was not allowed")),
+            }
         }
         let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(&url, &header);
         journal(

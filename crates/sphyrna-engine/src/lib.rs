@@ -1,6 +1,7 @@
 mod admission;
 mod agent_calls;
 mod agent_credentials;
+mod agent_session_start;
 mod attachment_content;
 mod attachments;
 mod background_task_store;

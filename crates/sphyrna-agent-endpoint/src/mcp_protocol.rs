@@ -94,6 +94,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "stop_session" => serde_json::from_value(arguments)
             .map(AgentCall::StopSession)
             .map_err(unfit),
+        "start_session" => serde_json::from_value(arguments)
+            .map(AgentCall::StartSession)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -168,6 +171,24 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": { "session_id": session, "turn_id": turn },
                 "required": ["session_id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "start_session",
+            "description": "Start a new Session in your project with this first message. Omitted settings are yours; none can be wider.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "message": { "type": "string" },
+                    "provider_instance": { "type": "string" },
+                    "model": { "type": "string" },
+                    "effort": { "type": "string" },
+                    "permission_level": { "type": "string", "description": "A runtime mode from capabilities." },
+                    "title": { "type": "string" },
+                    "request_id": { "type": "string", "description": "Repeat it to retry without starting twice." },
+                },
+                "required": ["message"],
                 "additionalProperties": false,
             },
         },

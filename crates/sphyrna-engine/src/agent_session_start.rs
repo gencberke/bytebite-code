@@ -1,0 +1,590 @@
+//! `start_session` (GEN-300): an agent starts an independent top-level
+//! Session in its own project and workspace folder. It has its own admission
+//! with explicit inputs: it never reads or changes the user's draft or
+//! selection, and a draft that changes meanwhile does not refuse it. Omitted
+//! settings inherit the caller's working Turn and never widen past it. The
+//! Session, its first Turn, its creator and the request's receipt commit in
+//! one transaction, and only while the caller's Turn that asked still works.
+use super::admission::{AdmissionPath, CheckedStart, Obstacle};
+use super::agent_calls::{
+    caller_not_active, endpoint_error, invalid, permission_level, rank, wider, working_turn,
+};
+use super::agent_credentials::{CallerScope, TokenHash};
+use super::history_store::AgentRequestRecord;
+use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
+use super::{
+    AdmissionFences, AdmissionResult, Engine, PreparedVersion, State, StoreRuntimeRegistry, id,
+    now, session_title,
+};
+use sha2::{Digest, Sha256};
+use sphyrna_contracts::agent_calls::{
+    AgentAdmissionReason, AgentCallError, AgentCallFailure, AgentErrorCode, AgentStart,
+    StartSessionCall,
+};
+use sphyrna_contracts::{
+    EntityUpdate, InteractionMode, MessageQueue, ModelInfo, ModelSelection, SessionSummary,
+    SessionWorktree, SessionWorktreeState, TurnStatus, WorkModes, WorktreeProvenance,
+};
+use sphyrna_provider::Provider;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// The most bytes of a `request_id`.
+const REQUEST_ID_BYTES: usize = 256;
+
+/// What the entry decided, carried across the version check.
+struct Plan {
+    caller_turn: String,
+    provider_instance: String,
+    provider: Arc<dyn Provider>,
+    selection: ModelSelection,
+    modes: Option<WorkModes>,
+    project_id: Option<String>,
+    workspace: String,
+    worktree: Option<Box<SessionWorktree>>,
+    title: String,
+    fences: AdmissionFences,
+    /// The provider's configuration folder for the workspace, read off the lock.
+    home: Option<PathBuf>,
+}
+
+impl Engine {
+    /// Runs on a blocking thread: the version check in between holds no lock.
+    pub(super) fn agent_start_session(
+        &self,
+        scope: &CallerScope,
+        hash: &TokenHash,
+        start: StartSessionCall,
+    ) -> Result<AgentStart, AgentCallFailure> {
+        if start.message.trim().is_empty() {
+            return Err(invalid("Give the new Session a message to start with."));
+        }
+        if start
+            .request_id
+            .as_ref()
+            .is_some_and(|request| request.is_empty() || request.len() > REQUEST_ID_BYTES)
+        {
+            return Err(invalid(format!(
+                "`request_id` is 1 to {REQUEST_ID_BYTES} bytes."
+            )));
+        }
+        if start
+            .title
+            .as_ref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
+            return Err(invalid("Leave `title` out or give it some text."));
+        }
+        // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
+        let digest = start.request_id.as_ref().map(|_| digest(&start));
+        let (mut plan, admission) = {
+            let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
+            self.check_caller(&state, scope, hash)?;
+            let caller_turn = working_turn(&state, &scope.session_id)?;
+            if let Some(replay) = self.replay(&mut state, scope, &start, digest.as_deref())? {
+                return Ok(replay);
+            }
+            let plan = plan(&state, scope, caller_turn, &start)?;
+            let obstacle = state
+                .admit_while_updating(&plan.provider_instance)
+                .err()
+                .map(Obstacle::ProviderUpdating)
+                .or_else(|| {
+                    state
+                        .runtime_recovery_error
+                        .as_ref()
+                        .map(|error| Obstacle::RecoveryFailed(error.to_string()))
+                })
+                .or_else(|| {
+                    state
+                        .admit_during_branch_switch(&plan.workspace)
+                        .err()
+                        .map(Obstacle::SavedTargetUnavailable)
+                });
+            if let Some(obstacle) = obstacle {
+                return Err(self.refusal(obstacle, &plan.selection.provider));
+            }
+            let registry = Arc::new(StoreRuntimeRegistry::new(
+                Arc::downgrade(&self.0),
+                plan.provider_instance.clone(),
+            ));
+            let admission = Self::begin_admission(
+                &mut state,
+                Arc::downgrade(&self.0),
+                plan.provider.clone(),
+                PathBuf::from(&plan.workspace),
+                Some(registry),
+                None,
+                None,
+            );
+            (plan, admission)
+        };
+        // Off the lock: the adapter's folder read and the version check.
+        plan.home = plan
+            .provider
+            .configuration_directory(Path::new(&plan.workspace));
+        let (guard, result) = match admission {
+            Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
+            Err(error) => (None, AdmissionResult::Unavailable(error)),
+        };
+        let reply = self.commit_start(scope, hash, start, digest, plan, result);
+        // The admission's entry is removed under the lock, so only now.
+        drop(guard);
+        reply
+    }
+
+    /// The first receipt of this caller's `request_id`, or a conflict when
+    /// it came with other input.
+    fn replay(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        start: &StartSessionCall,
+        digest: Option<&str>,
+    ) -> Result<Option<AgentStart>, AgentCallFailure> {
+        let (Some(request_id), Some(digest)) = (start.request_id.as_deref(), digest) else {
+            return Ok(None);
+        };
+        let saved = match state.store.as_ref() {
+            Some(store) => store.agent_request(&scope.session_id, request_id),
+            None => return Err(endpoint_error()),
+        };
+        match saved {
+            Ok(None) => Ok(None),
+            Ok(Some((saved_digest, _))) if saved_digest != digest => Err(AgentCallError::new(
+                AgentErrorCode::RequestConflict,
+                "This request_id was used with other input. Use a new request_id for new work.",
+            )
+            .into()),
+            Ok(Some((_, payload))) => {
+                let mut receipt: AgentStart =
+                    serde_json::from_str(&payload).map_err(|_| endpoint_error())?;
+                receipt.replayed = true;
+                Ok(Some(receipt))
+            }
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                Err(endpoint_error())
+            }
+        }
+    }
+
+    fn commit_start(
+        &self,
+        scope: &CallerScope,
+        hash: &TokenHash,
+        start: StartSessionCall,
+        digest: Option<String>,
+        plan: Plan,
+        result: AdmissionResult,
+    ) -> Result<AgentStart, AgentCallFailure> {
+        let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
+        // The Turn fence: the caller's attachment and the very Turn that asked
+        // must still be live and working now.
+        let fenced = self.check_caller(&state, scope, hash).is_ok()
+            && working_turn(&state, &scope.session_id)
+                .is_ok_and(|turn| turn.id == plan.caller_turn);
+        if !fenced {
+            return Err(caller_not_active());
+        }
+        if let Some(replay) = self.replay(&mut state, scope, &start, digest.as_deref())? {
+            return Ok(replay);
+        }
+        let instance = plan.provider_instance.clone();
+        let obstacle = state
+            .obstacle_after_check(&CheckedStart {
+                path: AdmissionPath::AgentStart,
+                fences: &plan.fences,
+                checked_instance: &instance,
+                provider_instance: &instance,
+                result: &result,
+                draft: Default::default(),
+            })
+            .or_else(|| {
+                state
+                    .admit_during_branch_switch(&plan.workspace)
+                    .err()
+                    .map(Obstacle::SavedTargetUnavailable)
+            });
+        if let Some(obstacle) = obstacle {
+            return Err(self.refusal(obstacle, &plan.selection.provider));
+        }
+        let Some(descriptor) = state.providers.descriptor(&instance) else {
+            return Err(provider_unavailable(
+                "That provider instance is gone. Call capabilities for the available ones.",
+            ));
+        };
+        let session_id = id();
+        let timestamp = now();
+        let StartedTurn { turn, item, effect } = self.start_turn(
+            &state,
+            NewTurn {
+                background_task_id: None,
+                opening_notice: None,
+                session_id: session_id.clone(),
+                turn_position: 0,
+                item_position: 0,
+                model_selection: plan.selection.clone(),
+                work_modes: plan.modes.clone(),
+                runtime_mode: RuntimeModeLabel::FromWorkModes {
+                    fallback: descriptor.runtime_mode,
+                },
+                provider_instance: instance.clone(),
+                workspace: PathBuf::from(&plan.workspace),
+                text: start.message.clone(),
+                attachment_summaries: None,
+                attachment_input: vec![],
+                skills: vec![],
+                conversation_reference: None,
+                timestamp,
+            },
+        );
+        let reply = AgentStart {
+            session_id: session_id.clone(),
+            turn_id: turn.id.clone(),
+            provider_instance: instance.clone(),
+            provider: descriptor.name.clone(),
+            model: plan.selection.model.clone(),
+            effort: plan.selection.effort.clone(),
+            runtime_mode: turn
+                .work_modes
+                .as_ref()
+                .map(|modes| modes.runtime_mode.clone()),
+            interaction_mode: turn.work_modes.as_ref().map(|modes| modes.interaction_mode),
+            replayed: false,
+        };
+        let summary = SessionSummary {
+            provider_config_home: plan.home.clone(),
+            next_model_selection: None,
+            steerable_turn_id: None,
+            latest_steer: None,
+            next_work_modes: turn.work_modes.clone(),
+            queue: MessageQueue::default(),
+            project_id: plan.project_id.clone(),
+            pinned: false,
+            unread: false,
+            id: session_id.clone(),
+            title: plan.title.clone(),
+            workspace: plan.workspace.clone(),
+            provider: descriptor.name,
+            provider_instance: instance.clone(),
+            provider_conversation_reference: None,
+            continuation_unavailable_reason: Some(
+                "This Session cannot be continued because its provider \
+                 conversation was not confirmed"
+                    .into(),
+            ),
+            created_at_ms: timestamp,
+            last_activity_at_ms: timestamp,
+            latest_turn_status: TurnStatus::Working,
+            latest_turn_preview: None,
+            latest_model_selection: plan.selection.clone(),
+            pending_requests: 0,
+            pending_questions: 0,
+            archive: None,
+            restored_at_ms: None,
+            limit: None,
+            worktree: plan.worktree.clone(),
+            created_by_session_id: Some(scope.session_id.clone()),
+        };
+        let payload = serde_json::to_string(&reply).map_err(|_| endpoint_error())?;
+        let record =
+            start
+                .request_id
+                .as_deref()
+                .zip(digest.as_deref())
+                .map(|(request_id, digest)| AgentRequestRecord {
+                    caller_session_id: &scope.session_id,
+                    request_id,
+                    input_digest: digest,
+                    payload: &payload,
+                });
+        let changes = vec![
+            EntityUpdate::SessionChanged { session: summary },
+            EntityUpdate::TurnChanged {
+                session_id: session_id.clone(),
+                turn,
+            },
+            EntityUpdate::ItemChanged {
+                session_id: session_id.clone(),
+                item,
+            },
+        ];
+        if !self.transition_recording(&mut state, changes, None, true, record.as_ref()) {
+            return Err(endpoint_error());
+        }
+        let observed = match &result {
+            AdmissionResult::Completed(Ok(Some(version))) => Some(version.version.clone()),
+            _ => None,
+        };
+        let check_generation = plan.fences.check_generation;
+        self.execute(
+            &mut state,
+            effect,
+            Some(PreparedVersion {
+                workspace: PathBuf::from(&plan.workspace),
+                model_selection: Some(plan.selection),
+                work_modes: plan.modes,
+                provider: plan.provider,
+                provider_instance: instance.clone(),
+                fences: plan.fences,
+                result,
+            }),
+        );
+        // A title the agent chose is kept: no generated one replaces it.
+        if start.title.is_some() {
+            state.cancel_title(&session_id);
+        }
+        if let Some(version) = observed {
+            self.observe_provider_version(&mut state, &instance, check_generation, &version);
+        }
+        Ok(reply)
+    }
+
+    /// The refusal for an obstacle the user's first message would meet.
+    fn refusal(&self, obstacle: Obstacle, provider: &str) -> AgentCallFailure {
+        let reason = match &obstacle {
+            Obstacle::ProviderInstanceUnavailable => {
+                return provider_unavailable(
+                    "That provider instance is gone. Call capabilities for the available ones.",
+                );
+            }
+            Obstacle::ProviderUpdating(_) => AgentAdmissionReason::ProviderUpdating,
+            Obstacle::UpdatedDuringCheck
+            | Obstacle::SetupChanged
+            | Obstacle::ProfileChanged
+            | Obstacle::WorkModeChanged
+            | Obstacle::ModelSelectionChanged
+            | Obstacle::AttachmentsUnsupported => AgentAdmissionReason::ProviderChanged,
+            Obstacle::RecoveryFailed(_) => AgentAdmissionReason::RecoveryPending,
+            Obstacle::CheckCancelled | Obstacle::CheckUnavailable(_) | Obstacle::CheckFailed(_) => {
+                AgentAdmissionReason::VersionCheckFailed
+            }
+            Obstacle::Incompatible(_) => AgentAdmissionReason::ProviderIncompatible,
+            Obstacle::SavedTargetUnavailable(_) => AgentAdmissionReason::WorkspaceUnavailable,
+        };
+        let message = match self.decide_admission(AdmissionPath::AgentStart, obstacle, provider) {
+            super::admission::AdmissionVerdict::Refuse(message)
+            | super::admission::AdmissionVerdict::Pause(message)
+            | super::admission::AdmissionVerdict::FailTurn(message) => message,
+            super::admission::AdmissionVerdict::Wait => "The provider is not ready.".into(),
+        };
+        AgentCallFailure::Refused(AgentCallError {
+            code: AgentErrorCode::NotAdmitted,
+            message: format!("{message} Nothing was started; try again later."),
+            retryable: false,
+            reason: Some(reason),
+        })
+    }
+}
+
+/// The new Session's settings from the input and the caller's working Turn.
+fn plan(
+    state: &State,
+    scope: &CallerScope,
+    caller_turn: sphyrna_contracts::Turn,
+    start: &StartSessionCall,
+) -> Result<Plan, AgentCallFailure> {
+    let caller = &state
+        .sessions
+        .get(&scope.session_id)
+        .ok_or_else(caller_not_active)?
+        .summary;
+    let instance = start
+        .provider_instance
+        .clone()
+        .unwrap_or_else(|| caller.provider_instance.clone());
+    let same_instance = instance == caller.provider_instance;
+    let (Some(provider), Some(descriptor)) = (
+        state.providers.adapter(&instance),
+        state.providers.descriptor(&instance),
+    ) else {
+        return Err(provider_unavailable(
+            "There is no such provider instance. Call capabilities for the available ones.",
+        ));
+    };
+    let check = state.provider_checks.get(&instance);
+    let models: &[ModelInfo] = match check {
+        Some(check) if check.availability.is_some() && check.error.is_none() && !check.checking => {
+            check
+                .availability
+                .as_ref()
+                .map_or(&[][..], |availability| &availability.models)
+        }
+        _ => {
+            return Err(provider_unavailable(format!(
+                "{} Call capabilities for the available providers.",
+                check
+                    .and_then(|check| check.error.clone())
+                    .unwrap_or_else(|| "That provider has not passed its check.".into())
+            )));
+        }
+    };
+    let inherited = &caller_turn.model_selection;
+    let (model, info) = match &start.model {
+        Some(model) => match models.iter().find(|info| &info.id == model) {
+            Some(info) => (model.clone(), Some(info)),
+            None => {
+                return Err(model_unavailable(
+                    "That model is not offered there. Call capabilities for the available models.",
+                ));
+            }
+        },
+        None if same_instance => (
+            inherited.model.clone(),
+            models.iter().find(|info| info.id == inherited.model),
+        ),
+        None => match models.first() {
+            Some(info) => (info.id.clone(), Some(info)),
+            None => {
+                return Err(provider_unavailable(
+                    "That provider lists no models. Call capabilities for the available ones.",
+                ));
+            }
+        },
+    };
+    let offers = |effort: &String| info.is_none_or(|info| info.efforts.contains(effort));
+    let effort = match &start.effort {
+        Some(effort) if !offers(effort) => {
+            return Err(model_unavailable(format!(
+                "That model offers the efforts {}.",
+                info.map(|info| info.efforts.join(", ")).unwrap_or_default()
+            )));
+        }
+        Some(effort) => Some(effort.clone()),
+        // An inherited effort the model does not offer leaves its default.
+        None => inherited.effort.clone().filter(offers),
+    };
+    let caller_level = permission_level(
+        state,
+        &caller.provider_instance,
+        caller_turn.work_modes.as_ref(),
+    );
+    let interaction_mode = caller_turn
+        .work_modes
+        .as_ref()
+        .map_or(InteractionMode::Default, |modes| modes.interaction_mode);
+    let escalation = |message: &str| -> AgentCallFailure {
+        AgentCallError::new(AgentErrorCode::PermissionEscalationDenied, message).into()
+    };
+    let modes = match provider.work_mode_catalog() {
+        None if start.permission_level.is_some() => {
+            return Err(invalid(
+                "That provider has no permission levels; leave `permission_level` out.",
+            ));
+        }
+        None if wider(None, caller_level) || interaction_mode == InteractionMode::Plan => {
+            return Err(escalation(
+                "That provider cannot be held to your permission level or Plan.",
+            ));
+        }
+        None => None,
+        Some(catalog) => {
+            let runtime_mode = match &start.permission_level {
+                Some(asked) => {
+                    let mode = catalog
+                        .runtime_modes
+                        .iter()
+                        .find(|mode| &mode.id == asked)
+                        .ok_or_else(|| {
+                            invalid(
+                                "That permission level is not offered there. Call capabilities for the provider's levels.",
+                            )
+                        })?;
+                    if wider(Some(mode.level), caller_level) {
+                        return Err(escalation(
+                            "That permission level is wider than yours. Choose yours or a narrower one.",
+                        ));
+                    }
+                    mode.id.clone()
+                }
+                None => {
+                    let own = caller_turn
+                        .work_modes
+                        .as_ref()
+                        .map(|modes| modes.runtime_mode.as_str());
+                    let allowed = || {
+                        catalog
+                            .runtime_modes
+                            .iter()
+                            .filter(|mode| !wider(Some(mode.level), caller_level))
+                    };
+                    // The caller's own mode where offered, else the broadest
+                    // one no wider than it.
+                    allowed()
+                        .find(|mode| same_instance && Some(mode.id.as_str()) == own)
+                        .or_else(|| allowed().max_by_key(|mode| rank(mode.level)))
+                        .map(|mode| mode.id.clone())
+                        .ok_or_else(|| {
+                            escalation(
+                                "That provider offers no permission level as narrow as yours.",
+                            )
+                        })?
+                }
+            };
+            if interaction_mode == InteractionMode::Plan && !catalog.supports_plan {
+                return Err(escalation(
+                    "You work in Plan and that provider has no Plan; choose a provider that does.",
+                ));
+            }
+            Some(WorkModes {
+                runtime_mode,
+                interaction_mode,
+            })
+        }
+    };
+    // A Session in a ready linked worktree shares it; the new Session did not make it.
+    let worktree = caller
+        .worktree
+        .as_ref()
+        .filter(|binding| binding.state == SessionWorktreeState::Ready)
+        .map(|binding| {
+            Box::new(SessionWorktree {
+                provenance: WorktreeProvenance::Reused,
+                ..(**binding).clone()
+            })
+        });
+    Ok(Plan {
+        caller_turn: caller_turn.id,
+        fences: AdmissionFences::capture(state, &instance),
+        home: None,
+        provider_instance: instance,
+        provider: provider.for_turn(),
+        selection: ModelSelection {
+            provider: descriptor.name,
+            model,
+            effort,
+        },
+        modes,
+        project_id: caller.project_id.clone(),
+        workspace: caller.workspace.clone(),
+        worktree,
+        title: start
+            .title
+            .as_ref()
+            .map(|title| title.trim().to_string())
+            .unwrap_or_else(|| session_title::fallback(&start.message)),
+    })
+}
+
+/// The digest of everything but the `request_id` itself, which tells a
+/// retry of the same call from new work under the same id.
+fn digest(start: &StartSessionCall) -> String {
+    let input = StartSessionCall {
+        request_id: None,
+        ..start.clone()
+    };
+    let encoded = serde_json::to_vec(&input).unwrap_or_default();
+    Sha256::digest(&encoded)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn provider_unavailable(message: impl Into<String>) -> AgentCallFailure {
+    AgentCallError::new(AgentErrorCode::ProviderUnavailable, message).into()
+}
+
+fn model_unavailable(message: impl Into<String>) -> AgentCallFailure {
+    AgentCallError::new(AgentErrorCode::ModelUnavailable, message).into()
+}

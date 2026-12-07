@@ -184,6 +184,30 @@ Nothing here opens a window.
      not refused by a changing draft and leaves the selection alone; Session,
      Turn and creator commit together; `request_id` returns the first receipt
      with `replayed`, also after an engine restart, and refuses changed input.
+     Built on 2026-12-07 in `agent_session_start`, with `AdmissionPath::AgentStart`
+     (refused like a first message, never fenced by the draft). The entry and
+     the commit are two holds of the lock on one blocking thread; between
+     them the adapter's configuration folder read and the version check run
+     with no lock, and the commit requires the very Turn captured at entry
+     to be working. The store moved to schema 15 in its own commit:
+     `agent_requests` (calling Session, `request_id`, input digest, first
+     receipt), written in the same transaction as the Session, and
+     `SessionSummary.created_by_session_id`, generated into TypeScript.
+     Checks in `agent_calls_tests`: inherited settings, creator, untouched
+     selection and draft, the started Session working on after its creator's
+     Stop; escalation, unknown level, model, effort and provider refused with
+     nothing created (failing without the ceiling); a narrower level, an
+     explicit model and title; step-down on an instance without the caller's
+     level; Plan inherited and refused where the target has none; a draft
+     change during the check not refusing (failing without the
+     `AgentStart` exclusion) and a caller settling during the check
+     committing nothing (failing without the fence); `request_id` replayed,
+     conflicting, and replayed after a restart (failing when receipts do not
+     survive one). `history_store`'s
+     `schema_14_stores_gain_agent_request_receipts_and_keep_their_history`
+     fails without the step. The scripted Claude Code (in Plan) and
+     Antigravity peers now ask for all five tools; their `agent_endpoint`
+     suites fail when a name is missing from `AGENT_TOOLS`.
    Endpoint tests map each error code to an `isError` result.
 4. **Quit and restart.** Engine and host tests: Quit revokes every credential,
    drops open calls and closes the listener; a relaunch issues new tokens on a
@@ -253,6 +277,21 @@ Session, durable, with `replayed`.
 
 ## Implementation review
 
+- **Slice 3** (2026-12-07) is on `main` in four commits (3a reads, 3b stop,
+  the schema 15 store step, 3c start); not reviewed yet. Per-request costs
+  it adds: `read_session` reads at most `limit + 1` (51) message rows
+  through a partial index plus at most two Turn rows, each text's first
+  part only (64 KiB at most), under the lock; `wait` costs one lock hold
+  per read, a read per change to its Turn or per lag (each O(1) in memory
+  plus at most two indexed rows), and an enum match per engine event while
+  it waits; `stop_session` is the user's Stop plus a catalog lookup;
+  `start_session` hashes its input (up to the 1 MiB body) before the lock,
+  holds a blocking thread through the version check like a first message,
+  and reads one receipt row by primary key at entry and commit. How many
+  Sessions an agent starts is bounded only by what admission already
+  enforces for the user (one blocking thread per start while its check
+  runs, the endpoint's 32 connections, each serving one request at a
+  time, and the provider's own process caps); there is no per-agent limit.
 - **State:** slice 1 is on `main` (since `3e2363f3`): the endpoint crate,
   `agent_credentials`, `agent_calls`, the attachment hook in
   `provider_runtime`, Quit revocation in `lib.rs`, the host's
@@ -337,4 +376,4 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-Slice 3c, `start_session`.
+Slice 4, Quit and restart.

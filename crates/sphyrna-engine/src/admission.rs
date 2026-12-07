@@ -19,6 +19,9 @@ pub(super) enum AdmissionPath {
     /// Continuing a Turn stopped by a usage limit (GEN-72); refused like a
     /// restart continuation.
     LimitContinuation,
+    /// An agent's `start_session` (GEN-300): refused like a first message,
+    /// but with explicit settings, so the user's draft never fences it.
+    AgentStart,
 }
 
 /// Something that keeps new work from starting now.
@@ -186,11 +189,12 @@ impl State {
         // The draft's setup belongs to a first message, and to other work only
         // when it targets the draft's provider instance.
         if checked_instance != provider_instance
-            || ((*path == AdmissionPath::FirstMessage
-                || self
-                    .draft
-                    .as_ref()
-                    .is_some_and(|draft| draft.provider_instance == *provider_instance))
+            || (*path != AdmissionPath::AgentStart
+                && (*path == AdmissionPath::FirstMessage
+                    || self
+                        .draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.provider_instance == *provider_instance))
                 && fences.draft_changed(self))
         {
             return Some(Obstacle::SetupChanged);

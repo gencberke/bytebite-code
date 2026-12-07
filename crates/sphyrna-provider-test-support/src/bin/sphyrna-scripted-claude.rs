@@ -48,6 +48,14 @@ const MESSAGE: &str = "22222222-2222-4222-8222-222222222222";
 const INIT: &str = "44444444-4444-4444-8444-444444444444";
 const RESULT: &str = "55555555-5555-4555-8555-555555555555";
 const REQUEST: &str = "permission-1";
+/// The app's tools, asked for one after another when Claude asks (GEN-300).
+const APP_TOOLS: [&str; 5] = [
+    "capabilities",
+    "read_session",
+    "wait",
+    "stop_session",
+    "start_session",
+];
 const TOOL: &str = "tool-1";
 const RESPONSE: &str = "Hello, world.";
 static STREAM_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -503,12 +511,19 @@ impl Peer {
                 &self.directory.join("agent-calls.jsonl"),
                 &json!({"pid": std::process::id(), "mode": self.options.permission_mode, "asked": true}),
             )?;
-            return send(json!({"type":"control_request", "request_id":REQUEST,
-                "request":{"subtype":"can_use_tool", "tool_name":"mcp__bytebite-code__capabilities",
-                "tool_use_id":TOOL, "input":{}, "permission_suggestions":[]}}))
-            .map(|()| true);
+            return self.ask_app_tool(0).map(|()| true);
         }
         self.call_agent_endpoint().map(|()| true)
+    }
+
+    /// Ask for each of the app's tools in turn; the call follows the last.
+    fn ask_app_tool(&self, index: usize) -> Result<(), String> {
+        send(
+            json!({"type":"control_request", "request_id":format!("agent-tool-{index}"),
+            "request":{"subtype":"can_use_tool",
+            "tool_name":format!("mcp__bytebite-code__{}", APP_TOOLS[index]),
+            "tool_use_id":TOOL, "input":{}, "permission_suggestions":[]}}),
+        )
     }
 
     /// The call itself, with the header `mcp_set_servers` handed over.
@@ -1335,15 +1350,25 @@ impl Peer {
         if self.scenario == Scenario::ChildRequests {
             return append_journal(&self.directory.join("child-responses.jsonl"), response);
         }
+        let app_tool = response["request_id"]
+            .as_str()
+            .and_then(|id| id.strip_prefix("agent-tool-"))
+            .and_then(|index| index.parse::<usize>().ok());
         if matches!(
             self.scenario,
             Scenario::AgentEndpoint | Scenario::AgentEndpointLeak
-        ) && response["request_id"] == REQUEST
+        ) && let Some(index) = app_tool
             && self.active
             && !self.finished
         {
             if response["response"]["behavior"] != "allow" {
-                return Err("the app's tool was not allowed".into());
+                return Err(format!(
+                    "the app's tool {} was not allowed",
+                    APP_TOOLS[index]
+                ));
+            }
+            if index + 1 < APP_TOOLS.len() {
+                return self.ask_app_tool(index + 1);
             }
             return self.call_agent_endpoint();
         }
