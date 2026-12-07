@@ -306,6 +306,36 @@ windows: run only the named ones, after saying so.
    `pnpm --dir apps/desktop test:file tests/history-child-work.test.tsx`
    only if the UI changes (it should not). Native: a scripted OC5 subagent
    case on GEN-68's pattern, and live OL6.
+
+   Built (2026-12-07), after the live probe (see
+   [Subagents on OpenCode](#subagents-on-opencode)). The probe changed the
+   shape: OpenCode 2.4.5 runs every child in the background, the prompt ends
+   while it works and Stop does not end it. `sphyrna-acp` gained, additively,
+   `initialize_with_meta` (the opt-in; Antigravity's `initialize` unchanged)
+   and `leave_idle_observing` / `wait_for_exit_observing`, which hand
+   notifications to the caller. The OpenCode crate adds `subagent.rs`
+   (`Children`, kept by the runtime across Turns): `child_update` statuses
+   and updates become `ProviderEvent::Subagent` and `ProviderEvent::Child`;
+   the `subagent` call is the child (role `agent`, brief `prompt`, model
+   when named), linked by the call's `rawOutput.metadata.sessionID` and, at
+   creation, to the only unlinked launch of its caller; a failed launch is
+   its tool row; a child's request is attributed by its `_meta` or prefix; a
+   plain update carrying a child's `_meta` is dropped. When a Turn ends, also
+   by Stop, each child still working is marked background
+   (`SubagentEvent.background`), and the runtime, given the engine's
+   background channel, reads between Turns (`wait_for_activity`) and passes
+   child reports through `BackgroundChannel::emit_subagent`; without a
+   channel it drains unread as before. No engine, contract or UI change.
+   Checks: `sphyrna-opencode::process` (34; the three subagent cases and the
+   opt-in assertion failed on the old adapter, and the subagent case also
+   with only the plain-update guard removed), `sphyrna-opencode::engine_sessions`
+   (10; the three subagent cases failed on the old adapter, and the
+   between-Turns case also with only the between-Turn reader removed),
+   `sphyrna-opencode::sphyrna_opencode` (9), `sphyrna-acp` (23),
+   `sphyrna-antigravity::process` (30), `pnpm check:rust-boundaries`; live
+   OL6 once (spec, Acceptance scenarios). Not done: OC5 (native, not run
+   here); `history-child-work.test.tsx` not needed (no UI change). Open
+   points for the lead are under [Subagents on OpenCode](#subagents-on-opencode).
 5. **Learned effort.** When a Session's `configOptions` report
    an `effort` option for the current model, the adapter sends
    `ModelOptionsReported {model, efforts, default_effort, labels}`; the engine
@@ -381,7 +411,8 @@ windows: run only the named ones, after saying so.
    Usage-limit resume needs no words on screen (decision B): the specs
    record that Resume is not offered for OpenCode Sessions.
 9. **Native and live acceptance.** Live OL1–OL5 ran with slice 4 through the
-   engine on 2026-12-07 (spec, Acceptance scenarios); OL6 waits for slice 4b.
+   engine on 2026-12-07 (spec, Acceptance scenarios); OL6 ran with slice 4b
+   the same day.
    Scripted native cases (name, then run only
    these, after saying so): OC1 an edit approval answered Allow once; OC2 a
    question form answered on one card; OC3 Stop during an approval, with no
@@ -552,7 +583,10 @@ decisions 8 and 9:
 Read on 2026-12-06 from the JavaScript embedded in the installed 2.4.2 binary
 (`strings` over `~/.opencode/bin/opencode`, searched for
 `child-session-updates`, `opencode/session/child_update` and
-`opencode/child-session`). Nothing here was observed live.
+`opencode/child-session`). Observed with 2.4.5 on 2026-12-07 (GEN-302 slice
+4b; [findings](../reference/opencode-protocol-findings.md#child-sessions-observed-245)):
+the shapes below held, with the corrections under "Observed" at the end of
+this section.
 
 **What OpenCode sends.**
 
@@ -599,11 +633,48 @@ Read on 2026-12-06 from the JavaScript embedded in the installed 2.4.2 binary
    Turn.
 5. A scripted peer that emits these notifications, and OC5 and OL6.
 
-**Needs a live probe** (OL6, on the owner's model at `low`; not run): the
+**Needs a live probe** (OL6, on the owner's model at `low`): the
 delegating tool's name and fields; the exact params of each status and
 update; whether a child's request carries the prefix and the root
 `sessionId`; whether the prompt waits for open children; what Stop does to a
 running child; whether a child's work replays on `session/load`.
+
+**Observed** (2026-12-07, OpenCode 2.4.5, three probe runs once each and
+live OL6): the tool is `subagent` (kind `think`) with input `{agent,
+description, prompt}` and returns at once naming the child in
+`rawOutput.metadata.sessionID`; `created` arrives while it runs, `running`
+after it; a child's request has the root `sessionId`, the prefixed id and
+the child's `_meta`; **the prompt does not wait for its children**, and
+**Stop ends the prompt but not a child**, which runs to its own end; after a
+child ends OpenCode wakes the conversation, whose reply arrives with no
+prompt and no end signal; `session/load` replays none of a child's work. So
+"Stop cancels children with the Turn" (step 4 above) does not hold: the
+build marks a child still working as background work, as GEN-68 does for a
+child that outlives its Turn.
+
+**Open points for the lead** (from the build; each changes product
+behaviour):
+
+1. *A child's approval between Turns is refused.* A child usually asks
+   after its Turn ended (observed: the first request 1.2 s after the prompt
+   result), and GEN-68 refuses a background child's Request between Turns,
+   so in Manual and Accept edits a child cannot run a command or edit that
+   asks. Options: keep the parent's Turn open while its children run (a
+   departure from T3 Code, which shows them as background work with a later
+   run), or let the engine answer a background child's Request between
+   Turns (a GEN-68 change).
+2. *The conversation's reply after a child ends is not shown.* T3 Code shows
+   it as a provider-started run; over ACP it has no prompt and no end signal,
+   so a provider-origin Turn could not be settled. It stays in OpenCode's own
+   history.
+3. *A background child does not hold the runtime.* It is not carried by a
+   background task of kind `agent`, so the idle runtime can still be closed
+   after 30 minutes or by a change of launch (Full access), which ends the
+   child unseen (its entry then shows lost). Emitting an `agent` background
+   task per child would hold it; no `Stop` reaches an OpenCode child, so
+   "Stop tasks and send" could not end one.
+4. *Agents defined in Markdown files* are not listed by `debug config`, so
+   their own rules are not repeated in Manual (see decision A).
 
 ## Probes run for this plan
 
@@ -682,12 +753,19 @@ followed on 2026-12-07 (fast-forward ending at `97613415`); `pnpm check
 Slice 2 followed on 2026-12-07 (see its entry under [Slices](#slices)), and
 slice 4, Turns, the same day, beside slice 3's rows. With Turns working and
 the rows built, OpenCode was registered in `main.rs` beside Antigravity,
-and slice 5 followed with Turn usage and the Stop fix. Next: slices 4b, 6
-and 7. Questions A and B are decided (see
+and slice 5 followed with Turn usage and the Stop fix, and slice 4b with
+OpenCode's subagents. Next: slices 6 and 7, and the lead's answers to the
+open points under [Subagents on OpenCode](#subagents-on-opencode).
+Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
 ## Implementation review
 
+- **Slice 4b state:** `review required`. Built and checked on 2026-12-07
+  (see slice 4b); no independent review yet. Points for the reviewer: the
+  runtime keeping frames between Turns when it has a background channel
+  (no unobserved drain), the launch-to-child linking, children marked
+  background at every Turn end, and the four open points.
 - **Slice 5 state:** `review required`. Built and checked on 2026-12-07
   (see slice 5), with Turn usage (`7b2e515a`) and the fix that settles tool
   calls a stopped Turn leaves open (`c5d35b33`); no independent review yet.

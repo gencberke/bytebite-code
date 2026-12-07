@@ -3,9 +3,10 @@
 Status: agreed; the ACP client additions, the adapter's checks, descriptor
 and work-mode catalog (GEN-302 slice 2), Turns (slice 4: launch per mode,
 settings, approvals, questions, withdrawn requests, Stop and resume, Turn
-usage, scripted and live acceptance) and efforts learned from Sessions
-(slice 5) are on `main`. Subagents (slice 4b), the slash menu list (slice 6)
-and the agent endpoint (slice 7) are not built. Its visible rows exist (slice 3) and wait for the owner, and the
+usage, scripted and live acceptance), efforts learned from Sessions
+(slice 5) and OpenCode's own subagents (slice 4b, scripted and live OL6) are
+on `main`. The slash menu list (slice 6) and the agent endpoint (slice 7)
+are not built. Its visible rows exist (slice 3) and wait for the owner, and the
 real app registers the provider since 2026-12-07. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
@@ -95,7 +96,7 @@ OpenCode's shared background service during a Turn.
 | Steering a running Turn | later | Advertised in `initialize`; not tried |
 | Rollback | no | Not offered over ACP |
 | Fork | later | Advertised in `initialize`; not tried. Belongs to [Session fork](session-fork.md) |
-| Subagents | yes (owner, 2026-12-06) | OpenCode delegates to child sessions. Their updates reach the client as described in [Subagents](#subagents) (read from the 2.4.2 source; not yet observed live). Shown as [provider subagents](provider-subagents.md) shows them for the other providers |
+| Subagents | yes (owner, 2026-12-06) | OpenCode delegates to child sessions, which run in the background. Their updates reach the client as described in [Subagents](#subagents) (observed with 2.4.5, live OL6, 2026-12-07). Shown as [provider subagents](provider-subagents.md) shows them for the other providers |
 | Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
 
 ## Runtime modes
@@ -188,29 +189,83 @@ so no permission rule is saved. An approval offers Allow once and Deny.
 
 ## Subagents
 
-Read from the embedded source of OpenCode 2.4.2 on 2026-12-06; not observed
-live (see the [plan](../plans/opencode-adapter.md#subagents-on-opencode)).
+Observed with 2.4.5 on 2026-12-07 unless marked read (GEN-302 slice 4b; the
+[findings](../reference/opencode-protocol-findings.md#child-sessions-observed-245)
+hold the runs). Built as below and as
+[provider subagents](provider-subagents.md#per-provider) describes.
 
-- A child is an OpenCode session whose parent is the client's session or one
-  of its children. Depth is 1 for a direct child.
-- The client opts in with `clientCapabilities._meta["opencode/child-session-updates"]: true`
-  in `initialize`. The adapter opts in. Every child then reports through the
-  extension notification `opencode/session/child_update` with
-  `{rootSessionId, childSessionId, parentSessionId, depth, title?, type, …}`:
+- A child is an OpenCode session whose parent is the conversation or one of
+  its children. The adapter opts in with
+  `clientCapabilities._meta["opencode/child-session-updates"]: true` at
+  `initialize`, so every child reports through the extension notification
+  `opencode/session/child_update` with `{rootSessionId, childSessionId,
+  parentSessionId, depth, title, type, …}`:
   - `type: "status"` with `status` `created`, `running`, `completed`,
-    `interrupted`, or `failed` with an `error`;
+    `interrupted`, or `failed` with an `error` (`interrupted` and `failed`
+    read from the bundle);
   - `type: "update"` with `update`, an ordinary session update of the child
-    (message and thought chunks, tool calls), whose `_meta["opencode/child-session"]`
-    names the child, whose tool call ids are prefixed `<childSessionId>:` and
-    whose titles are prefixed with the child's title.
-- Without the opt-in, only children started in the current Turn report, as
-  ordinary `session/update`s of the parent with the same `_meta` and
-  prefixes, and with no status changes.
-- A child's permission request and question form are asked of the client like
-  the parent's, while the child is open.
-- The adapter maps a `created` status to a new subagent, later statuses to its
-  state, and each update to that child's own work, as
-  [provider subagents](provider-subagents.md) describes.
+    (message and thought chunks, tool calls), whose
+    `_meta["opencode/child-session"]` names the child, whose tool call ids
+    are prefixed `<childSessionId>:` and whose titles are prefixed with the
+    child's title.
+- The model delegates with the `subagent` tool, input `{agent, description,
+  prompt}` (`model` and a follow-up's `sessionID` read from the bundle). The
+  call completes at once, its `rawOutput.metadata.sessionID` naming the
+  child; the child's `created` status comes while the call runs and its
+  `title` is the call's `description`.
+- **Children run in the background.** The prompt ends while its children
+  still work, and Stop (`session/cancel`) ends the prompt but not a child,
+  which goes on to its own end. After a child ends, OpenCode wakes the
+  conversation on its own with the child's last reply; that run's reasoning
+  and reply arrive as plain `session/update`s with no prompt and no end
+  signal.
+- A child's permission request and question form come through
+  `session/request_permission` and `elicitation/create` on the conversation
+  (the root `sessionId`), with the prefixed tool call id and, for a
+  permission, the child's `_meta`.
+- Without the opt-in (read from the bundle), only children started in the
+  current prompt report, as plain `session/update`s of the conversation with
+  the same `_meta` and prefixes, and no status.
+
+What the adapter does:
+
+- `created` (or a child's first report of any kind) records a running child
+  under its reference, the child's session id, with its parent child when
+  `parentSessionId` is not the conversation and its title. The `subagent`
+  call is shown as that child, never as a tool row: its `agent` is the role,
+  `prompt` the brief and `model` the model when given; the call's result
+  names the child, and a child created while only one launch from its
+  caller is unlinked takes that launch's facts at once. A follow-up names an
+  existing child and changes no brief. A launch that fails without a child
+  is shown as the failed call it is.
+- `running` after an end is new work on the child (`reopen`); `completed`,
+  `interrupted` (stopped) and `failed` (with the error's message as the
+  reason) end it, closing its reply and settling a call it left open.
+- A child's updates are its own work: its reply and reasoning stream as its
+  Items and its tool calls are mapped as the conversation's are, titled
+  without the child's prefix. A plain `session/update` that carries a child's
+  `_meta` is never the conversation's reply or work; it is dropped.
+- A request whose tool call names a child (its `_meta`, else its prefix) is
+  that child's Request, answered on its own request id as any other.
+- When the Turn ends, also by Stop, a child still working is marked as
+  background work; its reply so far closes and its running calls stay open,
+  since OpenCode keeps it running. The
+  runtime then reads between Turns and passes each child's reports to the
+  engine, until the child reports its end or the runtime ends. A child's
+  request between Turns is refused, since no Turn can answer it (GEN-68); a
+  child's report while a later Turn's settings are being applied is not read.
+- The conversation's own reply after a child ends, arriving between Turns,
+  is not shown (no prompt and no end signal carry it). It is in OpenCode's
+  history of the conversation.
+- The child's result is not reported apart from its own reply, which is its
+  last message; the child's outcome is.
+
+Four points the build leaves to the lead, each changing what the user sees,
+are listed in the [plan](../plans/opencode-adapter.md#subagents-on-opencode):
+a child's approvals between Turns are refused, so in Manual a background
+child cannot run what asks; the conversation's own reply after a child ends
+is not shown; a background child does not hold the runtime; and agents
+defined in Markdown files keep their own allows in Manual.
 
 ## Entities
 
@@ -264,6 +319,7 @@ The differences:
 | Stopping | `session/request_permission` or `elicitation/create` already sent before the cancel arrived | Stopping | Not shown and not answered, since OpenCode withdraws it with `$/cancel_request` like any open request; one still open at the prompt result is answered cancelled there (GEN-302, outside review 3) |
 | Stopping | `session/update` | Stopping | Read as while Running: OpenCode fails the calls the cancel ended ("Command interrupted by the user", observed), and a call failed after Stop shows interrupted, as T3 Code shows it |
 | Waiting | `$/cancel_request` for a shown Request without a Stop | Running | The Request closes as withdrawn |
+| Running or Stopping | The prompt ends while a child works | Ready | The child stays running as background work; OpenCode keeps it going after a Stop too (observed with 2.4.5) |
 
 During `session/load`, OpenCode replays saved history as updates before it
 replies. The adapter drops every update that arrives before the load reply.
@@ -285,6 +341,9 @@ stays declined. A shutdown leaves them to startup recovery.
 | `tool_call` / `tool_call_update` with kind `edit` | File change. The diff comes from the permission request's `diff` block or, when no request was made, from `rawInput {path, content}`; the completed update carries none |
 | `tool_call` / `tool_call_update` with kind `execute` | Command, titled from `rawInput.command`, with its output from the update's content |
 | `tool_call` named `question` | No item |
+| `tool_call` named `subagent` | The child it starts (see [Subagents](#subagents)); a failed launch with no child is a tool row |
+| `opencode/session/child_update` | The child's record and state, or one update of its own work |
+| `session/update` with `_meta["opencode/child-session"]` | Dropped; never the conversation's reply |
 | Other tool calls | Tool activity, titled from `title` |
 | `usage_update {used, size, cost}` | Latest context usage. The cost is not shown |
 | Prompt result `usage` | Turn usage (source `openCodePromptResult`), complete for a completed Turn and partial for a stopped one. OpenCode counts it for the Turn alone (`usage.turn`, summed over the Turn's steps). Its `inputTokens` leave out cached reads and cache writes and its `outputTokens` leave out thinking (read from the 2.4.5 bundle, where input is `nonCachedInputTokens` and output the visible output; the cache-read part confirmed live), so input is `inputTokens + cachedReadTokens + cachedWriteTokens` and output `outputTokens + thoughtTokens`, with reads, writes and thinking as their subsets (GEN-302, 2026-12-07) |
@@ -308,6 +367,8 @@ Tool text is bounded as for the other adapters.
 8. The adapter writes no OpenCode configuration file and leaves no process
    running that it did not start and own.
 9. Saved history is readable without launching OpenCode.
+10. A child's work never joins the conversation's reply or work, also when
+    it arrives as the conversation's own update.
 
 ## Failure modes
 
@@ -356,6 +417,17 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   command ends interrupted, also when OpenCode never reports its end.
 - A process exiting without a result, a malformed frame and a provider
   failure fail the Turn; the failure carries no usage limit.
+- Subagents (slice 4b, scenarios `subagent`, `subagent-background`,
+  `subagent-stop` and `subagent-failed`): `initialize` carries the opt-in; a
+  `subagent` call is the child it starts with its role and brief, not a tool
+  row; the child's thought, command, approval (on its own request id) and
+  reply are its own, and a child it starts is its child; an update that names
+  the child as the conversation's own never joins the reply; a launch that
+  fails is its failed call and a failed child keeps OpenCode's reason. Through
+  the engine, the children and their work are history after a restart; a
+  child still working when its Turn completes stays background work, reports
+  between Turns until it ends, and its request between Turns is refused; Stop
+  leaves the child running until OpenCode ends it.
 
 A Session's model report reaches the engine, and the reported efforts are
 offered for the next Turn without a recheck; learned efforts survive a
@@ -377,11 +449,12 @@ setting (slice 4 used a test-only provider wrapper instead):
 | OL3 one approval each way | Allow once: file change Succeeded, file written, Turn Completed. Deny: file change Declined, notice "OpenCode ended this Turn because you denied a step.", Turn Interrupted, no file |
 | OL4 Stop during a command (Full access) | Turn Interrupted; the `sleep 47` process present before Stop and gone after it |
 | OL5 one question | One question card, answered Blue; Request Resolved; reply `Blue`; no `question` work item |
+| OL6 one delegation, Stop while the child runs (Full access, 2026-12-07) | Stop accepted while the child ran; the Turn Interrupted with partial usage; the child `Sleep probe` recorded with role `general` and its brief, kept running after the Stop as background work, then its reasoning, `sleep 20` Succeeded and reply `slept` arrived between Turns and it ended Completed. The conversation's own reply after the child ended was not shown. The child's and the conversation's sessions were deleted |
 
 OL4 then showed the stopped command's item as running: updates that arrived
 between Stop and the prompt result were dropped, as for Antigravity. Fixed on
 2026-12-07 (GEN-302): both adapters read those updates and settle every call
-still open when the Turn ends. Subagents (OL6) belong to slice 4b.
+still open when the Turn ends.
 
 Rerun of OL1/OL2 and OL4 after slice 5, the usage source and the Stop fix
 (2026-12-07): the same results, plus each Turn's usage saved from OpenCode

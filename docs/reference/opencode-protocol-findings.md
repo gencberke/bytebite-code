@@ -181,6 +181,57 @@ process, for a session whose first process had exited:
 
 A follow-up prompt after a load was not sent.
 
+## Child sessions (Observed, 2.4.5)
+
+Run on 2026-12-07 for GEN-302 slice 4b with OpenCode 2.4.5, a throwaway
+client (`python3 -I`, kept outside the repository) and `opencode acp` in an
+empty `/tmp` folder, with `HOME` and every `XDG_*` folder in a fresh temp
+folder and the app's ask rules in `OPENCODE_CONFIG_CONTENT`. Model
+`opencode/deepseek-v4.1-flash-free` at `low`. The client opted in with
+`clientCapabilities._meta["opencode/child-session-updates"]: true` and
+answered every permission request Allow once. Each run once: a delegation
+that completes, a delegation stopped while its child runs, and a
+`session/load` of the first. The conversations were deleted with
+`session/delete` (the list was then empty) and the folders removed.
+
+- **Observed:** the `initialize` reply echoes
+  `agentCapabilities._meta["opencode/child-session-updates"]: true`.
+- **Observed:** the model delegates with a tool named `subagent`, kind
+  `think`. Its input, first reported in the `in_progress` update, is
+  `{agent, description, prompt}` (2.4.5 also accepts `model` and a
+  `sessionID` for a follow-up, read from the bundle). The call completes at
+  once with `rawOutput.metadata {sessionID, status: "running"}` and text
+  saying the subagent works in the background.
+- **Observed:** `opencode/session/child_update` params are `{rootSessionId,
+  childSessionId, parentSessionId, depth, title, type, …}`; `title` is the
+  launch's `description`. Order: `created` while the call runs, the call's
+  completion, then `running`; at the end `completed`. A `failed` status
+  carries `error` (read from the bundle, not observed).
+- **Observed:** a child's updates are `type: "update"` with its message,
+  thought and tool call updates. Each carries
+  `_meta["opencode/child-session"] {id, parentID, depth, title}`; tool call
+  ids are `<child>:<id>` and titles `<child title>: <title>`.
+- **Observed:** a child's permission request is an ordinary
+  `session/request_permission` with the root `sessionId`, the prefixed
+  `toolCallId`, its own unprefixed title and the child's `_meta`. A child's
+  question form carries the prefixed `toolCallId` and the root `sessionId`
+  (read from the bundle, not observed).
+- **Observed:** the prompt does not wait for its children. It ended
+  `end_turn` 1.7 seconds after the launch while the child had not yet run
+  its command; the child's command, its request, its reply and its
+  `completed` status all came after the prompt result.
+- **Observed:** `session/cancel` while the child ran ended the prompt
+  `cancelled` at once, and the child went on: it asked, ran `sleep 60` to
+  the end, replied and reported `completed`. No `interrupted` status came.
+- **Observed:** after a child ended, the parent session woke on its own (the
+  child's last reply delivered to it, read from the bundle) and sent
+  reasoning and a reply as ordinary `session/update`s with no prompt
+  running; nothing marked the end of that run.
+- **Observed:** `session/load` of the parent replayed only the parent's
+  history (its `subagent` call and both replies), none of the child's work.
+- **Observed:** `session/list` lists the child beside its parent, with the
+  child's `_meta`; each was deleted on its own.
+
 ## Compared with Antigravity
 
 | Point | Antigravity 1.5.20 | OpenCode 2.4.2 |
@@ -201,7 +252,7 @@ A follow-up prompt after a load was not sent.
 
 - answering a question form, and a question without the form capability;
 - a follow-up Turn after `session/load`, and a second Turn on a live runtime;
-- steering, fork and `opencode/child-session-updates`;
+- steering and fork;
 - an edit of an existing file (whether the diff carries the old text);
 - how environment rules rank against the user's own rules;
 - what a missing sign-in looks like, and whether `opencode models` proves one;

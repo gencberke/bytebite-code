@@ -34,6 +34,7 @@ Provider reference per provider:
 | Codex | The child's thread id. | A `subAgentActivity` Item with `kind: "started"` on the parent's thread naming `agentThreadId`, or a `collabAgentToolCall` with `tool: "spawnAgent"` naming it in `receiverThreadIds`. One spawn with two receivers makes two children. |
 | Claude Code | The launching `Agent` call's tool-use id, and the `task_id` that `system/task_started` binds to it. | `task_started` with that `tool_use_id`, or a frame whose `parent_tool_use_id` names a known launching call. A `task_started` for shell work (`local_bash`) is a background task, not a child. |
 | Antigravity | The `invoke_subagent` tool call's id, and the prefix before `:` in the `toolCallId` of the child's own calls. | The `invoke_subagent` call on the parent's session. See [open question 4](#open-questions) for matching prefixes to launches. |
+| OpenCode | The child's session id (`childSessionId`), also the prefix before `:` in its calls' ids. | Its `opencode/session/child_update` reports, which name the root and the parent session ([OpenCode](opencode.md#subagents)). |
 
 Child states:
 
@@ -60,7 +61,7 @@ Completed, failed, stopped, ended and unknown are terminal.
 | running or waiting | The parent Turn settles while the provider still reports the child working | The child stays running, marked as background. Its later evidence is routed by its reference to its original Turn (D-64). While it runs it keeps the runtime as a background task does (below). |
 | running or waiting, background | It ends | Record the outcome as above. A provider-origin Turn the provider starts because of it begins with the child's end line in place of a user message ([runtime lifetime](provider-runtime-lifetime.md)). |
 | terminal (not unknown) | The provider starts new work on the same reference: a Codex `sendInput`, `resumeAgent` or `followupTask` that starts a new child Turn, or a Claude `task_started` for a known task | The child returns to running in place, with its earlier activity and result kept above the new work. Any other late frame, progress or status cannot reopen a terminal child. |
-| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends (D-64); the app has no separate Stop for it (owner, 2026-12-06). Antigravity: the cancel reaches the parent session the child shares. Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
+| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends (D-64); the app has no separate Stop for it (owner, 2026-12-06). Antigravity: the cancel reaches the parent session the child shares. OpenCode: the cancel ends the parent's prompt and not its children (observed with 2.4.5); each keeps running as background work until OpenCode reports its end. Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
 | running or waiting | The runtime ends, the generation is fenced, or the app quits | Unknown. Pending child Requests expire as today. |
 | any | Restart | Restore children and activity from history. Children recorded running or waiting become unknown before any work is admitted. Nothing is resumed for them. |
 
@@ -126,21 +127,35 @@ reason. Tool calls whose `toolCallId` carries the child's prefix are child
 activity, and a `session/request_permission` with such a call id is a child
 Request. The child's text, outcome, result and model are unavailable.
 
+**OpenCode.** With the client's opt-in at `initialize`, every child reports
+through `opencode/session/child_update`: `created`, `running`, `completed`,
+`interrupted` (stopped) or `failed` (with an error), and its own message,
+thought and tool call updates, which become child activity and never join the
+parent's reply. The `subagent` tool call that starts it is the child: title
+from the child's title (the call's `description`), role from `agent`, brief
+from `prompt`, model when the call names one. A child's request comes on the
+conversation with the child's `_meta` and prefixed call id and is a child
+Request. OpenCode runs every child in the background: the parent's prompt
+ends while it works, so a child still working when its Turn settles stays
+running as background work and reports between Turns through the runtime's
+background channel; its requests then are refused, as above. A child of a
+child names its parent child.
+
 ### What each provider cannot report
 
 The conversation shows a fact only when the provider reported it. Where a
 provider cannot report one, the child keeps it unavailable and says so once in
 its detail; the app never derives it from a title, a guess or a private file.
 
-| Fact | Codex | Claude Code | Antigravity |
-| --- | --- | --- | --- |
-| Brief | Unavailable when only `subAgentActivity` arrives | Reported | Reported |
-| Model | Unavailable unless the spawn names it | Unavailable unless the launch names it | Unavailable |
-| Child's text | Reported | Reported with `--forward-subagent-text` | Unavailable |
-| Progress while running | Child Items | `task_progress` and child frames | Prefixed tool calls only |
-| Outcome and result | Reported | Reported | Unavailable; ended with its Turn |
-| Usage | Unavailable | Reported in `task_notification` | Unavailable |
-| Foreground or background | Not reported; observed by whether it outlives the Turn | `is_backgrounded`, chosen by the model | Not reported |
+| Fact | Codex | Claude Code | Antigravity | OpenCode |
+| --- | --- | --- | --- | --- |
+| Brief | Unavailable when only `subAgentActivity` arrives | Reported | Reported | Reported |
+| Model | Unavailable unless the spawn names it | Unavailable unless the launch names it | Unavailable | Unavailable unless the launch names it |
+| Child's text | Reported | Reported with `--forward-subagent-text` | Unavailable | Reported |
+| Progress while running | Child Items | `task_progress` and child frames | Prefixed tool calls only | Child Items |
+| Outcome and result | Reported | Reported | Unavailable; ended with its Turn | Outcome reported; no result apart from its last reply |
+| Usage | Unavailable | Reported in `task_notification` | Unavailable | Unavailable |
+| Foreground or background | Not reported; observed by whether it outlives the Turn | `is_backgrounded`, chosen by the model | Not reported | Always background (observed with 2.4.5) |
 
 ## Commands and events
 
@@ -350,9 +365,12 @@ governs appearance; the owner settled the flow on 2026-12-06:
   background output from a private output file and Antigravity child work
   from agy's session store. Sphyrna uses only the provider streams
   (questions 2 and 3).
-- OpenCode's child-session updates and the Agent Client Protocol's
-  `subagent_update` are not covered: agy 1.5.24 does not send it and OpenCode
-  is not yet built ([GEN-302](https://linear.app/gencberke/issue/GEN-302)).
+- The Agent Client Protocol's `subagent_update` is not covered: agy 1.5.24
+  does not send it. OpenCode's own child-session updates are covered
+  ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 4b). T3 Code
+  also shows the parent's run that OpenCode starts after a child ends; over
+  ACP that run has no prompt and no end signal, so Sphyrna does not show it
+  ([OpenCode](opencode.md#subagents)).
 
 ## Open questions
 
