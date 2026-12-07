@@ -11,6 +11,11 @@ import { providerDisplayName, providerMark } from './provider-mapping'
 import { ChildElapsed, SessionChildTasks, childMark, useChildTasks } from './subagent-lines'
 import { useSessionSubagents } from './use-session-subagents'
 
+/** A delegated child's own provider's mark (GEN-69). */
+function markOf(provider: string) {
+  return <ProviderMark provider={providerMark(provider)} />
+}
+
 /**
  * The side panel's Subagents tab (GEN-308): the open Session's children as an `Active` /
  * `Done` list, or one child's detail with its own work read page by page. A subagent stops
@@ -44,7 +49,7 @@ export function SubagentsPane({
   const mark = useMemo(() => <ProviderMark provider={providerMark(provider)} />, [provider])
   // A child's own children are lines in its work that open in this tab too.
   const navigation = useMemo(
-    () => ({ waiting, provider, providerMark: mark, open: onSelect, selectedChildId: selectedId }),
+    () => ({ waiting, provider, providerMark: mark, markOf, open: onSelect, selectedChildId: selectedId }),
     [waiting, provider, mark, onSelect, selectedId]
   )
   const providerName = providerDisplayName(provider)
@@ -68,7 +73,7 @@ export function SubagentsPane({
     return [
       {
         child,
-        providerMark: childMark(item, mark),
+        providerMark: childMark(item, navigation),
         elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined,
         activity,
         onOpenSession: delegated ? onOpenSession?.(delegated.sessionId) : undefined

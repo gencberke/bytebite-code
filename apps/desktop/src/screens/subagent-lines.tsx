@@ -10,9 +10,14 @@ import { HistoryEntry } from '@/components/session-timeline/history-content'
 import type { BackgroundTask, HistoryItem } from '@/generated/contracts'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { elapsedLabel } from './background-task-mapping'
-import { SubagentNavigation, childRunning, childWorkView, delegatedChild } from './child-work-mapping'
-import { ProviderMark } from '@/components/session-list/provider-mark'
-import { providerDisplayName, providerMark } from './provider-mapping'
+import {
+  SubagentNavigation,
+  childRunning,
+  childWorkView,
+  delegatedChild,
+  type SubagentNavigationValue
+} from './child-work-mapping'
+import { providerDisplayName } from './provider-mapping'
 import { SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { useSubagentList, type SubagentList } from './use-session-subagents'
 
@@ -88,9 +93,12 @@ function useSubagent(id: string | undefined) {
 }
 
 /** A delegated child shows its own provider's mark; a provider's own child, its Session's (GEN-69). */
-export function childMark(item: HistoryItem, sessionMark: ReactNode): ReactNode {
+export function childMark(
+  item: HistoryItem,
+  navigation: Pick<SubagentNavigationValue, 'providerMark' | 'markOf'>
+): ReactNode {
   const delegated = delegatedChild(item)
-  return delegated ? <ProviderMark provider={providerMark(delegated.provider)} /> : sessionMark
+  return delegated && navigation.markOf ? navigation.markOf(delegated.provider) : navigation.providerMark
 }
 
 function useChildLine() {
@@ -103,7 +111,7 @@ function useChildLine() {
  * under a header. A line never opens in place: it opens the child in the Subagents tab.
  */
 export function SubagentLines({ items }: { items: HistoryItem[] }) {
-  const { navigation, mark, providerName } = useChildLine()
+  const { navigation, providerName } = useChildLine()
   const tasks = useContext(SessionChildTasks)
   const members: ChildWorkGroupItem[] = items.flatMap((item) => {
     const child = childWorkView(item, {
@@ -117,7 +125,7 @@ export function SubagentLines({ items }: { items: HistoryItem[] }) {
         child,
         selected: navigation.selectedChildId === item.id,
         onSelect: navigation.open ? () => navigation.open?.(item.id) : undefined,
-        providerMark: childMark(item, mark),
+        providerMark: childMark(item, navigation),
         elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined
       }
     ]
@@ -196,7 +204,7 @@ function DelegatedEndLine({
   return (
     <ChildWorkEndLine
       child={child}
-      providerMark={childMark(item, navigation.providerMark)}
+      providerMark={childMark(item, navigation)}
       selected={navigation.selectedChildId === item.id}
       onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}
     />

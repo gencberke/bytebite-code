@@ -25,6 +25,11 @@ import type { shownBlock } from './session-composer'
 /** The open Session's questions to the reader. */
 export type SessionQuestions = NonNullable<SelectedSessionView['conversation']>['questions']
 
+/** A provider's harness mark: the Session's own, or a delegated child's (GEN-69). */
+function markOf(provider: string) {
+  return <ProviderMark provider={providerMark(provider)} />
+}
+
 /** The open Session's timeline: its notices and its Turns, each with what waits on the reader. */
 export function OpenSessionTimeline({
   controller,
@@ -77,7 +82,8 @@ export function OpenSessionTimeline({
     () => ({
       waiting,
       provider,
-      providerMark: <ProviderMark provider={providerMark(provider)} />,
+      providerMark: markOf(provider),
+      markOf,
       open: onOpenSubagent,
       selectedChildId: selectedSubagentId
     }),

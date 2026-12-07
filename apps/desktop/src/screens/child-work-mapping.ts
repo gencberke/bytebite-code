@@ -16,6 +16,11 @@ export type SubagentNavigationValue = {
   provider: string
   /** That provider's harness mark, which each line's state badge sits on. */
   providerMark?: ReactNode
+  /**
+   * Another provider's harness mark, for a delegated child that runs on its own provider (GEN-69).
+   * The screen that draws marks supplies it, so the history lines never import the mark assets.
+   */
+  markOf?: (provider: string) => ReactNode
   /** The child the Subagents tab shows, when it is open on one. */
   selectedChildId?: string
   /** Opens the Subagents tab on a child, or on its list without one. */
