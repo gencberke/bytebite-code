@@ -381,3 +381,149 @@ async fn an_answer_replays_across_a_restart_and_answers_once() {
     assert!(fixture.answers().is_empty(), "nothing was answered again");
     fixture.script.release("hold:parent again");
 }
+
+/// An answer that would reach the child's provider after its Turn's driver
+/// ended, before the Turn's end is recorded, is refused and commits
+/// nothing: the controls it would go by are closed. The user's answer goes
+/// by the same check (sixth outside review).
+#[tokio::test]
+async fn an_answer_after_the_childs_controls_closed_is_refused_and_kept_by_none() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, delegate_call("question: which crate"))
+        .await
+        .unwrap();
+    let request = fixture.asked(&task.session_id).await;
+    let child = task.session_id.clone();
+    // As when the child's Turn driver has just returned: its controls'
+    // receiver is gone while the runtime still records the Turn.
+    let open = {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let (closed, receiver) = tokio::sync::mpsc::unbounded_channel();
+        drop(receiver);
+        std::mem::replace(
+            &mut state.runtime_turn_mut(&child).unwrap().controls,
+            closed,
+        )
+    };
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(&token, reply(&task.task_id, &request, "engine", ""))
+                .await
+        ),
+        AgentErrorCode::RequestNotOpen
+    );
+    let user = fixture.engine.dispatch(Command::AnswerQuestion {
+        command_id: id(),
+        session_id: child.clone(),
+        request_id: request.clone(),
+        answers: vec![sphyrna_contracts::QuestionAnswer {
+            question_id: "crate".into(),
+            option_ids: vec!["engine".into()],
+            text: String::new(),
+        }],
+    });
+    assert!(!user.accepted, "{user:?}");
+    {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let saved = state
+            .store
+            .as_ref()
+            .unwrap()
+            .agent_request(&parent, &format!("task_answer:{request}"))
+            .unwrap();
+        assert_eq!(saved, None, "no receipt");
+        state.runtime_turn_mut(&child).unwrap().controls = open;
+    }
+    assert_eq!(fixture.open_in(&child), 1, "the Request stays open");
+
+    // With the path open again the same answer goes through.
+    fixture
+        .task_answer(&token, reply(&task.task_id, &request, "engine", "  "))
+        .await
+        .unwrap();
+    until(|| fixture.answers() == ["engine"]).await;
+    // Only a task the caller delegated answers for a receipt it holds.
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(&token, reply("no-such-task", &request, "engine", ""))
+                .await
+        ),
+        AgentErrorCode::TaskNotFound
+    );
+    fixture.script.release("hold:parent");
+}
+
+/// Answering directs the child as a message would: once the user narrows
+/// the parent, its agent cannot answer a child that works wider, which is
+/// the user's to answer. An answer of more than a message's length, and a
+/// `request_id` among the answers' receipt keys, are refused (sixth outside
+/// review).
+#[tokio::test]
+async fn a_narrowed_parent_cannot_answer_a_wider_child_and_answers_stay_bounded() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, wide) = fixture.session_in("full", "hold:parent").await;
+    let task = fixture
+        .delegate(&wide, delegate_call("question: which crate"))
+        .await
+        .unwrap();
+    let request = fixture.asked(&task.session_id).await;
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 1).await;
+    fixture.configure(&parent, modes("safe"));
+    fixture.follow(&parent, "hold:parent narrowed");
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, prompt)| prompt == "hold:parent narrowed")
+    })
+    .await;
+    let narrow = fixture.script.token("hold:parent narrowed");
+
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(&narrow, reply(&task.task_id, &request, "engine", ""))
+                .await
+        ),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(
+                    &narrow,
+                    reply(&task.task_id, &request, "", &"x".repeat(120_001))
+                )
+                .await
+        ),
+        AgentErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        code(
+            fixture
+                .start_session(
+                    &narrow,
+                    StartSessionCall {
+                        request_id: Some(format!("task_answer:{request}")),
+                        ..start_call("hold:never")
+                    }
+                )
+                .await
+        ),
+        AgentErrorCode::InvalidRequest
+    );
+    assert_eq!(
+        fixture.open_in(&task.session_id),
+        1,
+        "refusals change nothing"
+    );
+    fixture.script.release("hold:parent narrowed");
+}

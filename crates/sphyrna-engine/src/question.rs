@@ -39,6 +39,17 @@ pub(super) fn valid_answers(questions: &[Question], answers: &[QuestionAnswer]) 
     valid && questions.iter().all(|q| q.optional || seen.contains(&q.id))
 }
 
+/// Whether an answer to a Request of `turn` still reaches its provider:
+/// the runtime runs that Turn and still takes its controls. Once a Turn's
+/// driver has ended, its controls are closed until the Turn's end is
+/// recorded and expires the Request; an answer committed then would be
+/// lost while it and its receipt read as given (sixth outside review).
+fn response_path(state: &State, session_id: &str, turn: &str) -> bool {
+    state
+        .runtime_turn(session_id)
+        .is_some_and(|active| active.id == turn && !active.controls.is_closed())
+}
+
 impl Engine {
     pub(super) fn answer_question(
         &self,
@@ -85,10 +96,7 @@ impl Engine {
             receipt.error = Some("Invalid question answers".into());
             return None;
         }
-        if state
-            .runtime_turn(&session_id)
-            .is_none_or(|active| active.id != turn.id)
-        {
+        if !response_path(state, &session_id, &turn.id) {
             receipt.error = Some("Provider response path is gone".into());
             return None;
         }
@@ -160,7 +168,7 @@ impl Engine {
             receipt.error = Some("Invalid approval choice".into());
             return None;
         }
-        if !state.has_runtime(&session_id) {
+        if !response_path(state, &session_id, &turn.id) {
             receipt.error = Some("Provider response path is gone".into());
             return None;
         }

@@ -11,7 +11,7 @@ use super::agent_calls::{
     LABEL_BYTES, LABEL_CHARACTERS, cut, encoded_size, endpoint_error, invalid, working_turn,
 };
 use super::agent_credentials::CallerScope;
-use super::agent_session_start::REQUEST_ID_BYTES;
+use super::agent_session_start::{REQUEST_ID_BYTES, TASK_ANSWER_RECEIPTS};
 use super::delegated_tasks::TaskState;
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::question::valid_answers;
@@ -19,9 +19,9 @@ use super::{Engine, State, id};
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 use sphyrna_contracts::agent_calls::{
-    AgentAnswer, AgentCall, AgentCallError, AgentCallFailure, AgentDecision, AgentErrorCode,
-    AgentQuestion, AgentQuestionOption, AgentRequestKind, AgentTaskAnswer, AgentTaskRequest,
-    TaskAnswerCall,
+    AGENT_MESSAGE_CHARACTERS, AgentAnswer, AgentCall, AgentCallError, AgentCallFailure,
+    AgentDecision, AgentErrorCode, AgentQuestion, AgentQuestionOption, AgentRequestKind,
+    AgentTaskAnswer, AgentTaskRequest, TaskAnswerCall,
 };
 use sphyrna_contracts::{
     ApprovalOptionKind, ApprovalRequest, CommandReceipt, QuestionAnswer, RequestStatus,
@@ -48,19 +48,40 @@ impl Engine {
                 "Give `answers` for a question or `decision` for an approval.",
             ));
         }
-        working_turn(state, &scope.session_id)?;
-        let key = format!("task_answer:{}", call.request_id);
+        if call
+            .answers
+            .iter()
+            .flatten()
+            .any(|answer| answer.text.chars().count() > AGENT_MESSAGE_CHARACTERS)
+        {
+            return Err(invalid(format!(
+                "An answer's text is at most {AGENT_MESSAGE_CHARACTERS} characters."
+            )));
+        }
+        let caller_turn = working_turn(state, &scope.session_id)?;
+        // Only a task the caller delegated answers for its receipts.
+        let task = self.owned_task(state, scope, &call.task_id)?;
+        let key = format!("{TASK_ANSWER_RECEIPTS}{}", call.request_id);
         let digest = digest(&call);
         if let Some(replay) = self.saved_answer(state, scope, &key, &digest)? {
             return Ok(replay);
         }
-        let task = self.owned_task(state, scope, &call.task_id)?;
         if task.state != TaskState::Running {
             return Err(not_open(
                 "That task has ended; its child's Requests are the user's.",
             ));
         }
         let child = task.child_session_id;
+        // Answering directs the child as a message would: a child working
+        // wider than the caller's Turn allows, or out of Plan while the
+        // caller is in it, is the user's to answer (sixth outside review).
+        if self.child_wider_than_caller(state, scope, &caller_turn, &child)? {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "That task's Session works at a wider permission level than yours; only the user can answer its Requests.",
+            )
+            .into());
+        }
         let Some(request) = state
             .sessions
             .get(&child)
@@ -81,12 +102,18 @@ impl Engine {
         let mut changes = vec![];
         let (effect, answer) = match (&request.question, call.decision, &call.answers) {
             (Some(question), None, Some(answers)) => {
+                // Text of white space alone is no text: it is neither kept
+                // nor taken as free text a question does not allow.
                 let answers: Vec<QuestionAnswer> = answers
                     .iter()
                     .map(|answer| QuestionAnswer {
                         question_id: answer.question_id.clone(),
                         option_ids: answer.option_ids.clone(),
-                        text: answer.text.clone(),
+                        text: if answer.text.trim().is_empty() {
+                            String::new()
+                        } else {
+                            answer.text.clone()
+                        },
                     })
                     .collect();
                 if !valid_answers(&question.questions, &answers) {

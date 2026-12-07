@@ -35,6 +35,25 @@ use std::sync::Arc;
 /// The most bytes of a `request_id`.
 pub(super) const REQUEST_ID_BYTES: usize = 256;
 
+/// Where `task_answer` keeps its receipts among a caller's request ids:
+/// `task_answer:` and the Request's id.
+pub(super) const TASK_ANSWER_RECEIPTS: &str = "task_answer:";
+
+/// A `request_id` a caller chose: 1 to [`REQUEST_ID_BYTES`] bytes, outside
+/// the keys `task_answer` gives its receipts, so neither tool's receipt can
+/// answer for the other's call (sixth outside review).
+pub(super) fn caller_request_id(request: Option<&str>) -> Result<(), AgentCallFailure> {
+    match request {
+        Some(request) if request.is_empty() || request.len() > REQUEST_ID_BYTES => Err(invalid(
+            format!("`request_id` is 1 to {REQUEST_ID_BYTES} bytes."),
+        )),
+        Some(request) if request.starts_with(TASK_ANSWER_RECEIPTS) => Err(invalid(format!(
+            "A `request_id` may not start with `{TASK_ANSWER_RECEIPTS}`."
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// What an agent-started Session's commit answers.
 pub(super) enum Started {
     Session(AgentStart),
@@ -68,15 +87,7 @@ impl Engine {
         if start.message.trim().is_empty() {
             return Err(invalid("Give the new Session a message to start with."));
         }
-        if start
-            .request_id
-            .as_ref()
-            .is_some_and(|request| request.is_empty() || request.len() > REQUEST_ID_BYTES)
-        {
-            return Err(invalid(format!(
-                "`request_id` is 1 to {REQUEST_ID_BYTES} bytes."
-            )));
-        }
+        caller_request_id(start.request_id.as_deref())?;
         if start
             .title
             .as_ref()

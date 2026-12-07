@@ -13,7 +13,7 @@ use super::agent_calls::{
     wider, working_turn,
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
-use super::agent_session_start::{REQUEST_ID_BYTES, provider_unavailable};
+use super::agent_session_start::{caller_request_id, provider_unavailable};
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::steering::{SteerInput, SteerTarget, notice_status};
 use super::{
@@ -107,15 +107,7 @@ impl Engine {
                 "A message is at most {AGENT_MESSAGE_CHARACTERS} characters."
             )));
         }
-        if send
-            .request_id
-            .as_ref()
-            .is_some_and(|request| request.is_empty() || request.len() > REQUEST_ID_BYTES)
-        {
-            return Err(invalid(format!(
-                "`request_id` is 1 to {REQUEST_ID_BYTES} bytes."
-            )));
-        }
+        caller_request_id(send.request_id.as_deref())?;
         let mode = send.mode.unwrap_or_default();
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
         let digest = send.request_id.as_ref().map(|_| digest(&send, mode));

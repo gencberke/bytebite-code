@@ -508,7 +508,22 @@ As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
   Codex's Cancel turn does not. A Request saved before the field has no
   kind, so only the user answers it.
 - **Only Requests while the task runs.** After the task settles, its
-  child's Requests belong to the user's own work there.
+  child's Requests belong to the user's own work there, and the parent
+  no longer counts or shows them.
+- **The caller's ceiling** (sixth outside review): answering directs the
+  child as a message does, so a child working at a wider permission level
+  than the caller's Turn allows, a caller in Plan counting as the
+  narrowest, is the user's to answer (`permission_escalation_denied`), as
+  `task_cancel` refuses to stop it.
+- **Bounds.** An answer's text is at most 120,000 characters, as a
+  message; text of white space alone is no text. A task the caller did not
+  delegate is `task_not_found` before any receipt is read. A
+  `request_id` of `start_session`, `delegate` or `send_message` may not
+  start with `task_answer:`, so no receipt of theirs meets an answer's.
+- **Only while the answer reaches the provider.** Once the child's Turn
+  driver has ended, before its end is recorded, the Turn takes no answer:
+  the agent's is `request_not_open` and the user's is refused, so no
+  answer or receipt commits that the provider never gets.
 - **Not built:** waking the parent's agent when its child asks; see
   [what is missing](#what-is-built-and-what-is-missing).
 
@@ -787,7 +802,8 @@ GEN-301's rules are those of `send_message` above. In addition:
   lacks steps down to its broadest narrower one; Plan is inherited and never
   widens; a caller in Plan has the narrowest level (decided on 2026-12-07).
 - **Mutating another Session is capped by the caller's level.** `send_message`
-  and `stop_session` refuse a target wider than the caller.
+  and `stop_session` refuse a target wider than the caller, and so do
+  `task_cancel` and `task_answer` for a task's child.
 - **Approvals are allowed by the user only.** The parent's agent may deny
   a child's approval ([`task_answer`](#taskanswer)) but never allow one;
   the user answers it in the parent's chat or the child Session.

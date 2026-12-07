@@ -7,7 +7,7 @@
 //! (T3 `taskPrompt`); nothing of the parent's history is copied.
 use super::agent_calls::{endpoint_error, invalid};
 use super::agent_credentials::{CallerScope, TokenHash};
-use super::agent_session_start::{Plan, REQUEST_ID_BYTES, Started};
+use super::agent_session_start::{Plan, Started, caller_request_id};
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State, id};
 use sha2::{Digest, Sha256};
@@ -108,15 +108,7 @@ impl Engine {
                 "A brief is at most {AGENT_MESSAGE_CHARACTERS} characters."
             )));
         }
-        if delegate
-            .request_id
-            .as_ref()
-            .is_some_and(|request| request.is_empty() || request.len() > REQUEST_ID_BYTES)
-        {
-            return Err(invalid(format!(
-                "`request_id` is 1 to {REQUEST_ID_BYTES} bytes."
-            )));
-        }
+        caller_request_id(delegate.request_id.as_deref())?;
         if let Some(title) = &delegate.title
             && (title.trim().is_empty() || title.chars().count() > AGENT_TITLE_CHARACTERS)
         {

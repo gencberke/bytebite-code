@@ -15,6 +15,7 @@ use super::agent_calls::{
 use super::agent_credentials::CallerScope;
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State};
+use sphyrna_contracts::Turn;
 use sphyrna_contracts::agent_calls::{
     AGENT_RESULT_BYTES, AGENT_TEXT_CHARACTERS, AgentCallError, AgentCallFailure, AgentErrorCode,
     AgentTask, AgentTaskCancel, AgentTaskDelivery, AgentTaskStatus,
@@ -102,35 +103,12 @@ impl Engine {
                 status: status(task.state),
             });
         }
-        if state.sessions.contains_key(&task.child_session_id) {
-            if self
-                .load_latest_turn(state, &task.child_session_id)
-                .is_err()
-            {
-                return Err(endpoint_error());
-            }
-            let child = &state.sessions[&task.child_session_id];
-            let level = permission_level(
-                state,
-                &child.summary.provider_instance,
-                child
-                    .detail
-                    .turns
-                    .last()
-                    .and_then(|turn| turn.work_modes.as_ref()),
-            );
-            let caller = caller_level(
-                state,
-                &scope.provider_instance,
-                caller_turn.work_modes.as_ref(),
-            );
-            if wider(level, caller) {
-                return Err(AgentCallError::new(
-                    AgentErrorCode::PermissionEscalationDenied,
-                    "That task's Session works at a wider permission level than yours; only the user can stop it.",
-                )
-                .into());
-            }
+        if self.child_wider_than_caller(state, scope, &caller_turn, &task.child_session_id)? {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "That task's Session works at a wider permission level than yours; only the user can stop it.",
+            )
+            .into());
         }
         // A cancellation the store refused is the call's failure, not a
         // task still running.
@@ -142,6 +120,40 @@ impl Engine {
             task_id: task.id,
             status: status(task.state),
         })
+    }
+
+    /// Whether a task's child works at a wider permission level than the
+    /// caller's Turn allows, a caller in Plan counting as the narrowest:
+    /// cancelling it or answering its Requests is then the user's.
+    pub(super) fn child_wider_than_caller(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        caller_turn: &Turn,
+        child: &str,
+    ) -> Result<bool, AgentCallFailure> {
+        if !state.sessions.contains_key(child) {
+            return Ok(false);
+        }
+        if self.load_latest_turn(state, child).is_err() {
+            return Err(endpoint_error());
+        }
+        let session = &state.sessions[child];
+        let level = permission_level(
+            state,
+            &session.summary.provider_instance,
+            session
+                .detail
+                .turns
+                .last()
+                .and_then(|turn| turn.work_modes.as_ref()),
+        );
+        let caller = caller_level(
+            state,
+            &scope.provider_instance,
+            caller_turn.work_modes.as_ref(),
+        );
+        Ok(wider(level, caller))
     }
 
     /// The task `task_id` if the calling Session delegated it.
