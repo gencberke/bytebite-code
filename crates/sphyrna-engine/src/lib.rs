@@ -2111,6 +2111,9 @@ impl Engine {
         // A new worktree a first message or a retry waits for (GEN-74).
         let mut provision: Option<session_worktrees::ProvisionPlan> = None;
         let mut removal: Option<(String, sphyrna_contracts::SessionWorktree)> = None;
+        // A Session whose working Turn this command stops: its Stop reaches
+        // the tasks it delegated (GEN-69).
+        let mut stopped_parent: Option<String> = None;
         let was_auto_continue = state.auto_continue();
         let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
@@ -3097,6 +3100,7 @@ impl Engine {
                                 );
                                 summary.last_activity_at_ms = now();
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
+                                stopped_parent = Some(session_id.clone());
                                 effect = Some(Effect::Interrupt { session_id });
                             } else if session
                                 .detail
@@ -3479,6 +3483,13 @@ impl Engine {
                 }
                 _ => {}
             }
+        }
+        // In the Stop's own hold of the lock, so no delegated descendant
+        // starts or settles work in between.
+        if receipt.accepted
+            && let Some(parent) = stopped_parent
+        {
+            self.stop_delegated_tasks(&mut state, &parent);
         }
         if receipt.accepted
             && let Some((session_id, binding)) = removal

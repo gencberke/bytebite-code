@@ -670,6 +670,93 @@ impl Engine {
         )))
     }
 
+    /// A Stop of `parent`'s working Turn reaches every task it delegated
+    /// that still runs, and through each its own: the task ends cancelled
+    /// with no delivery, then its child is stopped as the user's Stop does.
+    /// Runs in the Stop's own hold of the lock.
+    pub(super) fn stop_delegated_tasks(&self, state: &mut State, parent: &str) {
+        let Some(store) = state.store.as_ref() else {
+            return;
+        };
+        match running_of_parent(&store.connection, parent) {
+            Ok(tasks) => {
+                for task in tasks {
+                    self.cancel_task(state, task);
+                }
+            }
+            Err(error) => self.fail_storage_read(state, &error),
+        }
+    }
+
+    /// End a running task cancelled, its result kept and not delivered,
+    /// and stop its child: an active Turn through the user's Stop, which
+    /// reaches the child's own tasks; with none, its own tasks directly and
+    /// its waiting queue held, its own deliveries disposed as a Stop does.
+    pub(super) fn cancel_task(&self, state: &mut State, mut task: DelegatedTask) {
+        task.state = TaskState::Cancelled;
+        task.delivery = DeliveryState::Disposed;
+        task.settled_at_ms = Some(now());
+        let entry = match self.settled_entry(state, &task) {
+            Ok(entry) => entry,
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                return;
+            }
+        };
+        let child = task.child_session_id.clone();
+        let records = AgentRecords {
+            request: None,
+            tasks: vec![task],
+        };
+        if !self.transition_recording(
+            state,
+            entry.into_iter().collect(),
+            None,
+            true,
+            Some(&records),
+        ) || self.load_latest_turn(state, &child).is_err()
+        {
+            return;
+        }
+        let Some(session) = state.sessions.get(&child) else {
+            return;
+        };
+        match session.detail.turns.last() {
+            Some(turn) if turn.status == TurnStatus::Working => {
+                let interrupt = sphyrna_contracts::Command::Interrupt {
+                    command_id: format!("delegated-stop-{}", id()),
+                    session_id: child,
+                    turn_id: turn.id.clone(),
+                };
+                self.dispatch_locked(
+                    &mut *state,
+                    interrupt,
+                    None,
+                    &mut None,
+                    None,
+                    &super::folder_reads::FolderReads::default(),
+                );
+            }
+            _ => {
+                let mut summary = session.summary.clone();
+                summary
+                    .queue
+                    .entries
+                    .retain(|entry| entry.delegated_task_ids.is_none());
+                summary.queue = sphyrna_queue::hold_waiting(&summary.queue, "Stopped by the user");
+                if summary != session.summary {
+                    self.transition(
+                        state,
+                        vec![EntityUpdate::SessionChanged { session: summary }],
+                        None,
+                        true,
+                    );
+                }
+                self.stop_delegated_tasks(state, &child);
+            }
+        }
+    }
+
     /// At startup, before any work is admitted: queue each delivery a
     /// settled task still owes and settle each task whose child has no
     /// active Turn and owes nothing. A restart interrupted every Turn and

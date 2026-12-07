@@ -344,11 +344,26 @@ impl Engine {
         scope: &CallerScope,
         stop: StopSessionCall,
     ) -> Result<AgentStop, AgentCallFailure> {
-        let target = state
-            .sessions
-            .get(&stop.session_id)
-            .ok_or_else(|| session_not_found(&stop.session_id))?;
+        if !state.sessions.contains_key(&stop.session_id) {
+            return Err(session_not_found(&stop.session_id));
+        }
         let caller_turn = working_turn(state, &scope.session_id)?;
+        if self.load_latest_turn(state, &stop.session_id).is_err() {
+            return Err(endpoint_error());
+        }
+        // A task of the caller's own that this Session still runs ends
+        // cancelled, with no delivery (GEN-69; T3 `task_cancel`).
+        let owned = match state.store.as_ref().map(|store| {
+            super::delegated_tasks::running_of_child(&store.connection, &stop.session_id)
+        }) {
+            Some(Ok(task)) => task.filter(|task| task.parent_session_id == scope.session_id),
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                return Err(endpoint_error());
+            }
+            None => return Err(endpoint_error()),
+        };
+        let target = &state.sessions[&stop.session_id];
         let latest = target
             .detail
             .turns
@@ -356,6 +371,33 @@ impl Engine {
             .filter(|turn| turn.status.is_active());
         let turn_id = match (stop.turn_id, latest) {
             (None, Some(turn)) => turn.id.clone(),
+            // Its Turn ended, but the task still owes work of its own.
+            (None, None) if owned.is_some() => {
+                let Some(settled) = target.detail.turns.last() else {
+                    return Err(endpoint_error());
+                };
+                let level = permission_level(
+                    state,
+                    &target.summary.provider_instance,
+                    settled.work_modes.as_ref(),
+                );
+                let caller = caller_level(
+                    state,
+                    &scope.provider_instance,
+                    caller_turn.work_modes.as_ref(),
+                );
+                if wider(level, caller) {
+                    return Err(wider_target());
+                }
+                let turn_id = settled.id.clone();
+                if let Some(task) = owned {
+                    self.cancel_task(state, task);
+                }
+                return Ok(AgentStop {
+                    turn_id,
+                    result: AgentStopResult::AlreadySettled,
+                });
+            }
             (None, None) => {
                 return Err(AgentCallError::new(
                     AgentErrorCode::NoActiveTurn,
@@ -395,26 +437,27 @@ impl Engine {
             caller_turn.work_modes.as_ref(),
         );
         if wider(target_level, caller_level) {
-            return Err(AgentCallError::new(
-                AgentErrorCode::PermissionEscalationDenied,
-                "That Session works at a wider permission level than yours; only the user can stop it.",
-            )
-            .into());
+            return Err(wider_target());
         }
-        let receipt = self.dispatch_locked(
-            &mut *state,
-            Command::Interrupt {
-                command_id: format!("agent-stop-{}", super::id()),
-                session_id: stop.session_id.clone(),
-                turn_id: turn_id.clone(),
-            },
-            None,
-            &mut None,
-            None,
-            &super::folder_reads::FolderReads::default(),
-        );
-        if !receipt.accepted {
-            return Err(endpoint_error());
+        if let Some(task) = owned {
+            // Cancelled first, so the Stop that follows delivers nothing.
+            self.cancel_task(state, task);
+        } else {
+            let receipt = self.dispatch_locked(
+                &mut *state,
+                Command::Interrupt {
+                    command_id: format!("agent-stop-{}", super::id()),
+                    session_id: stop.session_id.clone(),
+                    turn_id: turn_id.clone(),
+                },
+                None,
+                &mut None,
+                None,
+                &super::folder_reads::FolderReads::default(),
+            );
+            if !receipt.accepted {
+                return Err(endpoint_error());
+            }
         }
         let status = state
             .sessions
@@ -568,6 +611,14 @@ pub(super) fn concerns(update: &EngineUpdate, session: &str, turn: &str) -> bool
         EngineUpdate::SessionRemoved { session_id } => session_id == session,
         _ => false,
     }
+}
+
+fn wider_target() -> AgentCallFailure {
+    AgentCallError::new(
+        AgentErrorCode::PermissionEscalationDenied,
+        "That Session works at a wider permission level than yours; only the user can stop it.",
+    )
+    .into()
 }
 
 pub(super) fn endpoint_error() -> AgentCallFailure {
