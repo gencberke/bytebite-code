@@ -267,6 +267,17 @@ pub(crate) fn ignored_paths(
     }
 }
 
+/// What a failed Git command reports to the user: its stderr, or a plain
+/// fallback when it printed nothing.
+pub(crate) fn failure_message(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr).trim().to_string();
+    if text.is_empty() {
+        "Git could not complete the command.".into()
+    } else {
+        text
+    }
+}
+
 pub(crate) fn check(operation: String, output: Output) -> Result<Vec<u8>> {
     if !output.status.success() {
         return Err(CheckpointError::Git {

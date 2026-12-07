@@ -215,7 +215,9 @@ mod local {
     use super::*;
     #[cfg(unix)]
     use crate::{
-        CheckpointError, git_process::PipeCapture, git_read,
+        CheckpointError,
+        git_process::{self, PipeCapture},
+        git_read,
         repository_identity::TreeGitDirectories,
     };
     #[cfg(unix)]
@@ -299,15 +301,6 @@ mod local {
     }
 
     #[cfg(unix)]
-    fn git_message(output: &git_read::ReadOutput) -> String {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if message.is_empty() {
-            "Git could not complete the command.".into()
-        } else {
-            message
-        }
-    }
-
     /// A read-only probe, stopped at [`PROBE_LIMIT`] or the output cap.
     #[cfg(unix)]
     fn probe(command: Command, args: &[&str]) -> Result<git_read::ReadOutput, String> {
@@ -524,7 +517,7 @@ mod local {
             &["rev-parse", "--show-toplevel"],
         )?;
         if !output.status.success() {
-            let message = git_message(&output);
+            let message = git_process::failure_message(&output.stderr);
             return Err(if message.contains("not a git repository") {
                 "Not a Git repository.".into()
             } else {
@@ -585,7 +578,7 @@ mod local {
             ],
         )?;
         if !output.status.success() {
-            return Err(git_message(&output));
+            return Err(git_process::failure_message(&output.stderr));
         }
         let text = String::from_utf8(output.stdout)
             .map_err(|_| "Git returned a non-UTF-8 branch name.".to_string())?;
@@ -698,7 +691,7 @@ mod local {
         match exists.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
-            _ => Err(git_message(&exists)),
+            _ => Err(git_process::failure_message(&exists.stderr)),
         }
     }
 
@@ -802,7 +795,7 @@ mod local {
                 ),
             }
         } else {
-            refused(git_message(&output))
+            refused(git_process::failure_message(&output.stderr))
         })
     }
 

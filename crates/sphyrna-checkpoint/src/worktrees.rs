@@ -211,7 +211,7 @@ pub fn confirm_common_dir(common_dir: &Path) -> Result<PathBuf, String> {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     if !output.status.success() {
-        return Err(message(&output.stderr));
+        return Err(git_process::failure_message(&output.stderr));
     }
     let named = canonical(Path::new(utf8(output.stdout)?.trim()))?;
     if named != recorded {
@@ -271,7 +271,7 @@ fn checkout_of(workspace: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> 
         ],
     )?;
     if !output.status.success() {
-        let message = message(&output.stderr);
+        let message = git_process::failure_message(&output.stderr);
         return Err(if message.contains("not a git repository") {
             "Not a Git repository.".into()
         } else {
@@ -341,7 +341,7 @@ pub fn worktree_branch_names(common_dir: &Path) -> Result<HashSet<String>, Strin
         ],
     )?;
     if !output.status.success() {
-        return Err(message(&output.stderr));
+        return Err(git_process::failure_message(&output.stderr));
     }
     if output.incomplete {
         return Err("Git listed more branches than could be read.".into());
@@ -425,7 +425,7 @@ pub fn create_worktree(
         return Err(created("Creating the worktree was stopped.".into()));
     }
     if !output.status.success() {
-        return Err(created(message(&output.stderr)));
+        return Err(created(git_process::failure_message(&output.stderr)));
     }
     let made = verify_worktree(&repository.common_dir, &plan.folder).map_err(created)?;
     if made.branch.as_deref() != Some(plan.branch.as_str()) || made.head != plan.base_commit {
@@ -521,7 +521,7 @@ fn discard(common_dir: &Path, plan: &NewWorktree, branch_created: bool, force: b
                     &["update-ref", "-d", &reference, &plan.base_commit],
                 ) {
                     Ok(output) if output.status.success() => None,
-                    Ok(output) => Some(message(&output.stderr)),
+                    Ok(output) => Some(git_process::failure_message(&output.stderr)),
                     Err(error) => Some(error),
                 }
             }
@@ -598,7 +598,7 @@ pub fn worktree_dirt(path: &Path) -> Result<WorktreeDirt, String> {
         ],
     )?;
     if !output.status.success() {
-        return Err(message(&output.stderr));
+        return Err(git_process::failure_message(&output.stderr));
     }
     // A cut list would undercount what removal deletes.
     if output.incomplete {
@@ -688,7 +688,7 @@ fn remove_registered(
         ));
     }
     if !output.status.success() {
-        return Err(message(&output.stderr));
+        return Err(git_process::failure_message(&output.stderr));
     }
     if !gone {
         return Ok(Removal::Removed);
@@ -717,7 +717,7 @@ fn registered(common_dir: &Path) -> Result<Vec<Registered>, String> {
         &["worktree", "list", "--porcelain", "-z"],
     )?;
     if !output.status.success() {
-        return Err(message(&output.stderr));
+        return Err(git_process::failure_message(&output.stderr));
     }
     if output.incomplete {
         return Err("Git listed more worktrees than could be read.".into());
@@ -967,15 +967,6 @@ fn supervised(
         stopped,
         timed_out,
     })
-}
-
-fn message(stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stderr).trim().to_string();
-    if text.is_empty() {
-        "Git could not complete the command.".into()
-    } else {
-        text
-    }
 }
 
 fn utf8(bytes: Vec<u8>) -> Result<String, String> {
