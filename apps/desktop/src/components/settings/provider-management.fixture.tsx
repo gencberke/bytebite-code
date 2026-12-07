@@ -316,6 +316,45 @@ export const brokenVersion = defineFixture({
     ])
 })
 
+const opencode = providerEntries[3]!
+
+/** Pending (GEN-302): OpenCode not found, naming the folders its search looked in. */
+export const openCodeMissing = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [
+        ...providerEntries.slice(0, 3),
+        {
+          ...opencode,
+          status: 'missing',
+          version: undefined,
+          catalog: [],
+          reason:
+            'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. ' +
+            'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.opencode/bin.'
+        }
+      ],
+      undefined,
+      true
+    )
+})
+
+/** Pending (GEN-302): an OpenCode older than 2.4.2 works with the version's warning. */
+export const openCodeOldVersion = defineFixture({
+  width: 1100,
+  render: () =>
+    page([
+      ...providerEntries.slice(0, 3),
+      {
+        ...opencode,
+        status: 'unsupported',
+        version: '2.4.1',
+        reason: 'OpenCode 2.4.1 is outside the supported range. Install OpenCode 2.4.2 or newer.'
+      }
+    ])
+})
+
 export const updateChecks = defineFixture({ width: 1100, render: () => page(providerEntries, true) })
 
 export const profileCheckFailed = defineFixture({

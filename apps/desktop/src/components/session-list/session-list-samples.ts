@@ -10,7 +10,8 @@ export const projects = {
 export const providers = {
   claude: { name: 'Claude Code', mark: 'claude' },
   codex: { name: 'Codex', mark: 'codex' },
-  antigravity: { name: 'Antigravity', mark: 'antigravity' }
+  antigravity: { name: 'Antigravity', mark: 'antigravity' },
+  opencode: { name: 'OpenCode', mark: 'opencode' }
 } satisfies Record<string, ProviderView>
 
 const base = {

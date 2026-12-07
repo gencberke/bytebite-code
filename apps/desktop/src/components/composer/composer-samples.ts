@@ -85,6 +85,15 @@ export const codexModels: ModelView[] = [
   }
 ]
 
+/**
+ * OpenCode's models as `opencode models` lists them: labelled with their ids, and with no effort
+ * levels until a first Session reports them (GEN-302).
+ */
+export const openCodeModels: ModelView[] = [
+  { id: 'opencode/big-pickle', label: 'opencode/big-pickle' },
+  { id: 'opencode/deepseek-v4.1-flash-free', label: 'opencode/deepseek-v4.1-flash-free' }
+]
+
 export const sessionOptions: SessionOptionView[] = [
   {
     kind: 'boolean',

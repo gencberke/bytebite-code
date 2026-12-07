@@ -41,5 +41,19 @@ export const providerEntries: ProviderEntryView[] = [
     catalogStale: false,
     identityLocked: false,
     capabilities: 'Questions · Plan · Steering unavailable'
+  },
+  {
+    id: 'opencode',
+    provider: 'OpenCode',
+    name: 'Default',
+    command: 'opencode',
+    configDirectory: '',
+    mark: { name: 'OpenCode', mark: 'opencode' },
+    status: 'ready',
+    version: '2.4.5',
+    catalog: ['opencode/big-pickle', 'opencode/deepseek-v4.1-flash-free'],
+    catalogStale: false,
+    identityLocked: false,
+    capabilities: 'Questions · Plan · Steering unavailable'
   }
 ]

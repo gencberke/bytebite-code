@@ -69,6 +69,15 @@ export const providerPickerOpen = defineFixture({
   )
 })
 
+/** Pending (GEN-302): OpenCode chosen. Its models carry their ids as names and no effort yet. */
+export const providerPickerOpenCode = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} instanceId="opencode" open="provider" />
+    </Frame>
+  )
+})
+
 export const recentFoldersPicker = defineFixture({
   render: () => (
     <Frame>

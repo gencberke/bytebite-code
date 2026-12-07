@@ -14,17 +14,29 @@ const antigravityMissing = {
     'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.local/bin.'
 } satisfies OnboardingAgentView
 const antigravityReady = { ...antigravity, status: 'ready', version: '1.5.20' } satisfies OnboardingAgentView
+// GEN-302: OpenCode is listed fourth and, as Antigravity, has no install or sign-in command.
+const opencode = { id: 'opencode', provider: providers.opencode }
+const opencodeMissing = {
+  ...opencode,
+  status: 'missing',
+  reason:
+    'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. ' +
+    'Searched: /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin, /Users/you/.opencode/bin.'
+} satisfies OnboardingAgentView
+const opencodeReady = { ...opencode, status: 'ready', version: '2.4.5' } satisfies OnboardingAgentView
 
 export const agentsChecking: OnboardingAgentView[] = [
   { ...codex, status: 'checking' },
   { ...claude, status: 'checking' },
-  { ...antigravity, status: 'checking' }
+  { ...antigravity, status: 'checking' },
+  { ...opencode, status: 'checking' }
 ]
 
 export const agentsReady: OnboardingAgentView[] = [
   { ...codex, status: 'ready', version: '0.167.0' },
   { ...claude, status: 'ready', version: '2.1.4' },
-  antigravityReady
+  antigravityReady,
+  opencodeReady
 ]
 
 export const agentsPartly: OnboardingAgentView[] = [
@@ -35,7 +47,8 @@ export const agentsPartly: OnboardingAgentView[] = [
     reason: 'claude was not found on this Mac.',
     command: 'npm install -g @anthropic-ai/claude-code'
   },
-  antigravityReady
+  antigravityReady,
+  opencodeReady
 ]
 
 export const agentsNone: OnboardingAgentView[] = [
@@ -52,7 +65,8 @@ export const agentsNone: OnboardingAgentView[] = [
     reason: 'claude was not found on this Mac.',
     command: 'npm install -g @anthropic-ai/claude-code'
   },
-  antigravityMissing
+  antigravityMissing,
+  opencodeMissing
 ]
 
 export const agentsIncompatible: OnboardingAgentView[] = [
@@ -64,7 +78,14 @@ export const agentsIncompatible: OnboardingAgentView[] = [
     command: 'npm install -g @openai/codex@latest'
   },
   { ...claude, status: 'ready', version: '2.1.4' },
-  antigravityReady
+  antigravityReady,
+  // An older OpenCode still works, with the version's warning; there is no update command to show.
+  {
+    ...opencode,
+    status: 'unsupported',
+    version: '2.4.1',
+    reason: 'OpenCode 2.4.1 is outside the supported range. Install OpenCode 2.4.2 or newer.'
+  }
 ]
 
 export const defaultBasics: OnboardingBasicsValue = { theme: 'system', palette: 'neutral', editor: 'system' }

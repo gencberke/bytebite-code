@@ -2,10 +2,11 @@
 import { useState } from 'react'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { ProviderView } from '@/components/session-list/session-list-view'
-import { claudeModels, codexModels } from './composer-samples'
+import { claudeModels, codexModels, openCodeModels } from './composer-samples'
 import type { HarnessChoice } from './harness-rail'
 
-const modelsOf = (provider: ProviderView) => (provider.mark === 'codex' ? codexModels : claudeModels)
+const modelsOf = (provider: ProviderView) =>
+  provider.mark === 'codex' ? codexModels : provider.mark === 'opencode' ? openCodeModels : claudeModels
 const effortOf = (provider: ProviderView) => (provider.mark === 'codex' ? 'medium' : 'high')
 
 /**

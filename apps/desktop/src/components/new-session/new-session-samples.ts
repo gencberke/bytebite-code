@@ -11,7 +11,8 @@ export const instances: ProviderInstanceView[] = [
     provider: providers.codex,
     name: 'Work',
     unavailableReason: 'Not signed in. Sign in with the Codex CLI, then try again.'
-  }
+  },
+  { id: 'opencode', provider: providers.opencode }
 ]
 
 export const gitProject: LaunchLocationView = {
