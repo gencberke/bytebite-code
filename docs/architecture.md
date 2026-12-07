@@ -585,7 +585,7 @@ its public entry and the modules listed after it.
 
 | Module | Owns |
 | --- | --- |
-| `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor, work-mode catalog and runtime reuse key, and the attached runtime with its conversation and settings |
+| `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor, work-mode catalog and runtime reuse key, and the attached runtime with its conversation, settings and the app's agent endpoint server (slice 7) |
 | `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context and Turn usage, Requests, withdrawn requests, denials and Stop |
 | `model_options` | What a Session reports about the model it set: its efforts and every model's display name (slice 5) |
 | `request` | Approvals answered with Allow once and OpenCode's form wording, on the shared Request code |

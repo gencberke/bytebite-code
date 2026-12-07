@@ -772,9 +772,9 @@ GEN-301's rules are those of `send_message` above. In addition:
 
 - **The app's own tools never ask** (built, decided on 2026-12-07). The new
   tool names join the endpoint's tool list, so the adapters that match names
-  (Antigravity, Claude Code in Plan, OpenCode once connected) do not ask for
-  them; Codex's server approval mode and Claude Code's allowed-tools rule
-  already cover every tool of the server.
+  (Antigravity, Claude Code in Plan) do not ask for them; Codex's server
+  approval mode and Claude Code's allowed-tools rule already cover every
+  tool of the server, and OpenCode's Full access allows every request once.
 - **A child is never wider than its parent.** `delegate` resolves permission
   level, interaction mode and effort as `start_session` does: an explicit
   wider level is `permission_escalation_denied`; an inherited level the target
@@ -907,13 +907,13 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 
 | Capability | Codex | Claude Code | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
-| Caller (has the endpoint) | Yes | Yes | Yes | Not yet: the adapter withdraws the credential until GEN-302 slice 7 (`crates/sphyrna-opencode/src/lib.rs`) |
-| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Yes once offered; a model offers effort only after a Session reported it (D-74) |
-| A caller in Plan can start a child there | Yes | Yes | Yes | Where its catalog offers Plan |
+| Caller (has the endpoint) | Yes | Yes | Yes | Yes (GEN-302 slice 7) |
+| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Only from a caller in Full access outside Plan, its only mode (D-76); a model offers effort only after a Session reported it (D-74) |
+| A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
 | Result steered into a working parent Turn | Yes (`steering`) | No: queued | No: queued | No: queued |
 | `send_message` with `steer` | Codex Default Turns that accept guidance | `not_steerable` | `not_steerable` | `not_steerable` |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
-| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | By name, with GEN-302 slice 7 |
+| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
 | Longest tool call | Long (observed 100 s) | 60 s | 3 min | Not measured |
 
 A child's own provider subagents show inside the child Session as GEN-68
@@ -980,13 +980,13 @@ the app's own data.
 | Aspect | Behavior |
 | --- | --- |
 | Transport | MCP over Streamable HTTP, `POST http://127.0.0.1:<port>/mcp`. Each request carries one JSON-RPC message and gets one JSON response (no server-sent stream, no `Mcp-Session-Id`). A notification gets `202` with no body. `GET` and `DELETE` get `405` before any credential check; Claude Code and Antigravity send a `GET` (Antigravity without the header) and carry on. It answers `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`; any other method, such as `server/discover`, gets JSON-RPC "method not found", and other notifications get `202`. `initialize` echoes the client's protocol version when supported, otherwise the newest supported. |
-| Name | Providers see the server as `bytebite-code`. Claude Code names its tools `mcp__bytebite-code__<tool>`, Codex `bytebite-code.<tool>`, Antigravity `mcp_bytebite-code_<tool>`. |
+| Name | Providers see the server as `bytebite-code`. Claude Code names its tools `mcp__bytebite-code__<tool>`, Codex `bytebite-code.<tool>`, Antigravity `mcp_bytebite-code_<tool>`, OpenCode `bytebite-code_<tool>` (its `<server>_<tool>` permission action). |
 | Address | IPv4 loopback only, on a port the OS chooses when the listener binds. The address changes with every app launch and is never saved. |
 | Request checks | Exactly one `Host` header, `127.0.0.1:<port>`, and no `Origin` header, or `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Then the credential, from exactly one `Authorization` header, is looked up and its [origin](#session-credential) checked before any of the body is read; a missing, malformed, unknown or revoked one, or one presented on a connection that neither its runtime's root process nor a process below it holds, gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. Only then is the body read: over 1 MiB, declared or as it arrives, gets `413`; one not sent within 10 s gets `408`. Every refusal closes its connection. |
-| Bounds | At most 32 open connections. When all are taken, a new connection closes the oldest one that has never presented an accepted credential, but never one younger than 250 ms or one whose first request's credential is at the gate, so a local client without a credential cannot keep agents out and cannot cut an agent's new connection before its first request is answered. While no slot can be freed that way (every slot admitted, at the gate or young), the new connection waits for a slot for at most the 30 s header limit and is then closed unanswered; one client waits at a time and the rest wait in the listen backlog. Each connection serves one request at a time, so this also bounds calls in flight to the engine. A connection that sends no headers within 30 s, including an idle kept-alive one, is closed. A failed accept retries after 100 ms. What remains: holders of a live credential (the app's own agents) can fill every slot, and a sustained flood of new connections can keep an agent's new connection waiting behind it, up to that limit. Codex, Claude Code and Antigravity runtimes connect to it since slice 2. |
+| Bounds | At most 32 open connections. When all are taken, a new connection closes the oldest one that has never presented an accepted credential, but never one younger than 250 ms or one whose first request's credential is at the gate, so a local client without a credential cannot keep agents out and cannot cut an agent's new connection before its first request is answered. While no slot can be freed that way (every slot admitted, at the gate or young), the new connection waits for a slot for at most the 30 s header limit and is then closed unanswered; one client waits at a time and the rest wait in the listen backlog. Each connection serves one request at a time, so this also bounds calls in flight to the engine. A connection that sends no headers within 30 s, including an idle kept-alive one, is closed. A failed accept retries after 100 ms. What remains: holders of a live credential (the app's own agents) can fill every slot, and a sustained flood of new connections can keep an agent's new connection waiting behind it, up to that limit. Codex, Claude Code and Antigravity runtimes connect to it since slice 2, OpenCode's since GEN-302 slice 7. |
 | Start | The host binds the listener while the engine starts, before admission opens, and gives the engine its address. If binding fails, the app works without it: attachments open with no endpoint, the failure goes to the local error log, and agents have no such tools. |
 | Quit | When Quit begins, every credential is revoked, open calls are dropped and the listener closes. Shutdown already records running Turns as interrupted and takes every runtime in one step, after which no call could pass the attachment check anyway. |
-| Restart | Nothing about the endpoint survives a relaunch: owned runtimes are reaped at launch, credentials lived only in memory, and the new listener has a new port. A resumed conversation (Codex `thread/resume`, Claude `--resume`, Antigravity `session/load`) receives the new address and a new credential. |
+| Restart | Nothing about the endpoint survives a relaunch: owned runtimes are reaped at launch, credentials lived only in memory, and the new listener has a new port. A resumed conversation (Codex `thread/resume`, Claude `--resume`, Antigravity and OpenCode `session/load`) receives the new address and a new credential. |
 
 ### Session credential
 
@@ -1243,7 +1243,7 @@ with two entries of one name has not been probed.
 | Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names, once the Turn's `init` has verified its mode and workspace; a background child's request that arrives before then is shown as a normal approval. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request. With the Plan allow added, a second live run in Plan (same model and version) called `capabilities` as its own Session with no Request. |
 | Codex | `default_tools_approval_mode = "approve"` on the server entry. Without it a call asks, and fails in Full access, where the approval policy is never. | In Accept edits (slice 0), and live in Read only and Full access through the app (2026-12-07, GPT-6 Luna at medium), calls ran with no request. |
 | Antigravity | The adapter answers `allow_once` without creating a Request when `toolCall.name` is exactly `mcp_bytebite-code_` followed by one of the endpoint's tool names. | The request carries that name, `kind: other` and options `allow` (`allow_once`) and `deny`. Live in Manual through the app (2026-12-07, Gemini 4 Hydrogen at medium, Antigravity 1.5.25), the call ran with no Request. |
-| OpenCode | As Antigravity, with [GEN-302](https://linear.app/gencberke/issue/GEN-302). | — |
+| OpenCode | Full access, its only mode, answers any request that still arrives with `allow_once` without creating a Request (D-76); OpenCode's own policy asks for none ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | Scripted: the ten requests a user's ask rule would make each answered once, no Request. Live in Full access (2026-12-07, `opencode/deepseek-v4.1-flash-free` at low, OpenCode 2.4.5), the call ran with no Request. |
 
 ### Injection per provider
 
@@ -1252,7 +1252,7 @@ with two entries of one name has not been probed.
 | Codex | The per-thread `config` of `thread/start`: `mcp_servers.bytebite-code` with `url`, `http_headers.Authorization` and `default_tools_approval_mode`. Only this key is set, so the user's own servers stay. Several Sessions on one Codex process each get their own entry on their own thread, and each thread presents only its own token (probed with two threads). Codex connects when the thread starts. | Sent again with the new attachment's token on the cold `thread/resume` that opens an attachment. A thread keeps the server it was loaded with: a `thread/resume` with a different token on a loaded thread is ignored, and the bare `thread/resume` the adapter uses to read settings keeps it. So a token never changes on a loaded thread; a new attachment resumes only after Codex confirms the old one unloaded, as the [Codex spec](codex.md) already requires. The title thread gets none. Code mode is not active on these threads (calls arrive as plain `mcpToolCall` items), so there is no second, wait-only registration; add T3 Code's only if code mode appears. |
 | Claude Code | The control request `mcp_set_servers` after `initialize` and before the first prompt, with `{"bytebite-code": {"type": "http", "url", "headers"}}`; the prompt waits for its success reply, which lists the server as added. Never as an `--mcp-config` argument. Claude's `mcp_status` reply echoes the header, so control replies are never logged whole. Calls stay under 60 s, so no `MCP_TOOL_TIMEOUT` is set. | Each runtime has one attachment, so a `--resume` replacement is a new launch with a new credential. |
 | Antigravity | `mcpServers` of `session/new` and `session/load`: `{"type": "http", "name": "bytebite-code", "url", "headers": [{"name": "Authorization", "value"}]}`, the user's own servers loading as today. Nothing in the process environment. | `session/load` in a new process with a new credential. |
-| OpenCode | The same ACP field; `initialize` advertises HTTP. | With [GEN-302](https://linear.app/gencberke/issue/GEN-302). |
+| OpenCode | The same ACP field and entry as Antigravity; `initialize` advertises HTTP. Nothing in the process environment ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | `session/load` in a new process with a new credential, also after a Stop that closed the process while children worked (D-76). |
 
 Fork is not sent by any adapter today; the Session that a fork creates would
 get its own credential like any new attachment.
@@ -1305,6 +1305,8 @@ What happens when a provider refuses the injected server or cannot reach it:
   refused too. No reply within 60 s or a broken connection fails it without a
   second try. If the agent accepts the entry and then cannot connect, the
   adapter is not told.
+- **OpenCode.** As Antigravity, with "OpenCode could not start a
+  conversation" or "could not reopen this conversation" (GEN-302 slice 7).
 
 The endpoint is unreachable while a grant exists only in a race with Quit or
 with serving failing: credentials are issued only while the listener serves.

@@ -40,7 +40,8 @@ Use the affected revision and its issue when comparing a changed surface.
   decisions), and its [build plan](plans/opencode-adapter.md) is on `main`.
   Slices 1 (the ACP client additions), 2 (the checks), 4 (Turns, with
   scripted and live acceptance), 5 (learned efforts), 4b (OpenCode's own
-  subagents, with live OL6) and 6 (the slash menu's list) are on `main`, and
+  subagents, with live OL6), 6 (the slash menu's list) and 7 (the agent
+  endpoint, with one live call) are on `main`, and
   slice 3's visible rows wait
   for the owner; the real app registers the provider since slice 4 landed
   (lead, 2026-12-07). The owner's D-76 the same day made Full access

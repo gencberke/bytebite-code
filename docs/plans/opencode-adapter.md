@@ -13,7 +13,7 @@ and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 (registered in acceptance builds only at first; see slice 2), then slice 3's
 rows and slice 4, Turns, after which `main.rs` registers the provider, then
 slice 5, learned effort, with Turn usage and the Stop fix, then slice 6, the
-slash menu's list.
+slash menu's list, and slice 7, the agent endpoint.
 
 ## Goal and user outcome
 
@@ -428,6 +428,28 @@ windows: run only the named ones, after saying so.
    trace after `session/new` but did not cover a server that accepts the
    connection or `session/load`. Checks: GEN-300's per-adapter scripted cases
    repeated for the OpenCode peer.
+
+   Built (2026-12-07) as planned, on Antigravity's path: `lib.rs` names the
+   `opencode acp` process as the credential's origin (processes below it,
+   OpenCode's server among them, are admitted by the endpoint's walk),
+   passes the server in `session/new` and `session/load`, and on a refusal
+   withdraws the credential and opens once more without it. Since D-76 the
+   Full access policy already answers any request with Allow once and no
+   Request, so no tool-name match was added; OpenCode's own base policy asks
+   for none. Scrubbing needed nothing new (the shared ACP client and the
+   stderr tail). Checks: `sphyrna-opencode::agent_endpoint` (five cases: the
+   conversation and a child, from a process below the root, answered as the
+   Session with the ten tool requests each answered once and no Request; a
+   cold resume's new credential and none on reuse; an echoed credential
+   redacted; a refused entry; a Stop with a child working refusing the
+   closing process and the next load getting a new credential), each failing
+   on the previous adapter; `sphyrna-engine`'s
+   `a_target_offering_only_full_access_takes_only_a_full_access_caller`
+   (coverage, passed on the existing ceiling); `process` and
+   `engine_sessions` unchanged. Live once (spec, Acceptance scenarios): 0
+   Requests, answered as the Session. Not covered: P3's question whether
+   OpenCode stores the header on disk after a server accepted it or after
+   `session/load` (no file search was run).
 8. **M2 capability answers.** Write each answer in the specs and confirm it
    in the scripted or engine cases:
 
@@ -823,7 +845,9 @@ the rows built, OpenCode was registered in `main.rs` beside Antigravity,
 and slice 5 followed with Turn usage and the Stop fix, and slice 4b with
 OpenCode's subagents. The owner's D-76 (Full access only, Stop ending
 children, background children holding the runtime, a dimmer mark) followed
-the same day. Slice 6, the slash menu's list, followed. Next: slice 7.
+the same day. Slice 6, the slash menu's list, and slice 7, the agent
+endpoint, followed. Next: slice 8's remaining capability answers and slice
+9's native cases, then review.
 Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 

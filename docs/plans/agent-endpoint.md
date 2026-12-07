@@ -18,7 +18,7 @@ afterwards.
   behavior, the provider spec and architecture updates.
 - **Not in scope:** delegated tasks, lineage, result delivery, send, the
   child-work presentation (GEN-68/GEN-69), OpenCode injection (GEN-302, which
-  reuses the Antigravity path), outside-agent access, worktree choice for a
+  reuses the Antigravity path; built 2026-12-07 with its slice 7), outside-agent access, worktree choice for a
   started Session, fork (no adapter sends one).
 - **Dependencies:** none open. The spec's two questions were decided on
   2026-12-07 by the lead session under the owner's standing instruction: the

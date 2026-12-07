@@ -7,8 +7,8 @@ usage, scripted and live acceptance), efforts learned from Sessions
 (slice 5) and OpenCode's own subagents (slice 4b, scripted and live OL6) are
 on `main`. Since D-76 (2026-12-07) OpenCode offers only Full access and no
 Plan, Stop with children open closes the process, and a background child
-holds its runtime; the mode control and the dimmed mark wait for the owner. The slash menu's list (slice 6) is on `main`; the agent endpoint
-(slice 7) is not built. Its visible rows exist (slice 3) and wait for the owner, and the
+holds its runtime; the mode control and the dimmed mark wait for the owner. The slash menu's list (slice 6) and the app's agent endpoint (slice 7)
+are on `main`. Its visible rows exist (slice 3) and wait for the owner, and the
 real app registers the provider since 2026-12-07. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
@@ -74,9 +74,11 @@ Session's workspace. Every launch:
    client capabilities, the form elicitation capability, and the app's name
    and version as `clientInfo`;
 2. verifies protocol version 1 and `loadSession: true` in the reply;
-3. opens the conversation with `session/new {cwd, mcpServers: []}` for a
-   first Turn, or `session/load {sessionId, cwd, mcpServers: []}` for a
-   replacement runtime;
+3. opens the conversation with `session/new {cwd, mcpServers}` for a
+   first Turn, or `session/load {sessionId, cwd, mcpServers}` for a
+   replacement runtime, where `mcpServers` holds the app's agent endpoint
+   when the app has one and is empty otherwise (see
+   [Agent endpoint](#agent-endpoint));
 4. applies the Turn's model, then its effort, then its mode with
    `session/set_config_option`. The effort option exists only after the model
    is set. Each setting counts as applied when the reply or the following
@@ -249,6 +251,42 @@ Manual and its rules are gone, so the point about agents defined in Markdown
 files no longer arises. Still as built: a child's request between Turns is
 refused, and the conversation's own reply after a child ends is not shown
 ([plan](../plans/opencode-adapter.md#subagents-on-opencode)).
+
+## Agent endpoint
+
+(GEN-302 slice 7, 2026-12-07.) An OpenCode Session's agent calls the app's
+tools as the other providers' do
+([agent endpoint](session-delegation.md#agent-endpoint)):
+
+- **Handover.** When a runtime opens its conversation, `session/new` or
+  `session/load` carries one HTTP server, `{"type": "http", "name":
+  "bytebite-code", "url", "headers": [{"name": "Authorization", "value":
+  "Bearer <credential>"}]}`; a reused runtime never receives it again. The
+  credential travels only over `opencode acp`'s input; nothing is set in its
+  environment or arguments, and no file is written. OpenCode advertises HTTP
+  servers (`mcpCapabilities.http`) and sends the header with every request.
+- **Origin.** The credential is accepted from the `opencode acp` process and
+  the processes below it, so OpenCode's own server and its child sessions'
+  calls count as the Session's. Live, every connection was held by an
+  `opencode` process and admitted.
+- **Approvals.** OpenCode's own policy allows every tool, so the app's tools
+  normally ask nothing. A request that still arrives, as a user's own ask
+  rule would make it, is answered once with Allow once in Full access, the
+  only mode, and creates no Request (D-76). A child's request between Turns
+  is refused as every such request is.
+- **Refusal.** When OpenCode refuses the request carrying the server, the
+  credential is withdrawn and the conversation is opened once more without
+  it; the Turn goes on without the tools, and a load is never replaced by a
+  new conversation.
+- **End.** The credential ends with the attachment, including a Stop that
+  closes the process while children work (D-76): the closing process is
+  refused at once, and the next Turn's `session/load` carries a new one.
+- **Credential text** that OpenCode echoes in a reply, an error or its
+  stderr is removed by the shared ACP client and stderr tail before it
+  becomes an event or saved detail.
+- **Delegation.** An OpenCode Session offers only Full access, so it can
+  delegate, and it is a target only for a caller in Full access outside
+  Plan; a narrower caller or one in Plan is refused as widening.
 
 ## Entities
 
@@ -448,6 +486,21 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   the list it reports during and after a Turn
   (`the_slash_menu_lists_opencodes_commands_and_follows_its_changes`).
 
+- Agent endpoint (slice 7, `sphyrna-opencode::agent_endpoint`): the server
+  arrives in `session/new` in the spec's shape with a `bbc_` credential, the
+  conversation's call from `opencode acp` and a child's from a process below
+  it are both answered as the Session, the ten requests for the app's tools
+  are each answered once with Allow once and none is a Request, and no
+  argument or environment value holds the credential; a follow-up reuses the
+  runtime with no new server and a restart's `session/load` carries a new
+  credential; an echoed credential is redacted in history and failure
+  detail; a refused entry costs the tools, not the Turn, and its credential
+  is refused; a Stop with a child working withdraws the credential before
+  the process ends and the next Turn's load gets another. In the engine, an
+  instance offering only Full access is refused as widening to an Accept
+  edits or Plan caller and taken by a Full access caller
+  (`a_target_offering_only_full_access_takes_only_a_full_access_caller`).
+
 On the assembled app (`pnpm test:native --built --ui-parity --case opencode`,
 2026-12-07), the same peer's `subagent-stop` scenario shows Full access as
 the one mode with no choice and no Plan control, a Turn whose subagent
@@ -496,6 +549,15 @@ and the `sleep 127` process was gone (one before, none after). The follow-up
 OpenCode sessions were deleted. A Stop of the Turn while a child works is
 still proven only by the scripted cases: the free model does not keep its
 prompt open while its child runs.
+
+Slice 7 live (2026-12-07, once, from a staged test binary in a temp folder;
+`live_opencode_calls_capabilities_as_its_own_session_without_a_request`):
+asked to call `capabilities` once, the Turn Completed with 0 Requests, the
+endpoint answered the call as the Session, and every connection (five) was
+held by an `opencode` process and admitted. The Turn's two tool items were
+titled `execute`, which suggests OpenCode 2.4.5 reaches MCP tools through
+its own code-mode tool (read from the bundle's `codemode` option, not
+confirmed). The conversation was deleted afterwards.
 
 OL4 then showed the stopped command's item as running: updates that arrived
 between Stop and the prompt result were dropped, as for Antigravity. Fixed on
