@@ -9,7 +9,8 @@ Evidence is in the [protocol findings](../reference/opencode-protocol-findings.m
 and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 2026-12-06 from `main` `1374b036`. Slice 1, the ACP client additions, is on
 `main` since 2026-12-07, and slice 2, the checks, followed the same day
-(registered in acceptance builds only; see slice 2), then slice 4, Turns.
+(registered in acceptance builds only at first; see slice 2), then slice 3's
+rows and slice 4, Turns, after which `main.rs` registers the provider.
 
 ## Goal and user outcome
 

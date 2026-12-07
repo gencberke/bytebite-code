@@ -5,8 +5,8 @@ and work-mode catalog (GEN-302 slice 2) and Turns (slice 4: launch per mode,
 settings, approvals, questions, withdrawn requests, Stop and resume, scripted
 and live acceptance) are on `main`. Subagents (slice 4b), learned effort
 (slice 5), the slash menu list (slice 6) and the agent endpoint (slice 7) are
-not built. Its visible rows exist (slice 3), and only acceptance builds
-register the provider until `main.rs` does. The adapter is in M2 (D-71, D-74,
+not built. Its visible rows exist (slice 3) and wait for the owner, and the
+real app registers the provider since 2026-12-07. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
 build plan the same day, and the lead decided the last two on 2026-12-07 (see

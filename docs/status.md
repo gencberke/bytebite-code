@@ -40,8 +40,8 @@ Use the affected revision and its issue when comparing a changed surface.
   decisions), and its [build plan](plans/opencode-adapter.md) is on `main`.
   Slices 1 (the ACP client additions), 2 (the checks) and 4 (Turns, with
   scripted and live acceptance) are on `main`, and slice 3's visible rows wait
-  for the owner; acceptance builds register the provider, and the real app's
-  registration in `main.rs` is left. The plan lists the slices that follow.
+  for the owner; the real app registers the provider since slice 4 landed
+  (lead, 2026-12-07). The plan lists the slices that follow.
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window

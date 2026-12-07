@@ -18,6 +18,8 @@ use sphyrna_contracts::{
     WorktreeList,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
+use sphyrna_opencode::ExecutableSearch as OpenCodeExecutableSearch;
+use sphyrna_opencode::OpenCodeProvider;
 use sphyrna_provider::Provider;
 use std::{
     path::PathBuf,
@@ -537,6 +539,14 @@ fn main() {
                 )),
             )
             .expect("Antigravity provider");
+        providers
+            .register(
+                "opencode",
+                Arc::new(OpenCodeProvider::installed(
+                    OpenCodeExecutableSearch::environment(),
+                )),
+            )
+            .expect("OpenCode provider");
         (provider, providers, workspace)
     });
     let providers = providers.with_named_provider_factory(named_provider::create);
