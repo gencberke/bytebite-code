@@ -826,12 +826,27 @@ impl Engine {
     pub(super) fn commit_settled(
         &self,
         state: &mut State,
-        mut task: DelegatedTask,
+        task: DelegatedTask,
     ) -> Result<(), String> {
-        let parent = task.parent_session_id.clone();
+        self.commit_settled_together(state, vec![task])
+    }
+
+    /// [`Self::commit_settled`] for settled tasks of one parent at once:
+    /// one commit, their deliveries joining one entry, one kick of the
+    /// parent's queue (sixth outside review).
+    fn commit_settled_together(
+        &self,
+        state: &mut State,
+        mut tasks: Vec<DelegatedTask>,
+    ) -> Result<(), String> {
+        let Some(parent) = tasks.first().map(|task| task.parent_session_id.clone()) else {
+            return Ok(());
+        };
         if !state.sessions.contains_key(&parent) || state.deleting_sessions.contains(&parent) {
             state.archive_after_tasks.remove(&parent);
-            task.delivery = DeliveryState::Disposed;
+            for task in &mut tasks {
+                task.delivery = DeliveryState::Disposed;
+            }
             self.transition_recording(
                 state,
                 vec![],
@@ -839,19 +854,23 @@ impl Engine {
                 true,
                 Some(&AgentRecords {
                     request: None,
-                    tasks: vec![task],
+                    tasks,
                 }),
             );
             return Ok(());
         }
         let mut changes = vec![];
-        if let Some(entry) = self.settled_entry(state, &task)? {
-            changes.push(entry);
+        for task in &tasks {
+            if let Some(entry) = self.settled_entry(state, task)? {
+                changes.push(entry);
+            }
         }
-        let kick = if task.delivery == DeliveryState::Pending
-            && !state.archive_after_tasks.contains(&parent)
-        {
-            let queue = self.queue_delivery(state, &mut task)?;
+        let mut owed: Vec<&mut DelegatedTask> = tasks
+            .iter_mut()
+            .filter(|task| task.delivery == DeliveryState::Pending)
+            .collect();
+        let kick = if !owed.is_empty() && !state.archive_after_tasks.contains(&parent) {
+            let queue = self.queue_delivery(state, &mut owed)?;
             let kick = queue.as_ref().is_some_and(|(_, kick)| *kick);
             changes.extend(queue.map(|(change, _)| change));
             kick
@@ -860,7 +879,7 @@ impl Engine {
         };
         let records = AgentRecords {
             request: None,
-            tasks: vec![task],
+            tasks,
         };
         if self.transition_recording(state, changes, None, true, Some(&records)) {
             if kick {
@@ -910,16 +929,18 @@ impl Engine {
         }))
     }
 
-    /// The parent's queue with the task's delivery in it, and whether the
-    /// queue can start it now. A delivery waits in a held queue with the
+    /// The parent's queue with the tasks' deliveries in it, and whether the
+    /// queue can start them now. A delivery waits in a held queue with the
     /// rest (D-51), and is held as a background task's end is after a Turn
     /// that did not complete, or at startup as every waiting queue is.
     fn queue_delivery(
         &self,
         state: &mut State,
-        task: &mut DelegatedTask,
+        tasks: &mut [&mut DelegatedTask],
     ) -> Result<Option<(EntityUpdate, bool)>, String> {
-        let parent = task.parent_session_id.clone();
+        let Some(parent) = tasks.first().map(|task| task.parent_session_id.clone()) else {
+            return Ok(None);
+        };
         if self.load_latest_turn(state, &parent).is_err() {
             return Err("The parent Session's latest Turn could not be read".into());
         }
@@ -951,8 +972,10 @@ impl Engine {
                         titles.push(earlier.title);
                     }
                 }
-                titles.push(task.title.clone());
-                task_ids.push(task.id.clone());
+                for task in tasks.iter() {
+                    titles.push(task.title.clone());
+                    task_ids.push(task.id.clone());
+                }
                 entry.text = notice(&titles);
                 entry.id.clone()
             }
@@ -979,8 +1002,13 @@ impl Engine {
                     id: id(),
                     background_task_id: None,
                     sender_session_id: None,
-                    delegated_task_ids: Some(vec![task.id.clone()]),
-                    text: notice(std::slice::from_ref(&task.title)),
+                    delegated_task_ids: Some(tasks.iter().map(|task| task.id.clone()).collect()),
+                    text: notice(
+                        &tasks
+                            .iter()
+                            .map(|task| task.title.clone())
+                            .collect::<Vec<_>>(),
+                    ),
                     attachments: None,
                     work_modes,
                     model_selection: summary
@@ -1009,8 +1037,10 @@ impl Engine {
             );
         }
         let kick = !summary.queue.paused && !latest.status.is_active();
-        task.delivery = DeliveryState::Queued;
-        task.delivery_entry_id = Some(entry_id);
+        for task in tasks.iter_mut() {
+            task.delivery = DeliveryState::Queued;
+            task.delivery_entry_id = Some(entry_id.clone());
+        }
         Ok(Some((
             EntityUpdate::SessionChanged { session: summary },
             kick,
@@ -1208,11 +1238,7 @@ impl Engine {
             Some(store) => owed_of_parent(&store.connection, parent),
             None => return,
         };
-        let result = owed.and_then(|owed| {
-            owed.into_iter()
-                .try_for_each(|task| self.commit_settled(state, task))
-        });
-        if let Err(error) = result {
+        if let Err(error) = owed.and_then(|owed| self.commit_settled_together(state, owed)) {
             self.fail_storage_read(state, &error);
         }
     }
@@ -1246,9 +1272,20 @@ impl Engine {
             }
         };
         state.holding_deliveries = true;
-        let mut result = Ok(());
+        // One commit per parent, in the order its first owed task settled.
+        let mut parents: Vec<(String, Vec<DelegatedTask>)> = vec![];
         for task in owed {
-            result = result.and_then(|()| self.commit_settled(&mut state, task));
+            match parents
+                .iter_mut()
+                .find(|(parent, _)| *parent == task.parent_session_id)
+            {
+                Some((_, tasks)) => tasks.push(task),
+                None => parents.push((task.parent_session_id.clone(), vec![task])),
+            }
+        }
+        let mut result = Ok(());
+        for (_, tasks) in parents {
+            result = result.and_then(|()| self.commit_settled_together(&mut state, tasks));
         }
         match result {
             Ok(()) => self.settle_delegated_tasks(&mut state, &children),
