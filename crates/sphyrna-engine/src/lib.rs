@@ -3860,12 +3860,22 @@ impl Engine {
         };
         let catalogs = async move {
             // Their answers are not needed; each cleans up what it started
-            // (Antigravity closes its probe conversation). One still running at
-            // the grace, or when the host stops waiting for shutdown, is aborted.
+            // (Antigravity closes its probe conversation, OpenCode deletes its
+            // own within the grace). One still running at the grace, or when
+            // the host stops waiting for shutdown, is aborted, and its abort
+            // awaited: a process it was ending by itself, a Claude one given
+            // its exit grace, is waited for, so Quit leaves none behind
+            // (GEN-298, sixth outside review).
             let mut reads = catalog_reads;
             let deadline = tokio::time::Instant::now() + CATALOG_READ_GRACE;
             for read in &mut reads {
-                let _ = tokio::time::timeout_at(deadline, &mut read.0).await;
+                if tokio::time::timeout_at(deadline, &mut read.0)
+                    .await
+                    .is_err()
+                {
+                    read.0.abort();
+                    let _ = (&mut read.0).await;
+                }
             }
         };
         let rest = async move {

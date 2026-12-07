@@ -840,14 +840,20 @@ mod mac {
         }
         /// `cleanup` on a blocking thread, so its waits and launchctl calls do
         /// not hold an async worker. The job is moved there and back. A job
-        /// with an exit grace first gets that long to end by itself; `cleanup`
-        /// and Drop, which follow a cancellation, still end it at once.
+        /// with an exit grace first gets that long to end by itself; Drop,
+        /// which follows a cancellation, asks it to end at once (`terminate`)
+        /// before the kill sweep.
+        ///
+        /// Dropped before the cleanup finishes, as when Quit aborts the task
+        /// awaiting it, this still waits for it, so whoever awaited that task
+        /// waits for the process to end rather than leaving it to a thread
+        /// the app's exit cuts off (GEN-298, sixth outside review).
         pub async fn cleanup_async(&mut self) -> Result<(), String> {
             if self.cleaned {
                 return Ok(());
             }
             let mut job = std::mem::replace(self, Self::released());
-            let (job, result) = tokio::task::spawn_blocking(move || {
+            let mut cleaning = Cleaning(Some(tokio::task::spawn_blocking(move || {
                 if let Some(grace) = job.exit_grace {
                     job.let_exit(grace);
                 }
@@ -855,9 +861,12 @@ mod mac {
                 // The caller can be canceled after this task completes, before taking the Job.
                 job.retry_off_worker = result.is_err();
                 (job, result)
-            })
-            .await
-            .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+            })));
+            let handle = cleaning.0.as_mut().expect("the cleanup just started");
+            let finished = handle.await;
+            cleaning.0 = None;
+            let (job, result) =
+                finished.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
             *self = job;
             result
         }
@@ -1031,7 +1040,7 @@ mod mac {
                         tokio::runtime::RuntimeFlavor::MultiThread
                     ) =>
                 {
-                    let _ = tokio::task::block_in_place(|| self.cleanup());
+                    let _ = tokio::task::block_in_place(|| self.end_cancelled());
                 }
                 // A single-threaded runtime cannot hand its tasks on; a failed
                 // cleanup's retry then runs on a blocking thread. Its runtime
@@ -1043,13 +1052,51 @@ mod mac {
                     runtime.spawn_blocking(move || drop(job));
                 }
                 _ => {
-                    let _ = self.cleanup();
+                    let _ = self.end_cancelled();
                 }
             }
         }
     }
+    impl Job {
+        /// End a job whose work was cancelled. One with an exit grace, a
+        /// Claude process's, is asked to end first, as a busy one is, since
+        /// closing its input would not end it: the kill sweep at once could
+        /// cut a login renewal short (GEN-298, sixth outside review).
+        fn end_cancelled(&mut self) -> Result<(), String> {
+            if let Some(grace) = self.exit_grace {
+                self.terminate(grace.after_terminate);
+            }
+            self.cleanup()
+        }
+    }
     /// How often a job's processes are checked while it ends by itself.
     const EXIT_POLL: Duration = Duration::from_millis(10);
+    /// A job's cleanup moved to a blocking thread, which a dropped
+    /// `cleanup_async` waits for.
+    struct Cleaning(Option<tokio::task::JoinHandle<(Job, Result<(), String>)>>);
+    impl Drop for Cleaning {
+        fn drop(&mut self) {
+            let Some(handle) = self.0.take() else { return };
+            // Finished, its job is dropped with the handle, as before.
+            if handle.is_finished() {
+                return;
+            }
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime)
+                    if matches!(
+                        runtime.runtime_flavor(),
+                        tokio::runtime::RuntimeFlavor::MultiThread
+                    ) =>
+                {
+                    let _ = tokio::task::block_in_place(|| runtime.block_on(handle));
+                }
+                // A single-threaded runtime cannot wait here without stopping
+                // the tasks the cleanup may need, such as the registry's; the
+                // cleanup finishes on its own thread.
+                _ => {}
+            }
+        }
+    }
     pub fn launcher() -> Result<(), String> {
         let mut arguments = std::env::args_os().skip(1);
         let directory = PathBuf::from(
@@ -1481,6 +1528,105 @@ mod mac {
             );
             // Cleaned up before the dropping task went on.
             assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the probe still runs");
+        }
+
+        /// A process that ignores its closed input and SIGTERM, writing its
+        /// shell's pid to `pid` once it runs.
+        async fn stubborn_job(workspace: &Path, grace: ExitGrace) -> (Job, libc::pid_t) {
+            let marker = workspace.join("pid");
+            let script = format!(
+                "trap '' TERM; echo $$ > '{}'; exec sleep 30",
+                marker.display()
+            );
+            let (job, input, output) = Job::spawn_with_policy(
+                Path::new("/bin/sh"),
+                workspace,
+                &["-c", &script],
+                None,
+                None,
+                crate::ProcessPolicy {
+                    withheld_environment: None,
+                    exit_grace: Some(grace),
+                },
+            )
+            .await
+            .unwrap();
+            drop(input);
+            drop(output);
+            let pid = time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Ok(pid) = std::fs::read_to_string(&marker)
+                        && pid.ends_with('\n')
+                    {
+                        break pid.trim().parse().unwrap();
+                    }
+                    time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the job started");
+            (job, pid)
+        }
+
+        /// Quit aborts a slash menu read still cleaning up after its grace.
+        /// Awaiting the aborted task still waits for its process to end, so
+        /// the app never exits with it alive (GEN-298, sixth outside review).
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn an_aborted_cleanup_still_ends_its_process_before_the_task_does() {
+            let workspace = tempfile::tempdir().unwrap();
+            let grace = ExitGrace {
+                after_input_closed: Duration::from_millis(600),
+                after_terminate: Duration::from_millis(300),
+            };
+            let (mut job, pid) = stubborn_job(workspace.path(), grace).await;
+            let cleaning = tokio::spawn(async move {
+                let _ = job.cleanup_async().await;
+            });
+            time::sleep(Duration::from_millis(100)).await;
+            cleaning.abort();
+            let _ = cleaning.await;
+            assert_eq!(
+                unsafe { libc::kill(pid, 0) },
+                -1,
+                "the process outlived its task"
+            );
+        }
+
+        /// Cancelled work with an exit grace, such as a Claude check aborted
+        /// at Quit, is asked to end with SIGTERM before the kill sweep
+        /// (GEN-298, sixth outside review).
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_dropped_job_with_an_exit_grace_is_asked_to_end_first() {
+            let workspace = tempfile::tempdir().unwrap();
+            let marker = workspace.path().join("terminated");
+            let script = format!(
+                "trap 'echo term > \"{}\"; exit 0' TERM; while :; do sleep 0.05; done",
+                marker.display()
+            );
+            let (job, input, output) = Job::spawn_with_policy(
+                Path::new("/bin/sh"),
+                workspace.path(),
+                &["-c", &script],
+                None,
+                None,
+                crate::ProcessPolicy {
+                    withheld_environment: None,
+                    exit_grace: Some(ExitGrace {
+                        after_input_closed: Duration::from_secs(3),
+                        after_terminate: Duration::from_secs(2),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+            time::sleep(Duration::from_millis(300)).await;
+            drop(job);
+            drop((input, output));
+            assert_eq!(
+                std::fs::read_to_string(&marker).ok().as_deref(),
+                Some("term\n"),
+                "the job was killed without being asked to end"
+            );
         }
 
         /// A probe's child reads no input, so a probe that fails, here by

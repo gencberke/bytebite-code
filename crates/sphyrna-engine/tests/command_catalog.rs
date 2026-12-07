@@ -1246,6 +1246,32 @@ async fn a_slash_menu_read_cut_off_by_the_quit_limit_is_aborted() {
     .await;
 }
 
+/// A read still running at Quit's grace is aborted, and Quit waits for the
+/// abort to finish: whatever the read was ending, such as a Claude process
+/// given its exit grace, ends before shutdown returns and the app exits
+/// (GEN-298, sixth outside review).
+#[tokio::test]
+async fn shutdown_waits_for_a_slash_menu_read_it_aborts() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    peer.stubborn.store(true, SeqCst);
+    let _gate = hold(&peer, &folder);
+    show(&engine, &instance, &folder);
+    until("the held read", || peer.reads.load(SeqCst) == 1).await;
+    engine.shutdown().await;
+    assert_eq!(
+        peer.dropped.load(SeqCst),
+        1,
+        "shutdown returned before the aborted read ended"
+    );
+}
+
 #[tokio::test]
 async fn a_list_that_arrives_after_a_quick_turn_ends_is_kept() {
     let peer = Peer::default();
