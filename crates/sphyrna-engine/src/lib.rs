@@ -207,6 +207,8 @@ struct State {
     /// Startup recovery is queuing delegated task results: each is held, as
     /// a restart holds every waiting queue (GEN-69).
     holding_deliveries: bool,
+    /// What `delegate` allows (GEN-69).
+    delegation_limits: delegated_tasks::DelegationLimits,
 
     // Per-Session data: saved Session state and its display order.
     sessions: HashMap<String, SessionState>,
@@ -952,6 +954,7 @@ impl Engine {
             runtime_recovery_error: None,
             restart_ready: false,
             holding_deliveries: false,
+            delegation_limits: Default::default(),
             archive_sweep: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,

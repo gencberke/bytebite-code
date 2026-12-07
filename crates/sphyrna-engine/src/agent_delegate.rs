@@ -8,12 +8,13 @@
 use super::agent_calls::{endpoint_error, invalid};
 use super::agent_credentials::{CallerScope, TokenHash};
 use super::agent_session_start::{Plan, REQUEST_ID_BYTES, Started};
-use super::delegated_tasks::{DelegatedTask, DeliveryState, TaskState};
+use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State, id};
 use sha2::{Digest, Sha256};
 use sphyrna_contracts::agent_calls::{
-    AGENT_MESSAGE_CHARACTERS, AGENT_TITLE_CHARACTERS, AgentCall, AgentCallFailure, AgentDelegate,
-    AgentIsolation, AgentStart, AgentTaskRole, DelegateCall, StartSessionCall,
+    AGENT_MESSAGE_CHARACTERS, AGENT_TITLE_CHARACTERS, AgentCall, AgentCallError, AgentCallFailure,
+    AgentDelegate, AgentDelegationLimits, AgentErrorCode, AgentIsolation, AgentStart,
+    AgentTaskRole, DelegateCall, StartSessionCall,
 };
 use sphyrna_contracts::{
     DelegatedBy, EntityUpdate, Item, ItemKind, Subagent, SubagentOrigin, SubagentState,
@@ -34,6 +35,68 @@ pub(super) struct Delegation {
 }
 
 impl Engine {
+    /// Where the caller stands against the delegation limits: its depth
+    /// below the Session the user started, and the tasks running in that
+    /// Session's tree (`capabilities`).
+    pub(super) fn delegation_limits(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+    ) -> Result<AgentDelegationLimits, AgentCallFailure> {
+        let limits = state.delegation_limits;
+        let depth = delegated_tasks::depth(state, &scope.session_id);
+        let root = delegated_tasks::root(state, &scope.session_id).to_string();
+        let running = match state.store.as_ref() {
+            Some(store) => delegated_tasks::running_in_tree(&store.connection, &root),
+            None => return Err(endpoint_error()),
+        };
+        let running = match running {
+            Ok(running) => running,
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                return Err(endpoint_error());
+            }
+        };
+        Ok(AgentDelegationLimits {
+            can_delegate: depth < limits.depth && running < limits.running,
+            depth,
+            max_depth: limits.depth,
+            running_tasks: running,
+            max_running_tasks: limits.running,
+        })
+    }
+
+    /// `limit_reached` when the caller is a delegated child past the depth
+    /// limit (the owner's depth 1: a child does not delegate), or its tree
+    /// already runs the most tasks. Checked at entry and again at commit.
+    pub(super) fn check_delegation_limits(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+    ) -> Result<(), AgentCallFailure> {
+        let limits = self.delegation_limits(state, scope)?;
+        if limits.depth >= limits.max_depth {
+            return Err(AgentCallError::new(
+                AgentErrorCode::LimitReached,
+                "You work for a delegated task, and a delegated task cannot delegate further. \
+                 Do the work in this Session.",
+            )
+            .into());
+        }
+        if limits.running_tasks >= limits.max_running_tasks {
+            return Err(AgentCallError::new(
+                AgentErrorCode::LimitReached,
+                format!(
+                    "{} delegated tasks already run under this Session. Wait for one to end, \
+                     or cancel one with task_cancel.",
+                    limits.running_tasks
+                ),
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     /// Runs on a blocking thread: the version check in between holds no lock.
     pub(super) fn agent_delegate(
         &self,

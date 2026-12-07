@@ -206,6 +206,77 @@ pub(super) fn running_of_child(
     .pop())
 }
 
+/// The delegation limits `delegate` enforces. Tests raise them to build
+/// deeper trees than a user's Session may.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DelegationLimits {
+    pub depth: u32,
+    pub running: u32,
+}
+
+impl Default for DelegationLimits {
+    fn default() -> Self {
+        Self {
+            depth: sphyrna_contracts::agent_calls::AGENT_DELEGATION_DEPTH,
+            running: sphyrna_contracts::agent_calls::AGENT_RUNNING_TASKS,
+        }
+    }
+}
+
+/// How many delegations lie above a Session: 0 for one the user started,
+/// 1 for its child. A deleted parent still counts as a level.
+pub(super) fn depth(state: &State, session_id: &str) -> u32 {
+    let mut depth = 0;
+    let mut current = session_id;
+    while let Some(lineage) = state
+        .sessions
+        .get(current)
+        .and_then(|session| session.summary.delegated_by.as_ref())
+    {
+        depth += 1;
+        // A cycle cannot be committed; this only bounds the walk.
+        if depth > 64 {
+            break;
+        }
+        current = &lineage.parent_session_id;
+    }
+    depth
+}
+
+/// The topmost Session above `session_id` that still exists.
+pub(super) fn root<'a>(state: &'a State, session_id: &'a str) -> &'a str {
+    let mut current = session_id;
+    for _ in 0..64 {
+        match state
+            .sessions
+            .get(current)
+            .and_then(|session| session.summary.delegated_by.as_ref())
+        {
+            Some(lineage) if state.sessions.contains_key(&lineage.parent_session_id) => {
+                current = &lineage.parent_session_id;
+            }
+            _ => break,
+        }
+    }
+    current
+}
+
+/// The delegated tasks running in the tree below `root`, at any depth.
+pub(super) fn running_in_tree(connection: &Connection, root: &str) -> Result<u32, String> {
+    connection
+        .query_row(
+            "WITH RECURSIVE tree(session) AS (
+               SELECT ?1
+               UNION SELECT task.child_session_id FROM delegated_tasks task
+                 JOIN tree ON task.parent_session_id = tree.session)
+             SELECT count(*) FROM delegated_tasks
+             WHERE state='running' AND parent_session_id IN tree",
+            [root],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())
+}
+
 pub(super) fn by_id(
     connection: &Connection,
     task_id: &str,

@@ -114,6 +114,9 @@ impl Engine {
             {
                 return Ok(replay);
             }
+            if delegated {
+                self.check_delegation_limits(&mut state, scope)?;
+            }
             let plan = plan(&state, scope, caller_turn, &start)?;
             let obstacle = state
                 .admit_while_updating(&plan.provider_instance)
@@ -222,6 +225,10 @@ impl Engine {
             delegation.is_some(),
         )? {
             return Ok(replay);
+        }
+        // Another task may have started in the tree during the version check.
+        if delegation.is_some() {
+            self.check_delegation_limits(&mut state, scope)?;
         }
         let instance = plan.provider_instance.clone();
         let obstacle = state

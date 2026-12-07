@@ -13,10 +13,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sphyrna_contracts::agent_calls::{
     AGENT_LISTED_MODELS, AGENT_READ_LIMIT, AGENT_READ_MAX_LIMIT, AGENT_RESULT_BYTES,
     AGENT_TEXT_CHARACTERS, AGENT_WAIT_MAX_SECONDS, AgentCall, AgentCallError, AgentCallFailure,
-    AgentCaller, AgentCapabilities, AgentErrorCode, AgentMessage, AgentMessageRole, AgentModel,
-    AgentProvider, AgentReply, AgentRequest, AgentRequestKind, AgentSessionRead,
-    AgentSessionStatus, AgentStop, AgentStopResult, AgentTurn, AgentWait, ReadSessionCall,
-    StopSessionCall, WaitCall,
+    AgentCaller, AgentCapabilities, AgentDelegationLimits, AgentErrorCode, AgentMessage,
+    AgentMessageRole, AgentModel, AgentProvider, AgentReply, AgentRequest, AgentRequestKind,
+    AgentSessionRead, AgentSessionStatus, AgentStop, AgentStopResult, AgentTurn, AgentWait,
+    ReadSessionCall, StopSessionCall, WaitCall,
 };
 use sphyrna_contracts::{
     Command, EngineUpdate, InteractionMode, PermissionLevel, ProviderCheck, Turn, TurnStatus,
@@ -195,7 +195,9 @@ impl Engine {
         match call {
             None => Ok(None),
             Some(AgentCall::Capabilities) => {
-                capabilities(state, scope).map(|reply| Some(AgentReply::Capabilities(reply)))
+                let delegation = self.delegation_limits(state, scope)?;
+                capabilities(state, scope, delegation)
+                    .map(|reply| Some(AgentReply::Capabilities(reply)))
             }
             Some(AgentCall::ReadSession(read)) => self
                 .read_session(state, read)
@@ -855,7 +857,11 @@ fn message_rows(
         .map_err(|error| error.to_string())
 }
 
-fn capabilities(state: &State, scope: &CallerScope) -> Result<AgentCapabilities, AgentCallFailure> {
+fn capabilities(
+    state: &State,
+    scope: &CallerScope,
+    delegation: AgentDelegationLimits,
+) -> Result<AgentCapabilities, AgentCallFailure> {
     let session = &state
         .sessions
         .get(&scope.session_id)
@@ -878,6 +884,7 @@ fn capabilities(state: &State, scope: &CallerScope) -> Result<AgentCapabilities,
         },
         providers: state.provider_checks.values().map(provider).collect(),
         wait_max_seconds: AGENT_WAIT_MAX_SECONDS,
+        delegation,
     })
 }
 

@@ -4,7 +4,9 @@
 //! the task, child Session, child entry and receipt committed as one.
 use super::*;
 use crate::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
-use sphyrna_contracts::agent_calls::{AgentDelegate, AgentIsolation, AgentTaskRole, DelegateCall};
+use sphyrna_contracts::agent_calls::{
+    AgentCapabilities, AgentDelegate, AgentIsolation, AgentTaskRole, DelegateCall,
+};
 use sphyrna_contracts::{DelegatedBy, Subagent, SubagentOrigin, SubagentState};
 
 pub(super) fn delegate_call(brief: &str) -> DelegateCall {
@@ -61,6 +63,19 @@ impl Fixture {
             .latest_turn
             .unwrap()
             .id
+    }
+
+    /// Let delegated children delegate `depth` levels deep, past the
+    /// owner's depth 1, for the engine paths a deeper tree takes.
+    pub(super) fn allow_depth(&self, depth: u32) {
+        self.engine.0.lock_state().unwrap().delegation_limits.depth = depth;
+    }
+
+    pub(super) async fn capabilities(&self, token: &str) -> AgentCapabilities {
+        match self.call(token, AgentCall::Capabilities).await {
+            Ok(Some(AgentReply::Capabilities(reply))) => reply,
+            other => panic!("unexpected answer {other:?}"),
+        }
     }
 
     pub(super) async fn received_all(&self, texts: &[&str]) {
@@ -195,20 +210,6 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
     );
     assert_eq!(tasks[0].brief, role_prompt);
     assert_eq!(tasks[1].brief, "hold:general brief");
-
-    // A child that delegates names its own task as the parent task.
-    let child_token = fixture.script.token("hold:general brief");
-    let grandchild = fixture
-        .delegate(&child_token, delegate_call("grandchild"))
-        .await
-        .unwrap();
-    let nested = fixture.tasks(&general.session_id);
-    assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].id, grandchild.task_id);
-    assert_eq!(
-        nested[0].parent_task_id.as_deref(),
-        Some(general.task_id.as_str())
-    );
 
     // The caller's Turn ending leaves its delegated children running: they
     // are Sessions of their own, not the caller's runtime's work.
@@ -434,4 +435,110 @@ async fn a_delegate_request_id_creates_one_task_also_after_a_restart() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].1.lost_at, None);
     fixture.script.release("hold:caller again");
+}
+
+/// Depth 1 (owner, 2026-12-07): a delegated child's `delegate` is refused
+/// with `limit_reached`, commits nothing, and `capabilities` says so. Past
+/// the limit, which only a test raises, a child's task names the child's
+/// own task as its parent task.
+#[tokio::test]
+async fn a_delegated_child_cannot_delegate_and_capabilities_says_so() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let child = fixture
+        .delegate(&token, delegate_call("hold:child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let child_token = fixture.script.token("hold:child");
+
+    let own = fixture.capabilities(&token).await.delegation;
+    assert_eq!(
+        (
+            own.can_delegate,
+            own.depth,
+            own.max_depth,
+            own.running_tasks
+        ),
+        (true, 0, 1, 1)
+    );
+    let childs = fixture.capabilities(&child_token).await.delegation;
+    assert_eq!((childs.can_delegate, childs.depth), (false, 1));
+
+    let sessions = fixture.session_count();
+    let refused = fixture
+        .delegate(&child_token, delegate_call("grandchild"))
+        .await;
+    assert_eq!(code(refused), AgentErrorCode::LimitReached);
+    assert_eq!(fixture.session_count(), sessions);
+    assert!(fixture.tasks(&child.session_id).is_empty());
+    assert_eq!(fixture.tasks(&parent).len(), 1);
+
+    fixture.allow_depth(2);
+    let grandchild = fixture
+        .delegate(&child_token, delegate_call("grandchild"))
+        .await
+        .unwrap();
+    let nested = fixture.tasks(&child.session_id);
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].id, grandchild.task_id);
+    assert_eq!(
+        nested[0].parent_task_id.as_deref(),
+        Some(child.task_id.as_str())
+    );
+    fixture.script.release("hold:child");
+    fixture.script.release("hold:parent");
+}
+
+/// Eight delegated tasks run at once under one Session the user started;
+/// the ninth is refused until one of them ends.
+#[tokio::test]
+async fn the_ninth_running_task_of_a_tree_waits_for_one_to_end() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let briefs: Vec<String> = (1..=8).map(|index| format!("hold:task {index}")).collect();
+    let mut tasks = vec![];
+    for brief in &briefs {
+        tasks.push(
+            fixture
+                .delegate(&token, delegate_call(brief))
+                .await
+                .unwrap(),
+        );
+    }
+    let limits = fixture.capabilities(&token).await.delegation;
+    assert_eq!(
+        (
+            limits.can_delegate,
+            limits.running_tasks,
+            limits.max_running_tasks
+        ),
+        (false, 8, 8)
+    );
+    assert_eq!(
+        code(fixture.delegate(&token, delegate_call("ninth")).await),
+        AgentErrorCode::LimitReached
+    );
+    assert_eq!(fixture.tasks(&parent).len(), 8);
+
+    fixture
+        .received_all(&briefs.iter().map(String::as_str).collect::<Vec<_>>())
+        .await;
+    fixture.script.release(&briefs[0]);
+    until(|| {
+        fixture
+            .tasks(&parent)
+            .iter()
+            .any(|task| task.id == tasks[0].task_id && task.state != TaskState::Running)
+    })
+    .await;
+    fixture
+        .delegate(&token, delegate_call("ninth"))
+        .await
+        .unwrap();
+    assert_eq!(fixture.tasks(&parent).len(), 9);
+    for brief in &briefs[1..] {
+        fixture.script.release(brief);
+    }
+    fixture.script.release("hold:parent");
 }

@@ -101,6 +101,14 @@ pub const AGENT_MESSAGE_CHARACTERS: usize = 120_000;
 /// The most characters of a delegated task's title.
 pub const AGENT_TITLE_CHARACTERS: usize = 512;
 
+/// How many levels of delegated children a Session the user started may
+/// have: its own children, which cannot delegate (owner, 2026-12-07).
+pub const AGENT_DELEGATION_DEPTH: u32 = 1;
+
+/// The most delegated tasks that run at once in one tree, below a Session
+/// the user started (the lead's choice of 2026-12-07, the owner informed).
+pub const AGENT_RUNNING_TASKS: u32 = 8;
+
 /// How `send_message` hands its message to the target Session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -192,6 +200,19 @@ pub struct AgentCapabilities {
     pub caller: AgentCaller,
     pub providers: Vec<AgentProvider>,
     pub wait_max_seconds: u32,
+    pub delegation: AgentDelegationLimits,
+}
+
+/// Whether the caller may `delegate`, and the limits that decide it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentDelegationLimits {
+    pub can_delegate: bool,
+    /// 0 for a Session the user started, 1 for its delegated child.
+    pub depth: u32,
+    pub max_depth: u32,
+    /// Delegated tasks running now in the caller's tree.
+    pub running_tasks: u32,
+    pub max_running_tasks: u32,
 }
 
 /// The calling Session as the app knows it from the credential, never from
@@ -488,6 +509,8 @@ pub enum AgentErrorCode {
     NotSteerable,
     /// The caller delegated no task with that id.
     TaskNotFound,
+    /// `delegate` would pass the depth or running-task limit.
+    LimitReached,
 }
 
 /// Why `start_session` was `not_admitted`: an obstacle the user's own first

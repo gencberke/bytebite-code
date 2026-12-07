@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
     AgentAdmissionReason, AgentCall, AgentCallError, AgentCallFailure, AgentCaller,
-    AgentCapabilities, AgentErrorCode, AgentReply, AgentSendMode, AgentTaskRole, WaitCall,
+    AgentCapabilities, AgentDelegationLimits, AgentErrorCode, AgentReply, AgentSendMode,
+    AgentTaskRole, WaitCall,
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -104,6 +105,13 @@ impl AgentCallHandler for Handler {
             },
             providers: vec![],
             wait_max_seconds: 50,
+            delegation: AgentDelegationLimits {
+                can_delegate: true,
+                depth: 0,
+                max_depth: 1,
+                running_tasks: 0,
+                max_running_tasks: 8,
+            },
         })))
     }
 }

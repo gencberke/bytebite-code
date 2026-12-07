@@ -297,6 +297,7 @@ async fn three_children_settling_while_the_parent_works_ride_in_one_entry() {
 #[tokio::test]
 async fn a_child_whose_own_child_still_runs_stays_running() {
     let (fixture, _store) = checked_fixture().await;
+    fixture.allow_depth(2);
     let (parent, token) = fixture.session("hold:parent").await;
     let child = fixture
         .delegate(&token, titled("hold:child", "Child"))
@@ -420,8 +421,10 @@ async fn a_failed_childs_error_leads_and_a_long_result_points_to_its_session() {
 }
 
 /// A parent, its child and the child's child, each with a Turn held
-/// working: the tasks, root first.
+/// working: the tasks, root first. Past the owner's depth 1, for the paths
+/// a deeper tree takes.
 async fn three_levels(fixture: &Fixture) -> (String, AgentDelegate, AgentDelegate) {
+    fixture.allow_depth(2);
     let (parent, token) = fixture.session("hold:parent").await;
     let child = fixture
         .delegate(&token, titled("hold:child", "Child"))
