@@ -202,7 +202,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
             item,
         }));
         store
-            .commit_with(session_index + 1, updates, None, |_, _| Ok(()))
+            .commit_with(session_index + 1, updates, None, None, |_, _| Ok(()))
             .map_err(|error| match error {
                 CommitError::Write(error) | CommitError::Projection(error) => error,
             })?;

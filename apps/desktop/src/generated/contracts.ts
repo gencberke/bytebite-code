@@ -459,7 +459,12 @@ limit?: SessionLimit,
 /**
  * Present when the Session works in a linked worktree (GEN-74).
  */
-worktree?: SessionWorktree, };
+worktree?: SessionWorktree, 
+/**
+ * The Session whose agent started this one (GEN-300); absent when the
+ * user did.
+ */
+createdBySessionId?: string, };
 
 export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "commandCatalogChanged", catalog: CommandCatalog, } | { "kind": "commandCatalogRemoved", providerInstance: string, workspace: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, };
 

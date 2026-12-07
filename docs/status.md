@@ -71,7 +71,7 @@ Use the affected revision and its issue when comparing a changed surface.
   checks, native cases and gaps. Step 4, provider subagents
   ([GEN-68](https://linear.app/gencberke/issue/GEN-68), with the
   [GEN-308](https://linear.app/gencberke/issue/GEN-308) redesign), is on
-  `main` (store schema 14) and waits for the owner's review. Slice 1 of the
+  `main` (it moved the store to schema 14; the agent endpoint's slice 3 moved it to 15) and waits for the owner's review. Slice 1 of the
   agent endpoint ([GEN-300](https://linear.app/gencberke/issue/GEN-300): the
   loopback listener and per-connection credentials, no provider receives it
   yet) is on `main`; the [plan](plans/agent-endpoint.md) holds slices 2–6.

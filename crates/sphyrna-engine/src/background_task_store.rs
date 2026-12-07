@@ -141,7 +141,7 @@ pub(super) fn recover(store: &HistoryStore, sequence: u32) -> Result<u32, String
         .checked_add(count)
         .ok_or("History sequence exhausted")?;
     store
-        .commit_with(sequence, updates, None, |_, _| Ok(()))
+        .commit_with(sequence, updates, None, None, |_, _| Ok(()))
         .map_err(|error| match error {
             super::history_store::CommitError::Write(error)
             | super::history_store::CommitError::Projection(error) => error,

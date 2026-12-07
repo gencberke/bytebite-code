@@ -502,6 +502,11 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree: Option<Box<SessionWorktree>>,
+    /// The Session whose agent started this one (GEN-300); absent when the
+    /// user did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub created_by_session_id: Option<String>,
 }
 
 impl ModelSelection {
@@ -554,6 +559,7 @@ impl Session {
                     })
                 }),
             worktree: None,
+            created_by_session_id: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),

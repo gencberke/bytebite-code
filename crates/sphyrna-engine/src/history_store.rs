@@ -86,7 +86,7 @@ impl From<String> for CommitError {
     }
 }
 
-const CURRENT_SCHEMA: u32 = 14;
+const CURRENT_SCHEMA: u32 = 15;
 
 /// A Session's own completed user and assistant messages, the Items an
 /// agent's `read_session` pages through (GEN-300). A query must repeat this
@@ -170,8 +170,36 @@ fn migrate_subagents(tx: &Transaction<'_>) -> Result<(), String> {
            ON paging_items(session_id,position) WHERE kind='\"subagent\"';",
     )
     .map_err(|error| error.to_string())?;
+    tx.pragma_update(None, "user_version", 14)
+        .map_err(|error| error.to_string())?;
+    migrate_agent_requests(tx)
+}
+
+fn migrate_agent_requests(tx: &Transaction<'_>) -> Result<(), String> {
+    // GEN-300: a Session an agent started names the calling Session in its
+    // saved summary; saved Sessions without one were started by the user. An
+    // agent's `start_session` with a `request_id` keeps its first receipt
+    // here, keyed by the calling Session, so a retry answers it again across
+    // restarts. Publishing schema 15 prevents an older reader from rewriting
+    // a Session row without its creator.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS agent_requests (
+           caller_session_id TEXT NOT NULL, request_id TEXT NOT NULL,
+           input_digest TEXT NOT NULL, payload TEXT NOT NULL,
+           PRIMARY KEY(caller_session_id,request_id)
+         );",
+    )
+    .map_err(|error| error.to_string())?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
         .map_err(|error| error.to_string())
+}
+
+/// An agent request's first receipt, committed with the work it started.
+pub(super) struct AgentRequestRecord<'a> {
+    pub(super) caller_session_id: &'a str,
+    pub(super) request_id: &'a str,
+    pub(super) input_digest: &'a str,
+    pub(super) payload: &'a str,
 }
 
 impl HistoryStore {
@@ -426,6 +454,10 @@ impl HistoryStore {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_subagents(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 14 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            migrate_agent_requests(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
         // Existing stores have no changes field. Index only pending measurements
         // so startup can resolve orphaned captures without paging settled history.
@@ -584,7 +616,7 @@ impl HistoryStore {
         updates: &[EntityUpdate],
         receipt: Option<&CommandReceipt>,
     ) -> Result<(), String> {
-        self.commit_with(sequence, updates.to_vec(), receipt, |_, _| Ok(()))
+        self.commit_with(sequence, updates.to_vec(), receipt, None, |_, _| Ok(()))
             .map_err(|error| match error {
                 CommitError::Write(error) | CommitError::Projection(error) => error,
             })
@@ -594,6 +626,7 @@ impl HistoryStore {
         sequence: u32,
         mut updates: Vec<EntityUpdate>,
         receipt: Option<&CommandReceipt>,
+        agent_request: Option<&AgentRequestRecord<'_>>,
         project: impl FnOnce(&Self, Vec<EntityUpdate>) -> Result<T, String>,
     ) -> Result<T, CommitError> {
         #[cfg(feature = "measure")]
@@ -661,6 +694,18 @@ impl HistoryStore {
             )
             .map_err(|e| e.to_string())?;
         }
+        if let Some(request) = agent_request {
+            tx.execute(
+                "INSERT INTO agent_requests VALUES (?1,?2,?3,?4)",
+                params![
+                    request.caller_session_id,
+                    request.request_id,
+                    request.input_digest,
+                    request.payload
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;
         let projected = project(self, updates).map_err(CommitError::Projection)?;
@@ -691,6 +736,22 @@ impl HistoryStore {
             return Err("Invalid saved command receipt identity".into());
         }
         Ok(receipt)
+    }
+    /// The input digest and first receipt of a calling Session's agent request.
+    pub(super) fn agent_request(
+        &self,
+        caller_session_id: &str,
+        request_id: &str,
+    ) -> Result<Option<(String, String)>, String> {
+        self.connection
+            .query_row(
+                "SELECT input_digest,payload FROM agent_requests
+                 WHERE caller_session_id=?1 AND request_id=?2",
+                params![caller_session_id, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
     }
     pub fn owned_runtimes(&self) -> Result<Vec<(String, String, String)>, String> {
         let mut statement = self
@@ -782,6 +843,11 @@ pub(super) fn write_current_update(
                 .map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM receipts WHERE session_id=?1", [session_id])
                 .map_err(|e| e.to_string())?;
+            tx.execute(
+                "DELETE FROM agent_requests WHERE caller_session_id=?1",
+                [session_id],
+            )
+            .map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM sessions WHERE id=?1", [session_id])
                 .map_err(|e| e.to_string())?;
             Ok(())
@@ -1177,6 +1243,71 @@ mod tests {
         }
     }
 
+    /// GEN-300: a store this build's predecessor wrote at schema 14 gains the
+    /// agent request receipts in one step, keeps every saved row, and reads its
+    /// Sessions as the user's.
+    #[test]
+    fn schema_14_stores_gain_agent_request_receipts_and_keep_their_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(MIXED_V3).unwrap();
+        drop(db);
+        drop(HistoryStore::open(dir.path()).unwrap());
+        // As schema 14 left it: no receipt table.
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE agent_requests; PRAGMA user_version=14;")
+            .unwrap();
+        let tables = ["sessions", "turns", "items", "requests", "receipts"];
+        let payloads: Vec<_> = tables
+            .iter()
+            .map(|table| raw_payloads(&db, table))
+            .collect();
+        drop(db);
+
+        let store = HistoryStore::open(dir.path()).unwrap();
+        let version: u32 = store
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, CURRENT_SCHEMA);
+        for (table, before) in tables.iter().zip(payloads) {
+            assert_eq!(raw_payloads(&store.connection, table), before, "{table}");
+        }
+        let summaries = store.summaries().unwrap();
+        assert!(!summaries.is_empty());
+        assert!(
+            summaries
+                .iter()
+                .all(|summary| summary.created_by_session_id.is_none())
+        );
+        let caller = summaries[0].id.clone();
+        assert_eq!(store.agent_request(&caller, "request").unwrap(), None);
+        store
+            .commit_with(
+                1,
+                vec![],
+                None,
+                Some(&AgentRequestRecord {
+                    caller_session_id: &caller,
+                    request_id: "request",
+                    input_digest: "digest",
+                    payload: "{}",
+                }),
+                |_, _| Ok(()),
+            )
+            .map_err(|_| "commit failed")
+            .unwrap();
+        assert_eq!(
+            store.agent_request(&caller, "request").unwrap(),
+            Some(("digest".into(), "{}".into()))
+        );
+        drop(store);
+        // Opening again runs no step twice.
+        let store = HistoryStore::open(dir.path()).unwrap();
+        assert!(store.agent_request(&caller, "request").unwrap().is_some());
+    }
     #[test]
     fn real_v3_migrates_without_rewriting_history_and_rolls_back_on_failure() {
         for fail in [false, true] {

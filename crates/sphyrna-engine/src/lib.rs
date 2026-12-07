@@ -1474,6 +1474,18 @@ impl Engine {
         receipt: Option<&CommandReceipt>,
         durable: bool,
     ) -> bool {
+        self.transition_recording(state, changes, receipt, durable, None)
+    }
+    /// [`Self::transition`] that also commits an agent request's first
+    /// receipt in the same transaction (GEN-300).
+    fn transition_recording(
+        &self,
+        state: &mut State,
+        changes: Vec<EntityUpdate>,
+        receipt: Option<&CommandReceipt>,
+        durable: bool,
+        agent_request: Option<&history_store::AgentRequestRecord<'_>>,
+    ) -> bool {
         let queue_waiting_before: HashMap<_, _> = changes
             .iter()
             .filter_map(|change| match change {
@@ -1613,9 +1625,15 @@ impl Engine {
                 })
                 .collect();
             let result = match state.store.as_ref() {
-                Some(store) => store.commit_with(sequence, changes, receipt, |store, changes| {
-                    history_projection::prepare(state, store, changes, &overviews, continued)
-                }),
+                Some(store) => store.commit_with(
+                    sequence,
+                    changes,
+                    receipt,
+                    agent_request,
+                    |store, changes| {
+                        history_projection::prepare(state, store, changes, &overviews, continued)
+                    },
+                ),
                 None => Err(history_store::CommitError::Write(
                     "History is unavailable".into(),
                 )),
@@ -2919,6 +2937,7 @@ impl Engine {
                                 restored_at_ms: None,
                                 limit: None,
                                 worktree: target.binding.map(Box::new),
+                                created_by_session_id: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([
