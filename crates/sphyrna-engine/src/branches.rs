@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 
+/// What a branch or worktree read reports when its workspace has no folder.
+pub(super) const NO_WORKSPACE: &str = "There is no workspace folder.";
 const STOP_TO_SWITCH: &str = "Stop the agent to switch branch.";
 const CHANGED: &str = "The workspace changed while reading branches. Try again.";
 const SWITCH_CHANGED: &str =
@@ -192,7 +194,7 @@ impl Engine {
                 workspace: workspace.clone(),
                 current: None,
                 branches: Vec::new(),
-                unavailable: Some("There is no workspace folder.".into()),
+                unavailable: Some(NO_WORKSPACE.into()),
             }
         } else {
             sphyrna_checkpoint::list_local_branches(Path::new(&workspace))
@@ -228,7 +230,7 @@ impl Engine {
                 return refused(DRAFT_CHANGED);
             }
             if workspace.is_empty() {
-                return refused("There is no workspace folder.");
+                return refused(NO_WORKSPACE);
             }
             if own_turn_active(&state, &target) {
                 return refused(STOP_TO_SWITCH);

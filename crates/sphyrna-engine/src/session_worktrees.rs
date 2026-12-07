@@ -922,7 +922,7 @@ impl Engine {
             return Ok(WorktreeList {
                 worktrees: Vec::new(),
                 checkout_branch: None,
-                unavailable: Some("There is no workspace folder.".into()),
+                unavailable: Some(super::branches::NO_WORKSPACE.into()),
             });
         }
         let list = match worktrees::list_worktrees(Path::new(&folder)) {
