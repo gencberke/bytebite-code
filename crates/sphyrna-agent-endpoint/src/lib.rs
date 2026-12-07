@@ -16,17 +16,22 @@ use std::net::SocketAddr;
 /// Where credentials are accepted and calls answered.
 #[async_trait]
 pub trait AgentCallHandler: Send + Sync + 'static {
-    /// A cheap first gate, before any of the body is read: whether the
-    /// credential is live at all. It must not block.
-    fn admits(&self, token: &str, client: SocketAddr) -> bool;
+    /// Who an accepted credential speaks for, carried from the gate to the
+    /// answer of the same request.
+    type Caller: Send + Sync + 'static;
 
-    /// The full acceptance and the answer, for every request that carries an
-    /// id: with `None` for the protocol's own requests, which only need the
-    /// credential accepted, and with the call for a tool.
+    /// The gate, once per request and before any of its body is read: the
+    /// credential's whole acceptance, including where its connection comes
+    /// from. `None` is the same `401` for every reason. Blocking work belongs
+    /// off the async runtime's worker threads.
+    async fn accept(&self, token: &str, client: SocketAddr) -> Option<Self::Caller>;
+
+    /// The answer, for every accepted request that carries an id: with `None`
+    /// for the protocol's own requests, which need only the credential still
+    /// live, and with the call for a tool.
     async fn handle(
         &self,
-        token: &str,
-        client: SocketAddr,
+        caller: &Self::Caller,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure>;
 }

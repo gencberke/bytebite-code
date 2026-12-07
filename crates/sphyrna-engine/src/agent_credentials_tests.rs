@@ -289,13 +289,24 @@ fn client() -> SocketAddr {
     ENDPOINT.connect()
 }
 
+/// One request as the endpoint makes it: the gate, then the answer.
+async fn request(
+    engine: &Engine,
+    token: &str,
+    client: SocketAddr,
+    call: Option<AgentCall>,
+) -> Result<Option<AgentReply>, AgentCallFailure> {
+    let accepted = engine
+        .accept_agent_credential(token, client)
+        .await
+        .ok_or(AgentCallFailure::InvalidCredential)?;
+    engine.agent_call(&accepted, call).await
+}
+
 /// The Session the endpoint would act for with this token, or `None` when it
 /// would answer `401`.
 async fn caller(engine: &Engine, token: &str) -> Option<String> {
-    match engine
-        .agent_call(token, client(), Some(AgentCall::Capabilities))
-        .await
-    {
+    match request(engine, token, client(), Some(AgentCall::Capabilities)).await {
         Ok(Some(AgentReply::Capabilities(capabilities))) => Some(capabilities.caller.session_id),
         Err(AgentCallFailure::InvalidCredential) => None,
         other => panic!("unexpected answer {other:?}"),
@@ -305,7 +316,7 @@ async fn caller(engine: &Engine, token: &str) -> Option<String> {
 async fn refused(engine: &Engine, token: &str) -> bool {
     caller(engine, token).await.is_none()
         && matches!(
-            engine.agent_call(token, client(), None).await,
+            request(engine, token, client(), None).await,
             Err(AgentCallFailure::InvalidCredential)
         )
 }
@@ -542,20 +553,43 @@ async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
     let grant = script.launch("first").1.unwrap();
     let credential = grant.authorization.strip_prefix("Bearer ").unwrap();
 
-    // The runtime's root process (this one) is admitted at the gate and answered.
+    // The runtime's root process (this one) is accepted at the gate and answered.
     let own = endpoint.connect();
-    assert!(engine.admits_agent_credential(credential, own));
     assert!(matches!(
-        engine.agent_call(credential, own, Some(AgentCall::Capabilities)).await,
+        request(&engine, credential, own, Some(AgentCall::Capabilities)).await,
         Ok(Some(AgentReply::Capabilities(reply))) if reply.caller.session_id == session
     ));
 
     // Another process presenting the same live credential gets a plain 401.
     let (foreign, _other) = endpoint.connect_from_another_process();
-    assert!(!engine.admits_agent_credential(credential, foreign));
+    assert!(
+        engine
+            .accept_agent_credential(credential, foreign)
+            .await
+            .is_none()
+    );
+    engine.shutdown().await;
+}
+
+/// The gate reads the runtime's sockets once per request; the answer only
+/// checks that the credential is still live, so a revocation between the two,
+/// such as while the body arrives, still refuses the call.
+#[tokio::test(start_paused = true)]
+async fn a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answer() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = engine_with(workspace.path(), Arc::new(Peer(script.clone())), true);
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let credential = token(&script.launch("first").1);
+    let accepted = engine
+        .accept_agent_credential(&credential, client())
+        .await
+        .expect("accepted at the gate");
+    engine.stop_agent_endpoint();
     for call in [None, Some(AgentCall::Capabilities)] {
         assert!(matches!(
-            engine.agent_call(credential, foreign, call).await,
+            engine.agent_call(&accepted, call).await,
             Err(AgentCallFailure::InvalidCredential)
         ));
     }

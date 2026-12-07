@@ -18,9 +18,9 @@ const SECOND: &str = "bbc_second";
 
 #[derive(Default)]
 struct Handler {
-    /// Every token the first gate was asked about.
+    /// Every token the gate was asked about.
     admitted: Mutex<Vec<String>>,
-    /// Every request that reached the full acceptance: token and whether it carried a call.
+    /// Every request that reached the answer: token and whether it carried a call.
     seen: Mutex<Vec<(String, bool)>>,
     /// When set, a tool call waits here, as a slow engine would.
     hold: Option<Arc<Notify>>,
@@ -29,22 +29,23 @@ struct Handler {
 
 #[async_trait]
 impl AgentCallHandler for Handler {
-    fn admits(&self, token: &str, _client: SocketAddr) -> bool {
+    type Caller = String;
+
+    async fn accept(&self, token: &str, _client: SocketAddr) -> Option<String> {
         self.admitted.lock().unwrap().push(token.to_string());
-        token == FIRST || token == SECOND
+        (token == FIRST || token == SECOND).then(|| token.to_string())
     }
 
     async fn handle(
         &self,
-        token: &str,
-        _client: SocketAddr,
+        token: &String,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         self.seen
             .lock()
             .unwrap()
-            .push((token.to_string(), call.is_some()));
-        let session = match token {
+            .push((token.clone(), call.is_some()));
+        let session = match token.as_str() {
             FIRST => "session-first",
             SECOND => "session-second",
             _ => return Err(AgentCallFailure::InvalidCredential),
@@ -219,7 +220,7 @@ async fn a_missing_or_unknown_credential_gets_401_and_nothing_else() {
         )
         .await;
     assert_eq!(code, 401);
-    // Refused at the first gate: nothing reached the full acceptance.
+    // Refused at the gate: nothing reached the answer.
     assert_eq!(running.admitted(), ["bbc_unknown", "bbc_unknown"]);
     assert!(running.seen().is_empty());
 }

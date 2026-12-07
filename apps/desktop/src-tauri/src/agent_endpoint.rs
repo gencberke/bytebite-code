@@ -4,7 +4,7 @@
 use async_trait::async_trait;
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
-use sphyrna_engine::{Engine, ErrorLog, LocalError};
+use sphyrna_engine::{AcceptedCredential, Engine, ErrorLog, LocalError};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -16,17 +16,18 @@ struct EngineCalls(Engine);
 
 #[async_trait]
 impl AgentCallHandler for EngineCalls {
-    fn admits(&self, token: &str, client: SocketAddr) -> bool {
-        self.0.admits_agent_credential(token, client)
+    type Caller = AcceptedCredential;
+
+    async fn accept(&self, token: &str, client: SocketAddr) -> Option<AcceptedCredential> {
+        self.0.accept_agent_credential(token, client).await
     }
 
     async fn handle(
         &self,
-        token: &str,
-        client: SocketAddr,
+        caller: &AcceptedCredential,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        self.0.agent_call(token, client, call).await
+        self.0.agent_call(caller, call).await
     }
 }
 
@@ -45,7 +46,7 @@ impl AgentEndpointHost {
         };
         engine.set_agent_endpoint(endpoint.url().to_string());
         let serving = endpoint.clone();
-        let handler: Arc<dyn AgentCallHandler> = Arc::new(EngineCalls(engine.clone()));
+        let handler = Arc::new(EngineCalls(engine.clone()));
         let errors = errors.cloned();
         let engine = engine.clone();
         tauri::async_runtime::spawn(async move {

@@ -9,7 +9,7 @@ use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
 use sphyrna_antigravity::AntigravityProvider;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use sphyrna_contracts::{Command, InteractionMode, ItemKind, TurnStatus, WorkModes};
-use sphyrna_engine::Engine;
+use sphyrna_engine::{AcceptedCredential, Engine};
 use std::{net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
@@ -20,17 +20,18 @@ struct RecordingCalls(Engine, std::sync::Mutex<Vec<String>>);
 
 #[async_trait]
 impl AgentCallHandler for RecordingCalls {
-    fn admits(&self, token: &str, client: SocketAddr) -> bool {
-        self.0.admits_agent_credential(token, client)
+    type Caller = AcceptedCredential;
+
+    async fn accept(&self, token: &str, client: SocketAddr) -> Option<AcceptedCredential> {
+        self.0.accept_agent_credential(token, client).await
     }
 
     async fn handle(
         &self,
-        token: &str,
-        client: SocketAddr,
+        caller: &AcceptedCredential,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        let reply = self.0.agent_call(token, client, call).await;
+        let reply = self.0.agent_call(caller, call).await;
         if let Ok(Some(AgentReply::Capabilities(capabilities))) = &reply {
             self.1
                 .lock()
@@ -54,7 +55,7 @@ impl Fixture {
         engine.set_agent_endpoint(endpoint.url().to_string());
         let calls = Arc::new(RecordingCalls(engine.clone(), Default::default()));
         let serving = endpoint.clone();
-        let handler: Arc<dyn AgentCallHandler> = calls.clone();
+        let handler = calls.clone();
         tokio::spawn(async move { serving.serve(handler).await });
         Self {
             engine,

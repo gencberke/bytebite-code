@@ -70,7 +70,7 @@ impl Default for EndpointLimits {
 
 /// An open connection, in the order it was accepted.
 struct OpenConnection {
-    /// Set once a request on it presented a credential the handler admits.
+    /// Set once a request on it presented a credential the handler accepts.
     admitted: Arc<AtomicBool>,
     task: AbortHandle,
 }
@@ -109,7 +109,7 @@ impl AgentEndpoint {
 
     /// Accept and answer requests until [`close`](Self::close). Serves once;
     /// a second call, or one after close, returns at once.
-    pub async fn serve(&self, handler: Arc<dyn AgentCallHandler>) -> io::Result<()> {
+    pub async fn serve<H: AgentCallHandler>(&self, handler: Arc<H>) -> io::Result<()> {
         let Some(listener) = self
             .listener
             .lock()
@@ -207,9 +207,9 @@ impl AgentEndpoint {
     }
 }
 
-async fn answer(
+async fn answer<H: AgentCallHandler>(
     request: Request<Incoming>,
-    handler: &dyn AgentCallHandler,
+    handler: &H,
     client: SocketAddr,
     port: u16,
     body_read: Duration,
@@ -219,8 +219,11 @@ async fn answer(
     if let Some(refused) = refusal(&parts.method, parts.uri.path(), &parts.headers, port) {
         return closing(refused);
     }
-    // Admitted before a byte of the body is read, let alone parsed.
-    let Some(token) = bearer(&parts.headers).filter(|token| handler.admits(token, client)) else {
+    // Accepted before a byte of the body is read, let alone parsed.
+    let Some(token) = bearer(&parts.headers) else {
+        return closing(unauthorized());
+    };
+    let Some(caller) = handler.accept(token, client).await else {
         return closing(unauthorized());
     };
     admitted.store(true, Ordering::Release);
@@ -238,5 +241,5 @@ async fn answer(
         Ok(Err(_)) => return closing(status(StatusCode::BAD_REQUEST)),
         Err(_) => return closing(status(StatusCode::REQUEST_TIMEOUT)),
     };
-    respond(handler, token, client, &body).await
+    respond(handler, &caller, &body).await
 }

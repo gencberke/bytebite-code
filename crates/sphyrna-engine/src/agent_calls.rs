@@ -1,8 +1,9 @@
-//! Calls an agent makes through the agent endpoint (GEN-300). `agent_call` is
-//! the one entry: it accepts the credential, then answers under the engine
-//! lock on a blocking thread, so the endpoint's async tasks never block on the
-//! lock themselves.
-use super::agent_credentials::CallerScope;
+//! Calls an agent makes through the agent endpoint (GEN-300). The endpoint's
+//! gate accepts the credential once per request (`accept_agent_credential`,
+//! which reads the runtime's sockets on a blocking thread); `agent_call` is
+//! the one entry for the answer: it takes the engine lock on a blocking
+//! thread, so the endpoint's async tasks never block on the lock themselves.
+use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::{Engine, State};
 use sphyrna_contracts::ProviderCheck;
 use sphyrna_contracts::agent_calls::{
@@ -23,33 +24,34 @@ impl Engine {
         self.0.agent_credentials.close();
     }
 
-    /// The endpoint's cheap first gate, before it reads a request's body:
-    /// whether the token is a live credential presented by its runtime's root
-    /// process. It takes no engine lock; `agent_call` repeats the lookup with
-    /// the attachment check, so a connection the gate let through is still
-    /// checked by the one acceptance.
-    pub fn admits_agent_credential(&self, token: &str, client: SocketAddr) -> bool {
-        self.0.agent_credentials.resolve(token, client).is_some()
-    }
-
-    /// Accept a request's credential and answer its call. `None` asks only
-    /// whether the credential is accepted, for the protocol's own requests.
-    /// `client` is the connection's peer address: the token is accepted only
-    /// when its runtime's root process holds that connection, and a refused
-    /// origin is the same `401` as any other bad credential.
-    pub async fn agent_call(
+    /// The endpoint's gate, before it reads a request's body: whether the
+    /// token is a live credential presented on a connection its runtime's
+    /// root process holds. `client` is the connection's peer address. It
+    /// takes no engine lock, and the socket lookup runs on a blocking
+    /// thread. `None` is the same `401` as any other bad credential.
+    pub async fn accept_agent_credential(
         &self,
         token: &str,
         client: SocketAddr,
+    ) -> Option<AcceptedCredential> {
+        let candidate = self.0.agent_credentials.candidate(token)?;
+        tokio::task::spawn_blocking(move || candidate.accept(client))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Answer a request whose credential the gate accepted. `None` asks only
+    /// whether the credential is still accepted, for the protocol's own
+    /// requests.
+    pub async fn agent_call(
+        &self,
+        credential: &AcceptedCredential,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        let scope = self
-            .0
-            .agent_credentials
-            .resolve(token, client)
-            .ok_or(AgentCallFailure::InvalidCredential)?;
+        let (scope, hash) = (credential.scope.clone(), credential.hash);
         let engine = self.clone();
-        tokio::task::spawn_blocking(move || engine.answer_agent(&scope, call))
+        tokio::task::spawn_blocking(move || engine.answer_agent(&scope, &hash, call))
             .await
             .unwrap_or_else(|_| Err(endpoint_error()))
     }
@@ -57,12 +59,15 @@ impl Engine {
     fn answer_agent(
         &self,
         scope: &CallerScope,
+        hash: &TokenHash,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         let state = self.0.lock_state().map_err(|_| endpoint_error())?;
-        // The index drops a credential when its attachment's teardown begins;
-        // this also refuses one whose attachment is no longer that live one.
+        // The index drops a credential when its attachment's teardown begins,
+        // also after the gate accepted it for this request; this also refuses
+        // one whose attachment is no longer that live one.
         if state.closing
+            || !self.0.agent_credentials.is_live(hash)
             || Self::storage_failed(&state)
             || state.runtime(&scope.session_id).is_none_or(|runtime| {
                 runtime.generation != scope.generation || runtime.shutdown.is_none()

@@ -6,9 +6,11 @@
 //!
 //! A credential is accepted only on a connection held by its runtime's root
 //! process, which the adapter names on the grant before the credential
-//! reaches the provider. The check reads that one process's sockets with no
-//! lock held, on every request: a connection's client address can be reused
-//! by another process once it closes, so a verdict is never cached by it.
+//! reaches the provider. The check reads that process's sockets once per
+//! request, at the endpoint's gate, with no lock held and off the async
+//! worker threads: a connection's client address can be reused by another
+//! process once it closes, so a verdict is never cached by it. The answer to
+//! the same request only checks that the credential is still live.
 //!
 //! Lock order: the engine lock may be held while the index lock is taken
 //! (issuing, and dropping a registration with its attachment), never the
@@ -16,14 +18,14 @@
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 use sphyrna_provider::{
-    AGENT_TOKEN_PREFIX as TOKEN_PREFIX, AgentEndpointGrant, CredentialOrigin, RuntimeGeneration,
-    agent_endpoint::AGENT_TOKEN_BODY_LEN as TOKEN_BODY_LEN,
+    AGENT_TOKEN_PREFIX as TOKEN_PREFIX, AgentEndpointGrant, CredentialOrigin, RootProcess,
+    RuntimeGeneration, agent_endpoint::AGENT_TOKEN_BODY_LEN as TOKEN_BODY_LEN,
 };
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-type TokenHash = [u8; 32];
+pub(super) type TokenHash = [u8; 32];
 
 /// Who a credential speaks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,23 +113,36 @@ impl CredentialIndex {
         ))
     }
 
-    /// The scope a token presented on the connection from `client` speaks
-    /// for: it is live, and its runtime's root process holds that connection.
-    pub(super) fn resolve(&self, token: &str, client: SocketAddr) -> Option<CallerScope> {
+    /// A presented token that is live and bound to its runtime's root
+    /// process, before its connection is checked. Cheap: no system call.
+    pub(super) fn candidate(&self, token: &str) -> Option<Candidate> {
         if !well_formed(token) {
             return None;
         }
         let hash = hash(token);
-        let (scope, origin, server) = {
-            let index = self.lock();
-            let entry = index.entries.get(&hash)?;
-            (
-                entry.scope.clone(),
-                entry.origin.root_process()?,
-                index.endpoint.as_ref()?.address,
-            )
-        };
-        sphyrna_runtime::holds_connection(origin, client, server).then_some(scope)
+        let index = self.lock();
+        let entry = index.entries.get(&hash)?;
+        Some(Candidate {
+            hash,
+            scope: entry.scope.clone(),
+            origin: entry.origin.root_process()?,
+            server: index.endpoint.as_ref()?.address,
+        })
+    }
+
+    /// Whether the credential with this hash has not been revoked.
+    pub(super) fn is_live(&self, hash: &TokenHash) -> bool {
+        let index = self.lock();
+        !index.closed && index.entries.contains_key(hash)
+    }
+
+    /// The scope a token presented on the connection from `client` speaks
+    /// for: it is live, and its runtime's root process holds that connection.
+    #[cfg(test)]
+    pub(super) fn resolve(&self, token: &str, client: SocketAddr) -> Option<CallerScope> {
+        self.candidate(token)?
+            .accept(client)
+            .map(|accepted| accepted.scope)
     }
 
     /// Quit: revoke every credential and issue no more.
@@ -142,6 +157,35 @@ impl CredentialIndex {
     pub(super) fn live_credentials(&self) -> usize {
         self.lock().entries.len()
     }
+}
+
+/// A live credential whose connection is still to be checked.
+pub(super) struct Candidate {
+    hash: TokenHash,
+    scope: CallerScope,
+    origin: RootProcess,
+    server: SocketAddr,
+}
+
+impl Candidate {
+    /// Accept the credential if its runtime's root process holds the
+    /// connection from `client`. This reads that process's sockets, a
+    /// handful of blocking system calls: never call it on an async worker.
+    pub(super) fn accept(self, client: SocketAddr) -> Option<AcceptedCredential> {
+        sphyrna_runtime::holds_connection(self.origin, client, self.server).then_some(
+            AcceptedCredential {
+                scope: self.scope,
+                hash: self.hash,
+            },
+        )
+    }
+}
+
+/// A credential the endpoint's gate accepted for one request: who it speaks
+/// for, and how the answer to that request finds it still live.
+pub struct AcceptedCredential {
+    pub(super) scope: CallerScope,
+    pub(super) hash: TokenHash,
 }
 
 /// Held by the attachment record. Dropping it revokes the credential.

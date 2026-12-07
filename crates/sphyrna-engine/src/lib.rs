@@ -60,6 +60,7 @@ mod usage_pricing;
 mod workspace_changes;
 mod workspace_files;
 use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
+pub use agent_credentials::AcceptedCredential;
 use history_store::HistoryStore;
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
 use managed_workspace::ManagedWorkspace;

@@ -103,11 +103,13 @@ the app's own data.
   Session ID, provider instance and attachment generation. Lookup by the hash
   of a 256-bit secret needs no constant-time comparison.
 - **Acceptance in one place.** Every request, the protocol's own and tool
-  calls alike, is accepted by one engine entry (`Engine::agent_call`). It
-  receives the connection's client address with the token. It refuses a token
-  whose Session no longer holds an attachment of that generation, one
-  presented from anywhere but its runtime's root process, and everything once
-  Quit has begun.
+  calls alike, passes the same two engine entries. The endpoint's gate,
+  `Engine::accept_agent_credential`, receives the token with the connection's
+  client address and refuses one that is not live or is presented from
+  anywhere but its runtime's root process. The answer, `Engine::agent_call`,
+  receives what the gate accepted and refuses a credential revoked since, one
+  whose Session no longer holds an attachment of that generation, and
+  everything once Quit has begun.
 - **Origin.** A token is accepted only on a connection held by the root
   process of the token's own runtime (decided on 2026-12-07, below). The
   adapter names that process on the grant, by PID and the kernel's unique
@@ -117,10 +119,13 @@ the app's own data.
   privilege needed for the user's own processes) and accepts the token only if
   the process holds the TCP connection from the request's client address to
   the endpoint's address, checking the unique ID before and after so a reused
-  PID cannot pass. It runs at the gate before the body is read and again in
-  `Engine::agent_call`, with no lock held; a lookup measured about 0.1 to
-  0.2 ms. It runs per request rather than per connection because a closed
-  connection's client address can be taken by another process. A refusal is
+  PID cannot pass. It runs once per request, at the gate before the body is
+  read, on a blocking thread and with no lock held; the answer only checks
+  that the credential is still live. One query sizes the descriptor list and
+  sockets are read newest first, where a fresh connection usually is; a
+  lookup measured about 0.1 to 0.2 ms. It runs per request rather than per
+  connection because a closed connection's client address can be taken by
+  another process. A refusal is
   the same `401` with no detail as any other bad credential, also for a child
   of the root process, such as a shell command the agent runs.
 - **Identity.** A call's caller is whatever its token's scope says. No tool

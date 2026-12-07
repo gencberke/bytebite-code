@@ -7,7 +7,6 @@ use bytes::Bytes;
 use hyper::StatusCode;
 use serde_json::{Value, json};
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallError, AgentCallFailure, AgentErrorCode};
-use std::net::SocketAddr;
 
 /// The name providers see for this server.
 pub(crate) const SERVER_NAME: &str = "bytebite-code";
@@ -15,11 +14,10 @@ pub(crate) const SERVER_NAME: &str = "bytebite-code";
 /// Protocol versions answered as asked, oldest first; anything else gets the newest.
 const PROTOCOL_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
-/// Answer one request whose credential the handler has already admitted.
-pub(crate) async fn respond(
-    handler: &dyn AgentCallHandler,
-    token: &str,
-    client: SocketAddr,
+/// Answer one request whose credential the handler has already accepted.
+pub(crate) async fn respond<H: AgentCallHandler>(
+    handler: &H,
+    caller: &H::Caller,
     body: &[u8],
 ) -> Reply {
     let message: Option<Value> = serde_json::from_slice(body).ok();
@@ -44,14 +42,10 @@ pub(crate) async fn respond(
     let tool = (method == "tools/call")
         .then(|| tool_call(&message["params"]))
         .flatten();
-    // The full acceptance, with the attachment check: the tool call itself,
-    // or the credential alone for the protocol's own requests.
+    // The answer, with the attachment check: the tool call itself, or the
+    // credential alone for the protocol's own requests.
     let accepted = handler
-        .handle(
-            token,
-            client,
-            tool.as_ref().and_then(|tool| tool.clone().ok()),
-        )
+        .handle(caller, tool.as_ref().and_then(|tool| tool.clone().ok()))
         .await;
     let answer = match accepted {
         Err(AgentCallFailure::InvalidCredential) => return closing(unauthorized()),

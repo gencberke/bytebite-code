@@ -3,8 +3,10 @@
 //! It reads the process's descriptors as `lsof` does, through `proc_pidinfo`
 //! and `proc_pidfdinfo`, which need no privilege for the user's own
 //! processes. Only the one named process is inspected, never the whole
-//! process table, so a lookup costs one descriptor listing plus one call per
-//! socket that process holds.
+//! process table, so a lookup costs two calls to size and read its
+//! descriptor list plus one call per socket it holds until the connection is
+//! found, newest first. These are blocking system calls: callers on an async
+//! runtime run a lookup on a blocking thread.
 use sphyrna_provider::RootProcess;
 use std::net::SocketAddr;
 
@@ -109,10 +111,29 @@ mod imp {
         unique_id(pid).map(|unique_id| RootProcess { pid, unique_id })
     }
 
+    /// The process's socket descriptors, newest first: the listing comes in
+    /// ascending order, and a connection opened for this request is most
+    /// often one of the highest. One query sizes the list.
     fn socket_descriptors(pid: u32) -> Option<Vec<i32>> {
         let entry = size_of::<libc::proc_fdinfo>();
-        let mut capacity = 64;
-        loop {
+        // Descriptors opened between sizing and listing can fill the list;
+        // sizing again covers them.
+        for _ in 0..3 {
+            // With no buffer the kernel answers with room for every open
+            // descriptor and some to spare.
+            let needed = unsafe {
+                libc::proc_pidinfo(
+                    pid as i32,
+                    libc::PROC_PIDLISTFDS,
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            if needed <= 0 {
+                return None;
+            }
+            let capacity = needed as usize / entry + 1;
             let mut entries: Vec<libc::proc_fdinfo> = Vec::with_capacity(capacity);
             let bytes = (capacity * entry) as i32;
             let read = unsafe {
@@ -127,23 +148,20 @@ mod imp {
             if read <= 0 {
                 return None;
             }
-            // A full buffer may have cut the list short; ask again with room.
             if read >= bytes {
-                capacity *= 2;
-                if capacity > 1 << 16 {
-                    return None;
-                }
                 continue;
             }
             unsafe { entries.set_len(read as usize / entry) };
             return Some(
                 entries
                     .iter()
+                    .rev()
                     .filter(|entry| entry.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32)
                     .map(|entry| entry.proc_fd)
                     .collect(),
             );
         }
+        None
     }
 
     fn connection(pid: u32, descriptor: i32) -> Option<(SocketAddrV4, SocketAddrV4)> {
