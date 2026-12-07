@@ -495,6 +495,28 @@ async fn plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified()
     fixture.finish().await;
 }
 
+/// A handover Claude refuses leaves the attachment working without the
+/// tools, and the refused entry's credential is never accepted, even when
+/// Claude presents it anyway (GEN-300, second outside review item 7).
+#[tokio::test]
+async fn a_refused_handover_works_on_and_its_credential_is_refused() {
+    let fixture = Fixture::scripted("agent-endpoint");
+    std::fs::write(fixture.control.join("refuse-agent-server"), "").unwrap();
+    fixture.ready("haiku").await;
+    let session = fixture.start("first").await;
+    assert_eq!(
+        fixture.settled(&session, 0, SCRIPTED).await,
+        TurnStatus::Completed
+    );
+    let servers = fixture.journal("agent-servers.jsonl");
+    assert_eq!(servers.len(), 1);
+    assert_eq!(
+        fixture.answered(),
+        [(servers[0]["pid"].as_u64().unwrap(), Err(401))]
+    );
+    fixture.finish().await;
+}
+
 /// Stop right after the first message does not wait for Claude to answer the
 /// handover of the app's agent tools (GEN-300, outside review item 2).
 #[tokio::test]

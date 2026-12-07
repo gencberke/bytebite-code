@@ -286,9 +286,14 @@ impl Runtime {
     /// Hand Claude the app's agent endpoint with `mcp_set_servers`, before
     /// the first prompt, and wait for its reply (GEN-300). Claude connects to
     /// the server as it applies the request. A refusal leaves the attachment
-    /// working without the app's tools, so it does not fail the attachment.
-    /// The reply is never kept: Claude's server replies can echo the header.
-    pub async fn set_agent_server(&mut self, url: &str, authorization: &str) -> Result<(), String> {
+    /// working without the app's tools, so it does not fail the attachment:
+    /// `Ok(false)`, after which the caller withdraws the credential. The
+    /// reply is never kept: Claude's server replies can echo the header.
+    pub async fn set_agent_server(
+        &mut self,
+        url: &str,
+        authorization: &str,
+    ) -> Result<bool, String> {
         let id = "sphyrna:agent-server";
         self.write(&json!({"type":"control_request","request_id":id,"request":{
             "subtype":"mcp_set_servers",
@@ -302,7 +307,7 @@ impl Runtime {
                     return Err("Claude ended while receiving the app's agent tools".into());
                 }
                 if frame["type"] == "control_response" && frame["response"]["request_id"] == id {
-                    return Ok(());
+                    return Ok(frame["response"]["subtype"] == "success");
                 }
                 self.refuse_idle_request(&frame).await?;
             }

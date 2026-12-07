@@ -130,10 +130,15 @@ impl CredentialIndex {
         })
     }
 
-    /// Whether the credential with this hash has not been revoked.
+    /// Whether the credential with this hash has been neither revoked nor
+    /// withdrawn by its adapter, also after the gate accepted it.
     pub(super) fn is_live(&self, hash: &TokenHash) -> bool {
         let index = self.lock();
-        !index.closed && index.entries.contains_key(hash)
+        !index.closed
+            && index
+                .entries
+                .get(hash)
+                .is_some_and(|entry| entry.origin.root_process().is_some())
     }
 
     /// The scope a token presented on the connection from `client` speaks

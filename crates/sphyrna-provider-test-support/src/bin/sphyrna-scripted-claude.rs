@@ -1593,6 +1593,14 @@ impl Peer {
                         if self.directory.join("hold-agent-server").exists() {
                             return Ok(true);
                         }
+                        // A Claude that refuses the entry, yet still presents
+                        // its header later, as a stale or racing client could.
+                        if self.directory.join("refuse-agent-server").exists() {
+                            send(
+                                json!({"type":"control_response", "response":{"subtype":"error", "request_id":id, "error":"scripted refusal"}}),
+                            )?;
+                            return Ok(true);
+                        }
                         let added: Vec<_> = servers
                             .as_object()
                             .into_iter()

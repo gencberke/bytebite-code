@@ -771,7 +771,10 @@ impl ProviderRuntime for AttachedRuntime {
             // The first prompt waits for Claude's reply; Stop and Quit do not.
             tokio::select! {
                 result = self.runtime.set_agent_server(&grant.url, &grant.authorization) => {
-                    result.map_err(|e| format!("Claude {}: {e}", self.version))?;
+                    // A refused entry's credential is never accepted.
+                    if !result.map_err(|e| format!("Claude {}: {e}", self.version))? {
+                        grant.origin.withdraw();
+                    }
                 }
                 control = controls.recv() => {
                     let terminal = matches!(control, Some(ProviderControl::Interrupt))

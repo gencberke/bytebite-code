@@ -596,6 +596,33 @@ async fn a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answe
     engine.shutdown().await;
 }
 
+/// An adapter withdraws a credential when the provider refuses the server
+/// entry carrying it; a request the gate accepted just before is refused by
+/// the answer too (GEN-300, second outside review item 7).
+#[tokio::test(start_paused = true)]
+async fn a_credential_withdrawn_after_the_gate_accepted_it_is_refused_by_the_answer() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = engine_with(workspace.path(), Arc::new(Peer(script.clone())), true);
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let grant = script.launch("first").1;
+    let credential = token(&grant);
+    let accepted = engine
+        .accept_agent_credential(&credential, client())
+        .await
+        .expect("accepted at the gate");
+    grant.unwrap().origin.withdraw();
+    for call in [None, Some(AgentCall::Capabilities)] {
+        assert!(matches!(
+            engine.agent_call(&accepted, call).await,
+            Err(AgentCallFailure::InvalidCredential)
+        ));
+    }
+    assert!(refused(&engine, &credential).await);
+    engine.shutdown().await;
+}
+
 /// A credential an agent echoes or a command prints can stream across deltas,
 /// which the adapters' per-frame scrubbing cannot see: the engine removes it as
 /// each live Item assembles, for assistant text, reasoning and command output
