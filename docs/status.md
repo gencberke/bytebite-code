@@ -42,8 +42,11 @@ Use the affected revision and its issue when comparing a changed surface.
   scripted and live acceptance), 5 (learned efforts) and 4b (OpenCode's own
   subagents, with live OL6) are on `main`, and slice 3's visible rows wait
   for the owner; the real app registers the provider since slice 4 landed
-  (lead, 2026-12-07). Slice 4b left four open points for the lead in the
-  plan. The plan lists the slices that follow.
+  (lead, 2026-12-07). The owner's D-76 the same day made Full access
+  OpenCode's only mode with no Plan, made Stop close the process when
+  children are open, and let a working background child hold its runtime;
+  the single-mode control and the dimmed mark wait for the owner. The plan
+  lists the slices that follow.
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window

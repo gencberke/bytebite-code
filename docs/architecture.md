@@ -409,7 +409,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `model_memory` | The model and effort last chosen per provider instance and model, recalled for a new draft or follow-up | settings | nothing; proposes the saved setting |
 | `reported_model_options` | Efforts and labels a Session reported for models its catalog lists without them (OpenCode, GEN-302), saved per instance, merged into each check and shown at once | settings, provider checks, draft | listed models per instance |
 | `branches` | Branch list, switch and create for an open Session's or the draft's workspace (D-65): Git runs outside the lock and the binding is checked again; a switching worktree root is claimed so no Turn starts under it | sessions, draft, epoch | branch switches |
-| `default_runtime_mode` | The runtime mode a new draft starts in, from the per-provider setting, and moving an untouched draft when it changes | draft, providers, settings | nothing; proposes changes |
+| `default_runtime_mode` | The runtime mode a new draft starts in, from the per-provider setting, moving an untouched draft when it changes, and moving a loaded Session's stored modes its provider no longer offers to its default (D-76) | draft, providers, settings | nothing; proposes changes |
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |
@@ -584,9 +584,9 @@ its public entry and the modules listed after it.
 | `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor, work-mode catalog and runtime reuse key, and the attached runtime with its conversation and settings |
 | `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context and Turn usage, Requests, withdrawn requests, denials and Stop |
 | `model_options` | What a Session reports about the model it set: its efforts and every model's display name (slice 5) |
-| `request` | Approvals answered per mode and OpenCode's form wording, on the shared Request code |
-| `launch_rules` | The `OPENCODE_CONFIG_CONTENT` value: the app's asks, the user's own rules read from `opencode --standalone debug config` and repeated in order with edit and shell allows asking, and Plan's policy |
-| `permission_mode` | The app's permission modes, OpenCode's agents and the two launches |
+| `request` | Approvals answered with Allow once and OpenCode's form wording, on the shared Request code |
+| `subagent` | OpenCode's child sessions: their entries and work, their `agent` background tasks, and ending them all when Stop closes the process (D-76) |
+| `permission_mode` | Full access, the one mode OpenCode offers, and OpenCode's `build` agent (D-76) |
 | `catalog` | The model catalog from `opencode --standalone models` |
 | `compatibility` | OpenCode's version policy and reading `opencode --version` |
 
@@ -600,7 +600,7 @@ its public entry and the modules listed after it.
 | `bin/sphyrna-fake-provider` | The scripted fake provider |
 | `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
 | `bin/sphyrna-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
-| `bin/sphyrna-scripted-opencode` | A scripted OpenCode peer for tests: `--version`, `--standalone models`, `--standalone debug config` and the ACP server |
+| `bin/sphyrna-scripted-opencode` | A scripted OpenCode peer for tests: `--version`, `--standalone models` and the ACP server |
 
 **`sphyrna-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
 

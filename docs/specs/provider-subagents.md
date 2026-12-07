@@ -61,7 +61,7 @@ Completed, failed, stopped, ended and unknown are terminal.
 | running or waiting | The parent Turn settles while the provider still reports the child working | The child stays running, marked as background. Its later evidence is routed by its reference to its original Turn (D-64). While it runs it keeps the runtime as a background task does (below). |
 | running or waiting, background | It ends | Record the outcome as above. A provider-origin Turn the provider starts because of it begins with the child's end line in place of a user message ([runtime lifetime](provider-runtime-lifetime.md)). |
 | terminal (not unknown) | The provider starts new work on the same reference: a Codex `sendInput`, `resumeAgent` or `followupTask` that starts a new child Turn, or a Claude `task_started` for a known task | The child returns to running in place, with its earlier activity and result kept above the new work. Any other late frame, progress or status cannot reopen a terminal child. |
-| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends (D-64); the app has no separate Stop for it (owner, 2026-12-06). Antigravity: the cancel reaches the parent session the child shares. OpenCode: the cancel ends the parent's prompt and not its children (observed with 2.4.5); each keeps running as background work until OpenCode reports its end. Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
+| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends (D-64); the app has no separate Stop for it (owner, 2026-12-06). Antigravity: the cancel reaches the parent session the child shares. OpenCode: its cancel ends the parent's prompt and not its children (observed with 2.4.5), so a Stop while a child is open closes the `opencode acp` process instead: each open child shows stopped and the next Turn reloads the conversation (D-76). Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
 | running or waiting | The runtime ends, the generation is fenced, or the app quits | Unknown. Pending child Requests expire as today. |
 | any | Restart | Restore children and activity from history. Children recorded running or waiting become unknown before any work is admitted. Nothing is resumed for them. |
 
@@ -137,8 +137,10 @@ from `prompt`, model when the call names one. A child's request comes on the
 conversation with the child's `_meta` and prefixed call id and is a child
 Request. OpenCode runs every child in the background: the parent's prompt
 ends while it works, so a child still working when its Turn settles stays
-running as background work and reports between Turns through the runtime's
-background channel; its requests then are refused, as above. A child of a
+running as background work, carried by a background task of kind `agent` that
+holds its runtime, and reports between Turns through the runtime's
+background channel; its requests then are refused, as above. Stopping that
+task closes the process and stops every open child (D-76). A child of a
 child names its parent child.
 
 ### What each provider cannot report

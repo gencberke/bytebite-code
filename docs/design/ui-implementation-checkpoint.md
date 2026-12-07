@@ -145,6 +145,13 @@ the owner on [GEN-302](https://linear.app/gencberke/issue/GEN-302) at
 older OpenCode "Ready" with a warning where Settings says "Unsupported
 version"; the owner decides whether that stays. The app does not register
 OpenCode yet, so there is no native pair.
+Since `3d749bb3` (2026-12-07, D-76) every state above shows a dimmed mark
+(one colour, lower fill opacity), and two pending states show OpenCode's one
+mode: `composer/work-modes:openCodeModeMenu`, its menu describing Full access
+without a choice, and `openCodeIdle`, with no Plan control. Before/after
+pictures in light and dark are in
+`artifacts/night-shift/design/gen-302-mark/` (local). The app registers
+OpenCode since slice 4, but no native pair was captured for this change.
 
 **Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
 shows one faint line with inline actions in place of its failure notice, the

@@ -4,7 +4,8 @@ Status: draft
 
 Build plan for [GEN-302](https://linear.app/gencberke/issue/GEN-302). The
 behavior is the agreed [OpenCode spec](../specs/opencode.md); the owner's
-choices are [D-74](../decisions.md#d-74-opencode-is-in-m2-over-acp-asking-in-manual).
+choices are [D-74](../decisions.md#d-74-opencode-is-in-m2-over-acp-asking-in-manual)
+and [D-76](../decisions.md#d-76-opencode-offers-only-full-access-and-stop-closes-its-process).
 Evidence is in the [protocol findings](../reference/opencode-protocol-findings.md)
 and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 2026-12-06 from `main` `1374b036`. Slice 1, the ACP client additions, is on
@@ -135,7 +136,8 @@ Antigravity's):
 - `src/compatibility.rs`: floor 2.4.2; reads the version after `opencode v`.
 - `src/permission_mode.rs`: app modes → native `build`/`plan`, which approvals
   the adapter answers itself, the launch rules.
-- `src/launch_rules.rs`: the `OPENCODE_CONFIG_CONTENT` value.
+- `src/launch_rules.rs`: the `OPENCODE_CONFIG_CONTENT` value. (Removed with
+  D-76: OpenCode offers only Full access and launches without it.)
 - `src/turn.rs`: the Turn loop (see slice 4 for shared or copied).
 - `src/model_options.rs`: efforts and labels a Session reported.
 - `src/command_catalog.rs`: the slash menu list.
@@ -584,6 +586,22 @@ decisions 8 and 9:
 - **B. Usage-limit resume on OpenCode.** Resume after a usage limit is not
   offered for OpenCode Sessions. The specs record it; no new screen copy.
 
+Decided by the owner on 2026-12-07 (D-76; spec decision 10), which replaces
+answer 4's Manual part and decision A:
+
+- **C. Full access only.** OpenCode offers one mode, Full access, and no
+  Plan. The launch rules, the `debug config` read and the per-mode reuse keys
+  are removed with their tests and scripted-peer parts; a stored Session or
+  draft in a mode its provider no longer offers continues in the provider's
+  default modes (engine, `default_runtime_mode::offered`).
+- **D. Stop reaches children.** A Stop while children are open closes the
+  process; the children settle Interrupted, and the next Turn resumes with
+  `session/load`. Stopping a child's background task does the same.
+- **E. A working background child keeps its runtime** through an `agent`
+  background task per child, so neither the 30-minute quiet limit nor the
+  quiet cap closes it.
+- **F. The mark is dimmed** (one colour, lower fill opacity).
+
 ## Subagents on OpenCode
 
 Read on 2026-12-06 from the JavaScript embedded in the installed 2.4.2 binary
@@ -659,7 +677,8 @@ build marks a child still working as background work, as GEN-68 does for a
 child that outlives its Turn.
 
 **Open points for the lead** (from the build; each changes product
-behaviour):
+behaviour). Points 1 and 3 are closed by D-76 as noted, and point 4 no longer
+arises:
 
 1. *A child's approval between Turns is refused.* A child usually asks
    after its Turn ended (observed: the first request 1.2 s after the prompt
@@ -668,7 +687,9 @@ behaviour):
    asks. Options: keep the parent's Turn open while its children run (a
    departure from T3 Code, which shows them as background work with a later
    run), or let the engine answer a background child's Request between
-   Turns (a GEN-68 change).
+   Turns (a GEN-68 change). (2026-12-07, D-76: with Full access the only
+   mode, OpenCode asks only where the user's own rules ask; such a request
+   between Turns is still refused.)
 2. *The conversation's reply after a child ends is not shown.* T3 Code shows
    it as a provider-started run; over ACP it has no prompt and no end signal,
    so a provider-origin Turn could not be settled. It stays in OpenCode's own
@@ -682,8 +703,12 @@ behaviour):
    that OpenCode caps quiet runtimes (five, `caps_quiet_runtimes`), so
    finishing Turns in five other Sessions can close an idle OpenCode
    runtime while its child still works, not only after 30 minutes.
+   (Closed 2026-12-07, D-76: each child still working after its Turn is an
+   `agent` background task, which holds the runtime; stopping it closes the
+   process, since OpenCode's cancel cannot end a child.)
 4. *Agents defined in Markdown files* are not listed by `debug config`, so
-   their own rules are not repeated in Manual (see decision A).
+   their own rules are not repeated in Manual (see decision A). (Moot since
+   D-76: no rules are passed.)
 
 ## Probes run for this plan
 
@@ -763,8 +788,9 @@ Slice 2 followed on 2026-12-07 (see its entry under [Slices](#slices)), and
 slice 4, Turns, the same day, beside slice 3's rows. With Turns working and
 the rows built, OpenCode was registered in `main.rs` beside Antigravity,
 and slice 5 followed with Turn usage and the Stop fix, and slice 4b with
-OpenCode's subagents. Next: slices 6 and 7, and the lead's answers to the
-open points under [Subagents on OpenCode](#subagents-on-opencode).
+OpenCode's subagents. The owner's D-76 (Full access only, Stop ending
+children, background children holding the runtime, a dimmer mark) followed
+the same day. Next: slices 6 and 7.
 Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
