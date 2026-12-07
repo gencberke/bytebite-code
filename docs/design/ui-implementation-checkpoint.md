@@ -261,10 +261,24 @@ wires the child-work composite (pending owner review on GEN-68 and GEN-308)
 for a delegated child: it compares with `session-timeline/child-work:delegatedChild`
 for the line and its detail, `waitingForApproval` for the child's approval
 in the parent's dock, and the end lines of `allStates` for the line that
-opens a delivery Turn, which may stack one per delivered task (no fixture
-shows several). The comparison so far is scripted DOM against fixtures in
-Chrome, not native, waiting for the owner on
+opens a delivery Turn, which may stack one per delivered task. The
+comparison so far is scripted DOM against fixtures in Chrome, not native,
+waiting for the owner on
 [GEN-69](https://linear.app/gencberke/issue/GEN-69).
+
+**The child's line, its usage and several deliveries (2026-12-07).** The
+owner's answers of 2026-12-07 revise the child-work composite at
+`f452fb95`, a new pending revision for the owner on GEN-69: the delegated
+samples (`delegatedChild`, `narrowColumn`) drop the kind `Task` and show
+the title alone, the detail's usage line reads "claude-opus-5-5 · High",
+and an end line keeps how its child ended in sight beside a long title.
+One Turn delivering three tasks (one failed, one with a long title) has
+two pending states: `deliveryStackedA`, the end lines stacked as the app
+draws them, 12px apart in the Turn's gap, and `deliveryGroupedB`, drawn by
+fixture support, under one header ("3 delegated tasks ended · 1 failed")
+on the nesting rail. The parent's sidebar row with only a delegated task
+running uses the approved background-task mark of
+`session-list/background-session:amongStates`.
 
 **Archive with delegated tasks running (2026-12-07).** The choice D-77
 offers when Archive meets running delegated tasks (archive when they end,

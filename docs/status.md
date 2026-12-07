@@ -108,10 +108,15 @@ Use the affected revision and its issue when comparing a changed surface.
   parent whose tasks run offers dialog A, the owner's choice: archive when
   they end (a waiting line with Cancel, and why a wait ended), stop them
   and archive, or cancel; a child whose parent is gone, or the user's own
-  work in a child, notifies like any Session. Both wait for the owner In
-  Review, compared only on scripted captures, not native. The next steps
-  are GEN-300 slices 4 to 6. The other M2 specs are still drafts in the
-  [spec index](specs/README.md), revised when their issue starts.
+  work in a child, notifies like any Session. The owner's answers of the
+  same day are built: a child's line is its title alone, its usage shows
+  its model id with its effort, and a parent whose own Turn has ended
+  shows a running child as background work; how several deliveries in one
+  Turn look waits for the owner's choice (A stacked, B grouped). All of it
+  waits for the owner In Review, compared only on scripted captures, not
+  native. The next steps are GEN-300 slices 4 to 6. The other M2 specs are
+  still drafts in the [spec index](specs/README.md), revised when their
+  issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.

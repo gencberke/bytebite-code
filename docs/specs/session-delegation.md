@@ -646,11 +646,27 @@ open:
 - **The panel.** The Subagents tab reads the child Session's own Turns page
   by page and each Turn's work as that Turn reads it, never the parent's
   subagent activity. Open Session selects the child while it exists.
-- **The line** has the child's provider mark and the kind `Task`, as the
-  approved `delegatedReview` sample shows; the task's role is not shown.
+- **The line** has the child's provider mark and the task's title alone,
+  with no kind and no role before it (owner, 2026-12-07: "No need to write
+  Task"); so has the end line that opens a delivery Turn, which truncates a
+  long title and keeps how the child ended in sight. A provider's own
+  subagent keeps its kind.
+- **Usage.** The detail's usage line is the child's model id and, when it
+  runs with one, its effort: "claude-opus-5-5 · High" (owner, 2026-12-07:
+  the raw model id is fine, with the effort). The child entry carries the
+  effort its Session started with.
 - **After the parent's Turn** a running child stays below the folded Turn
-  and counts in the Session popover's trigger; the parent's sidebar row
-  does not show it working, since nothing of the parent's runtime runs.
+  and counts in the Session popover's trigger. The parent's summary counts
+  the tasks it delegated that still run (`running_delegated_tasks`, live
+  only, read again at startup), so once the parent's own Turn has ended its
+  sidebar row and tab show the background-task mark, not working, since
+  nothing of the parent's runtime runs (owner, 2026-12-07). A child's
+  approval or question still shows the parent needing approval or an
+  answer, which wins over the mark.
+- **Several deliveries.** A delivery Turn for several tasks opens with one
+  end line per task, stacked. Whether they stack or share one header is
+  the owner's choice between the pending `deliveryStackedA` and
+  `deliveryGroupedB` states.
 - **Listing.** The sidebar's mapping leaves out a Session whose
   `delegatedBy` names an active Session; the Session store keeps it, so
   selection, the composer and notifications work as for any Session.
