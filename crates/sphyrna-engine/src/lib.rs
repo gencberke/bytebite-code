@@ -43,6 +43,7 @@ mod provider_runtime;
 mod provider_sign_in;
 mod question;
 mod queue;
+mod reported_model_options;
 mod restart_continuation;
 mod session_archive;
 mod session_live;
@@ -234,6 +235,9 @@ struct State {
     sign_ins: HashMap<String, provider_sign_in::SignInRun>,
     sign_in_runs: u64,
     provider_observed_versions: HashMap<String, (u64, String)>,
+    /// The models each instance's last check listed, before what Sessions
+    /// reported is merged in (GEN-302 slice 5).
+    listed_models: HashMap<String, Vec<sphyrna_contracts::ModelInfo>>,
     provider_check_attempted: HashSet<String>,
     /// The inactivity sweep's wait for the next due Session (GEN-45).
     archive_sweep: Option<session_archive::SweepTimer>,
@@ -909,6 +913,7 @@ impl Engine {
             sign_ins: HashMap::new(),
             sign_in_runs: 0,
             provider_observed_versions: HashMap::new(),
+            listed_models: HashMap::new(),
             provider_check_attempted: HashSet::new(),
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],

@@ -3,7 +3,7 @@ use super::folder_reads::FolderReads;
 use super::local_errors::{ErrorProvider, LocalError};
 use super::{
     Effect, Engine, FOLDER_READ_ATTEMPTS, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id,
-    model_memory,
+    model_memory, reported_model_options,
 };
 use sphyrna_contracts::{
     CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
@@ -532,6 +532,22 @@ impl Engine {
                         })
                 {
                     result = Err("Provider version changed during the check; retry".into());
+                }
+                // What Sessions reported joins the listed models; a model the
+                // listing dropped loses it (GEN-302 slice 5).
+                if let Ok(availability) = &mut result
+                    && availability.compatibility.refusal().is_none()
+                {
+                    state
+                        .listed_models
+                        .insert(job_instance.clone(), availability.models.clone());
+                    if let Some(update) =
+                        reported_model_options::prune(&state, &job_instance, &availability.models)
+                    {
+                        engine.transition(&mut state, vec![update], None, true);
+                    }
+                    availability.models =
+                        reported_model_options::merged(&state, &job_instance, &availability.models);
                 }
                 if let Ok(availability) = &result {
                     engine.stale_attachments(&mut state, false, |instance, launched| {

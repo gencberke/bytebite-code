@@ -1434,3 +1434,212 @@ async fn older_nonprimary_turn_cannot_invalidate_a_newer_instance_check() {
     assert!(check.error.is_none());
     engine.shutdown().await;
 }
+
+/// A provider whose catalog lists models with no efforts and bare ids as
+/// labels, as OpenCode's does, and whose Turn reports the efforts and labels
+/// of the model it ran (GEN-302 slice 5).
+#[derive(Clone)]
+struct ReportingPeer {
+    /// Whether the listing still has the `plain` model.
+    plain: bool,
+}
+
+#[async_trait]
+impl Provider for ReportingPeer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: "reporting".into(),
+            requires_setup: true,
+            runtime_mode: "test".into(),
+            capabilities: ProviderCapabilities::default(),
+        }
+    }
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        let bare = |id: &str, is_default: bool| ModelInfo {
+            id: id.into(),
+            label: id.into(),
+            efforts: vec![],
+            default_effort: String::new(),
+            is_default,
+        };
+        let mut models = vec![bare("other", !self.plain)];
+        if self.plain {
+            models.insert(0, bare("plain", true));
+        }
+        Ok(ProviderAvailability {
+            executable: "reporting".into(),
+            title_unavailable_reason: None,
+            version: "1".into(),
+            compatibility: Default::default(),
+            models,
+        })
+    }
+    async fn open_runtime(
+        &self,
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                events
+                    .send(ProviderEvent::ModelOptionsReported {
+                        model: "plain".into(),
+                        efforts: vec!["low".into(), "high".into(), "default".into()],
+                        default_effort: Some("default".into()),
+                        labels: [
+                            ("plain".to_owned(), "Plain Model".to_owned()),
+                            ("other".to_owned(), "Other Model".to_owned()),
+                            ("unlisted".to_owned(), "Unlisted".to_owned()),
+                        ]
+                        .into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "thread".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: sphyrna_provider::protocol::Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
+    }
+}
+
+fn reporting_engine(store: &std::path::Path, workspace: &std::path::Path, plain: bool) -> Engine {
+    let registry = ProviderRegistry::new("reporting", Arc::new(ReportingPeer { plain })).unwrap();
+    Engine::open_with_registry(workspace.into(), registry, store.into())
+}
+
+/// (efforts, default effort, label) of a model in the instance's check.
+fn learned(engine: &Engine, id: &str) -> Option<(Vec<String>, String, String)> {
+    check(engine, "reporting")
+        .availability?
+        .models
+        .into_iter()
+        .find(|model| model.id == id)
+        .map(|model| (model.efforts, model.default_effort, model.label))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn efforts_a_session_reports_join_the_catalog_survive_restart_and_drop_with_the_model() {
+    let root = tempfile::tempdir().unwrap();
+    let store = root.path().join("store");
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let engine = reporting_engine(&store, &workspace, true);
+    engine.start_provider_checks();
+    wait(|| {
+        engine
+            .snapshot()
+            .draft
+            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+    })
+    .await;
+    // Before any Session, the model offers no effort and an effort is refused.
+    assert_eq!(
+        learned(&engine, "plain"),
+        Some((vec![], String::new(), "plain".into()))
+    );
+    let refused = engine.dispatch(Command::Configure {
+        command_id: "too-early".into(),
+        workspace: workspace.to_string_lossy().into_owned(),
+        model: Some("plain".into()),
+        effort: Some("low".into()),
+        project_id: None,
+    });
+    assert!(!refused.accepted, "{refused:?}");
+    let session = engine
+        .dispatch(Command::StartSession {
+            command_id: "first".into(),
+            text: "first".into(),
+            expected_draft_revision: None,
+        })
+        .session_id
+        .unwrap();
+    wait(|| {
+        engine.detail(&session).unwrap().session.turns[0].status
+            == sphyrna_contracts::TurnStatus::Completed
+    })
+    .await;
+
+    // The report shows at once, without a new check: efforts, default and
+    // labels, for listed models only.
+    let expected = (
+        vec!["low".to_owned(), "high".into(), "default".into()],
+        "default".to_owned(),
+        "Plain Model".to_owned(),
+    );
+    wait(|| learned(&engine, "plain").as_ref() == Some(&expected)).await;
+    assert_eq!(
+        learned(&engine, "other"),
+        Some((vec![], String::new(), "Other Model".into()))
+    );
+    assert_eq!(
+        check(&engine, "reporting")
+            .last_successful_catalog
+            .unwrap()
+            .models[0]
+            .efforts,
+        expected.0
+    );
+    let setup = engine.snapshot().draft.unwrap();
+    assert_eq!(
+        setup
+            .selection
+            .as_ref()
+            .and_then(|selection| selection.effort.as_deref()),
+        Some("default")
+    );
+    let chosen = engine.dispatch(Command::Configure {
+        command_id: "now-offered".into(),
+        workspace: workspace.to_string_lossy().into_owned(),
+        model: Some("plain".into()),
+        effort: Some("low".into()),
+        project_id: None,
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    let saved = engine.read_settings().unwrap().settings;
+    assert!(
+        !serde_json::to_string(&saved).unwrap().contains("Unlisted"),
+        "an unlisted model was recorded"
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    // A restart keeps what was learned.
+    let engine = reporting_engine(&store, &workspace, true);
+    engine.start_provider_checks();
+    wait(|| learned(&engine, "plain").is_some()).await;
+    assert_eq!(learned(&engine, "plain"), Some(expected.clone()));
+    engine.shutdown().await;
+    drop(engine);
+
+    // A listing without the model forgets it, also when the model returns.
+    let engine = reporting_engine(&store, &workspace, false);
+    engine.start_provider_checks();
+    wait(|| learned(&engine, "other").is_some()).await;
+    assert_eq!(learned(&engine, "plain"), None);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = reporting_engine(&store, &workspace, true);
+    engine.start_provider_checks();
+    wait(|| learned(&engine, "plain").is_some()).await;
+    assert_eq!(
+        learned(&engine, "plain"),
+        Some((vec![], String::new(), "plain".into()))
+    );
+    engine.shutdown().await;
+}

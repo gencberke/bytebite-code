@@ -395,6 +395,75 @@ async fn stop_during_an_approval_cancels_its_request_without_an_answer() {
     engine.shutdown().await;
 }
 
+/// A model offers effort once a Session reported it (slice 5): the first
+/// Turn runs the free model at `default`, after which its efforts and label
+/// are in the catalog without a recheck, and a follow-up runs at `low`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn efforts_reported_by_a_session_are_offered_for_the_next_turn() {
+    let fixture = Fixture::new("text");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let free = || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == "opencode")
+            .and_then(|check| check.availability)
+            .and_then(|availability| {
+                availability
+                    .models
+                    .into_iter()
+                    .find(|model| model.id == FREE_MODEL)
+            })
+            .unwrap()
+    };
+    assert!(free().efforts.is_empty());
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    wait(|| !free().efforts.is_empty()).await;
+    let model = free();
+    assert_eq!(model.efforts, ["low", "high", "max", "default"]);
+    assert_eq!(model.default_effort, "default");
+    assert_eq!(model.label, "opencode/DeepSeek V4.1 Flash Free");
+
+    let catalog = engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|check| check.provider_instance == "opencode")
+        .and_then(|check| check.catalog_revision)
+        .unwrap();
+    let chosen = engine.dispatch(Command::ConfigureSessionModel {
+        command_id: "low".into(),
+        session_id: session.clone(),
+        expected_provider_instance: "opencode".into(),
+        expected_catalog_revision: catalog,
+        model_selection: sphyrna_contracts::ModelSelection {
+            provider: "OpenCode".into(),
+            model: FREE_MODEL.into(),
+            effort: Some("low".into()),
+        },
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    let efforts: Vec<_> = fixture
+        .received()
+        .iter()
+        .filter(|frame| {
+            frame["method"] == "session/set_config_option"
+                && frame["params"]["configId"] == "effort"
+        })
+        .map(|frame| frame["params"]["value"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(efforts, ["low"]);
+    engine.shutdown().await;
+}
+
 /// Stop during a command: the command OpenCode fails after the cancel is
 /// saved interrupted, not left running, and the stopped Turn keeps its
 /// usage as partial.
@@ -445,87 +514,29 @@ async fn a_command_stopped_mid_run_is_saved_interrupted() {
     engine.shutdown().await;
 }
 
-/// Live acceptance (GEN-302 slice 4, OL1-OL5), run explicitly from staged
+/// Live acceptance (GEN-302 slices 4 and 5, OL1-OL5), run explicitly from staged
 /// binaries against the installed OpenCode on the only model and effort the
 /// owner allows: `opencode/deepseek-v4.1-flash-free` at `low` (2026-12-06).
 mod live {
     use super::*;
-    use async_trait::async_trait;
-    use sphyrna_contracts::{
-        ProviderAvailability, ProviderCompatibility, QuestionAnswer, WorkModeCatalog,
-    };
+    use sphyrna_contracts::QuestionAnswer;
     use sphyrna_opencode::ExecutableSearch;
-    use sphyrna_provider::{
-        Provider, ProviderDescriptor, ProviderRuntime, ProviderVersion, RuntimeLaunch,
-        RuntimeRegistry, execution::RuntimeReuseKey, protocol::ProviderEvent,
-    };
-    use tokio::sync::mpsc;
 
     const EFFORT: &str = "low";
     const TURN_LIMIT: Duration = Duration::from_secs(240);
 
-    /// Slice 5 learns a model's efforts from a Session. Until then the engine
-    /// would refuse `low` for a model with none listed, so the live cases list
-    /// the efforts OpenCode reported for the free model (GEN-288). Everything
-    /// else is the real adapter.
-    struct LearnedEffort(Arc<dyn Provider>);
-
-    #[async_trait]
-    impl Provider for LearnedEffort {
-        fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
-            self.0.work_mode_catalog()
-        }
-        fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
-            self.0.runtime_reuse_key(launch)
-        }
-        fn caps_quiet_runtimes(&self) -> bool {
-            self.0.caps_quiet_runtimes()
-        }
-        fn for_turn(&self) -> Arc<dyn Provider> {
-            Arc::new(LearnedEffort(self.0.for_turn()))
-        }
-        async fn prepare_version_owned(
-            self: Arc<Self>,
-            workspace: PathBuf,
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-        ) -> Result<Option<ProviderVersion>, String> {
-            self.0
-                .clone()
-                .prepare_version_owned(workspace, registry)
-                .await
-        }
-        fn descriptor(&self) -> ProviderDescriptor {
-            self.0.descriptor()
-        }
-        async fn inspect(
-            &self,
-            workspace: PathBuf,
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-        ) -> Result<ProviderAvailability, String> {
-            let mut availability = self.0.inspect(workspace, registry).await?;
-            for model in &mut availability.models {
-                if model.id == FREE_MODEL {
-                    model.efforts = vec!["low".into(), "high".into(), "max".into()];
-                    model.default_effort = EFFORT.into();
-                }
-            }
-            Ok(availability)
-        }
-        fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
-            self.0.classify_update_target(version)
-        }
-        fn refresh_installation(&self) {
-            self.0.refresh_installation()
-        }
-        fn reap_runtime(&self, token: &str) -> Result<(), String> {
-            self.0.reap_runtime(token)
-        }
-        async fn open_runtime(
-            &self,
-            launch: RuntimeLaunch,
-            events: &mpsc::UnboundedSender<ProviderEvent>,
-        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
-            self.0.open_runtime(launch, events).await
+    /// What a first Session would have taught the engine about the free
+    /// model (slice 5). A fresh store has learned nothing, and that first
+    /// Session would run at the model's `default`, which the owner's rule
+    /// (`low` only) forbids, so each case starts from a store that holds the
+    /// efforts OpenCode reported for it (GEN-288), saved under the engine's
+    /// own setting. The live Turns then report the real values over it.
+    fn learned_free_model() -> sphyrna_contracts::Setting {
+        sphyrna_contracts::Setting {
+            key: "bytebite-code.reportedModelOptions".into(),
+            value: serde_json::json!({"opencode": {"efforts": {FREE_MODEL: {
+                "efforts": ["low", "high", "max", "default"],
+                "default_effort": "default"}}}}),
         }
     }
 
@@ -546,6 +557,11 @@ mod live {
                 workspace,
                 engine,
             };
+            let seeded = live.engine.dispatch(Command::SaveSetting {
+                command_id: "learned-free-model".into(),
+                setting: learned_free_model(),
+            });
+            assert!(seeded.accepted, "{seeded:?}");
             live.engine.start_provider_checks();
             let ready = timeout(Duration::from_secs(60), async {
                 while !live
@@ -572,9 +588,7 @@ mod live {
         }
 
         fn engine(root: &TempDir, workspace: &Path) -> Engine {
-            let provider = LearnedEffort(Arc::new(OpenCodeProvider::installed(
-                ExecutableSearch::environment(),
-            )));
+            let provider = OpenCodeProvider::installed(ExecutableSearch::environment());
             let registry = ProviderRegistry::new("opencode", Arc::new(provider)).unwrap();
             Engine::open_with_registry(workspace.into(), registry, root.path().join("store"))
         }
@@ -670,12 +684,13 @@ mod live {
                 .iter()
                 .map(|turn| {
                     format!(
-                        "{:?} model={:?} resolved={:?} mode={:?} error={:?}",
+                        "{:?} model={:?} resolved={:?} mode={:?} error={:?} usage={:?}",
                         turn.status,
                         turn.model_selection,
                         turn.resolved_model,
                         turn.runtime_mode,
-                        turn.error
+                        turn.error,
+                        turn.progress.as_ref().and_then(|progress| progress.usage)
                     )
                 })
                 .collect();
@@ -797,13 +812,43 @@ mod live {
         live.follow(&session, "Reply with only the word two.");
         live.settled_or_asking(&session, 2, false).await;
         live.record("OL1", &session);
+        // OpenCode's own report replaced the seed: its label for the model
+        // was in no seed.
+        let learned = live
+            .engine
+            .read_settings()
+            .unwrap()
+            .settings
+            .into_iter()
+            .find(|setting| setting.key == learned_free_model().key)
+            .map(|setting| setting.value)
+            .unwrap();
+        println!("LIVE OL1 learned options: {learned}");
+        let label = learned["opencode"]["labels"][FREE_MODEL].clone();
         let live = live.reopen().await;
         live.follow(&session, "Reply with only the word three.");
         live.settled_or_asking(&session, 3, false).await;
         live.record("OL2", &session);
         let statuses: Vec<_> = (0..3).map(|turn| status(&live, &session, turn)).collect();
+        let usage: Vec<_> = live
+            .engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .turns
+            .iter()
+            .map(|turn| turn.progress.as_ref().and_then(|progress| progress.usage))
+            .collect();
         live.finish(&[&session]).await;
         assert_eq!(statuses, [TurnStatus::Completed; 3]);
+        assert!(label.is_string(), "OpenCode reported no label: {label}");
+        assert!(
+            usage.iter().all(|usage| usage.is_some_and(|usage| {
+                usage.source == sphyrna_contracts::TurnUsageSource::OpenCodePromptResult
+                    && usage.coverage == sphyrna_contracts::TurnUsageCoverage::Complete
+            })),
+            "{usage:?}"
+        );
     }
 
     /// OL3: one approval allowed once and one denied, in Manual.
@@ -890,9 +935,23 @@ mod live {
         );
         live.record("OL4", &session);
         let turn_status = status(&live, &session, 0);
+        let command = live
+            .engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .items
+            .into_iter()
+            .find(|item| item.kind == ItemKind::CommandExecution)
+            .unwrap();
         live.finish(&[&session]).await;
         assert_eq!(turn_status, TurnStatus::Interrupted);
         assert_eq!(sleeping_after, 0);
+        assert!(command.completed, "the stopped command is still running");
+        assert_eq!(
+            command.work.map(|work| work.status),
+            Some(WorkStatus::Interrupted)
+        );
     }
 
     fn sleeping(pattern: &str) -> usize {

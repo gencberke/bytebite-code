@@ -381,6 +381,24 @@ async fn a_first_turn_launches_with_the_ask_rules_and_streams_one_reply() {
         (Some(550), Some(70), Some(450), Some(50))
     );
 
+    // The Session's efforts and labels for the model it set are passed on
+    // for the engine to learn (slice 5).
+    let reported = events.iter().find_map(|event| match event {
+        ProviderEvent::ModelOptionsReported {
+            model,
+            efforts,
+            default_effort,
+            labels,
+        } => Some((model, efforts, default_effort, labels)),
+        _ => None,
+    });
+    let (model, efforts, default_effort, labels) = reported.expect("a model options report");
+    assert_eq!(model, FREE_MODEL);
+    assert_eq!(efforts, &["low", "high", "max", "default"]);
+    assert_eq!(default_effort.as_deref(), Some("default"));
+    assert_eq!(labels[FREE_MODEL], "opencode/DeepSeek V4.1 Flash Free");
+    assert_eq!(labels["opencode/big-pickle"], "opencode/Big Pickle");
+
     // The user's rules are read before the launch, which carries them after
     // the app's asks; no OpenCode file is written.
     assert_eq!(

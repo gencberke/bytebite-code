@@ -3,11 +3,13 @@
 //!
 //! Checks, the descriptor and the work-mode catalog came with GEN-302 slice
 //! 2; Turns (launch per mode, settings, approvals, questions, Stop and
-//! resume) with slice 4.
+//! resume) with slice 4; efforts and labels learned from Sessions with
+//! slice 5.
 
 mod catalog;
 mod compatibility;
 mod launch_rules;
+mod model_options;
 mod permission_mode;
 mod request;
 mod turn;
@@ -389,6 +391,7 @@ impl Provider for OpenCodeProvider {
             fresh: false,
             options: vec![],
             applied: None,
+            reported: None,
             prompt_guard: None,
         }))
     }
@@ -416,6 +419,8 @@ struct AttachedRuntime {
     options: Vec<ConfigOption>,
     /// The settings the agent last acknowledged in full.
     applied: Option<Settings>,
+    /// What the Session reported about the model just set, not yet passed on.
+    reported: Option<ProviderEvent>,
     prompt_guard: Option<PromptGuard>,
 }
 
@@ -500,6 +505,7 @@ impl AttachedRuntime {
     /// model first, because the effort it offers appears only after it.
     async fn apply(&mut self, settings: &Settings) -> Result<(), CallFailure> {
         self.applied = None;
+        self.reported = None;
         if settings.mode.launch() != self.started {
             return Err(CallFailure::Refused(format!(
                 "OpenCode needs a new runtime for {}",
@@ -507,6 +513,8 @@ impl AttachedRuntime {
             )));
         }
         self.set("model", "model", &settings.model).await?;
+        self.reported =
+            model_options::report(&settings.model, self.option("model"), self.option(EFFORT));
         let offered = self
             .option(EFFORT)
             .map(|option| option.values.iter().any(|choice| choice.value == "default"));
@@ -541,6 +549,14 @@ impl AttachedRuntime {
                     })
                     .flatten()
             })
+    }
+
+    /// Pass on what the Session reported about its model, even when a later
+    /// setting failed: the report itself was acknowledged.
+    fn send_reported(&mut self, events: &mpsc::UnboundedSender<ProviderEvent>) {
+        if let Some(report) = self.reported.take() {
+            let _ = events.send(report);
+        }
     }
 
     async fn set(&mut self, id: &str, what: &str, value: &str) -> Result<(), CallFailure> {
@@ -591,15 +607,17 @@ impl ProviderRuntime for AttachedRuntime {
     async fn attach(
         &mut self,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-        _: &mpsc::UnboundedSender<ProviderEvent>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
-        tokio::select! {
-            result = self.open() => result?,
+        let opened = tokio::select! {
+            result = self.open() => result,
             interrupted = stopped(controls) => {
                 let terminal = interrupted.then(|| Outcome::Interrupted.into());
                 return Ok(AttachmentStatus::Ended(terminal));
             }
-        }
+        };
+        self.send_reported(events);
+        opened?;
         self.connection.enter_idle().await;
         Ok(AttachmentStatus::Ready)
     }
@@ -608,7 +626,7 @@ impl ProviderRuntime for AttachedRuntime {
         &mut self,
         request: &TurnRequest,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-        _: &mpsc::UnboundedSender<ProviderEvent>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<FollowupSettings, String> {
         let settings = self.settings_for(&request.model_selection, request.work_modes.as_ref())?;
         if self.applied.as_ref() == Some(&settings) {
@@ -620,6 +638,9 @@ impl ProviderRuntime for AttachedRuntime {
             _ = stopped(controls) => None,
             result = self.apply(&settings) => Some(result),
         };
+        if applied.is_some() {
+            self.send_reported(events);
+        }
         let outcome = match applied {
             Some(Ok(())) => Ok(FollowupSettings::Ready),
             Some(Err(CallFailure::Refused(message))) => Ok(FollowupSettings::Rejected(message)),

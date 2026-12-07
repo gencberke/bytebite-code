@@ -60,6 +60,22 @@ impl Engine {
             self.ingest_idle_commands(session_id, generation, entries);
             return;
         }
+        if let ProviderEvent::ModelOptionsReported {
+            model,
+            efforts,
+            default_effort,
+            labels,
+        } = event
+        {
+            let report = super::reported_model_options::Report {
+                model,
+                efforts,
+                default_effort,
+                labels,
+            };
+            self.ingest_model_options(session_id, generation, report);
+            return;
+        }
         if matches!(
             event,
             ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }
@@ -283,6 +299,7 @@ impl Engine {
             | ProviderEvent::UsageLimitsUpdated { .. } => return,
             ProviderEvent::BackgroundTask { .. }
             | ProviderEvent::CommandsChanged { .. }
+            | ProviderEvent::ModelOptionsReported { .. }
             | ProviderEvent::Subagent { .. }
             | ProviderEvent::Child { .. } => unreachable!("handled before Turn ingestion"),
             ProviderEvent::TasksUpdated { tasks } => {

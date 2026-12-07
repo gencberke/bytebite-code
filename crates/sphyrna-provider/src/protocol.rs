@@ -53,6 +53,17 @@ pub enum ProviderEvent {
     CommandsChanged {
         entries: Option<Vec<sphyrna_contracts::ProviderCommand>>,
     },
+    /// What a Session reported about one model of the Turn's provider instance,
+    /// for a catalog that lists no efforts or labels of its own (OpenCode, GEN-302
+    /// slice 5): the model's efforts with its default (both empty when it offers
+    /// none), and display labels by model id for the models the Session listed.
+    /// It concerns the provider instance, not the Turn that carried it.
+    ModelOptionsReported {
+        model: String,
+        efforts: Vec<String>,
+        default_effort: Option<String>,
+        labels: std::collections::BTreeMap<String, String>,
+    },
     /// A partial update of the account's plan usage limits, merged by window id.
     /// It concerns the provider instance, not the Turn that carried it.
     UsageLimitsUpdated {

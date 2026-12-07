@@ -396,6 +396,21 @@ impl Engine {
                 event @ (ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }) => {
                     Self(inner).ingest_subagent(&session_id, None, Some(generation), event);
                 }
+                // Model options concern the instance, whenever they arrive.
+                ProviderEvent::ModelOptionsReported {
+                    model,
+                    efforts,
+                    default_effort,
+                    labels,
+                } => {
+                    let report = super::reported_model_options::Report {
+                        model,
+                        efforts,
+                        default_effort,
+                        labels,
+                    };
+                    Self(inner).ingest_model_options(&session_id, Some(generation), report);
+                }
                 _ => {}
             }
         };
