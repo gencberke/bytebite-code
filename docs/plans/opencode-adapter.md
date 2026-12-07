@@ -796,6 +796,27 @@ Questions A and B are decided (see
 
 ## Implementation review
 
+- **Fifth outside review (2026-12-07,
+  `artifacts/night-shift/gemini-review-5.md`, local), OpenCode part:**
+  fixed with a test that failed before each behaviour fix: every line the
+  ACP client writes reaches the agent whole even when its caller is dropped,
+  so a refusal between Turns is never torn or lost
+  (`sphyrna-acp::dropped_write`); the wait between Turns reads one frame at a
+  time and keeps one exit timer for the runtime's life; a Stop after a reused
+  runtime applied the next Turn's settings and before its prompt reaches the
+  runtime, which ends open children and closes; every task carrying a child
+  that a Stop ended ends Stopped, also the other child's and an earlier
+  Turn's child's when a later Turn is stopped (events a closing Turn buffered
+  are now ingested before its attachment closes, so they are no longer lost);
+  a child first seen or working again between Turns is carried by its own
+  task; the runtime forgets all but the 256 children that ended last. OL6
+  live now stops the child's task between Turns and passed once (spec,
+  Acceptance scenarios). Left: `Job::drop` on a `current_thread` runtime
+  still cleans up inline, since only tests run such a runtime and offloading
+  would let a drop return before its cleanup; the remaining model-option
+  clones, since a learned change is rare and an unchanged report stays near
+  2 ms (review 4). The delegated-task, archive and `queue_delivery` findings
+  belong to GEN-69.
 - **Fourth outside review (2026-12-07,
   `artifacts/night-shift/gemini-review-4.md`, local), OpenCode part:**
   fixed with a test that failed before each behaviour fix: a probe dropped

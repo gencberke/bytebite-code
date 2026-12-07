@@ -212,21 +212,31 @@ What the adapter does:
   background task of kind `agent`, linked to its entry, so the runtime is
   held while it works: neither the 30-minute quiet limit nor the cap on
   quiet runtimes closes it ([provider runtime lifetime](provider-runtime-lifetime.md),
-  D-76). The runtime then reads between Turns and passes each child's
+  D-76). A child first seen between Turns, such as one a background child
+  starts, and a child that works again between Turns are background work
+  from the start, each run carried by a task of its own (GEN-302, outside
+  review 5). The runtime then reads between Turns and passes each child's
   reports to the engine, until the child reports its end or the runtime ends,
   also while a later Turn's settings are being applied (GEN-302, outside
   review 4); a child's end also ends its task. A child's request between
-  Turns is refused, since no Turn can answer it (GEN-68).
+  Turns is refused, since no Turn can answer it (GEN-68); the refusal reaches
+  OpenCode whole even when the engine interrupts the wait, as every line the
+  client writes does (outside review 5). The runtime remembers the 256
+  children that ended last, as the engine does, and forgets older ones.
 - **Stop closes the process when children are open** (owner, D-76). OpenCode's
   cancel cannot end a child, so a Stop while any child is open sends no
   `session/cancel`: every open child ends Stopped (its open calls
   interrupted), the Turn settles Interrupted and the runtime closes, which
   ends `opencode acp` and the children's work below it. The next Turn opens a
   new runtime that reopens the conversation with `session/load`. A Stop with
-  no child open still cancels the prompt and keeps the runtime. Stopping a
-  child's background task between Turns does the same: every open child ends
-  Stopped, their tasks end, and the runtime closes once they have; one
-  process carries all of them, so one cannot be stopped alone.
+  no child open still cancels the prompt and keeps the runtime. A Stop that
+  arrives after a later Turn's settings were applied and before its prompt
+  was written ends the open children the same way, writing no prompt
+  (outside review 5). Stopping a child's background task between Turns does
+  the same: every open child ends Stopped, their tasks end, and the runtime
+  closes once they have; one process carries all of them, so one cannot be
+  stopped alone. Whichever Stop ends them, every task carrying a child ends
+  Stopped, as the user stopped it, never Exited (outside review 5).
 - The conversation's own reply after a child ends, arriving between Turns,
   is not shown (no prompt and no end signal carry it). It is in OpenCode's
   history of the conversation.
@@ -291,13 +301,15 @@ The differences:
 | State | Trigger | Next state | Side effects |
 | --- | --- | --- | --- |
 | Waiting | User denies an approval | Running, then Ready | The response is written once. OpenCode then ends the prompt with stop reason `cancelled` although no Stop was asked. The Turn settles Interrupted with a notice that the denied step ended it |
-| Running or Waiting | Stop with a child open | Ready | No `session/cancel`: every open child ends Stopped, the Turn settles Interrupted and the runtime closes, ending `opencode acp` and the children's work (D-76). The next Turn loads the conversation in a new runtime |
+| Running or Waiting | Stop with a child open | Ready | No `session/cancel`: every open child ends Stopped with its task, the Turn settles Interrupted and the runtime closes, ending `opencode acp` and the children's work (D-76). The next Turn loads the conversation in a new runtime |
+| Ready, the next Turn's settings applied | Stop before its prompt with a child open | Ready (runtime closed) | No prompt is written; as for a Stop with a child open (outside review 5) |
 | Running or Waiting | Stop with no child open | Stopping | `session/cancel` sent. OpenCode withdraws open requests itself with `$/cancel_request`; the adapter marks them cancelled and writes no answer to a withdrawn request |
 | Stopping | `session/request_permission` or `elicitation/create` already sent before the cancel arrived | Stopping | Not shown and not answered, since OpenCode withdraws it with `$/cancel_request` like any open request; one still open at the prompt result is answered cancelled there (GEN-302, outside review 3) |
 | Stopping | `session/update` | Stopping | Read as while Running: OpenCode fails the calls the cancel ended ("Command interrupted by the user", observed), and a call failed after Stop shows interrupted, as T3 Code shows it |
 | Waiting | `$/cancel_request` for a shown Request without a Stop | Running | The Request closes as withdrawn |
 | Running or Stopping | The prompt ends while a child works | Ready | The child stays running as background work, held by its `agent` background task (D-76) |
-| Ready | The user stops a child's background task | Ready (runtime closed) | Every open child ends Stopped and its task ends; the runtime then closes (D-76) |
+| Ready | The user stops a child's background task | Ready (runtime closed) | Every open child ends Stopped and every task carrying one ends Stopped; the runtime then closes (D-76) |
+| Ready | A background child starts a child of its own | Ready | The new child is background work carried by its own task at once (outside review 5) |
 
 During `session/load`, OpenCode replays saved history as updates before it
 replies. The adapter drops every update that arrives before the load reply.
@@ -411,6 +423,22 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   working holds its runtime while five other Sessions finish Turns under the
   cap on quiet runtimes, its process alive and its task running
   (`a_working_background_child_keeps_its_runtime_under_the_quiet_cap`).
+- Outside review 5 (`subagent-grandchild`, `subagent-linger`): a child a
+  background child starts between Turns gets its own running task; stopping
+  the first child's task ends both children and both tasks Stopped, closes
+  the process, and the next Turn loads the conversation
+  (`a_grandchild_started_between_turns_is_carried_and_one_stop_ends_every_child`);
+  stopping a later Turn while an earlier Turn's child works ends that child
+  and its task Stopped and closes the process
+  (`stopping_a_turn_ends_the_background_child_it_carries_as_stopped`). A Stop
+  after a reused runtime applied the next Turn's settings and before its
+  prompt reaches the runtime, which closes, and no prompt is written
+  (`sphyrna-engine`,
+  `a_stop_after_the_settings_reaches_the_runtime_before_any_prompt`). A write
+  dropped part way reaches the agent whole before the next frame
+  (`sphyrna-acp::dropped_write`). The runtime forgets all but the 256
+  children that ended last, never a working one (`sphyrna-opencode`,
+  `only_the_latest_ended_children_are_remembered`).
 
 A Session's model report reaches the engine, and the reported efforts are
 offered for the next Turn without a recheck; learned efforts survive a
@@ -437,14 +465,22 @@ setting (slice 4 used a test-only provider wrapper instead):
 OL6 again after D-76 (2026-12-07, once, in a temp folder;
 `live_stop_while_a_child_runs_ends_it_and_the_next_turn_resumes`): the free
 model ended its prompt with `launched.` before the child ran `sleep 20`, so
-the Stop arrived after the Turn had Completed and changed nothing. The child
-stayed Running as background work, its `sleep 20` alive after the Stop, and
-a follow-up Turn Completed on the same runtime while it worked; both
-OpenCode sessions were then deleted. The test failed on the child's state.
-Live evidence for closing the process therefore is still missing: Stop with
-a child open and stopping a child's task are proven only by the scripted
-cases above. A Stop after the Turn ended does not reach a background child;
-its task's Stop does.
+the Stop arrived after the Turn had Completed and changed nothing. OpenCode
+ends its prompt while a child works, so the case now stops the child where it
+runs, between Turns.
+
+OL6 as reworked (GEN-302, outside review 5, 2026-12-07, once from a staged
+test binary in a temp folder;
+`live_stopping_a_childs_task_ends_it_and_the_next_turn_resumes`): Turn 1
+Completed with reply `launched` while the child `Sleep probe` (role
+`general`, its brief kept) ran `sleep 127` as background work carried by a
+running `agent` task. Stopping that task was accepted; the child ended
+Stopped, its `sleep 127` Interrupted, the task Stopped, the runtime closed
+and the `sleep 127` process was gone (one before, none after). The follow-up
+`again` Completed on the same conversation reference in a new runtime. Both
+OpenCode sessions were deleted. A Stop of the Turn while a child works is
+still proven only by the scripted cases: the free model does not keep its
+prompt open while its child runs.
 
 OL4 then showed the stopped command's item as running: updates that arrived
 between Stop and the prompt result were dropped, as for Antigravity. Fixed on
