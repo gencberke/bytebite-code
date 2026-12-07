@@ -606,7 +606,19 @@ impl Engine {
                                 Ok(FollowupSettings::Ready) => {
                                     match engine.attachment_prompt_readiness(&session_id, generation, &next.id) {
                                         PromptReadiness::Ready => break 'idle_result (next.id, RuntimeTurnInput::Prompt(next.request), next.controls),
-                                        PromptReadiness::Stopped => engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: Outcome::Interrupted }),
+                                        // Stop came after the settings: the runtime ends what its
+                                        // Stop must end without a prompt (GEN-302, fifth outside review).
+                                        PromptReadiness::Stopped => {
+                                            let end = runtime.stopped_before_prompt(&sender);
+                                            while let Ok(event) = receiver.try_recv() {
+                                                ingest_leading_work(event);
+                                            }
+                                            engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: end.outcome });
+                                            if !end.retain_runtime {
+                                                engine.mark_attachment_closing(&session_id, generation, false);
+                                                break 'turns;
+                                            }
+                                        }
                                         PromptReadiness::ProviderChanged => engine.fail_runtime_turn(&session_id, &next.id, generation,
                                             "The provider changed before this Turn could start. Send the message again.".into()),
                                     }

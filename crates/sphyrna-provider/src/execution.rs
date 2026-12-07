@@ -186,6 +186,15 @@ pub trait ProviderRuntime: Send {
         Ok(FollowupSettings::Ready)
     }
 
+    /// The user stopped a Turn on a reused attachment after its settings
+    /// were applied and before its prompt was written, so no Turn reaches
+    /// the provider. The default only interrupts it; a provider whose Stop
+    /// must also end work left from earlier Turns ends it here, and may
+    /// close the runtime (OpenCode, D-76).
+    fn stopped_before_prompt(&mut self, _events: &mpsc::UnboundedSender<ProviderEvent>) -> TurnEnd {
+        Outcome::Interrupted.into()
+    }
+
     /// Drive one Turn. Controls and events belong to this invocation.
     async fn send_turn(
         &mut self,

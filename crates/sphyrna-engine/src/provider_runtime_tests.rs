@@ -18,6 +18,7 @@ enum Wire {
     Prompt(RuntimeGeneration, String),
     Closing(RuntimeGeneration),
     Closed(RuntimeGeneration),
+    StoppedBeforePrompt(RuntimeGeneration),
 }
 
 #[derive(Default)]
@@ -26,6 +27,10 @@ struct Script {
     hold_close: AtomicBool,
     release_close: Notify,
     exits: Mutex<HashMap<RuntimeGeneration, Arc<Notify>>>,
+    /// A Turn with the text `held settings` waits after its settings until
+    /// the test releases it.
+    settings_reached: Notify,
+    release_settings: Notify,
 }
 
 impl Script {
@@ -103,6 +108,27 @@ struct Connection {
 
 #[async_trait]
 impl ProviderRuntime for Connection {
+    async fn apply_followup_settings(
+        &mut self,
+        request: &TurnRequest,
+        _controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<sphyrna_provider::execution::FollowupSettings, String> {
+        if request.text == "held settings" {
+            self.script.settings_reached.notify_one();
+            self.script.release_settings.notified().await;
+        }
+        Ok(sphyrna_provider::execution::FollowupSettings::Ready)
+    }
+
+    /// As OpenCode's runtime does when earlier work outlives its Turns: the
+    /// Stop ends it and the runtime closes.
+    fn stopped_before_prompt(&mut self, _: &mpsc::UnboundedSender<ProviderEvent>) -> TurnEnd {
+        self.script
+            .record(Wire::StoppedBeforePrompt(self.generation));
+        TurnEnd::closing(Outcome::Interrupted)
+    }
+
     async fn send_turn(
         &mut self,
         request: TurnRequest,
@@ -665,5 +691,53 @@ async fn final_output_timeout_starts_idle_eviction() {
     assert!(!script.saw(Wire::Closing(generation)));
     advance(Duration::from_millis(1)).await;
     until(|| script.saw(Wire::Closed(generation))).await;
+    engine.shutdown().await;
+}
+
+/// A Stop that lands after a reused attachment applied its settings and
+/// before the prompt was written reaches the runtime, which may end work
+/// left from earlier Turns and close (OpenCode, D-76). Before, the engine
+/// settled the Turn alone and that work ran on (GEN-302, fifth outside
+/// review).
+#[tokio::test(start_paused = true)]
+async fn a_stop_after_the_settings_reaches_the_runtime_before_any_prompt() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (engine, script) = fixture(workspace.path());
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let first = script.generation("first");
+    follow(&engine, &session, "held settings");
+    script.settings_reached.notified().await;
+    let turn = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_eq!(turn.position, 1);
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn.id,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    script.release_settings.notify_one();
+    until(|| script.saw(Wire::Closed(first))).await;
+    assert!(script.saw(Wire::StoppedBeforePrompt(first)));
+    assert!(
+        !script
+            .wire
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|wire| matches!(wire, Wire::Prompt(_, text) if text == "held settings"))
+    );
+    until(|| {
+        engine.read_session_control(&session).is_ok_and(|control| {
+            control
+                .latest_turn
+                .is_some_and(|turn| turn.position == 1 && turn.status == TurnStatus::Interrupted)
+        })
+    })
+    .await;
     engine.shutdown().await;
 }

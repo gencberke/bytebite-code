@@ -719,6 +719,12 @@ impl ProviderRuntime for AttachedRuntime {
         outcome
     }
 
+    /// Stop after the settings and before the prompt still ends the
+    /// children earlier Turns left working, closing the process (D-76).
+    fn stopped_before_prompt(&mut self, events: &mpsc::UnboundedSender<ProviderEvent>) -> TurnEnd {
+        turn::stop_children(&mut self.children, &self.launch.workspace, events)
+    }
+
     async fn send_turn(
         &mut self,
         request: TurnRequest,
