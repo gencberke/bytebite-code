@@ -280,7 +280,13 @@ where the rules above leave a detail open:
 - **`isolation: worktree`** is `invalid_request` until the worktree slice
   (slice 8, after probe P1) builds it.
 - **The child entry** carries the brief without its role line and the role
-  by name; the task record keeps the brief exactly as sent. The entry takes
+  by name; the task record keeps the brief exactly as sent. The entry's
+  saved header holds its brief, so the entry keeps at most 8 KiB of it, cut
+  with an ellipsis as a provider child's brief is; the child's first
+  message and the task record keep it whole. Opening the history cuts an
+  entry saved whole before (sixth outside review): a longer brief was past
+  the size a history read accepts and made the parent's history
+  unreadable. The entry takes
   the caller Session's next position at the commit, so calls keep their
   order. The caller's Turn ending, and a restart, leave the entry running:
   unlike a provider's child it is not lost with the caller's runtime; its

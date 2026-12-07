@@ -194,7 +194,7 @@ pub(super) fn delegated_parts(
             state: SubagentState::Running,
             title: plan.title.clone(),
             role: delegation.role.map(|role| role_name(role).to_string()),
-            brief: Some(delegation.brief),
+            brief: super::subagents::entry_brief(delegation.brief),
             model: Some(started.model.clone()),
             effort: started.effort.clone(),
             progress: None,

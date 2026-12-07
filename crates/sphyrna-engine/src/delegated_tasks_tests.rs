@@ -1246,3 +1246,64 @@ fn a_failure_leads_its_delivery_also_when_the_result_is_cut() {
          Use read_session with session_id `child` to read the result."
     );
 }
+
+/// A brief past what an entry keeps is cut on the child entry, whose saved
+/// header holds it, and stays whole in the task; an entry saved whole
+/// before the cut, past the size a history read accepts, is cut as the
+/// history opens, so the parent's history still reads (sixth outside
+/// review).
+#[tokio::test]
+async fn a_long_brief_is_cut_on_its_entry_and_an_older_one_as_history_opens() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let brief = format!("hold:child {}", "word ".repeat(23_000));
+    fixture
+        .delegate(&token, titled(&brief, "Long"))
+        .await
+        .unwrap();
+    let (entry, saved) = fixture.entries(&parent).pop().unwrap();
+    let kept = saved.brief.unwrap();
+    assert!(kept.len() <= 8 * 1024, "{}", kept.len());
+    assert!(kept.starts_with("hold:child word") && kept.ends_with('…'));
+    assert_eq!(
+        fixture.tasks(&parent)[0].brief,
+        brief,
+        "the task keeps it whole"
+    );
+
+    // As an entry saved before the cut: 300,000 bytes of brief.
+    {
+        let state = fixture.engine.0.lock_state().unwrap();
+        let changed = state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE paging_items SET header=json_set(header,'$.subagent.brief',?2) WHERE id=?1",
+                rusqlite::params![entry.id, "é".repeat(150_000)],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+    let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+    let entries = fixture
+        .engine
+        .read_session_subagents(&parent, HistoryWindow::Latest)
+        .unwrap()
+        .entries;
+    let brief = entries[0].subagent.as_ref().unwrap().brief.clone().unwrap();
+    assert!(brief.len() <= 8 * 1024 && brief.ends_with('…'));
+    let state = fixture.engine.0.lock_state().unwrap();
+    assert!(
+        state
+            .storage
+            .as_ref()
+            .is_none_or(|storage| storage.fault.is_none()),
+        "{:?}",
+        state.storage
+    );
+}

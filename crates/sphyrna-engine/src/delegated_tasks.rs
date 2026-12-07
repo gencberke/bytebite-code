@@ -16,13 +16,13 @@
 //! the result leaves its entry, and an entry left empty leaves the queue.
 use super::history_store::AgentRecords;
 use super::provider_continuation::hold_reason;
-use super::{Engine, State, default_runtime_mode, history_canonical, id, now};
+use super::{Engine, State, default_runtime_mode, history_canonical, id, now, subagents};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::agent_calls::{AgentIsolation, AgentTaskRole};
 use sphyrna_contracts::{
-    EntityUpdate, InteractionMode, Item, QueuedMessage, RunningDelegatedTask, SubagentState,
-    TurnStatus,
+    EntityUpdate, HistoryItem, InteractionMode, Item, QueuedMessage, RunningDelegatedTask,
+    SubagentState, TurnStatus,
 };
 use std::collections::HashMap;
 
@@ -440,6 +440,56 @@ impl RunningTasks {
     pub(super) fn task_of_child(&self, session: &str) -> Option<&RunningTask> {
         self.0.values().find(|task| task.child == session)
     }
+}
+
+/// Cut each saved child entry's brief to what an entry keeps. An entry
+/// written before the cut could hold a brief of 120,000 characters, past
+/// the size a history read accepts, so its parent's history could not be
+/// read (sixth outside review). Runs as the store opens; it reads each
+/// task's entry header length and rewrites only an entry past the cut. The
+/// task records keep the brief whole.
+pub(super) fn cut_saved_entry_briefs(connection: &Connection) -> Result<(), String> {
+    let mut statement = connection
+        .prepare(
+            "SELECT item.id, item.header FROM delegated_tasks task
+             JOIN paging_items item ON item.id=json_extract(
+               CASE WHEN json_valid(task.record) THEN task.record END,'$.entryItemId')
+             WHERE length(CAST(item.header AS BLOB))>?1",
+        )
+        .map_err(|error| error.to_string())?;
+    let long: Vec<(String, String)> = statement
+        .query_map([subagents::BRIEF_BYTES as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .map_err(|error| error.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    for (id, header) in long {
+        // A header that does not decode stays as it is, for the read that
+        // finds it to report.
+        let Ok(mut item) = serde_json::from_str::<HistoryItem>(&header) else {
+            continue;
+        };
+        let Some(subagent) = item.subagent.as_mut() else {
+            continue;
+        };
+        if subagent
+            .brief
+            .as_ref()
+            .is_none_or(|brief| brief.len() <= subagents::BRIEF_BYTES)
+        {
+            continue;
+        }
+        subagent.brief = subagent.brief.take().and_then(subagents::entry_brief);
+        let header = serde_json::to_string(&item).map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "UPDATE paging_items SET header=?2 WHERE id=?1",
+                params![id, header],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// The child Sessions of the tasks that still run, oldest task first, read

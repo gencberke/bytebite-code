@@ -24,7 +24,7 @@ const TITLE_BYTES: usize = 200;
 const ROLE_BYTES: usize = 80;
 const MODEL_BYTES: usize = 120;
 const PROGRESS_BYTES: usize = 300;
-const BRIEF_BYTES: usize = 8 * 1024;
+pub(super) const BRIEF_BYTES: usize = 8 * 1024;
 const RESULT_BYTES: usize = 16 * 1024;
 const FAILURE_BYTES: usize = 4 * 1024;
 
@@ -100,6 +100,13 @@ fn line(value: Option<String>, limit: usize) -> Option<String> {
 /// provider child's is.
 pub(super) fn progress_line(value: &str) -> Option<String> {
     line(Some(value.to_string()), PROGRESS_BYTES)
+}
+
+/// A delegated child entry's brief, cut as a provider child's is: the
+/// entry's saved header holds it, while the task record and the child's
+/// first message keep it whole (sixth outside review).
+pub(super) fn entry_brief(brief: String) -> Option<String> {
+    body(Some(brief), BRIEF_BYTES)
 }
 
 /// A brief, result or failure: line breaks and tabs stay, other control and hidden characters go.
