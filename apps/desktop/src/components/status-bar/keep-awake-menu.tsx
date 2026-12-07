@@ -12,13 +12,17 @@ import { cn } from '@/lib/class-names'
 import { StatusBarIcon } from './status-bar'
 import type { KeepAwakeMode, KeepAwakeView } from './status-bar-view'
 
-const modes: { value: KeepAwakeMode; label: string; description: string }[] = [
+/** The three modes with their approved descriptions. */
+export const keepAwakeModes: { value: KeepAwakeMode; label: string; description: string }[] = [
   { value: 'on', label: 'On', description: 'Keep this computer awake continuously' },
   { value: 'agent', label: 'Agent', description: 'Stay awake while an agent is working' },
   { value: 'off', label: 'Off', description: 'Allow normal system sleep behavior' }
 ]
 
-const modeLabel = Object.fromEntries(modes.map((mode) => [mode.value, mode.label])) as Record<KeepAwakeMode, string>
+const modeLabel = Object.fromEntries(keepAwakeModes.map((mode) => [mode.value, mode.label])) as Record<
+  KeepAwakeMode,
+  string
+>
 
 type KeepAwakeMenuProps = {
   keepAwake: KeepAwakeView
@@ -27,13 +31,25 @@ type KeepAwakeMenuProps = {
   defaultOpen?: boolean
 }
 
+/** The mode and whether it holds now: "Agent · Active", or "Agent · Failed" when the system refused. */
+export function keepAwakeStatus(keepAwake: KeepAwakeView) {
+  const state = keepAwake.failure ? 'Failed' : keepAwake.active ? 'Active' : 'Inactive'
+  return `${modeLabel[keepAwake.mode]} · ${state}`
+}
+
+/** Pending (GEN-44): what a refused assertion means, and when it is tried again. */
+export const keepAwakeFailedTitle = 'Could not keep this Mac awake'
+export const keepAwakeRetryNote = 'ByteBite Code tries again when the mode or the running work changes.'
+
 /**
  * Keeps the computer from sleeping (orca-screens.md, answer 15), as a coffee cup in the status
  * bar after Capy. The cup brightens and carries a dot while the computer is kept awake; the
- * tooltip and the menu name the mode.
+ * tooltip and the menu name the mode. Pending (GEN-44, variant A): when the system refuses, the
+ * dot turns to the warning tone, the status reads Failed and the menu says why under its header.
  */
 export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwakeMenuProps) {
-  const status = `${modeLabel[keepAwake.mode]} · ${keepAwake.active ? 'Active' : 'Inactive'}`
+  const status = keepAwakeStatus(keepAwake)
+  const failed = keepAwake.failure !== undefined
   return (
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
       <DropdownMenuTrigger asChild>
@@ -45,10 +61,13 @@ export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwak
         >
           <span className="relative flex">
             <CoffeeIcon />
-            {keepAwake.active ? (
+            {keepAwake.active || failed ? (
               <span
                 aria-hidden="true"
-                className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-sidebar-foreground"
+                className={cn(
+                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full',
+                  failed ? 'bg-status-warning' : 'bg-sidebar-foreground'
+                )}
               />
             ) : null}
           </span>
@@ -57,11 +76,19 @@ export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwak
       <DropdownMenuContent side="top" align="end" className="w-72" onFocusOutside={defaultOpen ? stayOpen : undefined}>
         <DropdownMenuLabel className="flex items-center justify-between gap-3">
           <span className="whitespace-nowrap">Keep computer awake</span>
-          <span className="font-normal whitespace-nowrap">{status}</span>
+          <span className={cn('font-normal whitespace-nowrap', failed && 'text-status-warning-text')}>{status}</span>
         </DropdownMenuLabel>
+        {failed ? (
+          <div role="status" className="flex flex-col gap-0.5 px-2 pb-1.5 text-xs">
+            <p className="text-foreground">{keepAwakeFailedTitle}</p>
+            <p className="text-muted-foreground">
+              {keepAwake.failure} {keepAwakeRetryNote}
+            </p>
+          </div>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup value={keepAwake.mode} onValueChange={(value) => onModeChange(value as KeepAwakeMode)}>
-          {modes.map((mode) => (
+          {keepAwakeModes.map((mode) => (
             <DropdownMenuRadioItem key={mode.value} value={mode.value} className="py-1.5">
               <span className="flex flex-col">
                 <span>{mode.label}</span>

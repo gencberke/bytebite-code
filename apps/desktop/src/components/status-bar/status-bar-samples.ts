@@ -26,6 +26,50 @@ export const resourceUsage: ResourceUsageView = {
 
 export const idleUsage: ResourceUsageView = { cpuLabel: '1%', memoryLabel: '146 MB', sessions: [] }
 
+// Pending (GEN-44): the resource popover's states beyond the measured and idle ones.
+
+/** The first sample of a watch: memory now, CPU after the next reading. */
+export const firstSampleUsage: ResourceUsageView = {
+  memoryLabel: '1.2 GB',
+  sessions: resourceUsage.sessions.map(({ id, title, provider, memoryLabel }) => ({ id, title, provider, memoryLabel }))
+}
+
+/** Two Claude Sessions with their own runtimes and one Codex runtime three Sessions share. */
+export const sharedRuntimeUsage: ResourceUsageView = {
+  cpuLabel: '22%',
+  memoryLabel: '1.9 GB',
+  sessions: resourceUsage.sessions.slice(1),
+  runtimes: [
+    {
+      id: 'codex-work',
+      provider: providers.codex,
+      sessions: [
+        { id: 'engine-ipc', title: 'Engine IPC sketch' },
+        { id: 'api-cleanup', title: 'API cleanup' },
+        { id: 'docs-pass', title: 'Docs pass' }
+      ],
+      cpuLabel: '17%',
+      memoryLabel: '934 MB'
+    }
+  ]
+}
+
+/** A process exited mid-read and another could not be read: the figures leave them out. */
+export const partialUsage: ResourceUsageView = { ...resourceUsage, unreadProcesses: 2 }
+
+/** The whole read failed; earlier figures are not shown as current. */
+export const readFailedUsage: ResourceUsageView = {
+  memoryLabel: '',
+  sessions: [],
+  readError: 'The process list could not be read (proc_listcoalitions returned EPERM).'
+}
+
+/** The window's own processes are outside the app's coalition (probe R1). */
+export const windowExcludedUsage: ResourceUsageView = { ...resourceUsage, windowExcluded: true }
+
+/** Pending (GEN-44): the reason the system gave when it refused Keep awake. */
+export const keepAwakeRefusal = 'macOS refused the sleep assertion (kIOReturnNotPermitted).'
+
 /** Every limit has room. Two Codex accounts share each window; Claude reports a model's week. */
 export const providerUsage: UsageView = {
   updatedLabel: 'Updated 2 min ago',
@@ -81,7 +125,9 @@ export const nearLimitUsage: UsageView = {
       ? {
           ...entry,
           windows: entry.windows.map((window, index) =>
-            index === 0 ? { ...window, left: 0.07, lowest: 0.07, meters: [{ left: 0.07, resetLabel: '41m', elapsed: 0.86 }] } : window
+            index === 0
+              ? { ...window, left: 0.07, lowest: 0.07, meters: [{ left: 0.07, resetLabel: '41m', elapsed: 0.86 }] }
+              : window
           )
         }
       : entry

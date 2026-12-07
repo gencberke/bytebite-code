@@ -20,6 +20,8 @@ export type StatusBarDemoProps = {
   keepAwakeOpen?: boolean
   /** Planned (GEN-44): the resource readout and Keep awake after the usage readout. */
   planned?: boolean
+  /** Pending (GEN-44): the system refused Keep awake's assertion, with this reason. */
+  keepAwakeFailure?: string
 }
 
 export function StatusBarDemo({
@@ -30,17 +32,23 @@ export function StatusBarDemo({
   usageOpen,
   resourcesOpen,
   keepAwakeOpen,
-  planned = false
+  planned = false,
+  keepAwakeFailure
 }: StatusBarDemoProps) {
   const [mode, setMode] = useState<KeepAwakeMode>(initialMode)
-  const active = mode === 'on' || (mode === 'agent' && workingCount > 0)
+  // A refused assertion holds nothing, whatever the mode asks for.
+  const active = !keepAwakeFailure && (mode === 'on' || (mode === 'agent' && workingCount > 0))
   return (
     <StatusBar onOpenSettings={() => undefined}>
       <ProviderUsageIndicator usage={usage} onRefresh={() => undefined} defaultOpen={usageOpen} />
       {planned ? (
         <>
           <ResourceUsageIndicator usage={resources} onOpenSession={() => undefined} defaultOpen={resourcesOpen} />
-          <KeepAwakeMenu keepAwake={{ mode, active }} onModeChange={setMode} defaultOpen={keepAwakeOpen} />
+          <KeepAwakeMenu
+            keepAwake={{ mode, active, failure: keepAwakeFailure }}
+            onModeChange={setMode}
+            defaultOpen={keepAwakeOpen}
+          />
         </>
       ) : null}
     </StatusBar>
