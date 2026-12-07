@@ -4,9 +4,10 @@
 //! reaches the parent's agent once, as a delivery Turn, also across Quit
 //! and restart.
 use super::agent_delegate_tests::delegate_call;
+use super::agent_messages_tests::send_call;
 use super::*;
 use crate::delegated_tasks::{DelegatedTask, DeliveryState, TaskState};
-use sphyrna_contracts::agent_calls::{AgentDelegate, DelegateCall};
+use sphyrna_contracts::agent_calls::{AgentDelegate, AgentDelivery, DelegateCall};
 use sphyrna_contracts::{ArchiveDelegatedTasks, ItemKind, MessageQueue, SubagentState};
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
@@ -818,8 +819,8 @@ async fn stopping_the_tasks_and_archiving_cancels_them_and_archives_now() {
 }
 
 /// Archive when they end: the parent stays until its last task ends, each
-/// result is kept on its task and not delivered, and then it is archived.
-/// A message the user sends meanwhile ends the request.
+/// result is kept on its task and owed until the archive commits, and then
+/// it is archived with every result disposed in that commit.
 #[tokio::test]
 async fn archiving_after_the_tasks_end_waits_for_the_last_and_delivers_nothing() {
     let (fixture, _store) = checked_fixture().await;
@@ -835,33 +836,115 @@ async fn archiving_after_the_tasks_end_waits_for_the_last_and_delivers_nothing()
     let first = fixture.task(&parent, &tasks[0].task_id);
     assert_eq!(
         (first.delivery, first.result.as_deref()),
-        (DeliveryState::Disposed, Some("reply to hold:a"))
+        (DeliveryState::Pending, Some("reply to hold:a"))
     );
     assert!(fixture.queue_of(&parent).entries.is_empty());
     assert!(!fixture.archived(&parent));
 
     fixture.script.release("hold:b");
     until(|| fixture.archived(&parent)).await;
-    assert_eq!(
-        fixture.task(&parent, &tasks[1].task_id).delivery,
-        DeliveryState::Disposed
-    );
+    for task in &tasks {
+        assert_eq!(
+            fixture.task(&parent, &task.task_id).delivery,
+            DeliveryState::Disposed
+        );
+    }
     assert!(fixture.delivery_prompts().is_empty());
+}
 
-    // Another parent: the user's message ends the request.
-    let (other, tasks) = fixture
-        .idle_parent_with("hold:other parent", &[("hold:c", "C")])
+/// The user's message ends a request to archive after the tasks end, and
+/// a result that settled before it is delivered as usual, not lost (fifth
+/// outside review).
+#[tokio::test]
+async fn a_message_after_one_task_ended_ends_the_request_and_delivers_its_result() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
         .await;
     assert!(
         fixture
-            .archive_with_tasks(&other, ArchiveDelegatedTasks::AfterTheyEnd)
+            .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
             .accepted
     );
-    fixture.follow(&other, "more work");
-    fixture.settled(&other, 1).await;
-    fixture.script.release("hold:c");
-    until(|| fixture.task(&other, &tasks[0].task_id).delivery == DeliveryState::Delivered).await;
-    assert!(!fixture.archived(&other));
+    fixture.script.release("hold:a");
+    until(|| fixture.task(&parent, &tasks[0].task_id).state == TaskState::Completed).await;
+    fixture.follow(&parent, "more work");
+    fixture.settled(&parent, 1).await;
+    fixture
+        .until_delivery(&parent, &tasks[0].task_id, DeliveryState::Delivered)
+        .await;
+    fixture.script.release("hold:b");
+    fixture
+        .until_delivery(&parent, &tasks[1].task_id, DeliveryState::Delivered)
+        .await;
+    until(|| fixture.delivery_prompts().len() == 2).await;
+    assert!(!fixture.archived(&parent));
+}
+
+/// Work an agent starts in the Session ends the request as the user's
+/// message does: its result is delivered and the Session stays (fifth
+/// outside review).
+#[tokio::test]
+async fn an_agents_message_ends_a_request_to_archive_after_the_tasks_end() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:child", "Child")])
+        .await;
+    assert!(
+        fixture
+            .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
+            .accepted
+    );
+    let (_, sender) = fixture.session("hold:sender").await;
+    let sent = fixture
+        .send(&sender, send_call(&parent, "from another Session", None))
+        .await
+        .unwrap();
+    assert_eq!(sent.delivery, AgentDelivery::Started);
+    fixture.settled(&parent, 1).await;
+    fixture.script.release("hold:child");
+    fixture
+        .until_delivery(&parent, &tasks[0].task_id, DeliveryState::Delivered)
+        .await;
+    fixture.settled(&parent, 2).await;
+    assert!(!fixture.archived(&parent));
+    fixture.script.release("hold:sender");
+}
+
+/// Stopping the tasks and archiving is all or nothing: when the archive
+/// cannot be written, no task is cancelled and no child stopped (fifth
+/// outside review).
+#[tokio::test]
+async fn stopping_the_tasks_and_archiving_commits_nothing_when_the_archive_fails() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
+        .await;
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .execute_batch(
+            "CREATE TRIGGER reject_archive BEFORE UPDATE ON sessions
+             WHEN json_extract(NEW.payload,'$.archive') IS NOT NULL
+             BEGIN SELECT RAISE(ABORT,'injected archive failure'); END;",
+        )
+        .unwrap();
+    let refused = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::StopThem);
+    assert!(!refused.accepted, "{refused:?}");
+    assert!(!fixture.archived(&parent));
+    for task in &tasks {
+        assert_eq!(
+            fixture.task(&parent, &task.task_id).state,
+            TaskState::Running
+        );
+        assert_eq!(fixture.latest_status(&task.session_id), TurnStatus::Working);
+    }
 }
 
 /// An unexpected restart (no Quit) cuts a running child: the next launch

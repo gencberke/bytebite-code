@@ -193,6 +193,18 @@ pub(super) fn running_of_parent(
     )
 }
 
+/// The settled tasks of a parent Session whose delivery is still owed.
+pub(super) fn owed_of_parent(
+    connection: &Connection,
+    parent_session_id: &str,
+) -> Result<Vec<DelegatedTask>, String> {
+    select(
+        connection,
+        "parent_session_id=?1 AND delivery='pending' AND state<>'running'",
+        [parent_session_id],
+    )
+}
+
 /// The running task a child Session works for, if any.
 pub(super) fn running_of_child(
     connection: &Connection,
@@ -578,7 +590,9 @@ impl Engine {
     /// Commit a settled task with its child entry and, while its parent
     /// exists, its delivery: queued in the parent's queue, joining a
     /// delivery entry that has not started. Kicks the parent's queue when
-    /// the delivery can start now.
+    /// the delivery can start now. A parent the user archives once its
+    /// tasks end keeps the delivery owed: the archive's commit disposes
+    /// it, and a request that ends otherwise queues it then.
     pub(super) fn commit_settled(
         &self,
         state: &mut State,
@@ -604,11 +618,9 @@ impl Engine {
         if let Some(entry) = self.settled_entry(state, &task)? {
             changes.push(entry);
         }
-        // A parent the user archives once its tasks end takes no result.
-        if task.delivery == DeliveryState::Pending && state.archive_after_tasks.contains(&parent) {
-            task.delivery = DeliveryState::Disposed;
-        }
-        let kick = if task.delivery == DeliveryState::Pending {
+        let kick = if task.delivery == DeliveryState::Pending
+            && !state.archive_after_tasks.contains(&parent)
+        {
             let queue = self.queue_delivery(state, &mut task)?;
             let kick = queue.as_ref().is_some_and(|(_, kick)| *kick);
             changes.extend(queue.map(|(change, _)| change));
@@ -863,18 +875,14 @@ impl Engine {
     }
 
     /// End a running task cancelled, its result kept and not delivered,
-    /// and stop its child: an active Turn through the user's Stop, which
-    /// reaches the child's own tasks; with none, its own tasks directly and
-    /// its waiting queue held, its own deliveries disposed as a Stop does.
-    pub(super) fn cancel_task(&self, state: &mut State, mut task: DelegatedTask) {
-        task.state = TaskState::Cancelled;
-        task.delivery = DeliveryState::Disposed;
-        task.settled_at_ms = Some(now());
-        let entry = match self.settled_entry(state, &task) {
-            Ok(entry) => entry,
+    /// and stop its child (`stop_child`). False when the cancellation was
+    /// not committed, which the commit has already reported.
+    pub(super) fn cancel_task(&self, state: &mut State, task: DelegatedTask) -> bool {
+        let (task, entry) = match self.cancelled(state, task) {
+            Ok(cancelled) => cancelled,
             Err(error) => {
                 self.fail_storage_read(state, &error);
-                return;
+                return false;
             }
         };
         let child = task.child_session_id.clone();
@@ -890,15 +898,39 @@ impl Engine {
             true,
             Some(&records),
         ) {
-            return;
+            return false;
         }
+        self.stop_child(state, &child);
         self.archive_after_tasks_end(state, &parent);
-        if self.load_latest_turn(state, &child).is_err() {
+        true
+    }
+
+    /// A running task as its cancellation records it, and its child entry
+    /// showing it stopped, for the commit that cancels it.
+    pub(super) fn cancelled(
+        &self,
+        state: &State,
+        mut task: DelegatedTask,
+    ) -> Result<(DelegatedTask, Option<EntityUpdate>), String> {
+        task.state = TaskState::Cancelled;
+        task.delivery = DeliveryState::Disposed;
+        task.settled_at_ms = Some(now());
+        let entry = self.settled_entry(state, &task)?;
+        Ok((task, entry))
+    }
+
+    /// Stop the child of a task committed cancelled: an active Turn through
+    /// the user's Stop, which reaches the child's own tasks; with none, its
+    /// own tasks directly and its waiting queue held, its own deliveries
+    /// disposed as a Stop does.
+    pub(super) fn stop_child(&self, state: &mut State, child: &str) {
+        if self.load_latest_turn(state, child).is_err() {
             return;
         }
-        let Some(session) = state.sessions.get(&child) else {
+        let Some(session) = state.sessions.get(child) else {
             return;
         };
+        let child = child.to_string();
         match session.detail.turns.last() {
             Some(turn) if turn.status == TurnStatus::Working => {
                 let interrupt = sphyrna_contracts::Command::Interrupt {
@@ -932,6 +964,23 @@ impl Engine {
                 }
                 self.stop_delegated_tasks(state, &child);
             }
+        }
+    }
+
+    /// Queue the deliveries the settled tasks of `parent` still owe, as
+    /// their settlement would have: after a request to archive it once its
+    /// tasks end ended without archiving it.
+    pub(super) fn queue_owed_deliveries(&self, state: &mut State, parent: &str) {
+        let owed = match state.store.as_ref() {
+            Some(store) => owed_of_parent(&store.connection, parent),
+            None => return,
+        };
+        let result = owed.and_then(|owed| {
+            owed.into_iter()
+                .try_for_each(|task| self.commit_settled(state, task))
+        });
+        if let Err(error) = result {
+            self.fail_storage_read(state, &error);
         }
     }
 

@@ -533,7 +533,8 @@ a Turn a provider child's end woke does (GEN-308).
   delivery Turn "disposes both cohorts without reviving them on late
   results"). Deleting the parent disposes them too. Archiving the parent
   waits for its tasks or stops them ([answer 4](#open-questions)); either
-  way their results are not delivered. A disposed result stays on its
+  way their results are not delivered, and they are disposed only when the
+  archive commits. A disposed result stays on its
   child entry and readable through `read_session` and `task_status`.
 - **Restart.** Settlement and its delivery entry commit together, and an entry
   records which tasks it carries, so a restart neither loses nor repeats one.
@@ -723,16 +724,29 @@ and not built:
   `tasks`: every other blocker refuses it as it refuses `ArchiveSession`,
   and with no task running it archives at once.
   - `stopThem` cancels each running task as the parent's Stop does
-    (cancelled, no delivery, its child stopped) and archives in the same
-    command.
+    (cancelled, no delivery) and archives, in one commit with the
+    command's receipt that also disposes any result still owed; each
+    task's child is stopped once that commit stands. A commit that fails
+    cancels nothing and stops no child (fifth outside review).
   - `afterTheyEnd` accepts and keeps the request. Each task that settles
-    meanwhile keeps its result on its task and child entry and is not
-    delivered (disposed, as T3 Code disposes a delivery when it archives
-    the parent). When the last one ends the Session is archived, unless
-    something else blocks it then, which ends the request and leaves it
-    active. The user's message or queued message to the Session, or its
-    deletion, ends the request too, as it ends a restart offer. The request
-    lives in engine memory: a restart drops it and the Session stays.
+    meanwhile keeps its result on its task and child entry; its delivery
+    stays owed and is not queued. When the last one ends the Session is
+    archived, and the archive's own commit disposes those results (as T3
+    Code disposes a delivery when it archives the parent). If something
+    else blocks the archive then, the request ends, the Session stays
+    active and the owed results are queued as usual. Any way work starts
+    or is queued in the Session ends the request the same way: the
+    user's message or queued message, an agent's `send_message`, Resume,
+    a continued interrupted or limited Turn, a background task's
+    continuation (fifth outside review); its deletion ends it too, its
+    results disposed with it. The request lives in engine memory: a
+    restart drops it, the Session stays, and recovery queues the owed
+    results held.
+  - **Both requests.** `stopThem` while `afterTheyEnd` waits replaces it:
+    the tasks are cancelled and the Session archived at once, and the
+    earlier request ends with the archive. `afterTheyEnd` again while one
+    waits changes nothing; on an archived Session either is accepted and
+    changes nothing.
 - **Cancel** is the dialog's own: nothing is sent.
 
 ## What each provider can and cannot do

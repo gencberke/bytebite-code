@@ -1509,7 +1509,8 @@ impl Engine {
     /// receipt (GEN-300) and its delegated tasks (GEN-69) in the same
     /// transaction. A result delivery the change ends unstarted is disposed
     /// in it; once it commits, a child Session it lets settle settles its
-    /// task (`delegated_tasks`).
+    /// task (`delegated_tasks`), and new work it gives a Session waiting to
+    /// be archived once its tasks end ends that request (`session_archive`).
     fn transition_recording(
         &self,
         state: &mut State,
@@ -1530,6 +1531,7 @@ impl Engine {
             }
         };
         let settling = delegated_tasks::settling_children(state, &changes);
+        let archive_requests = session_archive::archive_requests_ended(state, &changes);
         let committed = if disposed.is_empty() {
             self.commit_transition(state, changes, receipt, durable, agent)
         } else {
@@ -1541,6 +1543,11 @@ impl Engine {
         };
         if committed && !settling.is_empty() && !state.closing {
             self.settle_delegated_tasks(state, &settling);
+        }
+        if committed {
+            for session_id in archive_requests {
+                self.end_archive_request(state, &session_id);
+            }
         }
         committed
     }
@@ -2123,6 +2130,8 @@ impl Engine {
         // A Session whose working Turn this command stops: its Stop reaches
         // the tasks it delegated (GEN-69).
         let mut stopped_parent: Option<String> = None;
+        // The delegated tasks an archive commits with it (GEN-69).
+        let mut archived_tasks = session_archive::ArchivedTasks::default();
         let was_auto_continue = state.auto_continue();
         let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
@@ -2561,6 +2570,7 @@ impl Engine {
                     &mut state,
                     &mut receipt,
                     &mut changes,
+                    &mut archived_tasks,
                     &session_id,
                     tasks,
                 ),
@@ -3411,7 +3421,11 @@ impl Engine {
             operation.as_ref(),
             Command::ArchiveSession { .. } | Command::ArchiveWithDelegatedTasks { .. }
         ) && !changes.is_empty();
-        if !self.transition(&mut state, changes, Some(&receipt), true) {
+        let records = (!archived_tasks.records.is_empty()).then(|| history_store::AgentRecords {
+            request: None,
+            tasks: std::mem::take(&mut archived_tasks.records),
+        });
+        if !self.transition_recording(&mut state, changes, Some(&receipt), true, records.as_ref()) {
             receipt.accepted = false;
             receipt.provider_profile_id = None;
             receipt.session_id = None;
@@ -3449,6 +3463,11 @@ impl Engine {
             && archive_changed
             && let Some(session_id) = operation.session_id()
         {
+            // An archive fulfils a request to archive once the tasks end.
+            state.archive_after_tasks.remove(session_id);
+            for child in std::mem::take(&mut archived_tasks.stopping) {
+                self.stop_child(&mut state, &child);
+            }
             self.after_archive(&mut state, session_id);
         }
         if state.inactivity_archive_days() != was_inactivity_archive
@@ -3469,7 +3488,7 @@ impl Engine {
                 | Command::QueueMessage { session_id, .. } => {
                     self.remove_restart(&mut state, session_id);
                     // New work in the Session ends a request to archive it.
-                    state.archive_after_tasks.remove(session_id);
+                    self.end_archive_request(&mut state, session_id);
                 }
                 Command::CancelRestartContinuation { session_id, .. }
                 | Command::Interrupt { session_id, .. } => {

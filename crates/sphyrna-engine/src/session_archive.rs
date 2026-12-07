@@ -4,6 +4,8 @@
 //! the same transaction and receipt as any Session change. Archived Sessions
 //! stay in engine memory so their history remains readable; active lists and
 //! their events leave them out.
+use super::delegated_tasks::{self, DelegatedTask, DeliveryState};
+use super::history_store::AgentRecords;
 use super::{Engine, State, now};
 use sphyrna_contracts::{
     ArchiveDelegatedTasks, ArchiveReason, ArchivedSession, ArchivedSessionPage,
@@ -23,6 +25,51 @@ const MAX_PAGE: usize = 200;
 
 pub(super) const ARCHIVED_SEND: &str = "This Session is archived. Restore it before sending.";
 const ARCHIVED_CHANGE: &str = "This Session is archived. Restore it first.";
+const TASKS_UNREADABLE: &str = "This Session's delegated tasks could not be read.";
+
+/// What `ArchiveWithDelegatedTasks` commits with the archive besides the
+/// Session: the tasks it cancels and the results it disposes, and the
+/// children to stop once that commit stands.
+#[derive(Default)]
+pub(super) struct ArchivedTasks {
+    pub(super) records: Vec<DelegatedTask>,
+    pub(super) stopping: Vec<String>,
+}
+
+/// The Sessions waiting to be archived once their delegated tasks end that
+/// a change gives new work: a Turn that starts in one, or a message that
+/// joins its queue. Any way work starts or is queued ends the request, as
+/// the user's own message does.
+pub(super) fn archive_requests_ended(state: &State, changes: &[EntityUpdate]) -> Vec<String> {
+    if state.archive_after_tasks.is_empty() {
+        return vec![];
+    }
+    let mut ended: Vec<String> = vec![];
+    for change in changes {
+        let session_id = match change {
+            EntityUpdate::TurnChanged { session_id, turn } if turn.status.is_active() => session_id,
+            EntityUpdate::SessionChanged { session }
+                if state.sessions.get(&session.id).is_some_and(|before| {
+                    session.queue.entries.iter().any(|entry| {
+                        !before
+                            .summary
+                            .queue
+                            .entries
+                            .iter()
+                            .any(|known| known.id == entry.id)
+                    })
+                }) =>
+            {
+                &session.id
+            }
+            _ => continue,
+        };
+        if state.archive_after_tasks.contains(session_id) && !ended.contains(session_id) {
+            ended.push(session_id.clone());
+        }
+    }
+    ended
+}
 
 /// The inactivity sweep waiting for its next due time.
 pub(super) struct SweepTimer(JoinHandle<()>);
@@ -316,12 +363,18 @@ impl Engine {
     /// to question 4): past every other blocker, either stop the tasks the
     /// Session still runs, cancelled as its Stop cancels them, and archive
     /// now, or keep the request until the last of them ends. With none
-    /// running it archives now.
+    /// running it archives now. Stopping them and archiving is one commit
+    /// with the receipt: each running task cancelled, each result still
+    /// owed disposed, and the archive, so a commit that fails leaves every
+    /// task as it was; `archived_tasks.stopping` names the children to stop
+    /// once it has committed. It fulfils a request to archive after they
+    /// end that still stands.
     pub(super) fn archive_with_delegated_tasks(
         &self,
         state: &mut State,
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
+        archived_tasks: &mut ArchivedTasks,
         session_id: &str,
         tasks: ArchiveDelegatedTasks,
     ) {
@@ -338,53 +391,83 @@ impl Engine {
             receipt.error = Some(blocker);
             return;
         }
-        let running = match state
-            .store
-            .as_ref()
-            .map(|store| super::delegated_tasks::running_of_parent(&store.connection, session_id))
-        {
-            Some(Ok(running)) => running,
+        let read = state.store.as_ref().map(|store| {
+            delegated_tasks::running_of_parent(&store.connection, session_id).and_then(|running| {
+                delegated_tasks::owed_of_parent(&store.connection, session_id)
+                    .map(|owed| (running, owed))
+            })
+        });
+        let (running, owed) = match read {
+            Some(Ok(read)) => read,
             Some(Err(error)) => {
                 self.fail_storage_read(state, &error);
-                receipt.error = Some("This Session's delegated tasks could not be read.".into());
+                receipt.error = Some(TASKS_UNREADABLE.into());
                 return;
             }
-            None => vec![],
+            None => {
+                receipt.error = Some("History is unavailable".into());
+                return;
+            }
         };
-        match tasks {
-            ArchiveDelegatedTasks::AfterTheyEnd if !running.is_empty() => {
-                state.archive_after_tasks.insert(session_id.into());
-                receipt.accepted = true;
-                return;
-            }
-            ArchiveDelegatedTasks::AfterTheyEnd => {}
-            ArchiveDelegatedTasks::StopThem => {
-                for task in running {
-                    self.cancel_task(state, task);
+        if matches!(tasks, ArchiveDelegatedTasks::AfterTheyEnd) && !running.is_empty() {
+            state.archive_after_tasks.insert(session_id.into());
+            receipt.accepted = true;
+            return;
+        }
+        let mut cancelled = ArchivedTasks::default();
+        let mut entries = vec![];
+        for task in running {
+            match self.cancelled(state, task) {
+                Ok((task, entry)) => {
+                    cancelled.stopping.push(task.child_session_id.clone());
+                    cancelled.records.push(task);
+                    entries.extend(entry);
+                }
+                Err(error) => {
+                    self.fail_storage_read(state, &error);
+                    receipt.error = Some(TASKS_UNREADABLE.into());
+                    return;
                 }
             }
         }
-        self.archive_session(state, receipt, changes, session_id, ArchiveReason::Manual);
+        cancelled
+            .records
+            .extend(owed.into_iter().map(|task| DelegatedTask {
+                delivery: DeliveryState::Disposed,
+                ..task
+            }));
+        let mut summary = state.sessions[session_id].summary.clone();
+        summary.archive = Some(SessionArchive {
+            archived_at_ms: state.archive_now(),
+            reason: ArchiveReason::Manual,
+        });
+        changes.extend(entries);
+        changes.push(EntityUpdate::SessionChanged { session: summary });
+        *archived_tasks = cancelled;
+        receipt.accepted = true;
     }
 
     /// A Session the user asked to archive once its delegated tasks end is
-    /// archived when none runs any more, its results not delivered. If
-    /// something else blocks it then, the request ends and it stays.
+    /// archived when none runs any more: the results its tasks settled with
+    /// meanwhile are disposed in the archive's own commit. If something else
+    /// blocks it then, the request ends, it stays, and those results are
+    /// queued as usual.
     pub(super) fn archive_after_tasks_end(&self, state: &mut State, session_id: &str) {
         if !state.archive_after_tasks.contains(session_id) {
             return;
         }
-        let running =
-            match state.store.as_ref().map(|store| {
-                super::delegated_tasks::running_of_parent(&store.connection, session_id)
-            }) {
-                Some(Ok(running)) => running,
-                Some(Err(error)) => {
-                    self.fail_storage_read(state, &error);
-                    return;
-                }
-                None => return,
-            };
+        let running = match state
+            .store
+            .as_ref()
+            .map(|store| delegated_tasks::running_of_parent(&store.connection, session_id))
+        {
+            Some(Ok(running)) => running,
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                return;
+            }
+            None => return,
+        };
         if !running.is_empty() {
             return;
         }
@@ -406,8 +489,47 @@ impl Engine {
             session_id,
             ArchiveReason::Manual,
         );
-        if !changes.is_empty() && self.transition(state, changes, None, true) {
+        if !receipt.accepted {
+            self.queue_owed_deliveries(state, session_id);
+            return;
+        }
+        let owed = match state
+            .store
+            .as_ref()
+            .map(|store| delegated_tasks::owed_of_parent(&store.connection, session_id))
+        {
+            Some(Ok(owed)) => owed,
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                return;
+            }
+            None => return,
+        };
+        let archived = !changes.is_empty();
+        let records = AgentRecords {
+            request: None,
+            tasks: owed
+                .into_iter()
+                .map(|task| DelegatedTask {
+                    delivery: DeliveryState::Disposed,
+                    ..task
+                })
+                .collect(),
+        };
+        if (archived || !records.tasks.is_empty())
+            && self.transition_recording(state, changes, None, true, Some(&records))
+            && archived
+        {
             self.after_archive(state, session_id);
+        }
+    }
+
+    /// New work in a Session, its user's message or its deletion ends a
+    /// request to archive it once its delegated tasks end; the results its
+    /// tasks settled with meanwhile are then queued as usual.
+    pub(super) fn end_archive_request(&self, state: &mut State, session_id: &str) {
+        if state.archive_after_tasks.remove(session_id) && !state.closing {
+            self.queue_owed_deliveries(state, session_id);
         }
     }
 

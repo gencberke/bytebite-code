@@ -7,7 +7,11 @@ use sphyrna_contracts::agent_calls::{
 };
 use sphyrna_contracts::{MessageQueue, SteerStatus};
 
-fn send_call(session: &str, message: &str, mode: Option<AgentSendMode>) -> SendMessageCall {
+pub(super) fn send_call(
+    session: &str,
+    message: &str,
+    mode: Option<AgentSendMode>,
+) -> SendMessageCall {
     SendMessageCall {
         session_id: session.into(),
         message: message.into(),
@@ -17,7 +21,7 @@ fn send_call(session: &str, message: &str, mode: Option<AgentSendMode>) -> SendM
 }
 
 impl Fixture {
-    async fn send(
+    pub(super) async fn send(
         &self,
         token: &str,
         send: SendMessageCall,
