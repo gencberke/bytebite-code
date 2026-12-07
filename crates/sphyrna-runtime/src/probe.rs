@@ -4,7 +4,11 @@ use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, time::timeout};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const PROBE_OUTPUT_LIMIT: u64 = 64 * 1024;
+/// The stdout bound of an ordinary probe, such as a version.
+pub const PROBE_OUTPUT_LIMIT: u64 = 64 * 1024;
+/// The stdout bound of a probe that lists what the user set up, such as
+/// every model or every configuration source, which can be far larger.
+pub const LISTING_OUTPUT_LIMIT: u64 = 2 * 1024 * 1024;
 
 /// What an owned, noninteractive probe printed and how it exited.
 pub struct ProbeOutput {
@@ -16,7 +20,7 @@ pub struct ProbeOutput {
 pub enum ProbeFailure {
     Start(String),
     Read(String),
-    /// Stdout exceeded 64 KiB.
+    /// Stdout exceeded the probe's bound.
     Oversized,
     /// The launcher could not execute the CLI.
     Launch(String),
@@ -37,6 +41,31 @@ pub async fn probe<T>(
     describe: fn(ProbeFailure) -> String,
     interpret: impl FnOnce(ProbeOutput) -> Result<T, String>,
 ) -> Result<T, String> {
+    probe_bounded(
+        executable,
+        workspace,
+        arguments,
+        registry,
+        home_environment,
+        PROBE_OUTPUT_LIMIT,
+        describe,
+        interpret,
+    )
+    .await
+}
+
+/// [`probe`] reading at most `limit` bytes of stdout.
+#[allow(clippy::too_many_arguments)]
+pub async fn probe_bounded<T>(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
+    limit: u64,
+    describe: fn(ProbeFailure) -> String,
+    interpret: impl FnOnce(ProbeOutput) -> Result<T, String>,
+) -> Result<T, String> {
     let (mut job, input, output) =
         Job::spawn_probe(executable, workspace, arguments, registry, home_environment)
             .await
@@ -45,11 +74,11 @@ pub async fn probe<T>(
     let result = timeout(PROBE_TIMEOUT, async {
         let mut bytes = Vec::new();
         output
-            .take(PROBE_OUTPUT_LIMIT + 1)
+            .take(limit + 1)
             .read_to_end(&mut bytes)
             .await
             .map_err(|error| describe(ProbeFailure::Read(error.to_string())))?;
-        if bytes.len() as u64 > PROBE_OUTPUT_LIMIT {
+        if bytes.len() as u64 > limit {
             return Err(describe(ProbeFailure::Oversized));
         }
         let status = job.version_status()?;

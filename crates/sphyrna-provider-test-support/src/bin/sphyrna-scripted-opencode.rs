@@ -17,7 +17,8 @@
 //! (Stop during a command whose end is never reported), `stop-ignored` (a
 //! cancel never answered), `stop-race` (requests already sent when the cancel
 //! arrives; answers after the result go to `late-answers.jsonl`),
-//! `redundant-update`,
+//! `redundant-update`, `large-listings` (models and configuration over
+//! 64 KiB), `large-version` (a version over 64 KiB),
 //! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
 //! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
 //! `missing-conversation`, `late-acknowledgement` (each setting's reply
@@ -63,6 +64,10 @@ fn main() {
                 "2.4.2"
             };
             println!("opencode v{version}");
+            // Other probes keep the ordinary bound: a version over 64 KiB.
+            if scenario == "large-version" {
+                println!("{}", "x".repeat(70 * 1024));
+            }
         }
         ["--standalone", "models"] | ["models", "--standalone"] => {
             if scenario == "no-models" {
@@ -70,6 +75,12 @@ fn main() {
                 exit(1);
             }
             print!("{FREE_MODEL}\n{PLAIN_MODEL}\nopencode-go/kimi-k3\n");
+            // A user with many providers: about 150 KiB of model ids.
+            if scenario == "large-listings" {
+                for index in 0..3000 {
+                    println!("openrouter/vendor-{index:04}/a-model-with-a-long-name");
+                }
+            }
         }
         ["models", ..] => {
             eprintln!("scripted peer: plain `models` would start the background service");
@@ -83,20 +94,30 @@ fn main() {
             // The sources a user with a global and a project file has, in the
             // shape 2.4.5 prints them (observed).
             let cwd = env::current_dir().unwrap();
-            println!(
-                "{}",
-                json!([
-                    {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":{
-                        "permissions":[
-                            {"action":"shell","resource":"rm *","effect":"deny"},
-                            {"action":"webfetch","resource":"*","effect":"allow"}],
-                        "agents":{"build":{"permissions":[
-                            {"action":"websearch","resource":"*","effect":"deny"}]}}}},
-                    {"type":"directory","path":"/home/user/.config/opencode"},
-                    {"type":"document","path":cwd.join("opencode.json"),"info":{
-                        "permissions":[{"action":"edit","resource":"secret/*","effect":"deny"}]}}
-                ])
-            );
+            // Providers and agents of a large setup: about 150 KiB more.
+            let large: Vec<Value> = if scenario == "large-listings" {
+                (0..1500)
+                    .map(|index| {
+                        json!({"type":"document","path":format!("/home/user/agents/{index}.md"),
+                        "info":{"instructions":"x".repeat(80)}})
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            let mut sources = json!([
+                {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":{
+                    "permissions":[
+                        {"action":"shell","resource":"rm *","effect":"deny"},
+                        {"action":"webfetch","resource":"*","effect":"allow"}],
+                    "agents":{"build":{"permissions":[
+                        {"action":"websearch","resource":"*","effect":"deny"}]}}}},
+                {"type":"directory","path":"/home/user/.config/opencode"},
+                {"type":"document","path":cwd.join("opencode.json"),"info":{
+                    "permissions":[{"action":"edit","resource":"secret/*","effect":"deny"}]}}
+            ]);
+            sources.as_array_mut().unwrap().extend(large);
+            println!("{sources}");
         }
         ["acp"] => {
             journal(

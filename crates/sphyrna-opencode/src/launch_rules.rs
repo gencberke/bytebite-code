@@ -69,13 +69,16 @@ pub(crate) async fn read(
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
 ) -> Result<String, String> {
-    let denials = sphyrna_runtime::probe(
+    // Every source is printed whole, providers and agents included, so it is
+    // read up to 2 MiB.
+    let denials = sphyrna_runtime::probe_bounded(
         executable,
         workspace,
         &["--standalone", "debug", "config"],
         registry,
         None,
-        crate::probe_failure,
+        sphyrna_runtime::LISTING_OUTPUT_LIMIT,
+        crate::listing_failure,
         |output| {
             if !output.success {
                 return Err("OpenCode did not report its configuration".into());

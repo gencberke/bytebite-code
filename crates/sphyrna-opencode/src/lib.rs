@@ -105,10 +105,19 @@ impl OpenCodeProvider {
 
 pub(crate) fn probe_failure(failure: ProbeFailure) -> String {
     match failure {
+        ProbeFailure::Oversized => "OpenCode check output exceeds 64 KiB".into(),
+        failure => listing_failure(failure),
+    }
+}
+
+/// The failure of a probe that lists the user's models or configuration,
+/// read up to [`sphyrna_runtime::LISTING_OUTPUT_LIMIT`].
+pub(crate) fn listing_failure(failure: ProbeFailure) -> String {
+    match failure {
         ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
             error
         }
-        ProbeFailure::Oversized => "OpenCode check output exceeds 64 KiB".into(),
+        ProbeFailure::Oversized => "OpenCode check output exceeds 2 MiB".into(),
         ProbeFailure::Launch(error) => format!("OpenCode check failed: {error}"),
         ProbeFailure::TimedOut => "OpenCode check timed out".into(),
     }
@@ -142,19 +151,21 @@ async fn version(
 /// `opencode --standalone models` lists the model ids without starting
 /// OpenCode's background service, which plain `opencode models` leaves
 /// running. It opens no conversation and starts no login. A fresh install
-/// lists OpenCode's free models, so a listing proves no sign-in.
+/// lists OpenCode's free models, so a listing proves no sign-in. A user with
+/// many providers lists thousands of models, so it is read up to 2 MiB.
 async fn models(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
 ) -> Result<Vec<ModelInfo>, String> {
-    sphyrna_runtime::probe(
+    sphyrna_runtime::probe_bounded(
         executable,
         workspace,
         &["--standalone", "models"],
         registry,
         None,
-        probe_failure,
+        sphyrna_runtime::LISTING_OUTPUT_LIMIT,
+        listing_failure,
         |output| {
             let listed = output
                 .success

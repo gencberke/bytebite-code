@@ -1216,3 +1216,32 @@ async fn a_repeated_tool_update_leaves_the_streaming_reply_whole() {
     assert_eq!(result, Ok(()));
     assert_eq!(replies(&events), ["Hello"]);
 }
+
+/// A large setup lists more than an ordinary probe's 64 KiB, both in its
+/// models and in its configuration sources; checks and launches still read
+/// them whole, while the version keeps the ordinary bound.
+#[tokio::test]
+async fn model_and_configuration_listings_over_64_kib_are_read() {
+    let fixture = Fixture::new("large-listings");
+    let availability = fixture
+        .provider
+        .inspect(fixture.workspace(), None)
+        .await
+        .unwrap();
+    assert_eq!(availability.models.len(), 3003);
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(fixture.launch_values(), [ask_rules()]);
+
+    let fixture = Fixture::new("large-version");
+    assert_eq!(
+        fixture
+            .provider
+            .inspect(fixture.workspace(), None)
+            .await
+            .unwrap_err(),
+        "OpenCode check output exceeds 64 KiB"
+    );
+}

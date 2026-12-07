@@ -16,7 +16,9 @@ pub use jsonl_transport::{
     JsonlReadFailure, JsonlReader, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
 };
-pub use probe::{ProbeFailure, ProbeOutput, probe};
+pub use probe::{
+    LISTING_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, ProbeFailure, ProbeOutput, probe, probe_bounded,
+};
 pub use shell_path::{prepare_provider_path, provider_path};
 pub use sign_in::{SIGN_IN_LIMIT, sign_in, sign_in_url};
 
