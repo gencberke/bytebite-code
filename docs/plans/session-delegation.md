@@ -182,8 +182,11 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    the lock, as `stop_session`'s fence does.
 6. **Task tools, acknowledgement and steered delivery** (question 1,
    answered: the task tools apart from the Session tools). State: the task
-   tools and acknowledgement are built (`87b1360e`); the steered delivery
-   and probe P3 are not. Before the answer it read: if answered
+   tools and acknowledgement are built (`87b1360e`), and `task_answer`, the
+   owner's later yes to answering a child's question, with `task_status`
+   listing the child's Requests (the spec's question 7 holds its approval
+   rule for the owner); the steered delivery and probe P3, now over ten
+   tools, are not. Before the answer it read: if answered
    as recommended: `read_session` and `wait` gain `task`, `delegated_by` and
    `sender_session_id`; returning a settled result to its owner acknowledges
    it and leaves its queued entry; the open-wait registry (a count per target

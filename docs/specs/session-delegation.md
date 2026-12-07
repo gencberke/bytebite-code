@@ -68,9 +68,9 @@ Built:
   `SessionSummary.created_by_session_id`, generated into TypeScript.
 - `send_message` (GEN-301 slice 2): the tool and its receipts, with the
   sender recorded on the Item or queued entry; see the
-  [as-built notes](#sendmessage). The tool definitions number nine with
-  `delegate`, `task_status` and `task_cancel`, past the five whose cost the
-  cap below was measured for; probe P3 re-measures them.
+  [as-built notes](#sendmessage). The tool definitions number ten with
+  `delegate`, `task_status`, `task_cancel` and `task_answer`, past the five
+  whose cost the cap below was measured for; probe P3 re-measures them.
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
   state, the ID of the queued entry a delivery rides in, and the rest of the
@@ -113,6 +113,9 @@ Built:
 - Steering: only Codex declares the `steering` capability. A steer has a
   durable receipt: submitting, applied, rejected or uncertain
   ([steer](session-continuation.md#steer-an-active-turn)).
+- `task_answer` (GEN-69, agreed by the owner on 2026-12-07): the parent's
+  agent answers its task's open Requests, which `task_status` lists with
+  what they ask; see [as built](#taskanswer).
 - The child in the parent's chat (GEN-69 slice 7): the entry's live
   progress, the child's open Requests counted on the parent, a delivery
   Turn recording its tasks, and the UI that shows them on the child-work
@@ -121,9 +124,11 @@ Built:
 
 Missing: the steered delivery to a working Codex parent (plan slice 6,
 after probe P2); a task held open for a child's armed automatic continuation
-([answer 6](#open-questions)); a tool for the parent's agent to answer a
-child's question; and the presentation of a message's sender and of a
-child Session's parent in its own view (slice 10).
+([answer 6](#open-questions)); a message that wakes the parent's agent
+when its child asks (T3 Code's `DelegatedTaskQuestionReactor`), so today
+it learns of a Request only by calling `task_status`, `read_session` or
+`wait`; and the presentation of a message's sender and of a child
+Session's parent in its own view (slice 10).
 
 ## What the agent and the user can do
 
@@ -137,6 +142,9 @@ The agent:
   child does not delegate further.
 - **Follows** its task with `task_status` and **cancels** it with
   `task_cancel`, tools apart from the Session tools (owner, 2026-12-07).
+- **Answers** its task's open Requests with `task_answer`: any question,
+  and an approval it may deny, or allow only where its own Turn would have
+  run the action without asking ([rules](#taskanswer)).
   `read_session`, `wait` and `stop_session` work on a child Session as on
   any Session.
 - **Sends a message** to any Session (D-71): it starts work there, steers the
@@ -150,7 +158,8 @@ The user:
   provider mark, title and state, and opens its detail in the side panel's
   Subagents tab, with Open Session to go to the child Session itself.
 - Answers a child's approval or question in the parent's chat, or in the child
-  Session; it is one Request.
+  Session; it is one Request, and the first answer, the user's or the
+  parent's agent's, wins.
 - Stops the parent and thereby every child it delegated; uses a child Session
   like any other (send, queue, Stop).
 - Sees, in any Session, which Session sent each message an agent sent there.
@@ -211,9 +220,9 @@ disposal with the change that causes it.
 ## Tools for delegation and messages
 
 The owner answered [question 1](#open-questions): as in T3 Code, the tools
-that control delegated tasks are apart from the Session tools. Four tools
-serve delegation and messages: `delegate`, `send_message`, `task_status`
-and `task_cancel`; the Session tools stay as built. Inputs and outputs
+that control delegated tasks are apart from the Session tools. Five tools
+serve delegation and messages: `delegate`, `send_message`, `task_status`,
+`task_cancel` and `task_answer`; the Session tools stay as built. Inputs and outputs
 follow the built conventions: structured results within 16 KiB, text cut
 at 4,000 characters with `truncated`, errors as tool results with
 `isError`.
@@ -400,7 +409,7 @@ where the rules above leave a detail open:
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests`, `failure` and `result` once settled (`result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `next` as `delegate`'s. |
+| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled (`result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `next` as `delegate`'s. |
 | `task_cancel` | `task_id` | `task_id` and the task's `status` after the call. |
 
 Rules (T3 `task_status`, `task_cancel`):
@@ -426,10 +435,86 @@ As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
   the room the result's 16 KiB leaves.
 - Only the child's own open Requests count for `waiting` and
   `open_requests`: at depth 1 a child has no descendants.
-- No tool answers a child's question. T3 Code's `t3_pending_request` is one
-  of its thread tools, not a task tool, and answers questions in any
-  thread; the user answers a child's question in the parent's chat or in
-  the child Session.
+- `requests` lists the child's Requests that are open and not yet
+  answered, as many as fit in the result's 16 KiB after its fixed part;
+  `open_requests` still counts them all. Each text in it is cut at 500
+  characters.
+
+### `task_answer`
+
+The owner agreed on 2026-12-07 to a tool for an agent to answer its
+child's question. T3 Code's `t3_pending_request` (list, read, respond) is
+a thread tool that answers user-input questions in any thread and
+"cannot approve a permission request"; D-77 keeps the task tools apart,
+so here the read is `task_status`'s `requests` and the answer is one task
+tool addressed by task.
+
+| Input | Rule |
+| --- | --- |
+| `task_id` | Required; a task the caller delegated, or `task_not_found`. |
+| `request_id` | Required: the Request, as `task_status` lists it. It is also the answer's receipt key. |
+| `answers` | For a question: `[{question_id, option_ids?, text?}]`, checked as the user's answer is (each required question once, only its own options, text only where it takes free text, one choice unless it takes several). |
+| `decision` | For an approval: `allow` or `deny`. |
+
+Exactly one of `answers` and `decision`, matching the Request's kind, or
+`invalid_request`. Output: `task_id`, `request_id`, `answer` (`answered`,
+`allowed` or `denied`) and `replayed`.
+
+`task_status` lists each Request with `request_id`, `kind` (`approval`
+or `question`), `title`; an approval's `subject` (its command or path),
+`reason`, `details` and `decisions`, the ones the caller may make now
+(`allow`, `deny`, or none when only the user can answer); a question's
+`questions`, each with `question_id`, `header`, `prompt`, `options`
+(`option_id`, `label`, `description`), `multi_select`, `allow_free_text`
+and `optional`.
+
+Rules (the lead's rule of 2026-12-07 for approvals; see
+[question 7](#open-questions)):
+
+- **A question** takes any answer it allows: answering is not a
+  permission.
+- **An approval** is denied with the option its adapter marks as a plain
+  denial, and allowed with the option it marks as allowing the one action
+  once, and only while the caller's working Turn is at full access outside
+  Plan: there the caller's provider would run any action unasked, so the
+  parent never grants more than it could do itself. Below full access the
+  app cannot tell which actions the caller's provider would ask about, so
+  allowing is `permission_escalation_denied` and the Request stays the
+  user's. An option that saves a rule, grants more than the one action
+  (for the Turn or session), cancels the Turn or gives an MCP server the
+  user's consent is never chosen by an agent; an approval with no plain
+  denial is the user's alone (`invalid_request`).
+- **One Request, one answer.** The answer is the child Session's own
+  Request answered through the user's path, in one hold of the engine
+  lock with its receipt: the first answer wins. An answered Request,
+  submitting or resolved, is `already_answered` to a later call; one that
+  expired or was cancelled, or whose task has ended, is
+  `request_not_open`.
+- It needs the caller's working Turn (`caller_not_active`), as the other
+  task tools that act do; `task_status`'s read needs none.
+- **Receipts.** The receipt commits with the answer in `agent_requests`,
+  keyed by the Request (`task_answer:` and its id), its digest over the
+  whole call. The same call again, also after Quit and relaunch, returns
+  the first receipt with `replayed: true` and answers nothing; another
+  answer to that Request is `already_answered`. A refusal commits nothing.
+- The parent's dock shows the child's Request until it resolves, then
+  clears as for the user's answer: the same Request change reaches the
+  parent's summary.
+
+As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
+
+- **Which option is which** is the adapter's: `ApprovalOption.kind`
+  (`allowOnce` or `deny`, generated into TypeScript and saved with the
+  Request) names them. Claude Code's and the ACP agents' Allow once and
+  Deny, and Codex's Run once or Allow once (`accept`) and Decline or Deny,
+  name a kind; Codex's grants for the Turn, saved command and network
+  rules and Cancel turn name none, and an MCP server's request (Claude
+  Code's or Codex's) names only its Decline. A Request saved before the
+  field has no kinds, so only the user answers it.
+- **Only Requests while the task runs.** After the task settles, its
+  child's Requests belong to the user's own work there.
+- **Not built:** waking the parent's agent when its child asks; see
+  [what is missing](#what-is-built-and-what-is-missing).
 
 ### The Session tools on delegated children
 
@@ -447,8 +532,8 @@ They stay as built (owner, 2026-12-07):
   and its result is delivered. To cancel a task, `task_cancel`. Its
   description says so.
 
-New error codes: `session_archived`, `not_steerable`, `task_not_found` and
-`limit_reached`.
+New error codes: `session_archived`, `not_steerable`, `task_not_found`,
+`limit_reached`, `already_answered` and `request_not_open`.
 
 ## Delegated task lifecycle
 
@@ -617,9 +702,10 @@ The child entry is the provider subagents entry
   Request does. T3 Code shows it above the parent's composer as "Approval
   needed from" the child (`ChildThreadApprovals.tsx`, from the findings). The
   answer goes to the child's provider request. The parent's agent sees open
-  Requests through `read_session` and `wait` and can grant none (T3
-  `pendingApproval`: "Grants no approval rights"). No tool lets the parent's
-  agent answer a child's question ([task tools](#taskstatus-and-taskcancel)).
+  Requests through `read_session` and `wait`, and through `task_status`
+  with what they ask; it answers them with [`task_answer`](#taskanswer),
+  allowing an approval only within its own permission level (T3
+  `pendingApproval`: "Grants no approval rights").
 - **Several children.** Children delegated in one Turn are siblings in launch
   order; children delegated together may share one group header as provider
   children do.
@@ -706,8 +792,10 @@ GEN-301's rules are those of `send_message` above. In addition:
   widens; a caller in Plan has the narrowest level (decided on 2026-12-07).
 - **Mutating another Session is capped by the caller's level.** `send_message`
   and `stop_session` refuse a target wider than the caller.
-- **Approvals stay the user's.** A child's approval is answered only by the
-  user, in the parent's chat or the child Session.
+- **A parent allows no more than it could do itself.** The parent's agent
+  may deny a child's approval, and allow one only while its own Turn is at
+  full access outside Plan ([`task_answer`](#taskanswer)); anything else
+  is answered by the user, in the parent's chat or the child Session.
 
 ## Limits
 
@@ -877,7 +965,8 @@ shows them; they are not delegated tasks and never reach the parent.
   in its history.
 - An agent's message never releases a held queue.
 - No call mutates an archived Session or a Session wider than its caller.
-- A child's approval is never answered by an agent.
+- An agent never allows a child's approval that its own working Turn
+  could not have run unasked, and one Request takes one answer.
 - The parent's history holds the child entry and delivery Turns, never the
   child's own activity.
 
@@ -1019,9 +1108,10 @@ the app's own data.
 
 Five tools, each with a short description and the parameters below; their
 definitions were measured at about 725 tokens on any provider. GEN-301 adds
-`send_message` and GEN-69 `delegate`, `task_status` and `task_cancel`
+`send_message` and GEN-69 `delegate`, `task_status`, `task_cancel` and
+`task_answer`
 ([tools for delegation and messages](#tools-for-delegation-and-messages)),
-nine in all; probe P3 re-measures the nine and replaces this cap with their
+ten in all; probe P3 re-measures the ten and replaces this cap with their
 cost. Results are MCP `structuredContent` with the same JSON as text. A
 result never exceeds 16 KiB: message text is cut at 4,000 characters with
 `truncated: true`, and lists are paged. Permission levels are the app's, as
@@ -1135,7 +1225,8 @@ Errors are tool results with `isError: true` and
 `caller_not_active`, `session_not_found`, `turn_not_found`,
 `provider_unavailable`, `model_unavailable`, `permission_escalation_denied`,
 `not_admitted`, `request_conflict`, `no_active_turn`, `session_archived`,
-`not_steerable`, `task_not_found`, `limit_reached` and `endpoint_error`
+`not_steerable`, `task_not_found`, `limit_reached`, `already_answered`,
+`request_not_open` and `endpoint_error`
 (an internal failure; the only retryable one). Messages are written for the
 model and say what to do next, such as "call `capabilities` for available
 models".
@@ -1292,8 +1383,14 @@ For delegation and messages, against T3 Code:
 - Archive: a parent with running tasks is refused unless the user chooses
   to archive after they end or to stop them (owner's answer 4); T3 Code
   archives it and disposes the deliveries.
+- Requests: `task_answer` takes the place of T3 Code's
+  `t3_pending_request` for one's own tasks only, its read folded into
+  `task_status`, and departs from it on approvals: T3 Code's agent can
+  answer no approval; here it may deny one, and allow one within its own
+  permission level ([question 7](#open-questions)). No message wakes the
+  parent when its child asks, as T3 Code's question reactor does.
 - Not carried over: T3 Code's `create_threads` batch, `t3_thread_list`, the
-  `activity` read view, `t3_thread_update`, `t3_pending_request`, `restart`
+  `activity` read view, `t3_thread_update`, `restart`
   and `freshContext` send modes, `t3_workflow_stop`, `t3_background_wait`,
   `request_secret`, thread links (`t3-thread://`), scheduled tasks, linked
   environments and remote delegation.
@@ -1351,7 +1448,7 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
 
 ## Open questions
 
-None for the owner. Questions 1 to 6, for
+One for the owner, question 7. Questions 1 to 6, for
 [GEN-69](https://linear.app/gencberke/issue/GEN-69) and
 [GEN-301](https://linear.app/gencberke/issue/GEN-301), each departed from T3
 Code or covered a case it has no answer for. The owner answered them on
@@ -1362,9 +1459,9 @@ Code or covered a case it has no answer for. The owner answered them on
    and `task_cancel` beside `delegate` and `send_message`; the Session
    tools stay as they were; `stop_session` on one's own child is the
    user's Stop there; reading a result through `task_status` acknowledges
-   it. No tool answers a child's question: T3 Code's `t3_pending_request`
-   is a thread tool, not one of its task tools. The endpoint lists nine
-   tools; probe P3 has not re-measured their cost.
+   it. Later the same day the owner agreed to a tool that answers a
+   child's question: built as `task_answer`, a task tool. The endpoint
+   lists ten tools; probe P3 has not re-measured their cost.
 2. **Depth and count limits.** "At first a subagent must not delegate to
    other subagents: depth 1." Built: a delegated child's `delegate` is
    `limit_reached`, and `capabilities` says so. The count limit of eight
@@ -1400,6 +1497,14 @@ Code or covered a case it has no answer for. The owner answered them on
    recovery settles the task before any continuation is armed, so a
    continuation's work is ordinary work in the child and its result does
    not reach the parent.
+
+7. **An agent answering its child's approval** (for the owner). The owner
+   agreed to an agent answering its child's question; T3 Code lets an
+   agent answer no approval. Built meanwhile, as the lead's rule of
+   2026-12-07: the parent's agent may deny a child's approval, and allow
+   one once only while its own Turn is at full access outside Plan
+   ([`task_answer`](#taskanswer)). The alternative is T3 Code's: questions
+   only, every approval the user's.
 
 None for the agent endpoint.
 

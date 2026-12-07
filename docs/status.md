@@ -100,7 +100,10 @@ Use the affected revision and its issue when comparing a changed surface.
   answered the spec's six questions on 2026-12-07; the task tools
   `task_status` and `task_cancel`, depth 1 with eight running tasks per
   tree, the archive blocker with its two engine actions and the child
-  notification rules followed the same day. Slice 7 (2026-12-07) shows a
+  notification rules followed the same day, then `task_answer`: the
+  parent's agent answers its child's question, and may deny an approval
+  or allow one within its own permission level, a departure from T3 Code
+  that waits for the owner (the spec's question 7). Slice 7 (2026-12-07) shows a
   child in its parent's chat: its line with its own provider's mark and
   live progress, its Requests answered from the parent, its own history in
   the Subagents tab, Open Session, and a delivery Turn naming each child; a
