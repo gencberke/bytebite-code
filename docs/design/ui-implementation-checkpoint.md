@@ -143,15 +143,20 @@ the owner on [GEN-302](https://linear.app/gencberke/issue/GEN-302) at
 `onboarding/onboarding:agentsOpenCodeOldVersion` and
 `new-session/new-session:providerPickerOpenCode`. The first run labels an
 older OpenCode "Ready" with a warning where Settings says "Unsupported
-version"; the owner decides whether that stays. The app does not register
-OpenCode yet, so there is no native pair.
+version"; the owner decides whether that stays.
 Since `3d749bb3` (2026-12-07, D-76) every state above shows a dimmed mark
 (one colour, lower fill opacity), and two pending states show OpenCode's one
 mode: `composer/work-modes:openCodeModeMenu`, its menu describing Full access
 without a choice, and `openCodeIdle`, with no Plan control. Before/after
 pictures in light and dark are in
-`artifacts/night-shift/design/gen-302-mark/` (local). The app registers
-OpenCode since slice 4, but no native pair was captured for this change.
+`artifacts/night-shift/design/gen-302-mark/` (local). Native pairs from
+`--ui-parity --case opencode` (2026-12-07) compare `openCodeIdle`,
+`openCodeModeMenu`, `providerPickerOpenCode` and the OpenCode row of
+`ready` with the real app: the mode menu matches; the app shows no effort
+until a Session reports one, lists only the registered providers and
+models, and its Providers page reads "Add account" where the fixture says
+"Add instance". Pictures: `artifacts/night-shift/design/native-2026-12-07/`
+(local).
 
 **Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
 shows one faint line with inline actions in place of its failure notice, the
@@ -261,8 +266,11 @@ wires the child-work composite (pending owner review on GEN-68 and GEN-308)
 for a delegated child: it compares with `session-timeline/child-work:delegatedChild`
 for the line and its detail, `waitingForApproval` for the child's approval
 in the parent's dock, and the end lines of `allStates` for the line that
-opens a delivery Turn, which may stack one per delivered task. The
-comparison so far is scripted DOM against fixtures in Chrome, not native,
+opens a delivery Turn, which may stack one per delivered task. Native
+pairs from `--ui-parity --case delegation` (2026-12-07) compare
+`waitingForApproval`, `delegatedChild` and `deliveryStackedA` with the real
+app: the child's approval sits in the dock above the composer, and the
+detail's usage line names the model as the call named it ("haiku · Low"),
 waiting for the owner on
 [GEN-69](https://linear.app/gencberke/issue/GEN-69).
 
@@ -289,8 +297,10 @@ in `session-list/delegated-archive` are the pending surface for the
 owner's look: the dialog (`dialogOneTaskA`, `dialogSeveralTasksA`,
 `dialogRefusedA`, and `dialogWaitingA` for Archive again while an archive
 waits) and the line after the Turn it was asked at (`waitingA`,
-`notArchivedA`). They are wired on GEN-69; the comparison so far is
-scripted DOM against fixtures in Chrome, not native.
+`notArchivedA`). They are wired on GEN-69; native pairs from
+`--ui-parity --case delegation-archive` (2026-12-07) compare
+`dialogOneTaskA` and `waitingA` with the real app, which match in anatomy
+and copy; `notArchivedA` has no native pair yet.
 
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window

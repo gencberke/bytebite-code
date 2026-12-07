@@ -440,6 +440,13 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   children that ended last, never a working one (`sphyrna-opencode`,
   `only_the_latest_ended_children_are_remembered`).
 
+On the assembled app (`pnpm test:native --built --ui-parity --case opencode`,
+2026-12-07), the same peer's `subagent-stop` scenario shows Full access as
+the one mode with no choice and no Plan control, a Turn whose subagent
+works, a Stop that closes `opencode acp` without `session/cancel` and ends
+the child done, and a follow-up that loads the conversation in a new
+process and completes.
+
 A Session's model report reaches the engine, and the reported efforts are
 offered for the next Turn without a recheck; learned efforts survive a
 restart and are forgotten with their model (`sphyrna-engine::provider_checks`).
