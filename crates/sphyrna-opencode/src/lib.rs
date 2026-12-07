@@ -4,7 +4,7 @@
 //! Checks, the descriptor and the work-mode catalog came with GEN-302 slice
 //! 2; Turns (launch per mode, settings, approvals, questions, Stop and
 //! resume) with slice 4; efforts and labels learned from Sessions with
-//! slice 5.
+//! slice 5; OpenCode's own subagents with slice 4b.
 
 mod catalog;
 mod compatibility;
@@ -12,6 +12,7 @@ mod launch_rules;
 mod model_options;
 mod permission_mode;
 mod request;
+mod subagent;
 mod turn;
 
 use async_trait::async_trait;
@@ -24,7 +25,8 @@ use sphyrna_contracts::{
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
-    execution::{FollowupSettings, PromptGuard, RuntimeReuseKey},
+    background_task::BackgroundChannel,
+    execution::{FollowupSettings, PromptGuard, RuntimeActivity, RuntimeReuseKey},
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable};
@@ -404,6 +406,8 @@ impl Provider for OpenCodeProvider {
             applied: None,
             reported: None,
             prompt_guard: None,
+            children: subagent::Children::default(),
+            background: None,
         }))
     }
 }
@@ -433,6 +437,10 @@ struct AttachedRuntime {
     /// What the Session reported about the model just set, not yet passed on.
     reported: Option<ProviderEvent>,
     prompt_guard: Option<PromptGuard>,
+    /// OpenCode's own subagents, which outlive the Turn that started them.
+    children: subagent::Children,
+    /// Where a child working in the background reports between Turns.
+    background: Option<BackgroundChannel>,
 }
 
 /// OpenCode's effort setting, which exists only once a model offering it is
@@ -455,13 +463,16 @@ impl AttachedRuntime {
 
     /// Initialize, open the conversation and apply the launch settings.
     async fn open(&mut self) -> Result<(), String> {
+        // The opt-in makes every child report its status and work on its
+        // own, never as the conversation's updates.
         let agent = self
             .connection
-            .initialize(
+            .initialize_with_meta(
                 "bytebite-code",
                 "ByteBite Code",
                 env!("CARGO_PKG_VERSION"),
                 true,
+                Some(serde_json::json!({subagent::OPT_IN: true})),
             )
             .await
             .map_err(|failure| format!("OpenCode {}: {}", self.version, failure.into_message()))?;
@@ -609,8 +620,42 @@ async fn stopped(controls: &mut mpsc::UnboundedReceiver<ProviderControl>) -> boo
     }
 }
 
+impl AttachedRuntime {
+    /// Leave the connection between exchanges. With a background channel the
+    /// engine reads it between Turns, so a child's reports are kept;
+    /// without one nothing reads it and its output is drained unread.
+    async fn idle(&mut self) {
+        if self.background.is_none() {
+            self.connection.enter_idle().await;
+        }
+    }
+
+    /// Settle what arrived since the last exchange, passing a child's
+    /// reports to the background channel.
+    async fn leave_idle(&mut self) -> Result<(), String> {
+        let (children, background, workspace) =
+            (&mut self.children, &self.background, &self.launch.workspace);
+        let session = self.session.as_deref();
+        self.connection
+            .leave_idle_observing(|method, params| {
+                if method == subagent::CHILD_UPDATE
+                    && let (Some(session), Some(channel)) = (session, background)
+                {
+                    for event in children.notification(session, params, workspace) {
+                        channel.emit_subagent(event);
+                    }
+                }
+            })
+            .await
+    }
+}
+
 #[async_trait]
 impl ProviderRuntime for AttachedRuntime {
+    fn set_background_channel(&mut self, channel: BackgroundChannel) {
+        self.background = Some(channel);
+    }
+
     fn set_prompt_guard(&mut self, guard: PromptGuard) {
         self.prompt_guard = Some(guard);
     }
@@ -629,7 +674,7 @@ impl ProviderRuntime for AttachedRuntime {
         };
         self.send_reported(events);
         opened?;
-        self.connection.enter_idle().await;
+        self.idle().await;
         Ok(AttachmentStatus::Ready)
     }
 
@@ -643,7 +688,7 @@ impl ProviderRuntime for AttachedRuntime {
         if self.applied.as_ref() == Some(&settings) {
             return Ok(FollowupSettings::Ready);
         }
-        self.connection.leave_idle().await?;
+        self.leave_idle().await?;
         let applied = tokio::select! {
             biased;
             _ = stopped(controls) => None,
@@ -663,7 +708,7 @@ impl ProviderRuntime for AttachedRuntime {
                 Ok(FollowupSettings::Interrupted)
             }
         };
-        self.connection.enter_idle().await;
+        self.idle().await;
         outcome
     }
 
@@ -674,8 +719,28 @@ impl ProviderRuntime for AttachedRuntime {
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
         let result = turn::run_turn(self, &request, controls, events).await;
-        self.connection.enter_idle().await;
+        self.idle().await;
         result
+    }
+
+    /// Between Turns a child working in the background still reports; its
+    /// requests are refused, as no Turn can answer them (GEN-68).
+    async fn wait_for_activity(&mut self) -> RuntimeActivity {
+        let (Some(channel), Some(session)) = (&self.background, self.session.as_deref()) else {
+            return RuntimeActivity::Exited(self.connection.wait_for_exit().await);
+        };
+        let (children, workspace) = (&mut self.children, &self.launch.workspace);
+        let detail = self
+            .connection
+            .wait_for_exit_observing(|method, params| {
+                if method == subagent::CHILD_UPDATE {
+                    for event in children.notification(session, params, workspace) {
+                        channel.emit_subagent(event);
+                    }
+                }
+            })
+            .await;
+        RuntimeActivity::Exited(detail)
     }
 
     async fn wait_for_exit(&mut self) -> String {

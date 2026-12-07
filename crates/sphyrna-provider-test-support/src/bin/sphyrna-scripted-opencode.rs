@@ -18,7 +18,12 @@
 //! (Stop during a command whose end is never reported), `stop-ignored` (a
 //! cancel never answered), `stop-race` (requests already sent when the cancel
 //! arrives; answers after the result go to `late-answers.jsonl`),
-//! `redundant-update`, `large-listings` (models and configuration over
+//! `redundant-update`, `subagent` (a delegation whose child runs a command
+//! that asks, starts a child of its own and ends within the prompt),
+//! `subagent-background` (the child works on after the prompt and asks
+//! between Turns), `subagent-stop` (Stop leaves the child running, as
+//! OpenCode 2.4.5 did), `subagent-failed` (a launch that fails and a child
+//! that fails), `large-listings` (models and configuration over
 //! 64 KiB), `large-version` (a version over 64 KiB), `slow-config` (`debug
 //! config` takes 8 seconds),
 //! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
@@ -37,8 +42,13 @@
 //! Every received line is appended to `received` there; an answer to a
 //! withdrawn request, an always-allow answer or an unexpected frame creates
 //! `violation`; an allowed write creates its file in the session's
-//! workspace; and `launches.jsonl` records each `acp` launch's
-//! `OPENCODE_CONFIG_CONTENT`.
+//! workspace; `launches.jsonl` records each `acp` launch's
+//! `OPENCODE_CONFIG_CONTENT`; and `child-answers.jsonl` the app's reply to
+//! a child's request between Turns.
+//!
+//! Children report as 2.4.5 does (observed): with the client's opt-in
+//! through `opencode/session/child_update`, without it as the conversation's
+//! own updates carrying the child's `_meta`, and without their status.
 
 use serde_json::{Value, json};
 use std::{
@@ -54,6 +64,9 @@ use std::{
 const SESSION: &str = "ses_scripted1";
 const TOOL: &str = "call_tool_1";
 const QUESTION_TOOL: &str = "call_question_1";
+const CHILD: &str = "ses_child1";
+const GRANDCHILD: &str = "ses_grand1";
+const LAUNCH: &str = "call_launch_1";
 const REPLAYED: &str = "REPLAYED HISTORY";
 const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
 const PLAIN_MODEL: &str = "opencode/big-pickle";
@@ -143,6 +156,7 @@ fn main() {
                 effort: None,
                 mode: "build".into(),
                 loaded: false,
+                opted_in: false,
                 prompts: 0,
                 withdrawn: vec![],
                 input: io::stdin().lines(),
@@ -281,6 +295,8 @@ struct Peer {
     effort: Option<String>,
     mode: String,
     loaded: bool,
+    /// Whether `initialize` opted in to child session updates.
+    opted_in: bool,
     prompts: u32,
     /// Requests withdrawn with `$/cancel_request`; none may be answered.
     withdrawn: Vec<Value>,
@@ -346,23 +362,27 @@ impl Peer {
             let id = frame["id"].clone();
             let params = &frame["params"];
             match frame["method"].as_str() {
-                Some("initialize") => reply(
-                    &id,
-                    json!({
-                        "protocolVersion": 1,
-                        "agentCapabilities": {
-                            "loadSession": true,
-                            "promptCapabilities": {"image":true,"embeddedContext":true},
-                            "mcpCapabilities": {"http":true,"sse":false},
-                            "sessionCapabilities": {"close":{},"delete":{},"list":{},"resume":{}},
-                            "_meta": {"opencode/child-session-updates": true}
-                        },
-                        "agentInfo": {"name":"OpenCode","version":"2.4.2"},
-                        "authMethods": [{"id":"opencode-login","name":"Login",
-                            "description":"Run `opencode auth login` in the terminal"}],
-                        "_meta": {"steering": {"supported": true}}
-                    }),
-                ),
+                Some("initialize") => {
+                    self.opted_in = params["clientCapabilities"]["_meta"]["opencode/child-session-updates"]
+                        == true;
+                    reply(
+                        &id,
+                        json!({
+                            "protocolVersion": 1,
+                            "agentCapabilities": {
+                                "loadSession": true,
+                                "promptCapabilities": {"image":true,"embeddedContext":true},
+                                "mcpCapabilities": {"http":true,"sse":false},
+                                "sessionCapabilities": {"close":{},"delete":{},"list":{},"resume":{}},
+                                "_meta": {"opencode/child-session-updates": true}
+                            },
+                            "agentInfo": {"name":"OpenCode","version":"2.4.2"},
+                            "authMethods": [{"id":"opencode-login","name":"Login",
+                                "description":"Run `opencode auth login` in the terminal"}],
+                            "_meta": {"steering": {"supported": true}}
+                        }),
+                    )
+                }
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
                     if params["mcpServers"] != json!([]) {
@@ -654,6 +674,102 @@ impl Peer {
                 let Some(answer) = self.receive() else { return };
                 journal("late-answers.jsonl", &answer);
             }
+            "subagent" => self.subagent(id),
+            "subagent-background" => {
+                self.launch_child(LAUNCH, "Run echo later.");
+                notify(text("agent_message_chunk", "launched"));
+                self.end(id, "end_turn");
+                // The child works on after the prompt (observed with 2.4.5).
+                thread::sleep(Duration::from_millis(300));
+                self.child_work("tool_call", "call_c1", "echo later", "pending", None);
+                send(
+                    json!({"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{
+                        "sessionId":SESSION,"toolCall":self.child_call("call_c1", "echo later"),
+                        "options":options()}}),
+                );
+                let Some(answer) = self.receive() else { return };
+                journal("child-answers.jsonl", &answer);
+                self.child_work(
+                    "tool_call_update",
+                    "call_c1",
+                    "echo later",
+                    "failed",
+                    Some("The user rejected permission to use this specific tool call."),
+                );
+                self.child(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    text("agent_message_chunk", "done later"),
+                );
+                self.child_status(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    json!({"status":"completed"}),
+                );
+            }
+            "subagent-stop" => {
+                self.launch_child(LAUNCH, "Run sleep 30.");
+                self.child_work("tool_call", "call_c1", "sleep 30", "in_progress", None);
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        break;
+                    }
+                }
+                // Stop ends the prompt, not the child (observed with 2.4.5).
+                self.end(id, "cancelled");
+                thread::sleep(Duration::from_millis(300));
+                self.child_work(
+                    "tool_call_update",
+                    "call_c1",
+                    "sleep 30",
+                    "completed",
+                    Some("(no output, exit code 0)"),
+                );
+                self.child(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    text("agent_message_chunk", "slept"),
+                );
+                self.child_status(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    json!({"status":"completed"}),
+                );
+            }
+            "subagent-failed" => {
+                // A launch naming no agent fails without a child.
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"call_launch_bad",
+                              "name":"subagent","title":"subagent","kind":"think",
+                              "status":"pending","rawInput":{}}),
+                );
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":"call_launch_bad",
+                              "status":"failed","kind":"think","title":"subagent",
+                              "rawInput":{"agent":"nope","description":"Bad","prompt":"x"},
+                              "content":text_content("Unknown agent: nope")}),
+                );
+                self.launch_child(LAUNCH, "Run echo.");
+                self.child_status(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    json!({"status":"failed",
+                    "error":{"type":"provider.api","message":"Model unavailable"}}),
+                );
+                notify(text("agent_message_chunk", "The subagent failed."));
+                self.end(id, "end_turn");
+            }
             // An update repeating what the call already holds, inside a reply.
             "redundant-update" => {
                 notify(
@@ -696,6 +812,175 @@ impl Peer {
                 self.end(id, "end_turn");
             }
         }
+    }
+
+    /// One child's status, as OpenCode reports it to a client that opted in;
+    /// without the opt-in no status is sent.
+    fn child_status(&self, child: &str, parent: &str, depth: u32, title: &str, status: Value) {
+        if !self.opted_in {
+            return;
+        }
+        let mut params = json!({"rootSessionId":SESSION,"childSessionId":child,
+                                "parentSessionId":parent,"depth":depth,"title":title,
+                                "type":"status"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(status.as_object().unwrap().clone());
+        send(json!({"jsonrpc":"2.0","method":"opencode/session/child_update","params":params}));
+    }
+
+    /// One update of a child's own work: its `_meta` names the child, and a
+    /// tool call's id and title carry the child's prefix. Without the
+    /// opt-in it is sent as the conversation's own update.
+    fn child(&self, child: &str, parent: &str, depth: u32, title: &str, mut update: Value) {
+        update["_meta"] = json!({"opencode/child-session":
+            {"id":child,"parentID":parent,"depth":depth,"title":title}});
+        if let Some(id) = update["toolCallId"].as_str() {
+            update["toolCallId"] = json!(format!("{child}:{id}"));
+        }
+        if let Some(own) = update["title"].as_str() {
+            update["title"] = json!(format!("{title}: {own}"));
+        }
+        if !self.opted_in {
+            return notify(update);
+        }
+        send(
+            json!({"jsonrpc":"2.0","method":"opencode/session/child_update","params":{
+            "rootSessionId":SESSION,"childSessionId":child,"parentSessionId":parent,
+            "depth":depth,"title":title,"type":"update","update":update}}),
+        );
+    }
+
+    /// The `subagent` call that starts `CHILD`, as 2.4.5 sends it (observed):
+    /// the child is created while the call runs, and the call returns at once
+    /// naming it.
+    fn launch_child(&self, call: &str, prompt: &str) {
+        notify(
+            json!({"sessionUpdate":"tool_call","toolCallId":call,"name":"subagent",
+                      "title":"subagent","kind":"think","status":"pending","rawInput":{}}),
+        );
+        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":call,
+                      "status":"in_progress","kind":"think","title":"subagent",
+                      "rawInput":{"agent":"general","description":"Echo probe","prompt":prompt}}));
+        self.child_status(CHILD, SESSION, 1, "Echo probe", json!({"status":"created"}));
+        notify(
+            json!({"sessionUpdate":"tool_call_update","toolCallId":call,"status":"completed",
+                      "content":text_content(&format!("The subagent is working in the background (sessionID: {CHILD}).")),
+                      "rawOutput":{"metadata":{"sessionID":CHILD,"status":"running"}}}),
+        );
+        self.child_status(CHILD, SESSION, 1, "Echo probe", json!({"status":"running"}));
+    }
+
+    /// A shell call of `CHILD`.
+    fn child_work(&self, kind: &str, id: &str, command: &str, status: &str, output: Option<&str>) {
+        let mut update = json!({"sessionUpdate":kind,"toolCallId":id,"name":"shell",
+                                "title":command,"kind":"execute","status":status,
+                                "rawInput":{"command":command,"cwd":self.cwd}});
+        if let Some(output) = output {
+            update["content"] = text_content(output);
+        }
+        self.child(CHILD, SESSION, 1, "Echo probe", update);
+    }
+
+    /// A child's call as its permission request carries it: the prefixed id,
+    /// its own title and the child's `_meta` (observed with 2.4.5).
+    fn child_call(&self, id: &str, command: &str) -> Value {
+        json!({"toolCallId":format!("{CHILD}:{id}"),"name":"shell","title":command,
+               "kind":"execute","status":"pending",
+               "rawInput":{"command":command,"cwd":self.cwd},
+               "_meta":{"opencode/child-session":
+                   {"id":CHILD,"parentID":SESSION,"depth":1,"title":"Echo probe"}}})
+    }
+
+    /// A delegation within one prompt: the child runs a command that asks,
+    /// starts a child of its own, replies and ends before the parent does.
+    fn subagent(&mut self, id: &Value) {
+        self.launch_child(LAUNCH, "Run echo probe-child.");
+        // A stray update naming the child is never the conversation's reply.
+        let mut stray = text("agent_message_chunk", "LEAKED");
+        stray["_meta"] =
+            json!({"opencode/child-session":{"id":CHILD,"parentID":SESSION,"depth":1}});
+        notify(stray);
+        self.child(
+            CHILD,
+            SESSION,
+            1,
+            "Echo probe",
+            text("agent_thought_chunk", "Running it."),
+        );
+        self.child_work("tool_call", "call_c1", "echo probe-child", "pending", None);
+        match self.ask(json!(0), self.child_call("call_c1", "echo probe-child")) {
+            Answer::Selected(option) if option == "once" => {
+                self.child_work(
+                    "tool_call_update",
+                    "call_c1",
+                    "echo probe-child",
+                    "completed",
+                    Some("probe-child\n"),
+                );
+            }
+            _ => self.violation("the child's command was not allowed"),
+        }
+        // The child starts one of its own.
+        let inner = |update: Value| self.child(CHILD, SESSION, 1, "Echo probe", update);
+        inner(
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_c2","name":"subagent",
+                     "title":"subagent","kind":"think","status":"pending","rawInput":{}}),
+        );
+        inner(
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call_c2",
+                     "status":"in_progress","kind":"think","title":"subagent",
+                     "rawInput":{"agent":"explore","description":"Inner look","prompt":"Look inside."}}),
+        );
+        self.child_status(
+            GRANDCHILD,
+            CHILD,
+            2,
+            "Inner look",
+            json!({"status":"created"}),
+        );
+        inner(
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call_c2","status":"completed",
+                     "rawOutput":{"metadata":{"sessionID":GRANDCHILD,"status":"running"}}}),
+        );
+        self.child_status(
+            GRANDCHILD,
+            CHILD,
+            2,
+            "Inner look",
+            json!({"status":"running"}),
+        );
+        self.child(
+            GRANDCHILD,
+            CHILD,
+            2,
+            "Inner look",
+            text("agent_message_chunk", "inner done"),
+        );
+        self.child_status(
+            GRANDCHILD,
+            CHILD,
+            2,
+            "Inner look",
+            json!({"status":"completed"}),
+        );
+        self.child(
+            CHILD,
+            SESSION,
+            1,
+            "Echo probe",
+            text("agent_message_chunk", "probe-child"),
+        );
+        self.child_status(
+            CHILD,
+            SESSION,
+            1,
+            "Echo probe",
+            json!({"status":"completed"}),
+        );
+        notify(text("agent_message_chunk", "launched"));
+        self.end(id, "end_turn");
     }
 
     /// A `write` as OpenCode announces it: pending with an empty input, then

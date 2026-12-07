@@ -254,6 +254,15 @@ impl Connection {
     /// Resume consuming output before the next exchange. Frames the agent sent
     /// while idle are settled here and never reach that exchange.
     pub async fn leave_idle(&mut self) -> Result<(), String> {
+        self.leave_idle_observing(|_, _| {}).await
+    }
+
+    /// `leave_idle`, handing each notification sent while idle to `notified`
+    /// with its method and params.
+    pub async fn leave_idle_observing(
+        &mut self,
+        mut notified: impl FnMut(&str, &Value),
+    ) -> Result<(), String> {
         let mut requests = vec![];
         let mut invalid = None;
         let agent = &self.agent;
@@ -261,6 +270,7 @@ impl Connection {
             .output
             .before_prompt(|bytes| match decode(agent, bytes) {
                 Ok(Some(Incoming::Request { id, .. })) => requests.push(id),
+                Ok(Some(Incoming::Notification { method, params })) => notified(&method, &params),
                 Ok(_) => {}
                 Err(error) => {
                     invalid.get_or_insert(error);
@@ -281,6 +291,16 @@ impl Connection {
 
     /// Watch an idle connection until the agent is gone. Cancel-safe.
     pub async fn wait_for_exit(&mut self) -> String {
+        self.wait_for_exit_observing(|_, _| {}).await
+    }
+
+    /// `wait_for_exit`, handing each notification to `notified` with its
+    /// method and params. Requests are still refused: no prompt is running.
+    /// Cancel-safe.
+    pub async fn wait_for_exit_observing(
+        &mut self,
+        mut notified: impl FnMut(&str, &Value),
+    ) -> String {
         let mut monitor = time::interval_at(time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
         monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
@@ -294,7 +314,8 @@ impl Connection {
                             return error;
                         }
                     }
-                    Ok(_) => {}
+                    Ok(Incoming::Notification { method, params }) => notified(&method, &params),
+                    Ok(Incoming::Response { .. }) => {}
                 },
                 _ = monitor.tick() => {
                     if self.job.root_exited() {

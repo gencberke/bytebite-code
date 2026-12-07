@@ -10,7 +10,7 @@ use sphyrna_opencode::{ExecutableSearch, OpenCodeProvider};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
     execution::run_single_turn,
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, SubagentEvent},
 };
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
@@ -432,10 +432,12 @@ async fn a_first_turn_launches_with_the_ask_rules_and_streams_one_reply() {
     );
     let initialize = &received[0]["params"];
     assert_eq!(initialize["protocolVersion"], 1);
+    // The app opts in to child sessions' own updates (slice 4b).
     assert_eq!(
         initialize["clientCapabilities"],
         json!({"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
-               "elicitation":{"form":{}}})
+               "elicitation":{"form":{}},
+               "_meta":{"opencode/child-session-updates":true}})
     );
     assert_eq!(initialize["clientInfo"]["title"], "ByteBite Code");
     assert_eq!(received[1]["params"]["mcpServers"], json!([]));
@@ -1350,4 +1352,218 @@ async fn model_and_configuration_listings_over_64_kib_are_read() {
             .unwrap_err(),
         "OpenCode check output exceeds 64 KiB"
     );
+}
+
+/// Every report about OpenCode's own subagents, in order.
+fn subagents(events: &[ProviderEvent]) -> Vec<&SubagentEvent> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::Subagent { event } => Some(event),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The events a child's own work produced, unwrapped.
+fn child_work<'a>(events: &'a [ProviderEvent], child: &str) -> Vec<&'a ProviderEvent> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::Child {
+                child: owner,
+                event,
+            } if owner == child => Some(&**event),
+            _ => None,
+        })
+        .collect()
+}
+
+/// GEN-68 on OpenCode: a `subagent` call is the child it starts, not a tool
+/// row. The child's thought, command, approval and reply are its own, a child
+/// it starts is its child, and nothing a child says joins the parent's reply,
+/// also when an update naming the child arrives as the conversation's own.
+#[tokio::test]
+async fn a_subagent_is_a_child_whose_work_and_approval_are_its_own() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent");
+    let (controls, mut events, task) = fixture.start();
+    let (before, asked) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Child { event, .. } if matches!(**event, ProviderEvent::Approval { .. }))
+    })
+    .await;
+    let ProviderEvent::Child { child, event } = &asked else {
+        unreachable!()
+    };
+    assert_eq!(child, "ses_child1", "the child's request is the child's");
+    let ProviderEvent::Approval {
+        reference,
+        item_reference,
+        ..
+    } = &**event
+    else {
+        unreachable!()
+    };
+    assert_eq!(item_reference, "ses_child1:call_c1");
+    answer(&controls, reference, "allow");
+    let (after, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let events: Vec<_> = before
+        .into_iter()
+        .chain([asked.clone()])
+        .chain(after)
+        .collect();
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["launched"]);
+    assert!(
+        !format!("{events:?}").contains("LEAKED"),
+        "an update naming the child never joins the parent's reply"
+    );
+
+    let reports = subagents(&events);
+    let first = reports[0];
+    assert_eq!(first.reference, "ses_child1");
+    assert_eq!(first.parent, None);
+    assert_eq!(first.title.as_deref(), Some("Echo probe"));
+    assert_eq!(first.role.as_deref(), Some("general"));
+    assert_eq!(first.brief.as_deref(), Some("Run echo probe-child."));
+    assert_eq!(first.state, Some(SubagentState::Running));
+    let inner = reports
+        .iter()
+        .find(|report| report.reference == "ses_grand1")
+        .expect("the child's own child");
+    assert_eq!(inner.parent.as_deref(), Some("ses_child1"));
+    assert_eq!(inner.brief.as_deref(), Some("Look inside."));
+    for child in ["ses_child1", "ses_grand1"] {
+        assert_eq!(
+            reports
+                .iter()
+                .filter(|report| report.reference == child)
+                .filter_map(|report| report.state)
+                .last(),
+            Some(SubagentState::Completed),
+            "{child}"
+        );
+    }
+    assert!(
+        reports.iter().all(|report| report.background.is_none()),
+        "children that ended are no background work"
+    );
+
+    // The launch is no tool row, and the child's calls are not the parent's.
+    assert!(work(&events, "call_launch_1").is_empty());
+    assert!(work(&events, "ses_child1:call_c1").is_empty());
+    let child = child_work(&events, "ses_child1");
+    let command = child
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                reference,
+                work: Some(work),
+                completed,
+                ..
+            } if reference == "ses_child1:call_c1" => Some((*completed, work)),
+            _ => None,
+        })
+        .last()
+        .expect("the child's command");
+    assert!(command.0);
+    assert_eq!(command.1.title, "echo probe-child");
+    assert_eq!(command.1.status, WorkStatus::Succeeded);
+    assert_eq!(command.1.output, "probe-child\n");
+    let said = |events: &[&ProviderEvent], kind: ItemKind| -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::ItemUpdated {
+                    completed: true,
+                    item_kind,
+                    text,
+                    ..
+                } if *item_kind == kind => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(said(&child, ItemKind::Reasoning), ["Running it."]);
+    assert_eq!(said(&child, ItemKind::AssistantMessage), ["probe-child"]);
+    assert_eq!(
+        said(
+            &child_work(&events, "ses_grand1"),
+            ItemKind::AssistantMessage
+        ),
+        ["inner done"]
+    );
+    assert!(
+        !child.iter().any(|event| matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference.ends_with("call_c2"))),
+        "the child's own launch is no tool row either"
+    );
+    let answered = fixture.responses();
+    assert_eq!(answered.len(), 1);
+    assert_eq!(answered[0]["id"], 0);
+    assert_eq!(answered[0]["result"]["outcome"]["optionId"], "once");
+    assert_eq!(fixture.violation(), None);
+}
+
+/// A launch that fails starts no child and is shown as the failed call it
+/// is; a child OpenCode reports failed ends failed with OpenCode's reason.
+#[tokio::test]
+async fn a_failed_launch_is_its_call_and_a_failed_child_keeps_its_reason() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-failed");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let (_, launch) = *work(&events, "call_launch_bad").last().unwrap();
+    assert_eq!(launch.status, WorkStatus::Failed);
+    assert_eq!(launch.output, "Unknown agent: nope");
+    let reports = subagents(&events);
+    assert!(
+        reports
+            .iter()
+            .all(|report| report.reference == "ses_child1")
+    );
+    let ended = reports.last().unwrap();
+    assert_eq!(ended.state, Some(SubagentState::Failed));
+    assert_eq!(ended.failure.as_deref(), Some("Model unavailable"));
+    assert_eq!(replies(&events), ["The subagent failed."]);
+}
+
+/// OpenCode ends the prompt on Stop and keeps its child working (observed
+/// with 2.4.5), so the child is not stopped with the Turn: it is marked as
+/// background work before the Turn ends, its running call still its own.
+#[tokio::test]
+async fn stop_leaves_a_working_child_in_the_background() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-stop");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::Child { event, .. }
+            if matches!(&**event, ProviderEvent::ItemUpdated { reference, .. } if reference == "ses_child1:call_c1"))
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    let background = events
+        .iter()
+        .position(|event| {
+            matches!(event, ProviderEvent::Subagent { event }
+            if event.reference == "ses_child1" && event.background == Some(true))
+        })
+        .expect("the child is background work");
+    let terminal = events
+        .iter()
+        .position(|event| matches!(event, ProviderEvent::Terminal { .. }))
+        .unwrap();
+    assert!(background < terminal, "marked before the Turn ends");
+    assert!(
+        !subagents(&events)
+            .iter()
+            .any(|report| report.state == Some(SubagentState::Stopped)),
+        "Stop does not end the child"
+    );
+    assert!(fixture.methods().contains(&"session/cancel".to_owned()));
 }

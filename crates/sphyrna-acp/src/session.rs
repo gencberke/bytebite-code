@@ -103,12 +103,30 @@ impl Connection {
         version: &str,
         answers_forms: bool,
     ) -> Result<Agent, CallFailure> {
+        self.initialize_with_meta(name, title, version, answers_forms, None)
+            .await
+    }
+
+    /// `initialize` with the agent-specific client capabilities in `meta`,
+    /// sent as `clientCapabilities._meta`, such as OpenCode's opt-in to its
+    /// child sessions' updates.
+    pub async fn initialize_with_meta(
+        &mut self,
+        name: &str,
+        title: &str,
+        version: &str,
+        answers_forms: bool,
+        meta: Option<Value>,
+    ) -> Result<Agent, CallFailure> {
         let mut capabilities = json!({
             "fs": {"readTextFile": false, "writeTextFile": false},
             "terminal": false
         });
         if answers_forms {
             capabilities["elicitation"] = json!({"form": {}});
+        }
+        if let Some(meta) = meta {
+            capabilities["_meta"] = meta;
         }
         let mut reply = self
             .call(

@@ -514,6 +514,209 @@ async fn a_command_stopped_mid_run_is_saved_interrupted() {
     engine.shutdown().await;
 }
 
+/// The Session's subagent entries, in the order they were recorded.
+fn children(engine: &Engine, session: &str) -> Vec<sphyrna_contracts::Item> {
+    engine
+        .detail(session)
+        .unwrap()
+        .session
+        .items
+        .into_iter()
+        .filter(|item| item.kind == ItemKind::Subagent)
+        .collect()
+}
+
+/// The completed text of one kind that a child's own work holds.
+fn child_said(engine: &Engine, session: &str, child: &str, kind: ItemKind) -> Vec<String> {
+    engine
+        .detail(session)
+        .unwrap()
+        .session
+        .items
+        .into_iter()
+        .filter(|item| item.kind == kind && item.child_item_id.as_deref() == Some(child))
+        .map(|item| item.text)
+        .collect()
+}
+
+/// GEN-68 on OpenCode (slice 4b): the delegation is a child of the parent's
+/// Turn, its approval is asked for the child, its command and reply are its
+/// own, the child it starts is its child, and the parent's reply holds none of
+/// it. The children and their work are history after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delegation_is_a_child_with_its_own_work_also_after_a_restart() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let control = || engine.read_session_control(&session).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let child = children(&engine, &session)[0].clone();
+    let subagent = child.subagent.clone().unwrap();
+    assert_eq!(subagent.title, "Echo probe");
+    assert_eq!(subagent.role.as_deref(), Some("general"));
+    assert_eq!(subagent.brief.as_deref(), Some("Run echo probe-child."));
+    assert_eq!(subagent.state, SubagentState::Running);
+    let request = control().pending_requests[0].clone();
+    assert_eq!(request.child_item_id.as_deref(), Some(child.id.as_str()));
+    let answer = engine.dispatch(Command::AnswerRequest {
+        command_id: "allow-child".into(),
+        session_id: session.clone(),
+        request_id: request.id.clone(),
+        option_id: "allow".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+
+    let check = |engine: &Engine| {
+        let entries = children(engine, &session);
+        assert_eq!(entries.len(), 2, "the child and its own child");
+        assert!(
+            entries.iter().all(|entry| {
+                entry.subagent.as_ref().unwrap().state == SubagentState::Completed
+            })
+        );
+        let inner = &entries[1];
+        assert_eq!(
+            inner.subagent.as_ref().unwrap().brief.as_deref(),
+            Some("Look inside.")
+        );
+        assert_eq!(
+            child_said(engine, &session, &inner.id, ItemKind::AssistantMessage),
+            ["inner done"]
+        );
+        assert_eq!(
+            child_said(engine, &session, &child.id, ItemKind::AssistantMessage),
+            ["probe-child"]
+        );
+        let saved = engine.detail(&session).unwrap().session;
+        let command = saved
+            .items
+            .iter()
+            .find(|item| item.kind == ItemKind::CommandExecution)
+            .unwrap();
+        assert_eq!(command.child_item_id.as_deref(), Some(child.id.as_str()));
+        assert_eq!(command.work.as_ref().unwrap().status, WorkStatus::Succeeded);
+        let replies: Vec<_> = saved
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::AssistantMessage && item.child_item_id.is_none())
+            .map(|item| item.text.as_str())
+            .collect();
+        assert_eq!(replies, ["launched"]);
+        assert!(saved.items.iter().all(|item| !item.text.contains("LEAKED")));
+    };
+    check(&engine);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = fixture.open();
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    check(&engine);
+    engine.shutdown().await;
+}
+
+/// OpenCode's children run on after the prompt (observed with 2.4.5): the
+/// child stays running as background work when its Turn completes, reports
+/// its later work between Turns, and ends with OpenCode's word. A request it
+/// makes between Turns has no Turn to answer it and is refused (GEN-68).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_child_reports_between_turns_until_it_ends() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-background");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+    let ended = || {
+        children(&engine, &session)
+            .first()
+            .is_some_and(|child| child.subagent.as_ref().unwrap().state == SubagentState::Completed)
+    };
+    wait(ended).await;
+    let child = children(&engine, &session)[0].clone();
+    assert!(
+        child.subagent.as_ref().unwrap().background,
+        "the child outlived its Turn as background work"
+    );
+    assert_eq!(
+        child_said(&engine, &session, &child.id, ItemKind::AssistantMessage),
+        ["done later"]
+    );
+    let saved = engine.detail(&session).unwrap().session;
+    let command = saved
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::CommandExecution)
+        .unwrap();
+    assert_eq!(command.child_item_id.as_deref(), Some(child.id.as_str()));
+    assert_eq!(command.work.as_ref().unwrap().status, WorkStatus::Failed);
+    assert!(
+        saved.requests.is_empty(),
+        "no Request was shown between Turns"
+    );
+    let answers = fs::read_to_string(fixture.control.join("child-answers.jsonl")).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(answers.trim()).unwrap();
+    assert_eq!(answer["id"], 1);
+    assert!(answer.get("error").is_some(), "refused: {answer}");
+    assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
+}
+
+/// Stop ends the Turn but not OpenCode's child (observed with 2.4.5): the
+/// child keeps running in the background and its command ends as OpenCode
+/// reports it, not as stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_leaves_the_child_running_until_opencode_ends_it() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-stop");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let running = || {
+        engine.detail(&session).is_ok_and(|detail| {
+            detail
+                .session
+                .items
+                .iter()
+                .any(|item| item.kind == ItemKind::CommandExecution)
+        })
+    };
+    wait(running).await;
+    let turn = engine.detail(&session).unwrap().session.turns[0].id.clone();
+    let stopped = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(stopped.accepted, "{stopped:?}");
+    wait_turn(&engine, &session, 1).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
+    let ended = || {
+        children(&engine, &session)
+            .first()
+            .is_some_and(|child| child.subagent.as_ref().unwrap().state == SubagentState::Completed)
+    };
+    wait(ended).await;
+    let child = children(&engine, &session)[0].clone();
+    let saved = engine.detail(&session).unwrap().session;
+    let command = saved
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::CommandExecution)
+        .unwrap();
+    assert!(command.completed);
+    assert_eq!(command.work.as_ref().unwrap().status, WorkStatus::Succeeded);
+    assert_eq!(
+        child_said(&engine, &session, &child.id, ItemKind::AssistantMessage),
+        ["slept"]
+    );
+    engine.shutdown().await;
+}
+
 /// Stop and Quit while the launch still reads the user's configuration end
 /// it at once: neither waits for the read, and Stop starts no `opencode acp`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -776,18 +979,22 @@ mod live {
         }
 
         /// Remove the conversations the case opened from OpenCode's own list,
-        /// through `session/delete` in a process this test owns, so nothing
-        /// starts OpenCode's background service.
+        /// its subagents' first, through `session/delete` in a process this
+        /// test owns, so nothing starts OpenCode's background service.
         async fn finish(self, sessions: &[&str]) {
-            let references: Vec<String> = sessions
-                .iter()
-                .filter_map(|session| {
-                    self.engine
-                        .detail(session)
-                        .ok()
-                        .and_then(|detail| detail.session.provider_conversation_reference)
-                })
-                .collect();
+            let mut references: Vec<String> = vec![];
+            for session in sessions {
+                let Ok(detail) = self.engine.detail(session) else {
+                    continue;
+                };
+                // A child's entry names its OpenCode session last.
+                references.extend(detail.session.items.iter().filter_map(|item| {
+                    let reference = item.provider_reference.as_deref()?;
+                    item.subagent.as_ref()?;
+                    reference.rsplit('\u{1f}').next().map(str::to_owned)
+                }));
+                references.extend(detail.session.provider_conversation_reference);
+            }
             self.engine.shutdown().await;
             let executable = ExecutableSearch::environment()
                 .resolve(&sphyrna_runtime_executable())
@@ -1043,6 +1250,60 @@ mod live {
         assert!(
             replies.iter().any(|reply| reply.contains("Blue")),
             "{replies:?}"
+        );
+    }
+
+    /// OL6: one delegation to a subagent, and Stop while it runs. Full access,
+    /// so the child's command runs without a Request between Turns.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live: runs real OpenCode Turns"]
+    async fn live_subagent_delegation_with_stop_while_it_runs() {
+        use sphyrna_contracts::SubagentState;
+        let live = Live::new().await;
+        live.modes("full-access");
+        let session = live.start(
+            "Use the subagent tool exactly once: start a `general` subagent with the \
+             description `Sleep probe` and the prompt `Run the shell command: sleep 20. \
+             Then reply: slept.` After launching it, reply with the single word: launched.",
+        );
+        let child = || {
+            live.engine
+                .detail(&session)
+                .unwrap()
+                .session
+                .items
+                .into_iter()
+                .find(|item| item.kind == ItemKind::Subagent)
+        };
+        wait_long(TURN_LIMIT, || child().is_some()).await;
+        let turn = live.engine.detail(&session).unwrap().session.turns[0].clone();
+        let stop = live.engine.dispatch(Command::Interrupt {
+            command_id: "stop".into(),
+            session_id: session.clone(),
+            turn_id: turn.id,
+        });
+        println!(
+            "LIVE OL6: Stop while the child runs accepted={}",
+            stop.accepted
+        );
+        live.settled_or_asking(&session, 1, false).await;
+        live.record("OL6 after the Turn", &session);
+        wait_long(Duration::from_secs(150), || {
+            child().is_some_and(|item| item.subagent.unwrap().state.is_terminal())
+        })
+        .await;
+        live.record("OL6 after the child", &session);
+        let entry = child().unwrap();
+        let subagent = entry.subagent.clone().unwrap();
+        println!("LIVE OL6 child: {subagent:?}");
+        let finished = subagent.state;
+        live.finish(&[&session]).await;
+        assert_eq!(finished, SubagentState::Completed);
+        assert_eq!(subagent.role.as_deref(), Some("general"));
+        assert!(
+            subagent
+                .brief
+                .is_some_and(|brief| brief.contains("sleep 20"))
         );
     }
 }

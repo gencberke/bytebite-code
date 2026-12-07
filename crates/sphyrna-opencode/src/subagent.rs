@@ -1,0 +1,649 @@
+//! OpenCode's own subagents (GEN-68, docs/specs/provider-subagents.md; spec
+//! `opencode.md`, Subagents). A child is an OpenCode session whose parent is
+//! the conversation or another child. Once the client opts in at
+//! `initialize`, every child reports through `opencode/session/child_update`:
+//! its status, and its own session updates with tool call ids prefixed
+//! `<child>:`. Its permission requests and question forms come through the
+//! ordinary methods on the root conversation, naming the child.
+//!
+//! Children run in the background: the `subagent` tool returns at once, the
+//! prompt ends while a child still works, and Stop does not end a child
+//! (observed with 2.4.5). Their state therefore lives with the runtime, not
+//! with one Turn, and their reports between Turns go through the runtime's
+//! background channel.
+
+use crate::turn::with_diff;
+use serde_json::{Value, json};
+use sphyrna_acp::{SessionUpdate, Streams, ToolCalls, session_update, tool_item};
+use sphyrna_contracts::{ItemKind, SubagentState, WorkStatus};
+use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    path::Path,
+};
+use tokio::sync::mpsc;
+
+/// The `initialize` client capability that opts in to child updates.
+pub(crate) const OPT_IN: &str = "opencode/child-session-updates";
+/// The notification each child reports through once the client opted in.
+pub(crate) const CHILD_UPDATE: &str = "opencode/session/child_update";
+/// The `_meta` entry naming the child an update or request belongs to.
+const CHILD_META: &str = "opencode/child-session";
+/// The tool OpenCode delegates with, input `{agent, description, prompt,
+/// model?, sessionID?}` (observed with 2.4.5).
+const LAUNCH_TOOL: &str = "subagent";
+const QUESTION_TOOL: &str = "question";
+
+/// The child an update or a request's tool call names in its `_meta`.
+pub(crate) fn child_meta(value: &Value) -> Option<&Value> {
+    value["_meta"]
+        .get(CHILD_META)
+        .filter(|meta| meta["id"].as_str().is_some_and(|id| !id.is_empty()))
+}
+
+fn text(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// The runtime's children, known by their OpenCode session id, which is
+/// also their reference.
+#[derive(Default)]
+pub(crate) struct Children {
+    known: HashMap<String, Child>,
+    /// `subagent` calls by call id, until each names the child it started.
+    launches: ToolCalls,
+    /// The caller of each launch (`None` for the conversation itself) and
+    /// the child it was first linked to.
+    launch_links: HashMap<String, (Option<String>, Option<String>)>,
+    /// Edit diffs from a child's permission requests, by call id; the
+    /// call's later updates carry none.
+    diffs: HashMap<String, Vec<Value>>,
+    /// Child calls the user denied.
+    denied: HashSet<String>,
+    /// Child calls that asked a question, which are no work.
+    questions: HashSet<String>,
+}
+
+struct Child {
+    title: Option<String>,
+    /// Whether OpenCode has not yet reported its end.
+    open: bool,
+    streams: Streams,
+    tools: ToolCalls,
+}
+
+/// What became of one update of a `subagent` call.
+pub(crate) enum Launch {
+    /// It is shown as the child it started, with these reports.
+    Child(Vec<ProviderEvent>),
+    /// It failed without starting a child; it is shown as the tool call it
+    /// is, with everything reported so far.
+    Failed(Value),
+}
+
+impl Children {
+    /// Whether `fields` is an update of a `subagent` call.
+    pub fn is_launch(&self, id: &str, fields: &Value) -> bool {
+        fields["name"] == LAUNCH_TOOL || self.launch_links.contains_key(id)
+    }
+
+    /// One update of a `subagent` call from `caller` (`None` for the
+    /// conversation). Its result names the child, which shows the call; a
+    /// follow-up to an earlier child names that child in its input.
+    pub fn launch(&mut self, id: &str, fields: &Value, caller: Option<&str>) -> Launch {
+        self.launch_links
+            .entry(id.into())
+            .or_insert_with(|| (caller.map(str::to_owned), None));
+        let call = self.launches.merge(id, fields).clone();
+        if call.status() == "failed" {
+            self.launches.remove(id);
+            self.launch_links.remove(id);
+            return Launch::Failed(call.fields().clone());
+        }
+        let mut events = vec![];
+        let follow_up = text(&call.raw_input()["sessionID"]);
+        let started = text(&call.raw_output()["metadata"]["sessionID"]).or(follow_up.clone());
+        if let Some(child) = started {
+            let link = &mut self.launch_links.get_mut(id).unwrap().1;
+            if link.as_deref() != Some(child.as_str()) {
+                *link = Some(child.clone());
+                self.observe(&child, caller.map(str::to_owned), None, &mut events);
+                // A follow-up is new work for the child, not its brief.
+                if follow_up.is_none() {
+                    events.push(facts(&child, call.raw_input()));
+                }
+            }
+        }
+        if call.ended() {
+            self.launches.remove(id);
+            self.launch_links.remove(id);
+        }
+        Launch::Child(events)
+    }
+
+    /// Record a child seen for the first time, as running. It takes the
+    /// brief and role of the one launch from its caller not yet linked.
+    fn observe(
+        &mut self,
+        child: &str,
+        parent: Option<String>,
+        title: Option<String>,
+        events: &mut Vec<ProviderEvent>,
+    ) {
+        if self.known.contains_key(child) {
+            return;
+        }
+        let pending: Vec<&String> = self
+            .launch_links
+            .iter()
+            .filter(|(_, (caller, linked))| *caller == parent && linked.is_none())
+            .map(|(id, _)| id)
+            .collect();
+        let launch = match pending.as_slice() {
+            [id] => Some((*id).clone()),
+            _ => None,
+        };
+        let mut event = SubagentEvent {
+            reference: child.into(),
+            parent: parent.clone(),
+            title: title.clone(),
+            state: Some(SubagentState::Running),
+            ..SubagentEvent::default()
+        };
+        if let Some(id) = launch {
+            let input = self
+                .launches
+                .get(&id)
+                .map(|call| call.raw_input().clone())
+                .unwrap_or_default();
+            fill(&mut event, &input);
+            self.launch_links.get_mut(&id).unwrap().1 = Some(child.into());
+        }
+        self.known.insert(
+            child.into(),
+            Child {
+                title,
+                open: true,
+                streams: Streams::default(),
+                tools: ToolCalls::default(),
+            },
+        );
+        events.push(ProviderEvent::Subagent { event });
+    }
+
+    /// One `child_update` notification, as events. `root` is this runtime's
+    /// conversation; a notification for another is no child of it.
+    pub fn notification(
+        &mut self,
+        root: &str,
+        params: &Value,
+        workspace: &Path,
+    ) -> Vec<ProviderEvent> {
+        let mut events = vec![];
+        let (Some(child), Some(true)) = (
+            text(&params["childSessionId"]),
+            params["rootSessionId"].as_str().map(|id| id == root),
+        ) else {
+            return events;
+        };
+        let parent = text(&params["parentSessionId"]).filter(|parent| parent != root);
+        self.observe(&child, parent, text(&params["title"]), &mut events);
+        match params["type"].as_str() {
+            Some("status") => match params["status"].as_str() {
+                Some("running") => {
+                    let known = self.known.get_mut(&child).unwrap();
+                    if !known.open {
+                        // New work on a child that had ended: a follow-up.
+                        known.open = true;
+                        events.push(ProviderEvent::Subagent {
+                            event: SubagentEvent {
+                                reference: child,
+                                state: Some(SubagentState::Running),
+                                reopen: true,
+                                ..SubagentEvent::default()
+                            },
+                        });
+                    }
+                }
+                Some("completed") => self.end(
+                    &child,
+                    SubagentState::Completed,
+                    None,
+                    workspace,
+                    &mut events,
+                ),
+                Some("interrupted") => {
+                    self.end(&child, SubagentState::Stopped, None, workspace, &mut events)
+                }
+                Some("failed") => {
+                    let error = &params["error"];
+                    let failure = text(&error["message"])
+                        .or_else(|| text(error))
+                        .or_else(|| text(&error["data"]["message"]));
+                    self.end(
+                        &child,
+                        SubagentState::Failed,
+                        failure,
+                        workspace,
+                        &mut events,
+                    );
+                }
+                _ => {}
+            },
+            Some("update") => self.update(&child, &params["update"], workspace, &mut events),
+            _ => {}
+        }
+        events
+    }
+
+    /// The child a request's tool call belongs to, recording it first if it
+    /// is new: the child its `_meta` names, else the known child its id's
+    /// prefix names.
+    pub fn owner(
+        &mut self,
+        root: &str,
+        tool_call: &Value,
+        tool_call_id: &str,
+        events: &mut Vec<ProviderEvent>,
+    ) -> Option<String> {
+        if let Some(meta) = child_meta(tool_call) {
+            let child = meta["id"].as_str().unwrap_or_default().to_owned();
+            let parent = text(&meta["parentID"]).filter(|parent| parent != root);
+            self.observe(&child, parent, text(&meta["title"]), events);
+            return Some(child);
+        }
+        self.prefixed(tool_call_id)
+    }
+
+    /// The known child a call id's prefix names.
+    pub fn prefixed(&self, tool_call_id: &str) -> Option<String> {
+        let (prefix, _) = tool_call_id.split_once(':')?;
+        self.known.contains_key(prefix).then(|| prefix.to_owned())
+    }
+
+    pub fn keep_diffs(&mut self, tool_call_id: &str, diffs: Vec<Value>) {
+        self.diffs.insert(tool_call_id.into(), diffs);
+    }
+
+    pub fn deny(&mut self, tool_call_id: &str) {
+        self.denied.insert(tool_call_id.into());
+    }
+
+    pub fn ask_question(&mut self, tool_call_id: &str) {
+        self.questions.insert(tool_call_id.into());
+    }
+
+    /// One update of a child's own work, as that child's events.
+    fn update(
+        &mut self,
+        child: &str,
+        update: &Value,
+        workspace: &Path,
+        events: &mut Vec<ProviderEvent>,
+    ) {
+        let params = json!({"sessionId": child, "update": update});
+        let Ok((_, update)) = session_update(&params) else {
+            return;
+        };
+        match update {
+            SessionUpdate::MessageChunk { text, message_id } => {
+                self.work(child, events, |known, sender| {
+                    known
+                        .streams
+                        .chunk(ItemKind::AssistantMessage, message_id, text, sender);
+                });
+            }
+            SessionUpdate::ThoughtChunk { text, message_id } => {
+                self.work(child, events, |known, sender| {
+                    known
+                        .streams
+                        .chunk(ItemKind::Reasoning, message_id, text, sender);
+                });
+            }
+            SessionUpdate::ToolCall { id, fields } => {
+                if self.is_launch(id, fields) {
+                    match self.launch(id, fields, Some(child)) {
+                        Launch::Child(launched) => events.extend(launched),
+                        Launch::Failed(call) => self.tool_call(child, id, &call, workspace, events),
+                    }
+                    return;
+                }
+                if fields["name"] == QUESTION_TOOL {
+                    self.questions.insert(id.into());
+                }
+                if !self.questions.contains(id) {
+                    self.tool_call(child, id, fields, workspace, events);
+                }
+            }
+            // A child's plan, usage and commands are not shown.
+            _ => {}
+        }
+    }
+
+    /// A child's tool call as its Item, the child's title prefix removed
+    /// from the call's own title.
+    pub fn tool_call(
+        &mut self,
+        child: &str,
+        id: &str,
+        fields: &Value,
+        workspace: &Path,
+        events: &mut Vec<ProviderEvent>,
+    ) {
+        let denied = self.denied.contains(id);
+        let diffs = self.diffs.get(id).cloned();
+        let mut ended = false;
+        self.work(child, events, |known, sender| {
+            if known.tools.repeats(id, fields) {
+                return;
+            }
+            known.streams.finish(sender);
+            let call = known.tools.merge(id, fields);
+            let fields = untitled(call.fields(), known.title.as_deref());
+            let shown = with_diff(&fields, diffs.as_ref());
+            let (item_kind, text, work) = tool_item::item(&shown, workspace, denied);
+            ended = call.ended();
+            let _ = sender.send(ProviderEvent::ItemUpdated {
+                completed: ended,
+                reference: id.into(),
+                item_kind,
+                text,
+                work: Some(work),
+            });
+            if ended {
+                known.tools.remove(id);
+            }
+        });
+        if ended {
+            self.diffs.remove(id);
+        }
+    }
+
+    /// Run `change` on a known child and wrap what it emits as that child's.
+    fn work(
+        &mut self,
+        child: &str,
+        events: &mut Vec<ProviderEvent>,
+        change: impl FnOnce(&mut Child, &mpsc::UnboundedSender<ProviderEvent>),
+    ) {
+        let Some(known) = self.known.get_mut(child) else {
+            return;
+        };
+        let (sender, mut emitted) = mpsc::unbounded_channel();
+        change(known, &sender);
+        drop(sender);
+        while let Ok(event) = emitted.try_recv() {
+            events.push(ProviderEvent::Child {
+                child: child.into(),
+                event: Box::new(event),
+            });
+        }
+    }
+
+    /// OpenCode reported the child's end. Its open reply closes and a call it
+    /// never ended settles with it.
+    fn end(
+        &mut self,
+        child: &str,
+        state: SubagentState,
+        failure: Option<String>,
+        workspace: &Path,
+        events: &mut Vec<ProviderEvent>,
+    ) {
+        let status = if state == SubagentState::Stopped {
+            WorkStatus::Interrupted
+        } else {
+            WorkStatus::Unconfirmed
+        };
+        self.settle(child, status, workspace, events);
+        let Some(known) = self.known.get_mut(child) else {
+            return;
+        };
+        known.open = false;
+        events.push(ProviderEvent::Subagent {
+            event: SubagentEvent {
+                reference: child.into(),
+                state: Some(state),
+                failure,
+                ..SubagentEvent::default()
+            },
+        });
+    }
+
+    fn settle(
+        &mut self,
+        child: &str,
+        status: WorkStatus,
+        workspace: &Path,
+        events: &mut Vec<ProviderEvent>,
+    ) {
+        let denied = &self.denied;
+        let Some(known) = self.known.get_mut(child) else {
+            return;
+        };
+        let title = known.title.clone();
+        let (sender, mut emitted) = mpsc::unbounded_channel();
+        known.streams.finish(&sender);
+        for (id, call) in known.tools.take_open() {
+            let fields = untitled(call.fields(), title.as_deref());
+            let shown = with_diff(&fields, self.diffs.get(&id));
+            let declined = denied.contains(&id);
+            let (item_kind, text, mut work) = tool_item::item(&shown, workspace, declined);
+            work.status = if declined {
+                WorkStatus::Declined
+            } else {
+                status
+            };
+            let _ = sender.send(ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: id,
+                item_kind,
+                text,
+                work: Some(work),
+            });
+        }
+        drop(sender);
+        while let Ok(event) = emitted.try_recv() {
+            events.push(ProviderEvent::Child {
+                child: child.into(),
+                event: Box::new(event),
+            });
+        }
+    }
+
+    /// The parent's Turn ended while children still work. OpenCode keeps
+    /// them running in the background, after a Stop too (observed), so each
+    /// is marked as background work and goes on reporting between Turns. Its
+    /// reply so far closes, so the Turn holds no open stream.
+    pub fn turn_ended(&mut self) -> Vec<ProviderEvent> {
+        let mut events = vec![];
+        let mut open: Vec<String> = self
+            .known
+            .iter()
+            .filter(|(_, known)| known.open)
+            .map(|(child, _)| child.clone())
+            .collect();
+        open.sort();
+        for child in open {
+            self.work(&child, &mut events, |known, sender| {
+                known.streams.finish(sender)
+            });
+            events.push(ProviderEvent::Subagent {
+                event: SubagentEvent {
+                    reference: child,
+                    background: Some(true),
+                    ..SubagentEvent::default()
+                },
+            });
+        }
+        events
+    }
+}
+
+/// The child's facts its launch reported: what it was asked, as which
+/// agent, and with which model when the launch named one.
+fn facts(child: &str, input: &Value) -> ProviderEvent {
+    let mut event = SubagentEvent {
+        reference: child.into(),
+        ..SubagentEvent::default()
+    };
+    fill(&mut event, input);
+    ProviderEvent::Subagent { event }
+}
+
+fn fill(event: &mut SubagentEvent, input: &Value) {
+    event.role = text(&input["agent"]);
+    event.brief = text(&input["prompt"]);
+    event.model = text(&input["model"]);
+    if event.title.is_none() {
+        event.title = text(&input["description"]);
+    }
+}
+
+/// A child's call titled without the `<child title>: ` OpenCode adds.
+fn untitled<'a>(fields: &'a Value, title: Option<&str>) -> Cow<'a, Value> {
+    let Some(prefix) = title.map(|title| format!("{title}: ")) else {
+        return Cow::Borrowed(fields);
+    };
+    match fields["title"]
+        .as_str()
+        .and_then(|own| own.strip_prefix(&prefix))
+    {
+        Some(own) if !own.is_empty() => {
+            let mut fields = fields.clone();
+            fields["title"] = Value::String(own.to_owned());
+            Cow::Owned(fields)
+        }
+        _ => Cow::Borrowed(fields),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROOT: &str = "ses_root";
+
+    fn status(child: &str, parent: &str, status: &str) -> Value {
+        json!({"rootSessionId": ROOT, "childSessionId": child, "parentSessionId": parent,
+               "depth": 1, "title": "Echo probe", "type": "status", "status": status})
+    }
+
+    fn launch(input: Value) -> Value {
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": "call_1", "name": LAUNCH_TOOL,
+               "kind": "think", "status": "in_progress", "rawInput": input})
+    }
+
+    fn subagent(events: &[ProviderEvent]) -> Vec<&SubagentEvent> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ProviderEvent::Subagent { event } => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_child_takes_its_launch_facts_and_a_second_launch_names_its_own() {
+        let mut children = Children::default();
+        let input = json!({"agent": "general", "description": "Echo probe", "prompt": "Run echo."});
+        assert!(
+            matches!(children.launch("call_1", &launch(input), None), Launch::Child(events) if events.is_empty())
+        );
+        let created =
+            children.notification(ROOT, &status("ses_a", ROOT, "created"), Path::new("/"));
+        let [event] = subagent(&created)[..] else {
+            panic!("one record: {created:?}");
+        };
+        assert_eq!(event.parent, None, "a direct child has no parent child");
+        assert_eq!(event.role.as_deref(), Some("general"));
+        assert_eq!(event.brief.as_deref(), Some("Run echo."));
+        // The call's result confirms the same child: nothing more to say.
+        let done = json!({"sessionUpdate": "tool_call_update", "toolCallId": "call_1",
+                          "status": "completed", "rawOutput": {"metadata": {"sessionID": "ses_a"}}});
+        assert!(
+            matches!(children.launch("call_1", &done, None), Launch::Child(events) if events.is_empty())
+        );
+        // Two launches at once: neither is guessed at creation; each result
+        // names its child.
+        for (id, prompt) in [("call_2", "First."), ("call_3", "Second.")] {
+            let mut update = launch(json!({"agent": "explore", "prompt": prompt}));
+            update["toolCallId"] = json!(id);
+            children.launch(id, &update, None);
+        }
+        let created =
+            children.notification(ROOT, &status("ses_c", ROOT, "created"), Path::new("/"));
+        assert_eq!(subagent(&created)[0].brief, None);
+        let named =
+            json!({"status": "completed", "rawOutput": {"metadata": {"sessionID": "ses_c"}}});
+        let Launch::Child(events) = children.launch("call_3", &named, None) else {
+            panic!("the launch started a child");
+        };
+        assert_eq!(subagent(&events)[0].reference, "ses_c");
+        assert_eq!(subagent(&events)[0].brief.as_deref(), Some("Second."));
+    }
+
+    #[test]
+    fn a_failed_launch_is_its_tool_call_and_a_childs_end_closes_its_work() {
+        let mut children = Children::default();
+        children.launch(
+            "call_1",
+            &launch(json!({"agent": "nope", "prompt": "x"})),
+            None,
+        );
+        let failed = json!({"status": "failed", "content": [{"type": "content",
+                            "content": {"type": "text", "text": "Unknown agent: nope"}}]});
+        let Launch::Failed(call) = children.launch("call_1", &failed, None) else {
+            panic!("a failed launch starts no child");
+        };
+        assert_eq!(call["name"], LAUNCH_TOOL);
+
+        children.notification(ROOT, &status("ses_a", ROOT, "created"), Path::new("/"));
+        let update = |update: Value| {
+            json!({"rootSessionId": ROOT, "childSessionId": "ses_a", "parentSessionId": ROOT,
+                   "title": "Echo probe", "type": "update", "update": update})
+        };
+        let events = children.notification(
+            ROOT,
+            &update(
+                json!({"sessionUpdate": "tool_call", "toolCallId": "ses_a:call_9",
+                           "title": "Echo probe: read", "kind": "read", "status": "in_progress"}),
+            ),
+            Path::new("/"),
+        );
+        let [ProviderEvent::Child { child, event }] = &events[..] else {
+            panic!("the call is the child's: {events:?}");
+        };
+        assert_eq!(child, "ses_a");
+        assert!(
+            matches!(&**event, ProviderEvent::ItemUpdated { work: Some(work), .. } if work.title == "read")
+        );
+        let mut failed = status("ses_a", ROOT, "failed");
+        failed["error"] = json!({"type": "provider.unknown", "message": "Model unavailable"});
+        let events = children.notification(ROOT, &failed, Path::new("/"));
+        assert!(matches!(&events[0], ProviderEvent::Child { event, .. }
+            if matches!(&**event, ProviderEvent::ItemUpdated { completed: true, work: Some(work), .. }
+                if work.status == WorkStatus::Unconfirmed)));
+        let ended = subagent(&events);
+        assert_eq!(ended[0].state, Some(SubagentState::Failed));
+        assert_eq!(ended[0].failure.as_deref(), Some("Model unavailable"));
+        assert!(
+            children.turn_ended().is_empty(),
+            "an ended child is no background work"
+        );
+        // Another conversation's child is none of this runtime's.
+        let mut other = status("ses_b", "ses_other", "created");
+        other["rootSessionId"] = json!("ses_other");
+        assert!(
+            children
+                .notification(ROOT, &other, Path::new("/"))
+                .is_empty()
+        );
+    }
+}

@@ -2,6 +2,7 @@ use crate::{
     AGENT, AttachedRuntime,
     permission_mode::Mode,
     request::{self, Normalized, Pending},
+    subagent::{self, Children, Launch},
 };
 use serde_json::{Value, json};
 use sphyrna_acp::{
@@ -53,7 +54,21 @@ pub(crate) async fn run_turn(
         .session
         .clone()
         .ok_or("OpenCode has no open conversation")?;
-    attached.connection.leave_idle().await?;
+    // A child working in the background may have reported since the last
+    // read between Turns.
+    let mut reported = vec![];
+    let (children, workspace) = (&mut attached.children, &attached.launch.workspace);
+    attached
+        .connection
+        .leave_idle_observing(|method, params| {
+            if method == subagent::CHILD_UPDATE {
+                reported.extend(children.notification(&session, params, workspace));
+            }
+        })
+        .await?;
+    for event in reported {
+        let _ = events.send(event);
+    }
     let blocks = prompt_blocks(&request.text, &request.attachments);
     let prompt = match attached
         .connection
@@ -91,6 +106,7 @@ pub(crate) async fn run_turn(
         session: &session,
         workspace: &attached.launch.workspace,
         mode: settings.mode,
+        children: &mut attached.children,
         events,
         streams: Streams::default(),
         tools: ToolCalls::default(),
@@ -107,6 +123,13 @@ pub(crate) async fn run_turn(
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
     turn.settle_open_tools(&end);
+    // Children outlive the prompt, also a stopped one (observed): each still
+    // working goes on in the background, before the Turn's end is reported.
+    if !matches!(end, Ok(None)) {
+        for event in attached.children.turn_ended() {
+            let _ = events.send(event);
+        }
+    }
     end
 }
 
@@ -115,6 +138,8 @@ struct Turn<'a> {
     session: &'a str,
     workspace: &'a Path,
     mode: Mode,
+    /// The runtime's subagents, which outlive this Turn.
+    children: &'a mut Children,
     events: &'a mpsc::UnboundedSender<ProviderEvent>,
     streams: Streams,
     tools: ToolCalls,
@@ -281,6 +306,7 @@ impl Turn<'_> {
                         "$/cancel_request" => self.withdrawn(&params)?,
                         // Updates after a Stop still settle the calls it ended.
                         "session/update" => self.update(&params)?,
+                        subagent::CHILD_UPDATE => self.child_update(&params),
                         _ => {}
                     }
                 }
@@ -321,6 +347,7 @@ impl Turn<'_> {
         if let Some(request) = self.pending.remove(&reference) {
             if denied {
                 self.denied.insert(request.tool_call_id.clone());
+                self.children.deny(&request.tool_call_id);
             }
             self.submitted
                 .insert(reference.clone(), request.tool_call_id);
@@ -358,7 +385,9 @@ impl Turn<'_> {
 
     fn update(&mut self, params: &Value) -> Result<(), String> {
         let (session, update) = session_update(params).map_err(protocol)?;
-        if session != self.session {
+        // A child's work never joins the parent's: OpenCode sends it this way
+        // only to a client that did not opt in, without the child's status.
+        if session != self.session || subagent::child_meta(&params["update"]).is_some() {
             return Ok(());
         }
         match update {
@@ -372,16 +401,21 @@ impl Turn<'_> {
                     .chunk(ItemKind::Reasoning, message_id, text, self.events);
             }
             SessionUpdate::ToolCall { id, fields } => {
-                // The agent moving a call on shows it received the answer.
-                self.submitted.retain(|reference, tool_call_id| {
-                    if tool_call_id.as_str() != id {
-                        return true;
+                self.moved_on(id);
+                // A `subagent` call is shown as the child it starts.
+                if self.children.is_launch(id, fields) {
+                    match self.children.launch(id, fields, None) {
+                        Launch::Child(events) => {
+                            self.produced = true;
+                            self.streams.finish(self.events);
+                            for event in events {
+                                let _ = self.events.send(event);
+                            }
+                        }
+                        Launch::Failed(call) => self.tool_call(id, &call),
                     }
-                    let _ = self.events.send(ProviderEvent::RequestResolved {
-                        reference: reference.clone(),
-                    });
-                    false
-                });
+                    return Ok(());
+                }
                 // A question is a Request, not work. Keep its id so later partial
                 // updates that omit `name` stay hidden too.
                 if fields["name"] == QUESTION_TOOL {
@@ -433,6 +467,32 @@ impl Turn<'_> {
         Ok(())
     }
 
+    /// The agent moving a call on shows it received the answer.
+    fn moved_on(&mut self, id: &str) {
+        self.submitted.retain(|reference, tool_call_id| {
+            if tool_call_id.as_str() != id {
+                return true;
+            }
+            let _ = self.events.send(ProviderEvent::RequestResolved {
+                reference: reference.clone(),
+            });
+            false
+        });
+    }
+
+    /// One child's status or work (`opencode/session/child_update`).
+    fn child_update(&mut self, params: &Value) {
+        if let Some(id) = params["update"]["toolCallId"].as_str() {
+            self.moved_on(id);
+        }
+        for event in self
+            .children
+            .notification(self.session, params, self.workspace)
+        {
+            let _ = self.events.send(event);
+        }
+    }
+
     fn tool_call(&mut self, id: &str, fields: &Value) {
         self.produced = true;
         // A repeated update changes nothing, so it leaves an open reply open.
@@ -477,6 +537,17 @@ impl Turn<'_> {
         if request.session != self.session {
             return connection.refuse(id).await;
         }
+        // A child asks on the conversation, naming itself (observed).
+        let mut recorded = vec![];
+        let child = self.children.owner(
+            self.session,
+            &request.tool_call,
+            &request.tool_call_id,
+            &mut recorded,
+        );
+        for event in recorded {
+            let _ = self.events.send(event);
+        }
         let diffs: Vec<Value> = request.tool_call["content"]
             .as_array()
             .into_iter()
@@ -485,15 +556,39 @@ impl Turn<'_> {
             .cloned()
             .collect();
         if !diffs.is_empty() {
-            self.diffs.insert(request.tool_call_id.clone(), diffs);
+            match &child {
+                Some(_) => self.children.keep_diffs(&request.tool_call_id, diffs),
+                None => {
+                    self.diffs.insert(request.tool_call_id.clone(), diffs);
+                }
+            }
         }
         match request::normalize(id, &request, self.mode)? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
             Normalized::Ask(pending, event) => {
                 // The approval points at its tool call, so that item comes first.
-                self.tool_call(&request.tool_call_id, &request.tool_call);
+                let event = match child {
+                    Some(child) => {
+                        let mut work = vec![];
+                        self.children.tool_call(
+                            &child,
+                            &request.tool_call_id,
+                            &request.tool_call,
+                            self.workspace,
+                            &mut work,
+                        );
+                        for event in work {
+                            let _ = self.events.send(event);
+                        }
+                        ProviderEvent::Child { child, event }
+                    }
+                    None => {
+                        self.tool_call(&request.tool_call_id, &request.tool_call);
+                        *event
+                    }
+                };
                 self.pending.insert(reference, pending);
-                let _ = self.events.send(*event);
+                let _ = self.events.send(event);
                 Ok(())
             }
         }
@@ -519,11 +614,31 @@ impl Turn<'_> {
         }
         match request::form(id, &form) {
             Some((pending, event)) => {
-                if let Some(tool) = &form.tool_call_id {
-                    self.question_tools.insert(tool.clone());
-                }
-                self.streams.finish(self.events);
-                self.produced = true;
+                // A child's form names it by its call id's prefix (read from
+                // the 2.4.5 bundle).
+                let child = form
+                    .tool_call_id
+                    .as_deref()
+                    .and_then(|tool| self.children.prefixed(tool));
+                let event = match child {
+                    Some(child) => {
+                        if let Some(tool) = &form.tool_call_id {
+                            self.children.ask_question(tool);
+                        }
+                        ProviderEvent::Child {
+                            child,
+                            event: Box::new(event),
+                        }
+                    }
+                    None => {
+                        if let Some(tool) = &form.tool_call_id {
+                            self.question_tools.insert(tool.clone());
+                        }
+                        self.streams.finish(self.events);
+                        self.produced = true;
+                        event
+                    }
+                };
                 self.pending.insert(reference, pending);
                 let _ = self.events.send(event);
                 Ok(())
@@ -675,7 +790,7 @@ fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
 /// request was made, from `rawInput {path, content}`, the whole new text
 /// (observed with a `write`).
 /// Every other call is shown as reported, borrowed rather than copied.
-fn with_diff<'a>(fields: &'a Value, requested: Option<&Vec<Value>>) -> Cow<'a, Value> {
+pub(crate) fn with_diff<'a>(fields: &'a Value, requested: Option<&Vec<Value>>) -> Cow<'a, Value> {
     if fields["kind"] != "edit"
         || fields["content"]
             .as_array()
