@@ -18,7 +18,8 @@
 //! cancel never answered), `stop-race` (requests already sent when the cancel
 //! arrives; answers after the result go to `late-answers.jsonl`),
 //! `redundant-update`, `large-listings` (models and configuration over
-//! 64 KiB), `large-version` (a version over 64 KiB),
+//! 64 KiB), `large-version` (a version over 64 KiB), `slow-config` (`debug
+//! config` takes 8 seconds),
 //! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
 //! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
 //! `missing-conversation`, `late-acknowledgement` (each setting's reply
@@ -90,6 +91,10 @@ fn main() {
             if scenario == "unreadable-rules" {
                 eprintln!("Error: invalid configuration");
                 exit(1);
+            }
+            // A configuration read that takes long, for Stop and Quit to race.
+            if scenario == "slow-config" {
+                thread::sleep(Duration::from_secs(8));
             }
             // The sources a user with a global and a project file has, in the
             // shape 2.4.5 prints them (observed).

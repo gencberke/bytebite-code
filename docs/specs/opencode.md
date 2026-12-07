@@ -139,7 +139,9 @@ while `debug agents` mixes in OpenCode's own built-in agent rules (such as
 are repeated in order. Agent rules (`agents.<name>.permissions`) rank after
 every global rule, the launch value's included, so the user's own agent
 rules need no repeating. A launch that cannot read them is refused with the
-reason; it never starts with the asks alone. The value Manual, Accept edits
+reason; it never starts with the asks alone. Stop or Quit during the read
+ends the launch at once, without starting `opencode acp` (the engine races
+every runtime opening against them; GEN-302, outside review 3). The value Manual, Accept edits
 and Plan launch with is:
 
 ```json

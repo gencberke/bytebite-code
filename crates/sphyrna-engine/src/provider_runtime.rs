@@ -359,7 +359,26 @@ impl Engine {
                 Err(error) => Err(error),
             }
         } else {
-            provider.open_runtime(*first.launch, &sender).await
+            // Opening can read the provider first (OpenCode's configuration),
+            // so Stop and Quit race it as they race a shared acquisition; the
+            // dropped opening cleans up what it started. An opening already
+            // done goes ahead, and the runtime then sees the Stop.
+            tokio::select! {
+                biased;
+                _ = &mut close => return Ok(AttachmentClose::Released),
+                result = provider.open_runtime(*first.launch, &sender) => result,
+                control = first.controls.recv() => {
+                    if matches!(control, Some(ProviderControl::Interrupt))
+                        && let Some(inner) = engine.upgrade()
+                    {
+                        let engine = Self(inner);
+                        engine.mark_attachment_closing(&session_id, generation, false);
+                        engine.ingest_for_runtime(&session_id, &first.id, Some(generation),
+                            ProviderEvent::Terminal { outcome: Outcome::Interrupted });
+                    }
+                    return Ok(AttachmentClose::Released);
+                }
+            }
         };
         let mut runtime = match opening {
             Ok(runtime) => runtime,

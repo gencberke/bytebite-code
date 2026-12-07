@@ -514,6 +514,50 @@ async fn a_command_stopped_mid_run_is_saved_interrupted() {
     engine.shutdown().await;
 }
 
+/// Stop and Quit while the launch still reads the user's configuration end
+/// it at once: neither waits for the read, and Stop starts no `opencode acp`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_and_quit_do_not_wait_for_the_configuration_read() {
+    for quit in [false, true] {
+        let fixture = Fixture::new("slow-config");
+        let engine = fixture.open();
+        configured(&engine, &fixture.workspace).await;
+        let session = start(&engine);
+        let reading = || {
+            fs::read_to_string(fixture.control.join("launches"))
+                .unwrap_or_default()
+                .contains("debug config")
+        };
+        wait(reading).await;
+        let asked = std::time::Instant::now();
+        if quit {
+            engine.shutdown().await;
+        } else {
+            let turn = engine.detail(&session).unwrap().session.turns[0].id.clone();
+            let stopped = engine.dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session.clone(),
+                turn_id: turn,
+            });
+            assert!(stopped.accepted, "{stopped:?}");
+            wait_turn(&engine, &session, 1).await;
+            assert_eq!(
+                engine.detail(&session).unwrap().session.turns[0].status,
+                TurnStatus::Interrupted
+            );
+        }
+        assert!(
+            asked.elapsed() < Duration::from_secs(4),
+            "quit={quit}: waited {:?}",
+            asked.elapsed()
+        );
+        assert!(fixture.acp_launches().is_empty(), "quit={quit}");
+        if !quit {
+            engine.shutdown().await;
+        }
+    }
+}
+
 /// Live acceptance (GEN-302 slices 4 and 5, OL1-OL5), run explicitly from staged
 /// binaries against the installed OpenCode on the only model and effort the
 /// owner allows: `opencode/deepseek-v4.1-flash-free` at `low` (2026-12-06).
