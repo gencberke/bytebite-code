@@ -92,14 +92,14 @@ export function workControlView(
       .filter((message) => !message.backgroundTaskId || control.paused)
       .map((message) => {
         const steering = control.steer?.status === 'submitting' && control.steer.queueMessageId === message.id
+        // A task's follow-up or a delegated child's Request notice starts as its own Turn as sent.
+        const fixed = !!message.backgroundTaskId || !!message.childRequestId
         const obstacle =
-          message.backgroundTaskId || steering
-            ? undefined
-            : steerObstacle(control, turn, providerName, !!message.attachments?.length)
+          fixed || steering ? undefined : steerObstacle(control, turn, providerName, !!message.attachments?.length)
         return {
           id: message.id,
           text: message.text,
-          ...(message.backgroundTaskId ? { canSteer: false, canEdit: false } : {}),
+          ...(fixed ? { canSteer: false, canEdit: false } : {}),
           // This message is steering the Turn: the engine refuses Delete and Edit until it settles.
           ...(steering
             ? { steerUnavailable: steeringPendingReason, deleteUnavailable: steeringPendingReason, canEdit: false }

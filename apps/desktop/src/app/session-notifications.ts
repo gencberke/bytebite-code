@@ -177,7 +177,9 @@ export class SessionNotifications {
    * once; a Turn resumed after a limit or restart settles again. A delegated child's task work
    * notifies nothing, since its result reaches the parent, whose own Turn then notifies; a Turn the
    * user's own message or another Session's agent started there, or any Turn of a child whose
-   * parent no longer exists, notifies like any Session's (GEN-69).
+   * parent no longer exists, notifies like any Session's (GEN-69). A parent's Turn its own child's
+   * message started, the notice that the child asks, does not notify its completion: the child's
+   * Request already notified and opened the parent.
    */
   private settle(sessionId: string, session: Observed) {
     const turn = session.turn
@@ -188,7 +190,13 @@ export class SessionNotifications {
     session.handledSettlement = settlement
     if (this.silentChild(session, turn)) return
     if (turn.status === 'failed') this.deliver(sessionId, session, turn.limited ? 'usageLimit' : 'failure')
-    else if (turn.status === 'completed' && !turn.stopping) this.deliver(sessionId, session, 'completion')
+    else if (turn.status === 'completed' && !turn.stopping && !this.fromOwnChild(sessionId, turn))
+      this.deliver(sessionId, session, 'completion')
+  }
+
+  /** A Turn of `sessionId` that a message of a child it delegated started (GEN-69). */
+  private fromOwnChild(sessionId: string, turn: LatestTurn) {
+    return turn.sender !== undefined && this.sessions.get(turn.sender)?.parentSessionId === sessionId
   }
 
   /**

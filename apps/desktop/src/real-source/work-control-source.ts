@@ -46,6 +46,7 @@ function projectWork(
       id: entry.id,
       text: entry.text,
       ...(entry.backgroundTaskId ? { backgroundTaskId: entry.backgroundTaskId } : {}),
+      ...(entry.childRequestId ? { childRequestId: entry.childRequestId } : {}),
       ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
       ...(entry.skills?.length ? { skills: entry.skills } : {}),
       options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode, ...entry.workModes }

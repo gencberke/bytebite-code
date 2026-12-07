@@ -151,3 +151,56 @@ test('a Turn in Plan offers no Steer on queued rows and says why when Steer is t
     [[undefined, "Sends after this turn. A turn in Plan can't be steered."]]
   )
 })
+
+test("a delegated child's Request notice is listed but offers neither Steer nor Edit", () => {
+  // The engine's queued entry, through the real projection: the notice starts as its own Turn as
+  // sent, so the row is the parent's ordinary queued line without the controls that would change it.
+  const source = createRealWorkControlSource(async () => {
+    throw new Error('No commands in this test')
+  })
+  source.update({
+    sequence: 1,
+    providerChecks: [{ providerInstance: 'codex', provider: 'Codex', capabilities: { steering: true } }],
+    sessions: [
+      {
+        id: 's1',
+        provider: 'Codex',
+        providerInstance: 'codex',
+        latestTurnStatus: 'working',
+        steerableTurnId: 'turn',
+        latestModelSelection: selection,
+        nextWorkModes: null,
+        queue: {
+          entries: [
+            {
+              id: 'notice',
+              text: 'Your delegated task Crate check asks: Which crate should I test?',
+              senderSessionId: 'child',
+              childRequestId: 'request',
+              modelSelection: selection,
+              runtimeMode: 'full-access',
+              workModes: null
+            },
+            {
+              id: 'user',
+              text: 'Then update the docs',
+              modelSelection: selection,
+              runtimeMode: 'full-access',
+              workModes: null
+            }
+          ],
+          paused: false,
+          pauseReason: null
+        }
+      }
+    ]
+  } as unknown as Snapshot)
+  const view = workControlView(source.read().sessions.s1!, working, (id) => id, { followUp: 'steer' })
+  assert.deepEqual(
+    view.messages.map((message) => [message.id, message.canSteer, message.canEdit, message.note]),
+    [
+      ['notice', false, false, undefined],
+      ['user', undefined, undefined, undefined]
+    ]
+  )
+})

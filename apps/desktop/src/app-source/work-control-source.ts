@@ -22,6 +22,8 @@ export type WorkControlOptions = {
 }
 export type QueuedWork = {
   backgroundTaskId?: string
+  /** A delegated child's open Request this message tells the parent's agent about (GEN-69). */
+  childRequestId?: string
   id: string
   text: string
   options: WorkControlOptions & { runtimeMode: string }

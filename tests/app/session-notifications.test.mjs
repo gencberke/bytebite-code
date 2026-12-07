@@ -321,6 +321,42 @@ test("a delegated child stays silent on its task work, and notifies the user's o
   assert.deepEqual(kinds(), ['child:completion', 'child:usageLimit', 'orphan:failure', 'orphan:completion'])
 })
 
+test("a child's Request notifies once: the parent's Turn its notice started notifies no completion", () => {
+  const child = partialWire({
+    ...summary('child', 'working'),
+    delegatedBy: { parentSessionId: 'parent', taskId: 'task' }
+  })
+  const { send, delivered } = observe([summary('parent', 'completed'), child])
+  const kinds = () => delivered.map(({ sessionId, kind }) => `${sessionId}:${kind}`)
+  const parentTurn = (
+    /** @type {string} */ id,
+    /** @type {number} */ position,
+    /** @type {string | undefined} */ sender
+  ) => {
+    const started = {
+      origin: /** @type {const} */ ('user'),
+      userMessage: partialWire({ id: `${id}-user`, kind: 'userMessage', senderSessionId: sender })
+    }
+    return [
+      turnChanged('parent', id, position, 'working', null, started),
+      sessionChanged('parent', 'working'),
+      turnChanged('parent', id, position, 'completed', 1_000 + position * 1_000, started),
+      sessionChanged('parent', 'completed')
+    ]
+  }
+
+  // The child asks: one notification, which opens the parent.
+  send(requestPending('child', 'r1'))
+  assert.deepEqual(kinds(), ['parent:approval'])
+  // The notice that the child asks starts the parent's agent, which ends its Turn: nothing more.
+  send(...parentTurn('p1', 1, 'child'))
+  assert.deepEqual(kinds(), ['parent:approval'])
+  // Another Session's agent, or the user, starting the parent's work notifies as before.
+  send(...parentTurn('p2', 2, 'other'))
+  send(...parentTurn('p3', 3, undefined))
+  assert.deepEqual(kinds(), ['parent:approval', 'parent:completion', 'parent:completion'])
+})
+
 test('an event while the app is in front is consumed, not replayed in the background', () => {
   let front = true
   const { send, delivered } = observe([summary('a', 'completed')], {
