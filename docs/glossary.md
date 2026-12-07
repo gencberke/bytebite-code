@@ -41,6 +41,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Window bar | The bar across the top of the window: the traffic lights, the sidebar toggle, the Session tabs and the Session's actions. The window has no native title bar. | Older docs say "titlebar". |
 | Inset panel | The one edgeless panel with rounded corners that holds the work: the conversation, the side panel, the settings pages. | `surface-panel` in the [style guide](design/STYLEGUIDE.md#surfaces). |
 | Status bar | The sidebar's foot: a row of icons, each naming its state in its tooltip. | Shows only what the app can back. |
+| Keep awake | Proposed. The status bar control that keeps the Mac from idle sleep: On, Agent (while a Session is working) or Off, the default. | [Resource usage and Keep awake](specs/resource-usage-and-keep-awake.md); R7. |
 | Ocean scene | New session's background: the ocean from above in characters, with ByteBite and the crew swimming, quiet around the greeting and composer. | `components/brand/ocean-scene.tsx` ([D-68](decisions.md#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session)). |
 | ByteBite | The app's hammerhead character: the mark, the icon and the nearest swimmer in the ocean scene. | Poses: Turn, Glide, Rest, Circle, Dive, Rise. |
 | Crew | ByteBite's companions, each drawn once from its silhouette: Manta, Tide, Kali, Puff, Bala, Thres, Reef and Lumo. | Proposed cast for Bots; until then the scene and fixture sheets. |

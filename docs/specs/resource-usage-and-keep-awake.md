@@ -1,43 +1,238 @@
 # Resource usage and Keep awake
 
-Status: draft
+Status: draft; revised from the findings on 2026-12-07; no open question for the owner, new states wait for design ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
 
-Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/internals/resource-telemetry.md`, `native/resource-monitor/src/main.rs`.
+Sources: inventory rows X16 and R7, [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements),
+[D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
+[D-64](../decisions.md#d-64-a-provider-runtime-outlives-its-turn) and
+[D-71](../decisions.md#d-71-m2-scope-and-choices-settled-at-its-start) items 4 and 7;
+the status bar's approved concept ([surfaces](../design/surfaces.md),
+[answer 15](../archive/ui-design-answers-2026-11-13.md)).
+Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
+`docs/internals/resource-telemetry.md` (sampling only while watched, process
+identity, generations), `native/resource-monitor/src/main.rs` (CPU baselines,
+interval bounds), `apps/server/src/resourceTelemetry/NativeTelemetryClient.ts`
+(`resolveNativeSampleIntervalMs`: 1 s, 5 s on battery, 15 s when constrained,
+none without a watcher), `Model.ts` (CPU as percent of one core, resident
+totals per group) and `apps/web/src/components/settings/ResourceTelemetryDiagnostics.tsx`.
+T3 Code has no keep-awake control; Orca's `CaffeinateStatusSegment.tsx`, which
+the approved design follows, is not in this checkout.
 
 ## Purpose
 
-GEN-76 / GEN-44 (X16, R7) shows desktop CPU and memory and controls automatic idle sleep on macOS. The resource indicator and Keep awake menu in `components/status-bar/` currently use sample measurements and simulated assertion state.
+The status bar tells the user how much CPU and memory ByteBite Code and the
+agents it runs are using, overall and per Session, and lets them keep the Mac
+from going to sleep on its own: always (On), while an agent works (Agent), or
+never (Off, the default, D-71 item 4). Installing the app changes nothing about
+sleep until the user picks a mode.
+
+Not here: process priority (X16 Later), killing processes from the readout,
+history or charts of usage, exporting telemetry, preventing display sleep, and
+blocking a sleep the user asks for.
 
 ## Entities
 
-The host owns timestamped samples and one process-scoped idle-system-sleep assertion. A process identity combines PID and start time. The engine supplies live Session ownership and the current set of running Turns. Saved mode is On, Agent or Off. Effective state records acquired, inactive or unavailable.
+| Entity | Identity and fields |
+| --- | --- |
+| Owned process set | Every process in a kernel coalition the app owns: the app's own (the host, and WebKit's helpers if they share it, Probe R1) and each provider runtime's and short-lived job's private launchd coalition, which the runtime layer already enumerates (`crates/sphyrna-runtime/src/lib.rs:197`). |
+| Process identity | PID, unique id and PID version, as the runtime layer reads them (`lib.rs:58`). A PID that is reused gets a new identity. |
+| Sample | Taken by the engine: time, a generation that starts each time watching starts, a sequence within it, the total, one row per Session attachment on its own runtime, one row per shared runtime, and the coverage (`complete`, or `partial` with how many processes could not be read). |
+| Row | Session id, title and provider (or, for a shared runtime, the provider instance and the Sessions attached to it), CPU and memory. CPU is absent until a second reading exists for each of its processes. |
+| Keep awake mode | Setting `general.keepAwake`: `on`, `agent` or `off`. No value or one that does not decode means `off`. |
+| Keep awake state | Held by the host: `held` (an assertion is acquired), `inactive` (none is needed), or `failed` with the system's reason. At most one assertion exists. |
+
+CPU is the time the row's processes ran during the interval as a percentage
+of one core, so it can exceed 100%. Memory is the sum of each process's
+physical footprint, the figure Activity Monitor's Memory column shows, from
+the same pass. A process is counted once in the total and in at most one row.
+
+### Per provider
+
+| Provider | Runtime | Row |
+| --- | --- | --- |
+| Claude Code | One per Session (D-64). | The Session's row: the runtime's coalition, which includes the commands and tools it starts. |
+| Antigravity | One per Session ([Antigravity](antigravity.md)). | The Session's row, as Claude Code. |
+| Codex | One per provider instance, shared by its Sessions (D-64, [runtime lifetime](provider-runtime-lifetime.md)). Commands for every Session run in its coalition. | One row for the runtime naming its Sessions. With a single attached Session the row is that Session's. Usage is never split between Sessions, since nothing says which thread a process serves. |
+| OpenCode | One per Session when its adapter lands. | As Claude Code. |
+
+Rows exist only for runtimes alive at the sample. A quiet runtime kept for its
+next Turn still has a row; a released one has none. The app itself, provider
+checks, title generation and slash-menu reads count in the total only.
 
 ## States and transitions
 
+### Resource usage
+
 | Current state | Trigger | Result |
 | --- | --- | --- |
-| Visible subscriber | Initial read or next interval | Measure the app and its owned descendants. Show total and per-live-Session rows with title, provider, CPU and memory. Open a row to navigate to its Session. |
-| Last subscriber leaves | Window hidden or readout removed | Stop periodic collection. Assertion policy continues. |
-| On / Agent / Off | Mode, running Turns or host lifetime changes | Request one assertion for On, or Agent with at least one running Turn. Release when neither condition holds and on Quit. |
-| Acquisition pending | User selects Off or quits | Discard stale completion and release any acquired assertion. |
-| Unavailable | Retry or subsequent successful sample/acquisition | Replace unavailable status with the observed result. |
+| Not watched | The status bar's resource tooltip or popover opens | The UI sends `WatchResourceUsage { watching: true }`. The engine starts a generation, samples at once (memory now, CPU absent) and again after the interval, then publishes each sample. |
+| Watched | Interval passes | Sample and publish. The interval is 1 s, 5 s on battery, and 15 s in Low Power Mode or a serious or critical thermal state, as in T3 Code. |
+| Watched | The last tooltip or popover closes, or the window hides | `watching: false`; the engine stops its timer. Nothing samples while nothing shows the readout. |
+| Watched | A runtime starts or ends, or a Session attaches or detaches | The next sample reflects it; a new process has no CPU until its second reading. |
+| Watched | A process cannot be read (it exited mid-pass, permission) | It is left out of that sample; the coverage says partial with the count. |
+| Watched | The whole pass fails | The sample says so with the reason; the previous figures are not shown as current. The next interval tries again. |
+| Any | A row is chosen | Its Session opens. A shared-runtime row opens nothing (design decides). |
+
+### Keep awake
+
+| Current state | Trigger | Result |
+| --- | --- | --- |
+| App starts | Saved mode read | `on`: acquire. `agent`: acquire when a Session is working. `off`: nothing. |
+| Mode `off` | User picks On | Save the mode; acquire. |
+| Mode `on` or `agent` | User picks Off | Save the mode; release. A pending acquisition's result is discarded and released. |
+| Mode `agent` | The first Session starts working | Acquire. |
+| Mode `agent` | The last working Session settles | Release at once. macOS's idle timer is minutes long, so the gap before a queued message starts its Turn does not let the Mac sleep. |
+| `held` | The last window closes and work keeps running | Unchanged: the host lives on ([window close](window-close-and-quit.md)). |
+| `held` | Quit | Released during shutdown, before the process exits. |
+| `held` | The app crashes | The system releases it with the process. |
+| `held` | The user puts the Mac to sleep, closes the lid or logs out | The Mac sleeps as asked; the assertion only stops idle sleep. On wake it is still held. |
+| Acquiring | The system refuses | State `failed` with the reason; the mode stays saved; the next change of mode or working set tries again. |
+
+A Session is working for Agent mode while it has an active Turn that the
+sidebar shows as working: a Turn the user started, a provider-origin Turn, a
+Turn waiting for an approval or an answer, a limit or restart continuation
+once started, and a Turn provisioning its worktree. Not working: a running
+background task with no active Turn, a held queue, an armed limit resume, a
+restart countdown, and an automatic compaction that has not failed (it is
+silent in the shell, [compaction](idle-compaction.md)). This is R7's "active
+only while a Turn runs".
+
+The assertion is macOS's prevent-idle-system-sleep assertion, named
+"ByteBite Code keeps this Mac awake (On)" or "(Agent)", so `pmset -g
+assertions` names it. It does not keep the display on.
 
 ## Commands and events
 
-Set Keep awake(mode), watch/unwatch resource usage, read assertion status. Report sample(generation, sequence, time, total, Session rows, coverage) and assertion changed(mode, effective state, error?). CPU is percent of one core over the sample interval and can exceed 100. Memory is resident bytes from the same sampling pass.
+- `WatchResourceUsage { commandId, watching }`, always accepted, as
+  `WatchUsageLimits` is (`crates/sphyrna-contracts/src/lib.rs:984`). Several
+  watchers count once; the UI sends one watch per window.
+- `ResourceUsageChanged { generation, sequence, sampledAtMs, total, rows,
+  coverage, error? }`. The UI ignores a sample from an older generation or with
+  a lower sequence.
+- The mode is saved with the existing settings command. The host reads it at
+  startup and applies each saved change it observes on the engine's update
+  stream, which it already subscribes to (`apps/desktop/src-tauri/src/main.rs:465`).
+- The host reports `KeepAwakeChanged { mode, state, reason? }` to the window,
+  and answers a read of the current state when a window connects.
+- The engine publishes the working set it already holds; no new engine
+  command is needed for Agent mode.
 
 ## Invariants
 
-Count each owned process once in total. Attribute each exclusively owned tree once. Keep shared Codex processes in total and label their Session attribution unavailable. Display partial or unknown metrics explicitly. Never substitute zero for missing CPU baseline. On and Agent survive window close when the host stays alive. An idle attachment alone never holds Agent active.
+1. Each owned process is counted once in the total and at most once in a row;
+   the sum of rows never exceeds the total.
+2. CPU is never shown as 0% for lack of a baseline; it is absent until two
+   readings of the same process identity exist. A reused PID starts again.
+3. Nothing samples unless a readout is watched.
+4. Sampling never holds the engine's state lock while it reads processes.
+5. With mode `off`, no assertion is ever acquired. A fresh install is `off`.
+6. At most one assertion exists; after Quit none remains.
+7. Agent mode holds the assertion exactly while a Session is working by the
+   definition above.
+8. Session work, history and controls never depend on sampling or on the
+   assertion: either failing leaves the app usable.
 
 ## Failure modes
 
-Sample failure must leave Sessions usable. Reject out-of-order samples and reset CPU baselines on PID reuse or monitor restart. Show failed acquisition independently of saved mode. An app-process exit releases its assertion. System sleep requested by the user remains possible.
+- **Sampling fails:** the readout says it could not read resource use; the
+  next interval tries again; nothing else changes.
+- **A runtime's coalition cannot be enumerated:** its row is left out and the
+  coverage is partial.
+- **The system refuses the assertion:** `failed` with the reason, shown on
+  the Keep awake control; the mode stays as chosen.
+- **Store unreadable at startup:** mode `off`.
+- **Clock or sleep gap:** a CPU interval longer than 30 s is discarded (T3
+  Code's limit) and the next one starts a new baseline, so a wake from sleep
+  does not show one huge or tiny figure.
+
+## Verification
+
+| Id | Scenario | Evidence |
+| --- | --- | --- |
+| RU1 | Attribution | Engine suite with scripted Claude and Codex runtimes on real processes: a Claude Session's row includes a child command it starts; two Codex Sessions share one runtime row; the total covers each process once; a released runtime has no row. |
+| RU2 | Baselines and watching | Engine: the first sample has memory and no CPU; the second has CPU; no sampling without a watcher; a reused PID gets no CPU from the old baseline; an interval over 30 s is discarded. |
+| KA1 | Mode policy | Host unit tests of the policy, as `window_close.rs` tests its preference: no value means off; On holds; Agent follows the working set by the definition above, including a waiting Turn and excluding a background task and a silent compaction; Off releases and discards a late acquisition. |
+| KA2 | Native | Scripted provider in the assembled app: pick Agent, start a Turn, the cup shows active and `pmset -g assertions` lists the app's assertion; the Turn settles and it is gone; pick On and close the window, still listed; Quit, gone. One case; the `pmset` reading supports the visible state, never replaces it. |
+| RU3 | Native | The resource popover lists a running scripted Claude Session with memory, then CPU on the next sample, and opens it. Light and dark. |
+
+Engine cases go in a new `sphyrna-engine::resource_usage` target; KA1 beside
+`window_close.rs`'s tests; KA2 and RU3 as native cases in the foundation suite.
+No live provider case is needed: attribution depends on process ownership, not
+on a model.
+
+## Probes needed before building
+
+- **R1, host measurement:** whether WebKit's helper processes for the app's
+  window (content, GPU and networking) share the app's resource coalition, so
+  the total can include them. If they do not, the total covers the host and
+  owned runtimes, and the popover says the window's own processes are not
+  included. No provider probe is needed.
+
+## What is visible
+
+| Surface | Covered by | Needs |
+| --- | --- | --- |
+| Speedometer icon with "Resources · CPU 14% · 1.2 GB" tooltip | Approved concept, fixture `status-bar/status-bar:working` and `resourcesOpen` (`components/status-bar/resource-usage-indicator.tsx`, planned, not in the app's bar today). | Nothing new for the measured state. |
+| Resource popover with Session rows | `status-bar/status-bar:resourcesOpen` (totals, rows with mark, title, CPU, memory; a row opens its Session) and `idle` ("No session is running a provider process."). | **New states**: first sample (memory shown, CPU not yet), a shared Codex runtime row naming several Sessions, partial coverage, read failure, and the note when the window's own processes are not counted (Probe R1). |
+| Keep awake cup and menu | Approved concept, fixture `status-bar/status-bar:keepAwakeOpen` and `working` (`components/status-bar/keep-awake-menu.tsx`): On, Agent, Off with their descriptions, "Mode · Active/Inactive", the active dot. | **New state**: acquisition failed (on the cup, in the tooltip and in the menu header). |
+| Status bar in the app | The real bar shows Settings, provider updates and usage limits today (`screens/session-screen.tsx:362`). | Wiring only: both controls join the bar as the fixture places them. |
+
+## Build outline
+
+1. **Keep awake (KA1).** The host's assertion and policy, the setting, the
+   working set from the engine, and wiring the approved menu into the real
+   bar. Can start without the owner; the failed state waits for its design
+   and until then the menu shows only the mode.
+2. **Resource sampling (RU1, RU2).** Runtime root identities reported to the
+   engine, coalition enumeration, footprint and CPU deltas, rows by
+   attachment, `WatchResourceUsage` and the event. Nothing visible. Can start
+   without the owner; Probe R1 decides one line of the total.
+3. **Resource readout in the app (RU3).** Wire the icon and popover to the
+   samples. The measured and idle states are drawn; the new states wait for
+   design.
+4. **Native cases** KA2 and RU3, and the owning-doc updates
+   ([settings storage](settings-storage.md#defined-keys) for the key,
+   [surfaces](../design/surfaces.md), [testing-native](../testing-native.md)).
+
+## Decisions made here
+
+Routine choices:
+
+- The engine samples, because it holds the attachments that turn processes
+  into Session rows and already depends on the runtime layer; the host holds
+  only the assertion.
+- Memory is physical footprint, so the figure matches Activity Monitor's.
+- Process identity is the runtime layer's PID, unique id and PID version,
+  stronger than T3 Code's PID and start time.
+- Agent mode releases at once when work ends, with no grace period.
+- The assertion keeps the system from idle sleep, not the display.
+- The mode is applied by the host from the saved setting, as the close
+  preference `general.keepRunning` already is.
+
+Following T3 Code, the approved concept or existing rules (for the owner's
+information):
+
+- Sampling only while the readout shows, at 1 s, 5 s on battery and 15 s when
+  constrained, with CPU as percent of one core and generations that restart
+  with each watch (T3 Code).
+- A shared Codex runtime is one row, never divided (honest attribution; the
+  draft already said so).
+- On, Agent and Off with the approved descriptions; Off by default (D-71).
+- Agent counts exactly the Sessions the sidebar shows working, which is R7's
+  "while a Turn runs": a Turn waiting for the user counts, a background task on
+  its own does not.
+- On and Agent survive closing the window while the app keeps running.
 
 ## Differences from the reference
 
-T3 supplies diagnostic collection on demand. Sphyrna uses the status bar, resource popover and three-mode macOS control. Priority changes, monitoring export and historical telemetry are outside X16/R7.
+- T3 Code's telemetry is a diagnostics page with a process tree, signals and
+  I/O counters; X16's Keep is the status-bar total and per-Session readout, and
+  process actions and history are left out.
+- T3 Code samples with a separate monitor process through `sysinfo`; the app
+  reads its own coalitions, which it already enumerates for ownership.
+- T3 Code has no keep-awake control; R7 and the approved concept define it.
 
 ## Open questions
 
-None. Keep awake starts Off (owner, 2026-12-06, D-71), so installation alone leaves power behavior unchanged.
+None for the owner. Keep awake starts Off (D-71). The new popover and cup
+states above need design before they ship.
