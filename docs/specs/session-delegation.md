@@ -1,6 +1,8 @@
 # Local Session communication and delegated tasks
 
-Status: draft
+Status: agreed. The owner answered the six questions on 2026-12-07
+([answers](#open-questions)); what remains is listed as missing below and
+in the plan.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` (the checkout was at the pin on 2026-12-07), `docs/orchestration-v2/orchestrator-mcp-server.md`,
 `apps/server/src/mcp/{OrchestratorMcpService,delegatedTaskModes,McpHttpServer}.ts`,
@@ -47,9 +49,9 @@ tasks (X6 later).
 - **Built** describes the tree at `d8f1201f`, read for this revision, not run.
 - **Observed** lines come from the live probes in the findings.
 - **Inferred** marks a conclusion drawn from reading that no source states.
-- A rule that departs from T3 Code, or where T3 Code has no answer, is not
-  settled here: the text points to its [open question](#open-questions), and
-  the plan holds the slices that depend on it.
+- A rule that departs from T3 Code, or where T3 Code has no answer, was put
+  to the owner; the [answers](#open-questions) of 2026-12-07 settle each, and
+  the text names the answer it follows.
 
 ## What is built and what is missing
 
@@ -66,9 +68,9 @@ Built:
   `SessionSummary.created_by_session_id`, generated into TypeScript.
 - `send_message` (GEN-301 slice 2): the tool and its receipts, with the
   sender recorded on the Item or queued entry; see the
-  [as-built notes](#sendmessage). The tool definitions now number seven
-  with `delegate`, past the five whose cost the cap below was measured
-  for; probe P3 re-measures them.
+  [as-built notes](#sendmessage). The tool definitions number nine with
+  `delegate`, `task_status` and `task_cancel`, past the five whose cost the
+  cap below was measured for; probe P3 re-measures them.
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
   state, the ID of the queued entry a delivery rides in, and the rest of the
@@ -84,9 +86,16 @@ Built:
   child's last Turn, its child entry follows it, and its result reaches the
   parent's agent once as a queued delivery Turn, also across Quit and
   restart; see the [as-built notes](#result-delivery).
-- The parent's Stop reaching its delegated tasks and their descendants, and
-  `stop_session` cancelling the caller's own child (GEN-69 slice 5); see the
-  [as-built notes](#delegated-task-lifecycle).
+- The parent's Stop reaching its delegated tasks and their descendants
+  (GEN-69 slice 5); see the [as-built notes](#delegated-task-lifecycle).
+- The owner's answers of 2026-12-07 (GEN-69 slices 6 and 9, in part): the
+  task tools `task_status` and `task_cancel`, with acknowledgement by
+  `task_status` ([as built](#taskstatus-and-taskcancel)); depth 1 and
+  eight running tasks per tree ([limits](#limits)); the archive blocker for
+  running tasks and its two actions ([as built](#stop-quit-restart-archive-and-delete));
+  no notification for a child's end and one, opening the parent, for its
+  Request ([notifications](notifications.md)); a child cut by an unexpected
+  restart settling interrupted, as after Quit.
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -107,12 +116,15 @@ Built:
   (`screens/session-list-mapping.ts`) and no screen reads
   `createdBySessionId`.
 
-Missing: acknowledgement
-by a read and the steered delivery ([question 1](#open-questions), plan
-slice 6); the child entry's live progress, waiting state and Requests in
-the parent's chat (slice 7); limits on depth and count ([question 2](#open-questions)); and the
-presentation of a message's sender, of a child Session's parent, of a
-delivery Turn's opening line, and of delegated children in the sidebar.
+Missing: the steered delivery to a working Codex parent (plan slice 6,
+after probe P2); the child entry's live progress, waiting state and
+Requests in the parent's chat, and the panel's Open Session (slice 7); the
+archive dialog (design); keeping a delegated child out of the sidebar's
+top level ([answer 3](#open-questions), which needs the lead's decision
+recorded there); a task held open for a child's armed automatic
+continuation ([answer 6](#open-questions)); a tool for the parent's agent to
+answer a child's question; and the presentation of a message's sender, of
+a child Session's parent and of a delivery Turn's opening line.
 
 ## What the agent and the user can do
 
@@ -122,9 +134,12 @@ The agent:
   model, as often as it needs and several at once. Each call returns at once
   with the task and the child Session. The agent can end its Turn or go on;
   the result reaches it once, as a message when the task ends or through a
-  read it makes itself ([result delivery](#result-delivery)).
-- **Follows** a child with `read_session` and `wait` and **stops** it with
-  `stop_session`, the tools that already work on any Session.
+  read it makes itself ([result delivery](#result-delivery)). A delegated
+  child does not delegate further.
+- **Follows** its task with `task_status` and **cancels** it with
+  `task_cancel`, tools apart from the Session tools (owner, 2026-12-07).
+  `read_session`, `wait` and `stop_session` work on a child Session as on
+  any Session.
 - **Sends a message** to any Session (D-71): it starts work there, steers the
   working Turn or waits in its queue. A reply is another message, sent back by
   the recipient's agent.
@@ -162,7 +177,7 @@ Task states:
 | completed | The child's last Turn completed. The result is that Turn's final reply (T3: the latest assistant content of the final work Turn). |
 | failed | The child's last Turn failed. The failure is its error, shown before any progress text (T3). |
 | interrupted | The child's last Turn was interrupted by the user's Stop in the child Session, by Quit or by a lost runtime. |
-| cancelled | A Stop reached it through its parent: the parent's own Stop, or the parent's agent calling `stop_session` on it. Its result is kept but not delivered (T3 `cancelledAppOwnedTask`, `task_cancel`). |
+| cancelled | A Stop reached it through its parent: the parent's own Stop, the parent's agent calling `task_cancel`, or the user archiving the parent with its tasks stopped. Its result is kept but not delivered (T3 `cancelledAppOwnedTask`, `task_cancel`). |
 
 Completed, failed, interrupted and cancelled are terminal. The child entry
 shows running and waiting as running (waiting when a Request is open),
@@ -196,11 +211,13 @@ disposal with the change that causes it.
 
 ## Tools for delegation and messages
 
-The tool surface waits for [question 1](#open-questions). This section
-describes the recommended surface: two new tools, and the existing reads and
-Stop extended to delegated children. Inputs and outputs follow the built
-conventions: structured results within 16 KiB, text cut at 4,000 characters
-with `truncated`, errors as tool results with `isError`.
+The owner answered [question 1](#open-questions): as in T3 Code, the tools
+that control delegated tasks are apart from the Session tools. Four tools
+serve delegation and messages: `delegate`, `send_message`, `task_status`
+and `task_cancel`; the Session tools stay as built. Inputs and outputs
+follow the built conventions: structured results within 16 KiB, text cut
+at 4,000 characters with `truncated`, errors as tool results with
+`isError`.
 
 ### `delegate`
 
@@ -236,7 +253,9 @@ Rules:
   `created_by_session_id` and `delegated_by`, and starts its first Turn with
   the brief. The child entry goes under the originating Turn, at the position
   of the `delegate` call, after its siblings.
-- Depth and count limits: [question 2](#open-questions).
+- A delegated child cannot delegate, and a tree runs at most eight tasks at
+  once: `limit_reached` ([limits](#limits)), checked at entry and again at
+  commit.
 - It returns once everything is committed, not when the provider starts.
 
 As built (GEN-69 slice 3, commit only; `crates/sphyrna-engine/src/agent_delegate.rs`),
@@ -378,26 +397,59 @@ where the rules above leave a detail open:
   settled child starting a new delegated task, which needs the delegated
   task records of slices 3 and 4.
 
-### The built tools on delegated children
+### `task_status` and `task_cancel`
 
-- **`capabilities`** adds the caller's depth and the limits, once
-  [question 2](#open-questions) is answered.
-- **`read_session`** adds `delegated_by {session_id, task_id}` for a child
-  Session and, on each message an agent sent, `sender_session_id`. When the
-  caller owns the Session's task it adds `task`: `task_id`, status, result or
-  failure (cut as message text) and delivery state. Returning a settled task's
-  result to its owner acknowledges the delivery (T3 `task_status`: "Reading it
-  marks it delivered").
-- **`wait`** on the caller's own child returns the same `task` once the
-  pinned Turn settles, which acknowledges a settled task's delivery. A Request
-  opening still does not end a wait (built).
-- **`stop_session`** stays the user's Stop, so it also reaches the target's
-  delegated descendants. On the caller's own child it ends the task cancelled
-  and disposes its delivery (T3 `task_cancel`); a settled task answers
-  `already_settled` and keeps its result.
+| Tool | Input | Output |
+| --- | --- | --- |
+| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests`, `failure` and `result` once settled (`result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `next` as `delegate`'s. |
+| `task_cancel` | `task_id` | `task_id` and the task's `status` after the call. |
 
-New error codes: `session_archived`, `not_steerable`, and `limit_reached` if
-[question 2](#open-questions) sets limits.
+Rules (T3 `task_status`, `task_cancel`):
+
+- Each answers only for a task the calling Session delegated; any other id
+  is `task_not_found`.
+- **`task_status`** reads. Returning a settled result to its owner
+  acknowledges its delivery (T3: "Reading it marks it delivered"): the
+  result leaves a delivery entry that has not started, an entry left empty
+  leaves the queue, and the delivery ends `acknowledged`. A delivery already
+  delivered or disposed stays so. It needs no working Turn, as T3 Code's
+  read needs none.
+- **`task_cancel`** needs the caller's working Turn (`caller_not_active`).
+  A running task ends cancelled, its result kept and not delivered, and its
+  child is stopped as the parent's Stop stops each of its tasks. A child
+  working at a wider permission level than the caller is the user's to
+  stop (`permission_escalation_denied`). A settled task keeps its state,
+  result and delivery, and the call answers that state.
+
+As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
+
+- The title and a failure are cut at 500 characters; the result is cut to
+  the room the result's 16 KiB leaves.
+- Only the child's own open Requests count for `waiting` and
+  `open_requests`; a descendant's wait for slice 7.
+- No tool answers a child's question. T3 Code's `t3_pending_request` is one
+  of its thread tools, not a task tool, and answers questions in any
+  thread; the user answers a child's question in the parent's chat or in
+  the child Session.
+
+### The Session tools on delegated children
+
+They stay as built (owner, 2026-12-07):
+
+- **`capabilities`** adds `delegation`: `can_delegate`, the caller's
+  `depth`, `max_depth`, and the tree's `running_tasks` against
+  `max_running_tasks` ([limits](#limits)).
+- **`read_session`** and **`wait`** read a child Session as any Session.
+  They neither report its task nor acknowledge its result; `task_status`
+  does. A Request opening still does not end a wait (built).
+- **`stop_session`** is the user's Stop on any Session, the caller's own
+  child included, as T3 Code's thread interrupt is: the child's Turn is
+  interrupted and its descendants stopped, and its task ends interrupted
+  and its result is delivered. To cancel a task, `task_cancel`. Its
+  description says so.
+
+New error codes: `session_archived`, `not_steerable`, `task_not_found` and
+`limit_reached`.
 
 ## Delegated task lifecycle
 
@@ -408,12 +460,13 @@ New error codes: `session_archived`, `not_steerable`, and `limit_reached` if
 | running | The child's Turn ends while tasks it delegated run | Stays running (T3 `waiting_for_children`). Their results reach the child as its own deliveries; the end of the Turn that has nothing left owed settles it. |
 | running | A Request opens in the child or a descendant | Waiting. It shows in the parent's chat and in the child Session; answering either answers the one Request and returns the task to running. |
 | running or waiting | The parent's Stop | The Stop reaches every running task of the parent Session and their descendants: each active Turn is interrupted and each queue held, as the user's Stop does, and each task ends cancelled with no delivery (T3 `stopDelegatedTasks`, `cancelledAppOwnedTask`). Settled tasks keep their results. |
-| running or waiting | The parent's agent calls `stop_session` on the child | The same, for that task and its descendants. |
+| running or waiting | The parent's agent calls `task_cancel` on the task | The same, for that task and its descendants. |
+| running or waiting | The parent's agent calls `stop_session` on the child | As the user's Stop in the child Session, the next row. |
 | running or waiting | The user's Stop in the child Session | The child's Turn is interrupted and its own descendants stopped; the task ends interrupted and its outcome is delivered. Inferred from T3 `delegatedTaskTerminalStatus` mapping an interrupted run to an interrupted task; T3's handling of a Stop issued inside the child thread was not traced further. |
 | settled | The owning parent's agent messages the child | A new task on the same child Session (see `send_message`). |
 | settled | Anyone else messages the child, or the user types there | Ordinary work in the child Session; the task's result is unchanged. |
 | running | Quit | Shutdown interrupts the child's Turn as any Turn. At the next launch, recovery settles the task interrupted and queues its delivery in the parent's queue, held as Quit holds every queue. |
-| running | Unexpected restart | Recovery interrupts the child's Turn. When the task settles: [question 6](#open-questions). |
+| running | Unexpected restart | Recovery interrupts the child's Turn and, before any work is admitted, settles the task interrupted and queues its delivery held, as after Quit; nothing else alerts ([answer 6](#open-questions)). |
 | running | The child's runtime is lost | The Turn ends interrupted through the existing lifecycle; the task settles interrupted and its outcome is delivered. |
 | any | The parent is deleted | Deliveries still owed are disposed (T3 `ThreadDeletion`). The child stays an ordinary Session whose `delegated_by` names a parent that no longer exists; a running child goes on. |
 | settled | The child is deleted | Allowed when no Turn is active (built rule). The child entry keeps its brief and result; Open Session says the Session was deleted. Inferred; T3 Code was not traced for this case. |
@@ -432,21 +485,21 @@ rules above leave a detail open:
   the child's tasks; a child with no working Turn has its own tasks
   stopped, its delivery entries disposed and its waiting queue held. A
   child Session stays usable afterwards like any stopped Session.
-- **`stop_session` on the caller's own child** cancels that task before the
-  Stop, so nothing is delivered. When the child's Turn has ended but its
-  task still owes work (a task of its own running, or a delivery waiting),
-  the task is cancelled the same way and the call answers
-  `already_settled` with the child's latest Turn. On a child whose task
-  has settled it is the plain Stop it is on any Session.
+- **`task_cancel`** (slice 6) cancels the task before the child's Stop, so
+  nothing is delivered. A child whose Turn has ended but whose task still
+  owes work (a task of its own running, or a delivery waiting) has its
+  own tasks stopped, its delivery entries disposed and its waiting queue
+  held. `stop_session` on one's own child is the user's Stop there (owner's
+  answer 1: the task tools are apart from the Session tools).
 
 ## Result delivery
 
 When a task settles, its outcome goes to the parent's agent once:
 
 1. **Already read.** If the parent's agent has read the settled result through
-   `read_session` or `wait`, the delivery is acknowledged and nothing else
-   happens.
-2. **Steered.** If the parent's Turn is working on a provider that steers
+   `task_status`, the delivery is acknowledged and nothing else happens.
+2. **Steered** (not built; plan slice 6 after probe P2). If the parent's
+   Turn is working on a provider that steers
    without interrupting tools (Codex), and the parent's agent has no `wait`
    open on that child's Turn, the outcome is steered into that Turn (T3
    `Orchestrator.ts` steers a delivery when `supportsActiveSteering` and not
@@ -478,9 +531,10 @@ a Turn a provider child's end woke does (GEN-308).
 - **Disposed.** The parent's Stop disposes every delivery owed to the parent
   that has not started, including one already queued (T3: interrupting a
   delivery Turn "disposes both cohorts without reviving them on late
-  results"). Deleting the parent disposes them too. Archiving the parent:
-  [question 4](#open-questions). A disposed result stays on its child entry and
-  readable through `read_session`.
+  results"). Deleting the parent disposes them too. Archiving the parent
+  waits for its tasks or stops them ([answer 4](#open-questions)); either
+  way their results are not delivered. A disposed result stays on its
+  child entry and readable through `read_session` and `task_status`.
 - **Restart.** Settlement and its delivery entry commit together, and an entry
   records which tasks it carries, so a restart neither loses nor repeats one.
   Recovery, before any work is admitted, settles a task whose child has no
@@ -523,11 +577,16 @@ where the rules above leave a detail open:
 - **Quit and restart.** Shutdown records the child's Turn interrupted and
   settles nothing; the next launch's recovery settles it before any work
   is admitted and queues the delivery held. An unexpected restart is
-  treated the same way until [question 6](#open-questions) is answered
-  (plan slice 9).
-- **Not built yet:** acknowledgement by a read and the steered delivery
-  (slice 6); a child deleted while its task still runs because it owes
-  work leaves that task running.
+  treated the same way: recovery interrupts the Turn saved working and
+  settles the task (owner's answer 6; held by a test of the crash path).
+- **Acknowledged** (slice 6): `task_status` on a settled task whose
+  delivery is pending or queued commits it acknowledged with its entry
+  changed: the task leaves the entry, whose visible text then names the
+  rest, and an entry left with none leaves the queue, in one commit. The
+  queue starts its next entry if it can.
+- **Not built yet:** the steered delivery (slice 6, after probe P2); a
+  child deleted while its task still runs because it owes work leaves that
+  task running.
 
 ## How a child appears in the parent chat
 
@@ -553,12 +612,15 @@ The child entry is the provider subagents entry
   needed from" the child (`ChildThreadApprovals.tsx`, from the findings). The
   answer goes to the child's provider request. The parent's agent sees open
   Requests through `read_session` and `wait` and can grant none (T3
-  `pendingApproval`: "Grants no approval rights"). Whether the parent's agent
-  may answer a child's question: [question 1](#open-questions).
+  `pendingApproval`: "Grants no approval rights"). No tool lets the parent's
+  agent answer a child's question ([task tools](#taskstatus-and-taskcancel)).
 - **Several children.** Children delegated in one Turn are siblings in launch
   order; children delegated together may share one group header as provider
   children do.
-- **Where a child Session is listed:** [question 3](#open-questions).
+- **Where a child Session is listed** ([answer 3](#open-questions)): not in
+  the sidebar or anywhere outside its parent; the Session info popover and
+  the side panel lead to it. As built, a child Session is still a row of
+  the sidebar's top level: see the answer for why and what it needs.
 
 ## Messages between Sessions
 
@@ -600,10 +662,24 @@ GEN-301's rules are those of `send_message` above. In addition:
 
 ## Limits
 
-- **Depth and count:** T3 Code has none: it only reports a delegation depth,
-  capped at 5, to analytics (`McpHttpServer.ts`,
-  `ProviderDimensions.ts` `MAX_REPORTED_DEPTH`). See
-  [question 2](#open-questions).
+- **Depth:** a delegated child does not delegate: only a Session the user
+  started delegates, so a tree has one level of children (owner,
+  2026-12-07, "at first"). Its `delegate` is `limit_reached` and commits
+  nothing; `capabilities` reports `can_delegate: false`. T3 Code has no
+  limit: it only reports a delegation depth, capped at 5, to analytics
+  (`McpHttpServer.ts`, `ProviderDimensions.ts` `MAX_REPORTED_DEPTH`).
+  `start_session` from a child still starts an independent Session, which
+  is not delegation.
+- **Count:** at most eight delegated tasks run at once in one tree below a
+  Session the user started; the ninth `delegate` is `limit_reached` until
+  one settles (the recommendation, kept as the lead's choice of 2026-12-07;
+  the owner informed). Settled tasks do not count.
+- As built: the limits live in the engine's state from the contract
+  constants `AGENT_DELEGATION_DEPTH` (1) and `AGENT_RUNNING_TASKS` (8); the
+  engine's paths for deeper trees (a child owing its own tasks, the Stop
+  walking descendants) stay, and their tests raise the depth through a
+  test-only seam. The tree's running tasks are counted from the store
+  through the `delegated_tasks` parent and child columns.
 - **Sizes:** brief and message at most 120,000 characters, title 512
   characters (T3), within the endpoint's 1 MiB body; results within 16 KiB;
   delivery text within 16,000 bytes (T3 `DELEGATED_RESULT_INLINE_BYTES`).
@@ -621,11 +697,40 @@ GEN-301's rules are those of `send_message` above. In addition:
 | A Stop in a target Session | — | A message already steered stays in the Turn; queued messages hold with the queue (D-51). |
 | The sender stops | Its running tasks stop (it is the parent). | Messages already committed stand: the recipient is independent of its sender. |
 | Quit | Running children are interrupted; their deliveries are queued at the next launch, held. | Queued messages hold with every queue; credentials end (built). |
-| Unexpected restart | [Question 6](#open-questions). | Committed messages and receipts survive; a steer whose acknowledgement was lost is uncertain. |
-| Archive of the parent | [Question 4](#open-questions). | — |
+| Unexpected restart | As Quit: running children settle interrupted at the next launch and their deliveries wait held ([answer 6](#open-questions)). | Committed messages and receipts survive; a steer whose acknowledgement was lost is uncertain. |
+| Archive of the parent | Refused while its tasks run, naming them; archive after they end, or stop them and archive ([answer 4](#open-questions)). Results are not delivered either way. | — |
 | Archive of a child | Allowed only when the child is not working (built rule); its task is then settled. | An archived Session refuses messages (`session_archived`). |
 | Delete of the parent | Deliveries disposed; children stay ordinary Sessions. | Receipts of its calls go with it (built). |
 | Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
+
+Archive of a parent with running tasks, as built (GEN-69 slice 9;
+`crates/sphyrna-engine/src/session_archive.rs`), the engine part of
+[answer 4](#open-questions); the dialog that offers the choice is new design
+and not built:
+
+- **Blocker.** `ArchiveSession` on a Session that runs delegated tasks is
+  refused with a blocker of its own that names them: "This Session has
+  delegated tasks running: `<title>`, `<title>`. Archive it when they end,
+  or stop them and archive." (one task: "a delegated task running:
+  `<title>`. Archive it when the task ends, or stop it and archive."). It is
+  checked after a running provider subagent and before background tasks,
+  so a pending answer or a working Turn is named first. The inactivity
+  sweep skips such a Session.
+- **The two actions** are one command, `ArchiveWithDelegatedTasks` with
+  `tasks`: every other blocker refuses it as it refuses `ArchiveSession`,
+  and with no task running it archives at once.
+  - `stopThem` cancels each running task as the parent's Stop does
+    (cancelled, no delivery, its child stopped) and archives in the same
+    command.
+  - `afterTheyEnd` accepts and keeps the request. Each task that settles
+    meanwhile keeps its result on its task and child entry and is not
+    delivered (disposed, as T3 Code disposes a delivery when it archives
+    the parent). When the last one ends the Session is archived, unless
+    something else blocks it then, which ends the request and leaves it
+    active. The user's message or queued message to the Session, or its
+    deletion, ends the request too, as it ends a restart offer. The request
+    lives in engine memory: a restart drops it and the Session stays.
+- **Cancel** is the dialog's own: nothing is sent.
 
 ## What each provider can and cannot do
 
@@ -819,10 +924,11 @@ the app's own data.
 ### Tools
 
 Five tools, each with a short description and the parameters below; their
-definitions must stay within the measured cost of about 725 tokens on any
-provider. GEN-301 adds `send_message` and GEN-69 `delegate`
-([tools for delegation and messages](#tools-for-delegation-and-messages));
-probe P3 re-measures the seven. Results are MCP `structuredContent` with the same JSON as text. A
+definitions were measured at about 725 tokens on any provider. GEN-301 adds
+`send_message` and GEN-69 `delegate`, `task_status` and `task_cancel`
+([tools for delegation and messages](#tools-for-delegation-and-messages)),
+nine in all; probe P3 re-measures the nine and replaces this cap with their
+cost. Results are MCP `structuredContent` with the same JSON as text. A
 result never exceeds 16 KiB: message text is cut at 4,000 characters with
 `truncated: true`, and lists are paged. Permission levels are the app's, as
 each provider offers them.
@@ -934,7 +1040,8 @@ Errors are tool results with `isError: true` and
 `{"error": {"code", "message", "retryable", "reason"?}}`: `invalid_request`,
 `caller_not_active`, `session_not_found`, `turn_not_found`,
 `provider_unavailable`, `model_unavailable`, `permission_escalation_denied`,
-`not_admitted`, `request_conflict`, `no_active_turn` and `endpoint_error`
+`not_admitted`, `request_conflict`, `no_active_turn`, `session_archived`,
+`not_steerable`, `task_not_found`, `limit_reached` and `endpoint_error`
 (an internal failure; the only retryable one). Messages are written for the
 model and say what to do next, such as "call `capabilities` for available
 models".
@@ -1072,11 +1179,30 @@ For delegation and messages, against T3 Code:
 - `stop_session` compares permission levels only (built, lead decision of
   2026-12-07); T3 Code's interrupt also refuses a target in a broader
   interaction mode. `send_message` follows T3 Code and checks both.
+- Task tools: `task_status` and `task_cancel` as T3 Code's, apart from the
+  Session tools (owner's answer 1). `task_status` returns status, result or
+  failure, open Requests and delivery state, not T3 Code's `workState`,
+  `hasPendingChildRuns`, `latestTerminal*`, model and context-transfer
+  fields; `task_cancel` takes no `reason` or `clientRequestId` and answers
+  `cancelled` rather than `cancel_requested`, since the cancellation
+  commits before it returns. `task_cancel` checks the child's permission
+  level only, not every descendant's runtime and interaction mode.
+- Reads: only `task_status` acknowledges a result; `read_session` does not,
+  while T3 Code's `t3_thread_read` also marks a child's final result
+  delivered (owner's answer 1 keeps the Session tools as built).
+- `stop_session` on one's own child is the user's Stop there, as T3 Code's
+  `t3_thread_interrupt` is (its description points to `task_cancel`).
+- Limits: a delegated child does not delegate, and a tree runs at most
+  eight tasks (owner's answer 2 and the lead's choice); T3 Code has neither
+  limit.
+- Archive: a parent with running tasks is refused unless the user chooses
+  to archive after they end or to stop them (owner's answer 4); T3 Code
+  archives it and disposes the deliveries.
 - Not carried over: T3 Code's `create_threads` batch, `t3_thread_list`, the
-  `activity` read view, `t3_thread_update`, `restart` and `freshContext` send
-  modes, `t3_workflow_stop`, `t3_background_wait`, `request_secret`, thread
-  links (`t3-thread://`), scheduled tasks, linked environments and remote
-  delegation. The tool surface and task fields are [question 1](#open-questions).
+  `activity` read view, `t3_thread_update`, `t3_pending_request`, `restart`
+  and `freshContext` send modes, `t3_workflow_stop`, `t3_background_wait`,
+  `request_secret`, thread links (`t3-thread://`), scheduled tasks, linked
+  environments and remote delegation.
 - Sphyrna-specific: the endpoint's credential, origin check and stdin-only
   handover (below); results and messages are plain engine records with no
   context-transfer objects.
@@ -1117,7 +1243,8 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
 
 - Whether T3 Code notifies the user when a delegated child completes or asks:
   its notification code (`apps/web/src/threadNotifications.ts`) shows no
-  lineage filter, and the deciding code was not found ([question 5](#open-questions)).
+  lineage filter, and the deciding code was not found. The owner decided
+  it ([answer 5](#open-questions)).
 - Whether T3 Code's Codex and Claude adapters add the sender to the provider's
   prompt; the ACP adapter does not.
 - How T3 Code delivers a task whose child thread the user stopped from inside
@@ -1130,64 +1257,56 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
 
 ## Open questions
 
-Questions 1 to 6 are for the owner, for
+None for the owner. Questions 1 to 6, for
 [GEN-69](https://linear.app/gencberke/issue/GEN-69) and
-[GEN-301](https://linear.app/gencberke/issue/GEN-301). Each departs from T3
-Code or covers a case it has no answer for; nothing in the text above settles
-them.
+[GEN-301](https://linear.app/gencberke/issue/GEN-301), each departed from T3
+Code or covered a case it has no answer for. The owner answered them on
+2026-12-07 (translated); the text above follows the answers:
 
-1. **Tool surface.** T3 Code has `delegate_task`, `task_status`,
-   `task_cancel`, `t3_thread_send` and `t3_pending_request` (which lets the
-   parent's agent answer a child's question, never an approval), and reports
-   later results of a child after its task (`hasPendingChildRuns`,
-   `latestTerminal*`). The measured cost of the five built tools is about 725
-   tokens on any provider, and the spec caps them there. Recommendation: add
-   only `delegate` and `send_message`; read and stop a task through
-   `read_session`, `wait` and `stop_session` on the child Session, which
-   already do the same on any Session; leave out `t3_pending_request` and the
-   later-results fields; re-measure and replace the cap with the measured cost
-   of seven tools. Reason: every definition costs context in every Session on
-   every Turn, which the owner weighed when choosing MCP (D-72); a child's
-   question already shows in the parent's chat for the user to answer; the
-   agent can still see that a child waits.
-2. **Depth and count limits.** T3 Code limits neither: a child can delegate
-   again without end and a parent can run any number of children. Each child
-   is a provider process (about 150 MiB for a Codex runtime and 275 MiB for
-   each Claude Code runtime, measured for D-64) spending the user's plan
-   allowance. Recommendation: refuse with `limit_reached` beyond three levels
-   of delegated children below a Session the user started, and beyond eight
-   delegated tasks running at once in one such tree; report both in
-   `capabilities`. Reason: a loop of agents delegating to agents is easy to
-   cause and costly to stop, while D-71's "several children at once" stays
-   comfortably possible.
-3. **Where a child Session is listed.** T3 Code lists no delegated child in
-   its thread lists; it is reached through its parent
-   (`isListedThreadLineage`). The design's retained choice says child Sessions
-   expand under their parent in the sidebar, and the row already has a child
-   count. Recommendation: list a child only nested under its parent, folded by
-   default with the count, never at the top level; Activity view shows it only
-   while it waits for the user. Reason: the user can reopen a child after the
-   parent's Turn has scrolled away, without children crowding the list.
-4. **Archive of a parent with a running child.** T3 Code archives it and
-   disposes the child's delivery. Recommendation: refuse, as for a provider
-   subagent still running (GEN-309): "This Session has a delegated task
-   running. Wait for it to finish, then archive." Reason: archive never
-   interrupts work (owner, 2026-12-07), and a result dropped that way breaks
-   D-71's no-lost-result.
-5. **Notifications for a child.** T3 Code's behavior could not be
-   established. Recommendation: a child Session's completion or failure shows
-   no notification, since the parent's delivery Turn follows; a child's
-   pending Request notifies, naming the child, and opens the parent. Reason:
-   one alert per thing the user must act on, at the place the user follows the
-   child.
-6. **A child interrupted by an unexpected restart.** T3 Code holds such a task
-   open for its automatic continuation and takes that continuation's result.
-   Here continuation is an offer the user takes, off by default.
-   Recommendation: recovery settles the task interrupted and delivers it,
-   unless the child has an armed automatic continuation; then the task waits
-   for that continuation's result, or settles interrupted when the
-   continuation is cancelled or refused. Reason: an offer nobody takes would
-   otherwise hold the parent's result forever.
+1. **Tool surface.** "As in T3 Code, the subagent control tools must be
+   clearly separate from the normal Session tools." Built: `task_status`
+   and `task_cancel` beside `delegate` and `send_message`; the Session
+   tools stay as they were; `stop_session` on one's own child is the
+   user's Stop there; reading a result through `task_status` acknowledges
+   it. No tool answers a child's question: T3 Code's `t3_pending_request`
+   is a thread tool, not one of its task tools. The endpoint lists nine
+   tools; probe P3 has not re-measured their cost.
+2. **Depth and count limits.** "At first a subagent must not delegate to
+   other subagents: depth 1." Built: a delegated child's `delegate` is
+   `limit_reached`, and `capabilities` says so. The count limit of eight
+   running tasks per tree, which the answer does not name, is kept as
+   recommended, the lead's choice, the owner informed.
+3. **Where a child Session is listed.** "No need to show children outside
+   the Session; the Session info popover and the right panel are enough."
+   No sidebar nesting is built. As built, a delegated child is still a row
+   of the sidebar's top level: the engine's Session list (`Snapshot`
+   `sessions` and every `sessionChanged` event) carries every unarchived
+   Session, and the desktop keeps that same list as its store of Sessions,
+   which selection, the composer, the queue and notifications read. Leaving
+   the child out of the engine's list would make it unselectable and its
+   events would put it back, and the side panel's Open Session that would
+   lead to it is not wired yet (slice 7), so today the sidebar row is the
+   only way to it. Keeping it off the sidebar's top level waits for the
+   lead's decision on where the listing is decided (the engine marking the
+   listed Sessions apart from the store, or the sidebar's mapping reading
+   `delegatedBy`), and for Open Session.
+4. **Archive of a parent with a running child.** "Options: archive when it
+   finishes, stop and archive, or cancel." Built in the engine: the
+   blocker naming the running tasks and `ArchiveWithDelegatedTasks` with
+   `afterTheyEnd` and `stopThem` ([as built](#stop-quit-restart-archive-and-delete)).
+   The dialog is new design, prepared by the lead as variants.
+5. **Notifications for a child.** "No notification when a child finishes
+   or fails (the parent's delivery Turn comes anyway); a notification when
+   a child waits for my approval or answer, which opens the parent." Built
+   in the desktop's notification rules ([notifications](notifications.md)).
+6. **A child interrupted by an unexpected restart.** "We see it inside the
+   Session": it settles interrupted and shows in the parent as today, with
+   no extra alert. The built recovery does this (a test holds the crash
+   path). The recommended exception, a task waiting for its child's armed
+   automatic continuation, would be new behaviour and is not built:
+   recovery settles the task before any continuation is armed, so a
+   continuation's work is ordinary work in the child and its result does
+   not reach the parent.
 
 None for the agent endpoint.
 

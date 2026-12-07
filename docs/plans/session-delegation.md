@@ -23,9 +23,9 @@ the agent endpoint ([plan](agent-endpoint.md), GEN-300) reached slice 4.
   evidence) is not and does not block slices 1 to 7 here. GEN-68's child entry
   and its composite are on `main`, pending the owner's review of its design
   (GEN-308). GEN-74's worktrees are built, pending owner review.
-- **Owner answers:** the spec's six [open questions](../specs/session-delegation.md#open-questions).
-  Slices that need none can start now; the others are marked with the question
-  they wait for.
+- **Owner answers:** the spec's six [questions](../specs/session-delegation.md#open-questions),
+  answered on 2026-12-07 and written into the spec. The slices below were
+  marked with the question they waited for.
 - **Completion owner:** the implementer named on GEN-69 in Linear, who also
   carries GEN-301's slices unless Linear names another. One writer per slice;
   slices 2 and 3 both touch `agent_calls.rs` and the endpoint's tool list, so
@@ -180,7 +180,10 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    leaves no active Turn and no delivery, failing without the walk; a
    settled sibling keeps its result; the walk runs in the Stop's own hold of
    the lock, as `stop_session`'s fence does.
-6. **Reads, acknowledgement and steered delivery** (question 1). If answered
+6. **Task tools, acknowledgement and steered delivery** (question 1,
+   answered: the task tools apart from the Session tools). State: the task
+   tools and acknowledgement are built (`87b1360e`); the steered delivery
+   and probe P3 are not. Before the answer it read: if answered
    as recommended: `read_session` and `wait` gain `task`, `delegated_by` and
    `sender_session_id`; returning a settled result to its owner acknowledges
    it and leaves its queued entry; the open-wait registry (a count per target
@@ -212,7 +215,13 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    Checks in `sphyrna-engine::session_worktrees`: the child works in its own
    worktree at the parent's commit, uncommitted edits absent; refusals commit
    nothing.
-9. **Answered rules, one part each.** Question 2: depth and count limits
+9. **Answered rules, one part each.** State: question 2 (`3e5df74d`, depth 1
+   and eight running per tree), question 4's engine part (`87bea41d`; the
+   dialog waits for design), question 5 (`bdf81a82`) and question 6 (the
+   built recovery, held by `6d9a46cc`; the armed-continuation exception is
+   not built) are on `main`. Question 3 needs no slice-9 part, but a child
+   still lists at the sidebar's top level: see the spec's answer 3.
+   Planned: question 2: depth and count limits
    with `limit_reached` and `capabilities`, tests at the boundary. Question 4:
    archive of a parent with a running child (`archive_blocker` and
    `session_archive_tests`). Question 5: notification rules for a child
@@ -302,11 +311,11 @@ designed:
 - **Queue interplay.** Deliveries ride the queue, which D-51 holds on Stop,
   failure and restart, and which the user can edit. A user removing a
   delivery entry is a disposal and must be recorded as one.
-- **Runaway delegation** before question 2 is answered: each child is a
-  provider process and plan allowance. Slices 3 to 7 are scripted; live runs
-  wait for the limits or keep to one level.
-- **Tool cost.** Two more definitions in every Session's context on every
-  provider (question 1, P3).
+- **Runaway delegation:** each child is a provider process and plan
+  allowance. Answered: one level and eight running tasks per tree.
+- **Tool cost.** Four more definitions in every Session's context on every
+  provider, nine in all (question 1 answered for separate task tools; P3
+  re-measures).
 - **Shared checkout.** A `shared` child edits the parent's folder while the
   parent may work (D-30 amended allows it); conflicting edits are the
   agents' to avoid, as in T3 Code. `worktree` isolation is the remedy.
@@ -332,14 +341,19 @@ the narrowest level), and GEN-309's archive rule for provider children.
   (`f1cda528`, settlement and result delivery, `delegate` on the endpoint)
   and 5 (`bab1e03b`, Stop reaches children) are on `main` with their
   checks; `611dc82f` fixed the fourth outside review's `send_message`
-  findings. Their as-built details are in the spec
-  under each tool and under result delivery.
+  findings. After the owner's answers of 2026-12-07: slice 6's task tools
+  and acknowledgement (`87b1360e`) and slice 9's parts for questions 2, 4
+  (engine), 5 and 6 (`3e5df74d`, `87bea41d`, `bdf81a82`, `6d9a46cc`). Their
+  as-built details are in the spec under each tool, under result delivery,
+  limits, and Stop, Quit, restart, archive and delete.
 - **Last review:** none.
-- **Open findings:** not assessed. The tool definitions number seven since
-  slice 4; probe P3 re-measures their cost.
+- **Open findings:** not assessed. The tool definitions number nine since
+  slice 6; probe P3 re-measures their cost.
 
 ## Next step
 
-Put the spec's six questions to the owner on GEN-69 and GEN-301. Meanwhile run
-probes P1 to P4; slices 6 to 10 wait for the owner's answers and design,
-and slice 7's engine part can start.
+The lead decides where a delegated child is kept off the sidebar's top
+level (spec, answer 3) and prepares the archive dialog's variants (answer
+4). Run probes P1 to P4; slice 6's steered delivery waits for P2, slice 8
+for P1. Slice 7 (the child in the parent's chat, with Open Session) and
+slice 10's design come next.

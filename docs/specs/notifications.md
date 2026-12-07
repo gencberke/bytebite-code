@@ -54,7 +54,7 @@ The preferences are one saved value, `notifications`, with the three switches. T
 - An answered Request never notifies, also while the provider has not acknowledged the answer. A Session stopping when the observation starts never notifies completion for that Turn.
 - With the master off, a category off, or permission not authorized, nothing is delivered.
 - A notification shows the Session title and a fixed kind title, never prompt text, tool input or file content.
-- A Session that a delegating parent shows in its own chat does not notify for itself; the parent's state covers it.
+- A delegated child Session ([session delegation](session-delegation.md)) never notifies its completion, failure or usage limit: its result reaches the parent's agent as a delivery Turn, which notifies as any Turn. Its pending approval or question notifies, with the child's title, tagged with its parent, so a click opens the parent, where the user follows the child (the owner's answer of 2026-12-07, GEN-69). A child whose parent the observation does not hold (deleted or archived) is its own target.
 
 ## Failure modes
 
@@ -62,7 +62,7 @@ The preferences are one saved value, `notifications`, with the three switches. T
 - Permission denied or unavailable while the saved master is on: the page says why as above, the master can still be turned off, and the category switches show their saved values, disabled. Turning the master on reads the permission; the page says it is asking macOS only while macOS will ask.
 - Permission unavailable, for example an unsigned development build: the page says notifications are unavailable in this build.
 - A failed delivery changes nothing else: the Session event and its sidebar state stay as they are.
-- No silent maintenance Turn and no Session shown in a delegating parent's chat exist yet, so those rules have nothing to filter today.
+- No silent maintenance Turn exists yet, so that rule has nothing to filter today.
 - A click for a deleted or archived Session opens the app on New session and says that the Session no longer exists.
 
 ## Differences from the reference

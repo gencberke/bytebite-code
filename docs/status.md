@@ -93,9 +93,14 @@ Use the affected revision and its issue when comparing a changed surface.
   [GEN-301](https://linear.app/gencberke/issue/GEN-301)) have slices 1 to 5 of
   their [plan](plans/session-delegation.md) on `main`: store schema 16, the
   `send_message` and `delegate` tools, each task's settlement and single
-  result delivery, and the parent's Stop reaching its children; the UI does not show delegated children yet and the
-  spec's six questions wait for the owner. The next steps are GEN-300
-  slices 4 to 6 and, once the owner answers, GEN-69 slice 6. The other M2 specs are still drafts in the
+  result delivery, and the parent's Stop reaching its children. The owner
+  answered the spec's six questions on 2026-12-07; the task tools
+  `task_status` and `task_cancel`, depth 1 with eight running tasks per
+  tree, the archive blocker with its two engine actions and the child
+  notification rules followed the same day. The UI does not show delegated
+  children yet, and a child still lists at the sidebar's top level until
+  the lead decides how (spec, answer 3). The next steps are GEN-300 slices
+  4 to 6, GEN-69 slice 7 and the archive dialog's design. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
