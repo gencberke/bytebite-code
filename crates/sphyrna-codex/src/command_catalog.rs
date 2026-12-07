@@ -5,7 +5,7 @@ use super::*;
 use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
-use sphyrna_provider::catalog_cancel::CatalogCancel;
+use sphyrna_provider::catalog_cancel::{CATALOG_READ_STOPPED, CatalogCancel};
 
 /// `skills/changed`: the listed Skills are stale and should be read again.
 pub(crate) const CHANGED_METHOD: &str = "skills/changed";
@@ -48,7 +48,7 @@ impl CodexProvider {
         // Stopped, the runtime still shuts down below.
         let result = tokio::select! {
             result = listing => result,
-            () = cancel.cancelled() => Err("The slash menu read was stopped.".to_string()),
+            () = cancel.cancelled() => Err(CATALOG_READ_STOPPED.to_string()),
         };
         let cleanup = runtime.shutdown().await;
         let entries = result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;

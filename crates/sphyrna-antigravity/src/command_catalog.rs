@@ -10,8 +10,11 @@ use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
 use sphyrna_provider::{
-    RuntimeRegistry, catalog_cancel::CatalogCancel, catalog_reports::CatalogReports,
-    protocol::ProviderEvent, skill_files,
+    RuntimeRegistry,
+    catalog_cancel::{CATALOG_READ_STOPPED, CatalogCancel},
+    catalog_reports::CatalogReports,
+    protocol::ProviderEvent,
+    skill_files,
 };
 use std::{
     path::{Path, PathBuf},
@@ -27,7 +30,6 @@ const HIDDEN: &[&str] = &["plan"];
 const LIST_LIMIT: Duration = Duration::from_secs(8);
 /// A stopped read still learns its conversation, to close it, within this.
 const STOPPING_LIMIT: Duration = Duration::from_secs(1);
-const STOPPED: &str = "The slash menu read was stopped.";
 
 /// Where Antigravity reads Skills: the workspace's `.agents/skills` and its
 /// two user folders (T3 Code's `AntigravitySkills.ts`). A Project Skill comes
@@ -179,7 +181,7 @@ pub(crate) async fn read(
                 env!("CARGO_PKG_VERSION"),
                 true,
             ) => agent.map_err(CallFailure::into_message)?,
-            () = cancel.cancelled() => return Err(STOPPED.to_string()),
+            () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
         };
         // Antigravity sends the list before it answers `session/new`, so the
         // answer is awaited here, keeping the latest list of each conversation.
@@ -201,7 +203,7 @@ pub(crate) async fn read(
                     return Ok::<_, String>(params);
                 }
                 if stopping.is_some() && session.is_some() {
-                    return Err(STOPPED.to_string());
+                    return Err(CATALOG_READ_STOPPED.to_string());
                 }
                 let incoming = tokio::select! {
                     incoming = connection.read() => incoming?,
@@ -210,7 +212,7 @@ pub(crate) async fn read(
                         continue;
                     }
                     () = time::sleep_until(stopping.unwrap_or_else(time::Instant::now)), if stopping.is_some() => {
-                        return Err(STOPPED.to_string());
+                        return Err(CATALOG_READ_STOPPED.to_string());
                     }
                 };
                 match incoming {

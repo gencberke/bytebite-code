@@ -7,7 +7,10 @@ use super::*;
 use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
-use sphyrna_provider::{catalog_cancel::CatalogCancel, skill_files};
+use sphyrna_provider::{
+    catalog_cancel::{CATALOG_READ_STOPPED, CatalogCancel},
+    skill_files,
+};
 
 /// Names that duplicate a composer control or change the conversation behind
 /// the Session, with the sentence that refuses them when typed by hand.
@@ -317,7 +320,7 @@ impl ClaudeProvider {
         // Stopped, the process is still cleaned up below.
         let result = tokio::select! {
             result = rt.initialize() => result,
-            () = cancel.cancelled() => Err("The slash menu read was stopped.".to_string()),
+            () = cancel.cancelled() => Err(CATALOG_READ_STOPPED.to_string()),
         };
         let cleanup = rt.cleanup().await;
         let init = result.map_err(|error| with_cleanup_error(error, &cleanup))?;

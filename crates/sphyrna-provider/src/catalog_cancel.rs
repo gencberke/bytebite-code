@@ -3,6 +3,9 @@
 //! closed; its answer is ignored.
 use tokio::sync::watch;
 
+/// What a stopped read reports, the same from every adapter.
+pub const CATALOG_READ_STOPPED: &str = "The slash menu read was stopped.";
+
 /// The read's side: whether it has been asked to stop.
 #[derive(Clone, Debug)]
 pub struct CatalogCancel(watch::Receiver<bool>);
