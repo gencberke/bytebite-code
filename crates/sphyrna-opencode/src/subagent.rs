@@ -667,7 +667,10 @@ impl Children {
     /// Stop: OpenCode's cancel ends no child (observed with 2.4.5), so the
     /// process that runs them closes. Every child still working ends
     /// stopped, its open calls interrupted and the task carrying it
-    /// stopped; nothing reported after this is believed.
+    /// stopped; nothing reported after this is believed. With no child
+    /// working nothing closes, such as for a Stop of a task whose child has
+    /// just ended: the runtime stays in use and goes on believing its
+    /// children (GEN-302, sixth outside review).
     pub fn stop_all(&mut self, workspace: &Path) -> Vec<ProviderEvent> {
         let mut open: Vec<String> = self
             .known
@@ -675,6 +678,9 @@ impl Children {
             .filter(|(_, known)| known.open)
             .map(|(child, _)| child.clone())
             .collect();
+        if open.is_empty() {
+            return vec![];
+        }
         open.sort();
         self.stopped = true;
         let mut events = vec![];
@@ -836,6 +842,30 @@ mod tests {
                 .contains_key(&format!("ses_{}", SETTLED_CHILDREN + 39))
         );
         assert!(children.prefixed("ses_working:call_1").is_some());
+    }
+
+    /// A Stop of a background task that comes after its child ended closes
+    /// nothing, so the runtime goes on serving later Turns: their children
+    /// are still recorded and a later Stop still ends them (GEN-302, sixth
+    /// outside review).
+    #[test]
+    fn a_stop_after_every_child_ended_leaves_later_children_believed() {
+        let mut children = Children::default();
+        let workspace = Path::new("/");
+        children.notification(ROOT, &status("ses_a", ROOT, "running"), workspace);
+        children.turn_ended();
+        children.notification(ROOT, &status("ses_a", ROOT, "completed"), workspace);
+        assert!(children.stop_all(workspace).is_empty(), "nothing to stop");
+        children.turn_started();
+        let created = children.notification(ROOT, &status("ses_b", ROOT, "created"), workspace);
+        assert_eq!(subagent(&created).len(), 1, "the next child is recorded");
+        assert!(children.any_open());
+        let stopped = children.stop_all(workspace);
+        assert_eq!(
+            subagent(&stopped)[0].state,
+            Some(SubagentState::Stopped),
+            "a later Stop still ends it"
+        );
     }
 
     #[test]
