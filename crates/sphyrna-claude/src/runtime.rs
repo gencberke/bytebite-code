@@ -6,8 +6,7 @@ use sphyrna_provider::{
     execution::{PromptReadiness, RuntimeActivity},
 };
 use sphyrna_runtime::{
-    Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
-    write_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RuntimeOutput, encode_jsonl_line,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
@@ -26,6 +25,14 @@ pub enum SettingResponse {
 pub struct Runtime {
     pub job: Job,
     input: Option<Input>,
+    /// What a dropped write left unwritten, sent before anything else, so
+    /// a write dropped part way, as the idle wait's refusal is whenever the
+    /// engine takes an event, never tears a frame (GEN-298, sixth outside
+    /// review).
+    unsent: PendingLines,
+    /// When the idle wait next checks the process. It outlives each wait,
+    /// so waits dropped and started again never put the check off.
+    exit_check: tokio::time::Instant,
     output: RuntimeOutput,
     transport_failed: bool,
     stdout_closed: bool,
@@ -57,6 +64,8 @@ impl Runtime {
         Ok(Self {
             job,
             input: Some(input),
+            unsent: PendingLines::default(),
+            exit_check: tokio::time::Instant::now() + IDLE_EXIT_POLL,
             output: RuntimeOutput::new(output),
             transport_failed: false,
             stdout_closed: false,
@@ -81,22 +90,30 @@ impl Runtime {
             JsonlWriteFailure::Encode(error) => error,
             _ => "Claude request exceeds 8 MiB".into(),
         })?;
-        let input = self.input.as_mut().ok_or("Claude stdin closed")?;
+        if self.input.is_none() {
+            return Err("Claude stdin closed".into());
+        }
         if let Some(readiness) = guard.map(|guard| guard())
             && readiness != PromptReadiness::Ready
         {
             return Ok(readiness);
         }
-        write_jsonl_line(input, &line)
-            .await
-            .map(|()| PromptReadiness::Ready)
-            .map_err(|failure| match failure {
-                JsonlWriteFailure::Io(e) => {
-                    self.transport_failed = true;
-                    format!("Claude pipe write: {e}")
-                }
+        // Queued before the first await: once this write starts, its line
+        // reaches Claude whole even if the caller is dropped.
+        self.unsent.push(&line);
+        self.flush().await.map(|()| PromptReadiness::Ready)
+    }
+
+    /// Send what earlier writes left unwritten. Cancel-safe.
+    pub async fn flush(&mut self) -> Result<(), String> {
+        let input = self.input.as_mut().ok_or("Claude stdin closed")?;
+        self.unsent.write_to(input).await.map_err(|failure| {
+            self.transport_failed = true;
+            match failure {
+                JsonlWriteFailure::Io(e) => format!("Claude pipe write: {e}"),
                 _ => "Claude pipe write timed out".into(),
-            })
+            }
+        })
     }
     pub async fn read(&mut self) -> Result<Value, String> {
         loop {
@@ -206,10 +223,8 @@ impl Runtime {
         }
     }
 
+    /// Cancel-safe: the engine drops this wait whenever it takes an event.
     pub async fn wait_for_activity(&mut self) -> RuntimeActivity {
-        let mut monitor =
-            tokio::time::interval_at(tokio::time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
-        monitor.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if let Some((task_id, _, observed_at)) = &self.wake {
                 return RuntimeActivity::Continuation {
@@ -217,6 +232,10 @@ impl Runtime {
                     observed_at: *observed_at,
                 };
             }
+            if let Err(error) = self.flush().await {
+                return RuntimeActivity::Exited(error);
+            }
+            let exit_check = self.exit_check;
             tokio::select! {
                 biased;
                 frame = self.read() => match frame {
@@ -238,7 +257,8 @@ impl Runtime {
                         }
                     }
                 },
-                _ = monitor.tick() => {
+                _ = tokio::time::sleep_until(exit_check) => {
+                    self.exit_check = tokio::time::Instant::now() + IDLE_EXIT_POLL;
                     if self.job.root_exited() { return RuntimeActivity::Exited("Claude runtime exited".into()) }
                 }
             }
@@ -432,5 +452,76 @@ fn emit_idle_child_frame(
         for event in subagents.idle_frame(frame, workspace) {
             channel.emit_subagent(event);
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A shell standing in for Claude that reads nothing for 0.6 s, then
+    /// runs `then` on its input.
+    async fn slow_reader(then: &str) -> Runtime {
+        let script = format!("sleep 0.6; {then}");
+        Runtime::spawn(
+            Path::new("/bin/sh"),
+            &std::env::temp_dir(),
+            &["-c", &script],
+            None,
+            None,
+        )
+        .await
+        .expect("launch")
+    }
+
+    /// A write dropped part way, as a refusal in the idle wait is whenever
+    /// the engine takes an event, still reaches Claude whole and before the
+    /// next frame (GEN-298, sixth outside review).
+    #[tokio::test]
+    async fn a_write_dropped_part_way_reaches_claude_whole_before_the_next() {
+        let received = tempfile::NamedTempFile::new().unwrap();
+        let mut runtime = slow_reader(&format!("cat > '{}'", received.path().display())).await;
+        let pad = "x".repeat(4 << 20);
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(100),
+            runtime.write(&json!({"type": "first", "pad": pad})),
+        )
+        .await;
+        assert!(dropped.is_err(), "Claude took the frame before it read");
+        runtime
+            .write(&json!({"type": "second"}))
+            .await
+            .expect("the next frame is written");
+        runtime.cleanup().await.expect("cleanup");
+        let text = std::fs::read_to_string(received.path()).unwrap();
+        let kinds: Vec<String> = text
+            .lines()
+            .map(|line| {
+                let frame: Value = serde_json::from_str(line).expect("a whole frame");
+                frame["type"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect();
+        assert_eq!(kinds, ["first", "second"]);
+    }
+
+    /// The idle wait sends what a dropped write left before it waits, so
+    /// Claude is never left waiting on half a line until the next Turn.
+    #[tokio::test]
+    async fn the_idle_wait_sends_what_a_dropped_write_left() {
+        let mut runtime = slow_reader("head -n 1 > /dev/null").await;
+        let pad = "x".repeat(4 << 20);
+        let dropped = tokio::time::timeout(
+            Duration::from_millis(100),
+            runtime.write(&json!({"type": "first", "pad": pad})),
+        )
+        .await;
+        assert!(dropped.is_err(), "Claude took the frame before it read");
+        let ended = tokio::time::timeout(Duration::from_secs(5), runtime.wait_for_activity()).await;
+        runtime.cleanup().await.expect("cleanup");
+        assert!(
+            matches!(ended, Ok(RuntimeActivity::Exited(_))),
+            "Claude never received the whole line"
+        );
     }
 }
