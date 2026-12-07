@@ -90,6 +90,10 @@ impl Engine {
                 .unwrap_or_else(|_| Err(endpoint_error()))
                 .map(|reply| Some(AgentReply::StartSession(reply)))
             }
+            Some(AgentCall::SendMessage(send)) => self
+                .agent_send_message(credential, send)
+                .await
+                .map(|reply| Some(AgentReply::SendMessage(reply))),
             call => {
                 self.locked(credential, move |engine, state, scope| {
                     engine.answer_agent(state, scope, call)
@@ -140,6 +144,39 @@ impl Engine {
         Ok(())
     }
 
+    /// The first receipt this caller saved under `request_id`, or a
+    /// conflict when it came with other input. `None` without a request id.
+    pub(super) fn saved_receipt<T: serde::de::DeserializeOwned>(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        request_id: Option<&str>,
+        digest: Option<&str>,
+    ) -> Result<Option<T>, AgentCallFailure> {
+        let (Some(request_id), Some(digest)) = (request_id, digest) else {
+            return Ok(None);
+        };
+        let saved = match state.store.as_ref() {
+            Some(store) => store.agent_request(&scope.session_id, request_id),
+            None => return Err(endpoint_error()),
+        };
+        match saved {
+            Ok(None) => Ok(None),
+            Ok(Some((saved_digest, _))) if saved_digest != digest => Err(AgentCallError::new(
+                AgentErrorCode::RequestConflict,
+                "This request_id was used with other input. Use a new request_id for new work.",
+            )
+            .into()),
+            Ok(Some((_, payload))) => serde_json::from_str(&payload)
+                .map(Some)
+                .map_err(|_| endpoint_error()),
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                Err(endpoint_error())
+            }
+        }
+    }
+
     fn answer_agent(
         &self,
         state: &mut State,
@@ -158,7 +195,9 @@ impl Engine {
                 .stop_session(state, scope, stop)
                 .map(|reply| Some(AgentReply::StopSession(reply))),
             // Answered by `agent_call` itself.
-            Some(AgentCall::Wait(_) | AgentCall::StartSession(_)) => Err(endpoint_error()),
+            Some(AgentCall::Wait(_) | AgentCall::StartSession(_) | AgentCall::SendMessage(_)) => {
+                Err(endpoint_error())
+            }
         }
     }
 
@@ -621,7 +660,7 @@ pub(super) fn wider(level: Option<PermissionLevel>, caller: Option<PermissionLev
     }
 }
 
-fn session_not_found(session_id: &str) -> AgentCallFailure {
+pub(super) fn session_not_found(session_id: &str) -> AgentCallFailure {
     AgentCallError::new(
         AgentErrorCode::SessionNotFound,
         format!("There is no Session {session_id}. Check the id."),

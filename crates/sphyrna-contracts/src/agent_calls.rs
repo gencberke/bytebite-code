@@ -30,6 +30,7 @@ pub enum AgentCall {
     Wait(WaitCall),
     StopSession(StopSessionCall),
     StartSession(StartSessionCall),
+    SendMessage(SendMessageCall),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -169,6 +170,7 @@ pub enum AgentReply {
     Wait(AgentWait),
     StopSession(AgentStop),
     StartSession(AgentStart),
+    SendMessage(AgentSend),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -425,6 +427,9 @@ pub enum AgentAdmissionReason {
     ProviderIncompatible,
     /// The workspace folder changed, or a branch switch is changing it.
     WorkspaceUnavailable,
+    /// The target Session's provider conversation was never confirmed, so
+    /// it cannot be continued.
+    ConversationUnavailable,
 }
 
 /// A refusal the model reads and acts on, returned as an MCP tool error.

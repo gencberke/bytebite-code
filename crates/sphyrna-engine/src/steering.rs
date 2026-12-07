@@ -70,8 +70,8 @@ impl Engine {
             receipt.error = Some("Wait for the current steering request to settle".into());
             return None;
         }
-        let (text, skills, queue_message_id) = match input {
-            SteerInput::Draft(text, skills) => (text, skills, None),
+        let (text, skills, queue_message_id, sender_session_id) = match input {
+            SteerInput::Draft(text, skills) => (text, skills, None, None),
             SteerInput::Queued(message_id) => {
                 let Some(entry) = session
                     .summary
@@ -121,7 +121,12 @@ impl Engine {
                         }
                     },
                 };
-                (entry.text.clone(), skills, Some(message_id))
+                (
+                    entry.text.clone(),
+                    skills,
+                    Some(message_id),
+                    entry.sender_session_id.clone(),
+                )
             }
         };
         if text.trim().is_empty() && skills.is_empty() {
@@ -159,7 +164,7 @@ impl Engine {
             work: None,
             subagent: None,
             child_item_id: None,
-            sender_session_id: None,
+            sender_session_id,
         };
         let control = ProviderControl::Steer {
             command_id: steer.command_id.clone(),

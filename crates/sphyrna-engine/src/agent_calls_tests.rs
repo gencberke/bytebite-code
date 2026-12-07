@@ -23,6 +23,9 @@ static RELAUNCHED: std::sync::LazyLock<TestEndpoint> = std::sync::LazyLock::new(
 
 /// A prompt starting with this is held working until released or stopped.
 const HOLD: &str = "hold:";
+/// A held prompt starting with this also accepts guidance, as a Codex Turn
+/// does, and applies every steer it receives.
+const STEERABLE: &str = "hold:steerable";
 
 #[derive(Default)]
 struct Script {
@@ -37,6 +40,8 @@ struct Script {
     probe_release: Notify,
     /// The first message of every title generation that started.
     titles: Mutex<Vec<String>>,
+    /// The text of every steer a steerable Turn applied.
+    steers: Mutex<Vec<String>>,
 }
 
 impl Script {
@@ -242,6 +247,9 @@ impl ProviderRuntime for Connection {
             .lock()
             .unwrap()
             .push((self.generation, request.text.clone()));
+        if request.text.starts_with(STEERABLE) {
+            let _ = events.send(ProviderEvent::SteeringReady);
+        }
         if request.text.starts_with(HOLD) {
             let release = self.script.release_of(&request.text);
             loop {
@@ -250,6 +258,15 @@ impl ProviderRuntime for Connection {
                     control = controls.recv() => match control {
                         Some(ProviderControl::Interrupt) | None => {
                             return Ok(Some(Outcome::Interrupted.into()));
+                        }
+                        Some(ProviderControl::Steer { command_id, text, permit, .. })
+                            if permit.try_submit() =>
+                        {
+                            self.script.steers.lock().unwrap().push(text);
+                            let _ = events.send(ProviderEvent::SteerResult {
+                                command_id,
+                                result: sphyrna_provider::protocol::SteerResult::Applied,
+                            });
                         }
                         Some(_) => {}
                     },
@@ -1581,3 +1598,6 @@ async fn an_explicit_title_starts_no_title_generation() {
     );
     fixture.script.release("hold:caller");
 }
+
+#[path = "agent_messages_tests.rs"]
+mod agent_messages_tests;

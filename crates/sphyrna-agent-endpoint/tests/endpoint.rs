@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
     AgentAdmissionReason, AgentCall, AgentCallError, AgentCallFailure, AgentCaller,
-    AgentCapabilities, AgentErrorCode, AgentReply, WaitCall,
+    AgentCapabilities, AgentErrorCode, AgentReply, AgentSendMode, WaitCall,
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -650,7 +650,8 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
             "read_session",
             "wait",
             "stop_session",
-            "start_session"
+            "start_session",
+            "send_message"
         ]
     );
 
@@ -765,6 +766,8 @@ async fn every_refusal_is_a_tool_error_with_its_code() {
         "request_conflict",
         "no_active_turn",
         "endpoint_error",
+        "session_archived",
+        "not_steerable",
     ] {
         let (status, _, reply) = running
             .rpc(FIRST, tool_call(1, "wait", json!({"session_id": code})))
@@ -800,10 +803,26 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         )
         .await;
     assert_eq!(reply.unwrap()["result"].get("isError"), None);
+    let (_, _, reply) = running
+        .rpc(
+            FIRST,
+            tool_call(
+                1,
+                "send_message",
+                json!({"session_id": "t", "message": "Hello", "mode": "steer", "request_id": "r"}),
+            ),
+        )
+        .await;
+    assert_eq!(reply.unwrap()["result"].get("isError"), None);
     for (name, arguments) in [
         ("read_session", json!({})),
         ("read_session", json!({"session_id": "s", "extra": true})),
         ("wait", json!({"session_id": 7})),
+        ("send_message", json!({"session_id": "t"})),
+        (
+            "send_message",
+            json!({"session_id": "t", "message": "Hello", "mode": "now"}),
+        ),
     ] {
         let (_, _, reply) = running.rpc(FIRST, tool_call(2, name, arguments)).await;
         let result = &reply.unwrap()["result"];
@@ -814,10 +833,15 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         );
     }
     let calls = running.handler.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(matches!(
         &calls[0],
         AgentCall::ReadSession(read) if read.session_id == "s"
             && read.after.as_deref() == Some("4") && read.limit == Some(5)
+    ));
+    assert!(matches!(
+        &calls[1],
+        AgentCall::SendMessage(send) if send.session_id == "t" && send.message == "Hello"
+            && send.mode == Some(AgentSendMode::Steer) && send.request_id.as_deref() == Some("r")
     ));
 }

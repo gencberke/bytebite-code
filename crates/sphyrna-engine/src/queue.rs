@@ -646,6 +646,7 @@ impl Engine {
                 skills: skills.unwrap_or_default(),
                 conversation_reference: Some(reference),
                 timestamp,
+                sender_session_id: entry.sender_session_id,
             },
         );
         summary.latest_turn_status = TurnStatus::Working;

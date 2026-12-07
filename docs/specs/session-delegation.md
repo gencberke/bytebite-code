@@ -64,6 +64,11 @@ Built:
   input digest, first receipt), written in the transaction that creates the
   started Session and deleted with the calling Session; and
   `SessionSummary.created_by_session_id`, generated into TypeScript.
+- `send_message` (GEN-301 slice 2): the tool and its receipts, with the
+  sender recorded on the Item or queued entry; see the
+  [as-built notes](#sendmessage). The tool definitions now number six,
+  past the five whose cost the cap below was measured for; probe P3
+  re-measures them.
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
   state, the ID of the queued entry a delivery rides in, and the rest of the
@@ -91,11 +96,11 @@ Built:
   (`screens/session-list-mapping.ts`) and no screen reads
   `createdBySessionId`.
 
-Missing: the relation from a child Session to its parent's task; a durable
-task record with its outcome and delivery state; the `delegated` origin, task,
-child Session and child provider on the child entry; the result delivery; a
-sender on an agent's message and on a queued entry; the tools `delegate` and
-`send_message` and their receipts; the parent's Stop reaching delegated
+Missing: writing the relation from a child Session to its parent's task,
+the task record with its outcome and delivery state, and the child entry's
+`delegated` origin, task, child Session and child provider (the store and
+contracts hold them since slice 1); the result delivery; the tool
+`delegate` and its receipts; the parent's Stop reaching delegated
 children; limits on depth and count ([question 2](#open-questions)); and the
 presentation of a message's sender, of a child Session's parent, and of
 delegated children in the sidebar.
@@ -279,6 +284,46 @@ Rules:
   finished child thread starts a fresh task"). While the task runs, such a
   message is ordinary input and the task stays the same. A message from anyone
   else, or the user typing in the child, is ordinary work in the child Session.
+
+As built (GEN-301 slice 2; `crates/sphyrna-engine/src/agent_messages.rs`),
+where the rules above leave a detail open:
+
+- **Which modes the ceiling reads.** A steer is held to the working Turn's
+  permission level and interaction mode; a started or queued message to the
+  modes the target's next Turn starts with (its chosen next modes, else the
+  provider's default).
+- **`auto`** steers only a Turn that accepts guidance now: the provider said
+  so for that Turn and no earlier steer still waits for its answer;
+  otherwise it queues. A started Turn is chosen again under the lock that
+  commits it, after the version check: if another message started work
+  meanwhile, this one steers or queues instead.
+- **`message_id`** is the user message Item's ID for a started Turn, the
+  steer's notice Item's ID for a steer, and the queued entry's ID for a
+  queued message. A steered message is recorded as the user's steer is, as
+  a notice in the Turn, and carries `sender_session_id`. A queued entry that
+  later starts, or that the user steers, passes its sender to the Item.
+- **Started Turns** meet the user's Send's checks. Its refusals map to
+  `not_admitted` reasons as for `start_session`, plus
+  `conversation_unavailable` for a Session whose provider conversation was
+  never confirmed (the user's Send refuses it too) and
+  `workspace_unavailable` for a Session whose new worktree was not created:
+  the user's next message makes it again (GEN-74), an agent's does not. A
+  target whose runtime is kept by an older runtime's background tasks takes
+  the message into its queue, held for them, as the user's Send does.
+- **Restart offers.** A started or queued message ends an offer to continue
+  the target's interrupted Turn, as the user's message does; a steer does
+  not.
+- **The caller's own Session** takes a message without a working Turn; any
+  other needs it at entry and at commit.
+- **Receipts.** The digest is taken over the call with its tool name and
+  its mode as resolved, so an omitted `mode` and `auto` are the same input;
+  `start_session` keeps the digest schema 15 saved, its arguments alone,
+  so its earlier receipts replay as before, and a `request_id` reused for
+  another tool is a `request_conflict`. A replayed steer reports the steer's
+  status as it stands at the replay.
+- **Not built yet:** `task_id`, a message from the owning parent to its
+  settled child starting a new delegated task, which needs the delegated
+  task records of slices 3 and 4.
 
 ### The built tools on delegated children
 

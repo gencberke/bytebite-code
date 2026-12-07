@@ -1,0 +1,810 @@
+//! `send_message` (GEN-301): an agent's message to any Session, its own
+//! included. The target's provider receives the literal text as it would
+//! the user's; the app records which Session sent it on the Item or queued
+//! entry. How the message goes in (steered, a started Turn or queued), the
+//! permission ceiling and the commit with its receipt share one hold of the
+//! engine lock, so messages to one Session commit in one order and each
+//! appears once. A started Turn first makes the version check the user's
+//! Send makes, off the lock, and is decided again once it returns. An
+//! agent's message never releases a held queue.
+use super::admission::{AdmissionPath, CheckedStart, Obstacle};
+use super::agent_calls::{
+    caller_level, caller_not_active, endpoint_error, invalid, permission_level, session_not_found,
+    wider, working_turn,
+};
+use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
+use super::agent_session_start::{REQUEST_ID_BYTES, provider_unavailable};
+use super::history_store::AgentRequestRecord;
+use super::steering::{SteerInput, SteerTarget};
+use super::{
+    AdmissionFences, AdmissionResult, Effect, Engine, PreparedVersion, State, StoreRuntimeRegistry,
+    id, now,
+};
+use sha2::{Digest, Sha256};
+use sphyrna_contracts::agent_calls::{
+    AGENT_MESSAGE_CHARACTERS, AGENT_WAIT_MAX_SECONDS, AgentAdmissionReason, AgentCall,
+    AgentCallError, AgentCallFailure, AgentDelivery, AgentErrorCode, AgentSend, AgentSendMode,
+    SendMessageCall,
+};
+use sphyrna_contracts::{
+    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, InteractionMode, SteerStatus,
+    TurnStatus, WorkModes,
+};
+use sphyrna_provider::Provider;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast::{Receiver, error::RecvError};
+
+/// How a message goes into its target, decided under the lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disposition {
+    /// Into the target's working Turn, which accepts guidance.
+    Steer,
+    /// As the first message of a new Turn on the idle target.
+    Start,
+    /// At the end of the target's queue.
+    Queue,
+}
+
+/// What a started Turn's entry captured, carried across the version check.
+struct Admission {
+    caller_turn: Option<String>,
+    fences: AdmissionFences,
+    provider: Arc<dyn Provider>,
+    provider_instance: String,
+    workspace: PathBuf,
+}
+
+/// The parts of a message's commit that differ by disposition.
+struct Prepared {
+    changes: Vec<EntityUpdate>,
+    effect: Option<Effect>,
+    reply: AgentSend,
+}
+
+impl Engine {
+    /// Commit the message, then, for a steer, wait within the call's bound
+    /// for the provider's answer. The subscription comes first so that the
+    /// answer cannot pass unseen between the commit and the wait.
+    pub(super) async fn agent_send_message(
+        &self,
+        credential: &AcceptedCredential,
+        send: SendMessageCall,
+    ) -> Result<AgentSend, AgentCallFailure> {
+        let events = self.0.updates.subscribe();
+        let (scope, hash) = (credential.scope.clone(), credential.hash);
+        let engine = self.clone();
+        let reply = tokio::task::spawn_blocking(move || engine.send_now(&scope, &hash, send))
+            .await
+            .unwrap_or_else(|_| Err(endpoint_error()))?;
+        Ok(self.steer_answer(reply, events).await)
+    }
+
+    /// Runs on a blocking thread: a started Turn's version check in between
+    /// holds no lock.
+    fn send_now(
+        &self,
+        scope: &CallerScope,
+        hash: &TokenHash,
+        send: SendMessageCall,
+    ) -> Result<AgentSend, AgentCallFailure> {
+        if send.message.trim().is_empty() {
+            return Err(invalid("Give the message some text."));
+        }
+        if send.message.chars().count() > AGENT_MESSAGE_CHARACTERS {
+            return Err(invalid(format!(
+                "A message is at most {AGENT_MESSAGE_CHARACTERS} characters."
+            )));
+        }
+        if send
+            .request_id
+            .as_ref()
+            .is_some_and(|request| request.is_empty() || request.len() > REQUEST_ID_BYTES)
+        {
+            return Err(invalid(format!(
+                "`request_id` is 1 to {REQUEST_ID_BYTES} bytes."
+            )));
+        }
+        let mode = send.mode.unwrap_or_default();
+        // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
+        let digest = send.request_id.as_ref().map(|_| digest(&send, mode));
+        let (admission, guard, worker) = {
+            let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
+            self.check_caller(&state, scope, hash)?;
+            let caller_turn = fence(&state, scope, &send.session_id)?;
+            if let Some(replay) =
+                self.replay_message(&mut state, scope, &send, digest.as_deref())?
+            {
+                return Ok(replay);
+            }
+            let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
+            if disposition != Disposition::Start {
+                return self.commit_message(&mut state, scope, &send, digest, disposition);
+            }
+            let session = &state.sessions[&send.session_id];
+            let provider_instance = session.summary.provider_instance.clone();
+            let workspace = PathBuf::from(&session.detail.workspace);
+            let Some(provider) = state
+                .providers
+                .adapter(&provider_instance)
+                .map(|adapter| adapter.for_turn())
+            else {
+                return Err(provider_unavailable(
+                    "That Session's provider instance is gone; only the user can continue it.",
+                ));
+            };
+            let fences = AdmissionFences::capture(&state, &provider_instance);
+            let registry = Arc::new(StoreRuntimeRegistry::new(
+                Arc::downgrade(&self.0),
+                provider_instance.clone(),
+            ));
+            let admission = Self::begin_admission(
+                &mut state,
+                Arc::downgrade(&self.0),
+                provider.clone(),
+                workspace.clone(),
+                Some(registry),
+                Some(&send.session_id),
+                None,
+            );
+            let (guard, worker) = match admission {
+                Ok((guard, worker)) => (Some(guard), Ok(worker)),
+                Err(error) => (None, Err(error)),
+            };
+            (
+                Admission {
+                    caller_turn,
+                    fences,
+                    provider,
+                    provider_instance,
+                    workspace,
+                },
+                guard,
+                worker,
+            )
+        };
+        let result = match worker {
+            Ok(worker) => Self::finish_admission(worker),
+            Err(error) => AdmissionResult::Unavailable(error),
+        };
+        let reply = self.send_checked(scope, hash, &send, digest, mode, admission, result);
+        // The admission's entry is removed under the lock, so only now.
+        drop(guard);
+        reply
+    }
+
+    /// The second hold of the lock, once a started Turn's version check has
+    /// returned: the caller, its Turn and the target are read again, and the
+    /// message goes in as the target now allows.
+    #[allow(clippy::too_many_arguments)]
+    fn send_checked(
+        &self,
+        scope: &CallerScope,
+        hash: &TokenHash,
+        send: &SendMessageCall,
+        digest: Option<String>,
+        mode: AgentSendMode,
+        admission: Admission,
+        result: AdmissionResult,
+    ) -> Result<AgentSend, AgentCallFailure> {
+        let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
+        if self.check_caller(&state, scope, hash).is_err()
+            || fence(&state, scope, &send.session_id).ok() != Some(admission.caller_turn.clone())
+        {
+            return Err(caller_not_active());
+        }
+        if let Some(replay) = self.replay_message(&mut state, scope, send, digest.as_deref())? {
+            return Ok(replay);
+        }
+        match self.disposition(&mut state, scope, &send.session_id, mode)? {
+            Disposition::Start => {
+                self.commit_started(&mut state, scope, send, digest, admission, result)
+            }
+            other => self.commit_message(&mut state, scope, send, digest, other),
+        }
+    }
+
+    /// The first receipt of this caller's `request_id`, with a steer's
+    /// status as it stands now.
+    fn replay_message(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+        digest: Option<&str>,
+    ) -> Result<Option<AgentSend>, AgentCallFailure> {
+        let saved: Option<AgentSend> =
+            self.saved_receipt(state, scope, send.request_id.as_deref(), digest)?;
+        Ok(saved.map(|mut receipt| {
+            receipt.replayed = true;
+            if receipt.delivery == AgentDelivery::Steered {
+                steer_status(state, &mut receipt);
+            }
+            receipt
+        }))
+    }
+
+    /// How the message goes in, and whether the caller may send it there:
+    /// the target's permission level and interaction mode for that work may
+    /// not be wider than the caller's.
+    fn disposition(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        target: &str,
+        mode: AgentSendMode,
+    ) -> Result<Disposition, AgentCallFailure> {
+        if !state.sessions.contains_key(target) || state.deleting_sessions.contains(target) {
+            return Err(session_not_found(target));
+        }
+        if state.archived(target) {
+            return Err(AgentCallError::new(
+                AgentErrorCode::SessionArchived,
+                "That Session is archived and takes no messages. The user can restore it.",
+            )
+            .into());
+        }
+        if self.load_latest_turn(state, target).is_err() {
+            return Err(endpoint_error());
+        }
+        let session = &state.sessions[target];
+        let latest = session.detail.turns.last();
+        let steerable = accepts_guidance(state, target);
+        let idle = latest.is_none_or(|turn| !turn.status.is_active());
+        let queue = &session.summary.queue;
+        let held = sphyrna_queue::without_stale_pause(queue).paused;
+        let disposition = match mode {
+            AgentSendMode::Steer if steerable => Disposition::Steer,
+            AgentSendMode::Steer => {
+                return Err(AgentCallError::new(
+                    AgentErrorCode::NotSteerable,
+                    "That Session has no working Turn that accepts guidance now. \
+                     Send with mode auto or queue instead.",
+                )
+                .into());
+            }
+            AgentSendMode::Queue => Disposition::Queue,
+            AgentSendMode::Auto if steerable => Disposition::Steer,
+            AgentSendMode::Auto if idle && queue.entries.is_empty() && !held => Disposition::Start,
+            AgentSendMode::Auto => Disposition::Queue,
+        };
+        // The modes the message works in: the working Turn's for a steer,
+        // otherwise those the target's next Turn starts with.
+        let instance = &session.summary.provider_instance;
+        let catalog = state
+            .providers
+            .adapter(instance)
+            .and_then(|adapter| adapter.work_mode_catalog());
+        let target_modes: Option<WorkModes> = match disposition {
+            Disposition::Steer => latest.and_then(|turn| turn.work_modes.clone()),
+            _ => session.summary.next_work_modes.clone(),
+        }
+        .or_else(|| catalog.map(|catalog| catalog.default_modes));
+        let caller = state
+            .sessions
+            .get(&scope.session_id)
+            .and_then(|caller| caller.detail.turns.last());
+        let caller_modes = caller.and_then(|turn| turn.work_modes.as_ref());
+        let caller_plan =
+            caller_modes.is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);
+        let target_plan = target_modes
+            .as_ref()
+            .is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);
+        if wider(
+            permission_level(state, instance, target_modes.as_ref()),
+            caller_level(state, &scope.provider_instance, caller_modes),
+        ) || (caller_plan && !target_plan)
+        {
+            return Err(AgentCallError::new(
+                AgentErrorCode::PermissionEscalationDenied,
+                "That Session would work at a wider permission level or interaction mode than \
+                 yours; only the user can send it work.",
+            )
+            .into());
+        }
+        Ok(disposition)
+    }
+
+    /// A steer or a queued entry: no version check, so it commits in the
+    /// hold of the lock that chose it.
+    fn commit_message(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+        digest: Option<String>,
+        disposition: Disposition,
+    ) -> Result<AgentSend, AgentCallFailure> {
+        let prepared = match disposition {
+            Disposition::Steer => self.steered(state, scope, send)?,
+            _ => self.queued(state, scope, send)?,
+        };
+        self.commit(state, scope, send, digest, prepared, None)
+    }
+
+    fn steered(
+        &self,
+        state: &State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+    ) -> Result<Prepared, AgentCallFailure> {
+        let session = &state.sessions[&send.session_id];
+        let Some(turn) = session.detail.turns.last() else {
+            return Err(endpoint_error());
+        };
+        if let Err(message) = state.admit_while_updating(&session.summary.provider_instance) {
+            return Err(self.refusal(
+                Obstacle::ProviderUpdating(message),
+                &session.summary.provider,
+            ));
+        }
+        let mut receipt = command_receipt(&send.session_id);
+        let mut changes = vec![];
+        let effect = self.steer(
+            state,
+            &mut receipt,
+            &mut changes,
+            SteerTarget {
+                session_id: send.session_id.clone(),
+                turn_id: turn.id.clone(),
+                provider_instance: session.summary.provider_instance.clone(),
+            },
+            SteerInput::Draft(send.message.clone(), vec![]),
+        );
+        if !receipt.accepted {
+            // Chosen as steerable under this hold of the lock, so only a
+            // limit of the history itself refuses it here.
+            return Err(AgentCallError::new(
+                AgentErrorCode::NotSteerable,
+                receipt
+                    .error
+                    .unwrap_or_else(|| "That Turn does not accept guidance now.".into()),
+            )
+            .into());
+        }
+        let message_id = attribute_item(&mut changes, &scope.session_id)?;
+        Ok(Prepared {
+            changes,
+            effect,
+            reply: AgentSend {
+                session_id: send.session_id.clone(),
+                message_id,
+                delivery: AgentDelivery::Steered,
+                turn_id: Some(turn.id.clone()),
+                steer: Some(SteerStatus::Submitting),
+                steer_reason: None,
+                held: None,
+                task_id: None,
+                replayed: false,
+            },
+        })
+    }
+
+    /// The message at the end of the target's queue with the target's next
+    /// model selection and work modes, as the user's queued message takes
+    /// them. A held queue stays held.
+    fn queued(
+        &self,
+        state: &State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+    ) -> Result<Prepared, AgentCallFailure> {
+        let session = &state.sessions[&send.session_id];
+        let instance = &session.summary.provider_instance;
+        if let Err(message) = state.admit_while_updating(instance) {
+            return Err(self.refusal(
+                Obstacle::ProviderUpdating(message),
+                &session.summary.provider,
+            ));
+        }
+        if state.providers.is_retired(instance) {
+            return Err(provider_unavailable(
+                "That Session's provider instance is gone; only the user can continue it.",
+            ));
+        }
+        let Some(selection) = session.summary.next_model_selection.clone().or_else(|| {
+            session
+                .detail
+                .turns
+                .last()
+                .map(|turn| turn.model_selection.clone())
+        }) else {
+            return Err(endpoint_error());
+        };
+        let entry_id = id();
+        let mut receipt = command_receipt(&send.session_id);
+        let mut changes = vec![];
+        let effect = self.decide_queue_command(
+            state,
+            &mut receipt,
+            &mut changes,
+            send.session_id.clone(),
+            sphyrna_queue::Command::Enqueue {
+                attachments: None,
+                skills: vec![],
+                entry_id: entry_id.clone(),
+                text: send.message.clone(),
+                selection,
+                timestamp: now(),
+            },
+        );
+        if !receipt.accepted {
+            // A worktree still being made, or a model or work mode the
+            // provider no longer offers.
+            let error = receipt.error.unwrap_or_default();
+            let reason = if session.summary.worktree.is_some() && error.contains("worktree") {
+                AgentAdmissionReason::WorkspaceUnavailable
+            } else {
+                AgentAdmissionReason::ProviderChanged
+            };
+            return Err(not_admitted(error, reason));
+        }
+        let mut held = None;
+        for change in &mut changes {
+            if let EntityUpdate::SessionChanged { session } = change
+                && session.id == send.session_id
+            {
+                for entry in &mut session.queue.entries {
+                    if entry.id == entry_id {
+                        entry.sender_session_id = Some(scope.session_id.clone());
+                    }
+                }
+                if session.queue.paused {
+                    held = session.queue.pause_reason.clone().or(Some(String::new()));
+                }
+            }
+        }
+        Ok(Prepared {
+            changes,
+            effect,
+            reply: AgentSend {
+                session_id: send.session_id.clone(),
+                message_id: entry_id,
+                delivery: AgentDelivery::Queued,
+                turn_id: None,
+                steer: None,
+                steer_reason: None,
+                held,
+                task_id: None,
+                replayed: false,
+            },
+        })
+    }
+
+    /// A Turn the message starts on the idle target, through the checks the
+    /// user's Send makes. Any obstacle is `not_admitted` and commits nothing.
+    fn commit_started(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+        digest: Option<String>,
+        admission: Admission,
+        result: AdmissionResult,
+    ) -> Result<AgentSend, AgentCallFailure> {
+        let session = &state.sessions[&send.session_id];
+        let provider = session.summary.provider.clone();
+        if let Some(error) = &state.runtime_recovery_error {
+            return Err(self.refusal(Obstacle::RecoveryFailed(error.to_string()), &provider));
+        }
+        if Self::not_created(&session.summary).is_some() {
+            return Err(not_admitted(
+                "That Session's worktree was not created; the user's next message makes it.".into(),
+                AgentAdmissionReason::WorkspaceUnavailable,
+            ));
+        }
+        if state.recovering_worktrees.contains(&send.session_id) {
+            return Err(not_admitted(
+                "That Session is still cleaning up its worktree.".into(),
+                AgentAdmissionReason::WorkspaceUnavailable,
+            ));
+        }
+        if session.detail.provider_conversation_reference.is_none() {
+            return Err(not_admitted(
+                "That Session's provider conversation was never confirmed, so it cannot be \
+                 continued."
+                    .into(),
+                AgentAdmissionReason::ConversationUnavailable,
+            ));
+        }
+        let mut receipt = command_receipt(&send.session_id);
+        let mut changes = vec![];
+        let effect = self.send_message(
+            state,
+            &mut receipt,
+            &mut changes,
+            send.session_id.clone(),
+            send.message.clone(),
+            None,
+            vec![],
+        );
+        let Some(effect) = effect.filter(|_| receipt.accepted) else {
+            let error = receipt.error.unwrap_or_default();
+            let obstacle = match state.admit_while_updating(&admission.provider_instance) {
+                Err(message) => Obstacle::ProviderUpdating(message),
+                Ok(()) => match state.admit_during_branch_switch(&session.summary.workspace) {
+                    Err(message) => Obstacle::SavedTargetUnavailable(message),
+                    // The target's next model or work mode is no longer offered.
+                    Ok(()) => {
+                        return Err(not_admitted(error, AgentAdmissionReason::ProviderChanged));
+                    }
+                },
+            };
+            return Err(self.refusal(obstacle, &provider));
+        };
+        let Effect::Start {
+            launch, request, ..
+        } = &effect
+        else {
+            return Err(endpoint_error());
+        };
+        let obstacle = state
+            .obstacle_after_check(&CheckedStart {
+                path: AdmissionPath::AgentStart,
+                fences: &admission.fences,
+                checked_instance: &admission.provider_instance,
+                provider_instance: &launch.provider_instance,
+                result: &result,
+                draft: Default::default(),
+            })
+            .or_else(|| {
+                (launch.workspace != admission.workspace).then(|| {
+                    Obstacle::SavedTargetUnavailable(
+                        "The Session workspace no longer exists or has changed".into(),
+                    )
+                })
+            });
+        if let Some(obstacle) = obstacle {
+            return Err(self.refusal(obstacle, &provider));
+        }
+        let prepared = PreparedVersion {
+            workspace: admission.workspace,
+            model_selection: Some(request.model_selection.clone()),
+            work_modes: request.work_modes.clone(),
+            provider: admission.provider,
+            provider_instance: admission.provider_instance,
+            fences: admission.fences,
+            result,
+            generate_title: true,
+        };
+        // Background tasks of an older runtime keep it, as for the user's
+        // Send: the message waits in the queue until they end.
+        if self.must_wait_for_background(state, &send.session_id, launch, &prepared) {
+            let mut queued = self.queued(state, scope, send)?;
+            queued.effect = Some(Effect::HoldQueueForTasks {
+                session_id: send.session_id.clone(),
+            });
+            return self.commit(state, scope, send, digest, queued, None);
+        }
+        let turn_id = match &effect {
+            Effect::Start { turn_id, .. } => turn_id.clone(),
+            _ => return Err(endpoint_error()),
+        };
+        let message_id = attribute_item(&mut changes, &scope.session_id)?;
+        let started = Prepared {
+            changes,
+            effect: Some(effect),
+            reply: AgentSend {
+                session_id: send.session_id.clone(),
+                message_id,
+                delivery: AgentDelivery::Started,
+                turn_id: Some(turn_id),
+                steer: None,
+                steer_reason: None,
+                held: None,
+                task_id: None,
+                replayed: false,
+            },
+        };
+        self.commit(state, scope, send, digest, started, Some(prepared))
+    }
+
+    /// The message's changes and its receipt in one transaction, then its
+    /// effect: the steer sent, the queue kicked or the Turn started.
+    fn commit(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+        digest: Option<String>,
+        prepared: Prepared,
+        version: Option<PreparedVersion>,
+    ) -> Result<AgentSend, AgentCallFailure> {
+        let Prepared {
+            changes,
+            effect,
+            reply,
+        } = prepared;
+        let payload = serde_json::to_string(&reply).map_err(|_| endpoint_error())?;
+        let record =
+            send.request_id
+                .as_deref()
+                .zip(digest.as_deref())
+                .map(|(request_id, digest)| AgentRequestRecord {
+                    caller_session_id: &scope.session_id,
+                    request_id,
+                    input_digest: digest,
+                    payload: &payload,
+                });
+        if !self.transition_recording(state, changes, None, true, record.as_ref()) {
+            return Err(endpoint_error());
+        }
+        // A new message ends any offer to continue an interrupted Turn, as
+        // the user's Send and queued message do.
+        if reply.delivery != AgentDelivery::Steered {
+            self.remove_restart(state, &send.session_id);
+        }
+        let observed = match version.as_ref().map(|version| &version.result) {
+            Some(AdmissionResult::Completed(Ok(Some(checked)))) => {
+                version.as_ref().map(|version| {
+                    (
+                        version.provider_instance.clone(),
+                        version.fences.check_generation,
+                        checked.version.clone(),
+                    )
+                })
+            }
+            _ => None,
+        };
+        if let Some(effect) = effect {
+            self.execute(state, effect, version);
+        }
+        if let Some((instance, generation, version)) = observed {
+            self.observe_provider_version(state, &instance, generation, &version);
+        }
+        Ok(reply)
+    }
+
+    /// A steer still submitting when the call committed: wait for the
+    /// provider's answer, within the bound every waiting call has. The
+    /// lock is taken on a blocking thread for each read.
+    async fn steer_answer(
+        &self,
+        mut reply: AgentSend,
+        mut events: Receiver<EngineEvent>,
+    ) -> AgentSend {
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_secs(u64::from(AGENT_WAIT_MAX_SECONDS));
+        while reply.steer == Some(SteerStatus::Submitting) {
+            tokio::select! {
+                event = events.recv() => match event {
+                    Ok(event) if !touches(&event.update, &reply.session_id) => continue,
+                    Err(RecvError::Closed) => break,
+                    // The target changed, or events were missed: read again.
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                },
+                _ = tokio::time::sleep_until(deadline) => break,
+            }
+            let engine = self.clone();
+            let read = reply.clone();
+            match tokio::task::spawn_blocking(move || {
+                let state = engine.0.lock_state().ok()?;
+                let mut read = read;
+                steer_status(&state, &mut read).then_some(read)
+            })
+            .await
+            {
+                Ok(Some(read)) => reply = read,
+                // The target is gone or the engine failed: report what was sent.
+                _ => break,
+            }
+        }
+        reply
+    }
+}
+
+/// Another Session needs the caller's working Turn, at entry and at commit;
+/// the caller's own Session does not (T3 Code checks the live caller only
+/// for another thread).
+fn fence(
+    state: &State,
+    scope: &CallerScope,
+    target: &str,
+) -> Result<Option<String>, AgentCallFailure> {
+    if target == scope.session_id {
+        return Ok(None);
+    }
+    working_turn(state, &scope.session_id).map(|turn| Some(turn.id))
+}
+
+/// Whether the target's working Turn takes guidance now: the provider said
+/// so for this Turn, its runtime holds it, and no other steer waits for an
+/// answer.
+fn accepts_guidance(state: &State, target: &str) -> bool {
+    let Some(session) = state.sessions.get(target) else {
+        return false;
+    };
+    let Some(turn) = session.detail.turns.last() else {
+        return false;
+    };
+    turn.status == TurnStatus::Working
+        && session.summary.steerable_turn_id.as_deref() == Some(turn.id.as_str())
+        && state
+            .runtime_turn(target)
+            .is_some_and(|running| running.id == turn.id)
+        && session
+            .summary
+            .latest_steer
+            .as_ref()
+            .is_none_or(|steer| steer.turn_id != turn.id || steer.status != SteerStatus::Submitting)
+}
+
+/// The steer's status as the target records it now; false once the target
+/// no longer exists.
+fn steer_status(state: &State, reply: &mut AgentSend) -> bool {
+    let Some(session) = state.sessions.get(&reply.session_id) else {
+        return false;
+    };
+    if let Some(steer) = session
+        .summary
+        .latest_steer
+        .as_ref()
+        .filter(|steer| steer.item_id == reply.message_id)
+    {
+        reply.steer = Some(steer.status);
+        reply.steer_reason = steer.reason.clone();
+    }
+    true
+}
+
+/// Whether an engine event can change a steer's answer in this Session.
+fn touches(update: &EngineUpdate, session: &str) -> bool {
+    match update {
+        EngineUpdate::SessionChanged { session: changed } => changed.id == session,
+        EngineUpdate::SessionArchived { session_id }
+        | EngineUpdate::SessionRemoved { session_id } => session_id == session,
+        _ => false,
+    }
+}
+
+/// Name the sender on the one Item the message created, and return its id.
+fn attribute_item(changes: &mut [EntityUpdate], sender: &str) -> Result<String, AgentCallFailure> {
+    changes
+        .iter_mut()
+        .find_map(|change| match change {
+            EntityUpdate::ItemChanged { item, .. } => {
+                item.sender_session_id = Some(sender.to_string());
+                Some(item.id.clone())
+            }
+            _ => None,
+        })
+        .ok_or_else(endpoint_error)
+}
+
+/// A receipt the engine's own commands fill; it is not saved.
+fn command_receipt(session_id: &str) -> CommandReceipt {
+    CommandReceipt {
+        provider_profile_id: None,
+        project_id: None,
+        command_id: format!("agent-message-{}", id()),
+        accepted: false,
+        session_id: Some(session_id.to_string()),
+        turn_id: None,
+        error: None,
+    }
+}
+
+fn not_admitted(message: String, reason: AgentAdmissionReason) -> AgentCallFailure {
+    AgentCallFailure::Refused(AgentCallError {
+        code: AgentErrorCode::NotAdmitted,
+        message: format!("{message} Nothing was sent; try again later."),
+        retryable: false,
+        reason: Some(reason),
+    })
+}
+
+/// The digest of the call with its tool name and every argument but the
+/// `request_id`, the mode as resolved, so `auto` and an omitted mode match.
+fn digest(send: &SendMessageCall, mode: AgentSendMode) -> String {
+    let call = AgentCall::SendMessage(SendMessageCall {
+        request_id: None,
+        mode: Some(mode),
+        ..send.clone()
+    });
+    let encoded = serde_json::to_vec(&call).unwrap_or_default();
+    Sha256::digest(&encoded)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

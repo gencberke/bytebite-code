@@ -41,6 +41,8 @@ pub(super) struct NewTurn {
     pub skills: Vec<SkillSelection>,
     pub conversation_reference: Option<String>,
     pub timestamp: f64,
+    /// The Session whose agent sent the opening message (GEN-301).
+    pub sender_session_id: Option<String>,
 }
 
 /// A started Turn, its opening Item and the effect that starts the provider.
@@ -107,7 +109,7 @@ impl Engine {
             work: None,
             subagent: None,
             child_item_id: None,
-            sender_session_id: None,
+            sender_session_id: new.sender_session_id,
         };
         let effect = Effect::Start {
             session_id: new.session_id,

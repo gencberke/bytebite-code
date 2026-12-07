@@ -1,6 +1,7 @@
 mod admission;
 mod agent_calls;
 mod agent_credentials;
+mod agent_messages;
 mod agent_session_start;
 mod attachment_content;
 mod attachments;
@@ -1938,6 +1939,42 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|store| !matches!(store.receipt(command.id()), Ok(None)))
     }
+    /// Read a Session's latest Turn from the store when only its summary is
+    /// in memory, so a command can continue or stop it. A store that does
+    /// not match its counters fails reads, as any storage read does.
+    fn load_latest_turn(&self, state: &mut State, session_id: &str) -> Result<(), ()> {
+        let Some(session) = state
+            .sessions
+            .get(session_id)
+            .filter(|session| session.detail.turns.is_empty())
+        else {
+            return Ok(());
+        };
+        let result = state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable".to_string())
+            .and_then(|store| history_canonical::action_turn(&store.connection, &session.summary))
+            .and_then(|turn| {
+                if u64::from(turn.position) + 1 != session.next_turn {
+                    Err("Latest Turn position does not match its durable counter".into())
+                } else {
+                    Ok(turn)
+                }
+            });
+        match result {
+            Ok(turn) => {
+                if let Some(session) = state.sessions.get_mut(session_id) {
+                    session.turn(turn);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                Err(())
+            }
+        }
+    }
     fn dispatch_locked(
         &self,
         mut state: impl std::ops::DerefMut<Target = State>,
@@ -2020,35 +2057,10 @@ impl Engine {
             _ => None,
         };
         if let Some(session_id) = needs_latest
-            && let Some(session) = state.sessions.get(session_id)
-            && session.detail.turns.is_empty()
+            && self.load_latest_turn(&mut state, session_id).is_err()
         {
-            let result = state
-                .store
-                .as_ref()
-                .ok_or("History is unavailable".to_string())
-                .and_then(|store| {
-                    history_canonical::action_turn(&store.connection, &session.summary)
-                })
-                .and_then(|turn| {
-                    if u64::from(turn.position) + 1 != session.next_turn {
-                        Err("Latest Turn position does not match its durable counter".into())
-                    } else {
-                        Ok(turn)
-                    }
-                });
-            match result {
-                Ok(turn) => {
-                    if let Some(session) = state.sessions.get_mut(session_id) {
-                        session.turn(turn);
-                    }
-                }
-                Err(error) => {
-                    self.fail_storage_read(&mut state, &error);
-                    receipt.error = Some("History is unavailable; no command was accepted".into());
-                    return receipt;
-                }
-            }
+            receipt.error = Some("History is unavailable; no command was accepted".into());
+            return receipt;
         }
         let mut changes = vec![];
         let mut effect = None;
@@ -2912,6 +2924,7 @@ impl Engine {
                                     skills,
                                     conversation_reference: None,
                                     timestamp,
+                                    sender_session_id: None,
                                 },
                             );
                             let summary = SessionSummary {

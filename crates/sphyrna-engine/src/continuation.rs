@@ -215,6 +215,7 @@ impl Engine {
                 skills,
                 conversation_reference: reference,
                 timestamp,
+                sender_session_id: None,
             },
         );
         let turn_id = turn.id.clone();

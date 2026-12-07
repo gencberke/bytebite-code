@@ -97,6 +97,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "start_session" => serde_json::from_value(arguments)
             .map(AgentCall::StartSession)
             .map_err(unfit),
+        "send_message" => serde_json::from_value(arguments)
+            .map(AgentCall::SendMessage)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -189,6 +192,21 @@ fn tools() -> Value {
                     "request_id": { "type": "string", "description": "Repeat it to retry without starting twice." },
                 },
                 "required": ["message"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "send_message",
+            "description": "Send a message to any Session: auto steers its working Turn, starts a Turn or queues it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": session,
+                    "message": { "type": "string" },
+                    "mode": { "type": "string", "enum": ["auto", "queue", "steer"] },
+                    "request_id": { "type": "string", "description": "Repeat it to retry without sending twice." },
+                },
+                "required": ["session_id", "message"],
                 "additionalProperties": false,
             },
         },

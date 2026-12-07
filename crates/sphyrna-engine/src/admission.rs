@@ -19,8 +19,9 @@ pub(super) enum AdmissionPath {
     /// Continuing a Turn stopped by a usage limit (GEN-72); refused like a
     /// restart continuation.
     LimitContinuation,
-    /// An agent's `start_session` (GEN-300): refused like a first message,
-    /// but with explicit settings, so the user's draft never fences it.
+    /// An agent's `start_session` (GEN-300), or the Turn an agent's
+    /// `send_message` starts (GEN-301): refused like a first message, but
+    /// with explicit settings, so the user's draft never fences it.
     AgentStart,
 }
 

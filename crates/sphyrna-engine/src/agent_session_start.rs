@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The most bytes of a `request_id`.
-const REQUEST_ID_BYTES: usize = 256;
+pub(super) const REQUEST_ID_BYTES: usize = 256;
 
 /// What the entry decided, carried across the version check.
 struct Plan {
@@ -142,31 +142,12 @@ impl Engine {
         start: &StartSessionCall,
         digest: Option<&str>,
     ) -> Result<Option<AgentStart>, AgentCallFailure> {
-        let (Some(request_id), Some(digest)) = (start.request_id.as_deref(), digest) else {
-            return Ok(None);
-        };
-        let saved = match state.store.as_ref() {
-            Some(store) => store.agent_request(&scope.session_id, request_id),
-            None => return Err(endpoint_error()),
-        };
-        match saved {
-            Ok(None) => Ok(None),
-            Ok(Some((saved_digest, _))) if saved_digest != digest => Err(AgentCallError::new(
-                AgentErrorCode::RequestConflict,
-                "This request_id was used with other input. Use a new request_id for new work.",
-            )
-            .into()),
-            Ok(Some((_, payload))) => {
-                let mut receipt: AgentStart =
-                    serde_json::from_str(&payload).map_err(|_| endpoint_error())?;
-                receipt.replayed = true;
-                Ok(Some(receipt))
-            }
-            Err(error) => {
-                self.fail_storage_read(state, &error);
-                Err(endpoint_error())
-            }
-        }
+        let saved: Option<AgentStart> =
+            self.saved_receipt(state, scope, start.request_id.as_deref(), digest)?;
+        Ok(saved.map(|receipt| AgentStart {
+            replayed: true,
+            ..receipt
+        }))
     }
 
     fn commit_start(
@@ -237,6 +218,7 @@ impl Engine {
                 skills: vec![],
                 conversation_reference: None,
                 timestamp,
+                sender_session_id: None,
             },
         );
         let reply = AgentStart {
@@ -340,8 +322,9 @@ impl Engine {
         Ok(reply)
     }
 
-    /// The refusal for an obstacle the user's first message would meet.
-    fn refusal(&self, obstacle: Obstacle, provider: &str) -> AgentCallFailure {
+    /// The refusal for an obstacle the user's first message would meet, or
+    /// the user's message to an existing Session (`send_message`).
+    pub(super) fn refusal(&self, obstacle: Obstacle, provider: &str) -> AgentCallFailure {
         let reason = match &obstacle {
             Obstacle::ProviderInstanceUnavailable => {
                 return provider_unavailable(
@@ -622,7 +605,7 @@ fn digest(start: &StartSessionCall) -> String {
         .collect()
 }
 
-fn provider_unavailable(message: impl Into<String>) -> AgentCallFailure {
+pub(super) fn provider_unavailable(message: impl Into<String>) -> AgentCallFailure {
     AgentCallError::new(AgentErrorCode::ProviderUnavailable, message).into()
 }
 
