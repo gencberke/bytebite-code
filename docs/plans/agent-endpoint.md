@@ -278,13 +278,18 @@ Session, durable, with `replayed`.
 ## Implementation review
 
 - **Slice 3** (2026-12-07) is on `main` in four commits (3a reads, 3b stop,
-  the schema 15 store step, 3c start); not reviewed yet. Per-request costs
+  the schema 15 store step, 3c start), reviewed once and fixed as below
+  (second review). Per-request costs
   it adds: `read_session` reads at most `limit + 1` (51) message rows
   through a partial index plus at most two Turn rows, each text's first
   part only (64 KiB at most), under the lock; `wait` costs one lock hold
-  per read, a read per change to its Turn or per lag (each O(1) in memory
-  plus at most two indexed rows), and an enum match per engine event while
-  it waits; `stop_session` is the user's Stop plus a catalog lookup;
+  per read, a read only when its Turn settles, its Session is deleted or it
+  lags (each O(1) in memory plus at most two indexed rows), and, for every
+  engine event of the whole app while it waits (each streamed fragment
+  included), one clone of that event into its subscription and an enum
+  match to discard it: W waiters cost W clones per event, as the engine has
+  one broadcast and no settlement-only signal; `stop_session` is the user's
+  Stop plus a catalog lookup;
   `start_session` hashes its input (up to the 1 MiB body) before the lock,
   holds a blocking thread through the version check like a first message,
   and reads one receipt row by primary key at entry and commit. How many
@@ -366,6 +371,79 @@ Session, durable, with `replayed`.
   accepted at the gate) but the Turn failed with "OAuth session expired and
   could not be refreshed"; not retried, since signing in again is the
   owner's.
+- **Second review:** Gemini 4 Neon High, read-only, of the range after
+  `1f05fdf2` to `66bb422d` (2026-12-07; it ran nothing). Each finding was
+  checked against the code before acting; all were real. Fixed, each with
+  a test seen to fail with its change reverted:
+  1. `start_session` committed `effort: None` when the target's model did
+     not offer the inherited effort, which Claude Code and Antigravity fail
+     at once. The effort now resolves as the user's own selection does (an
+     inherited one steps to the model's default; a model with no usable
+     effort is refused), and with the caller's own model missing from the
+     catalog only the caller's own effort is accepted, also when named
+     (`start_session_never_commits_an_effort_its_target_cannot_run`; the
+     scripted second instance now offers other efforts and, like the real
+     providers, refuses a Turn without one).
+  2. Completed Items brought a streamed credential back: Antigravity's
+     finished reply and reasoning and Codex's accumulated output and
+     reasoning arrive whole in `ItemUpdated`, and `TextCompleted` too. The
+     engine now scrubs every whole text and output it ingests, once, for
+     every provider, rather than each adapter
+     (`a_credential_split_across_deltas_never_reaches_a_live_item_or_history`
+     now completes each Item with the raw text and ends the Turn as
+     completed). `append` reads only the window and the delta's first 47
+     bytes, copied to a 96-byte stack buffer, instead of copying and
+     rescanning the whole delta under the lock; a credential whole inside
+     one delta stays the adapter's per-frame removal, as before.
+  3. The listener's connection list grew by one entry per connection for
+     the life of the app (GEN-309): it was pruned only when every slot was
+     taken. It is now pruned as each client arrives, so it holds at most
+     the open connections and the new one
+     (`finished_connections_leave_the_list_as_new_clients_arrive`, which
+     reads the new `AgentEndpoint::tracked_connections`).
+  4. `wait` read the store on every change to a working Turn. It now reads
+     only when its Turn settles, its Session is deleted or it lags
+     (`a_wait_reads_again_only_when_its_turn_settles`). The broadcast cost
+     per waiter stays, as recorded above: no cheaper signal exists.
+  5. A caller in Plan counted at its runtime mode, so a Claude Code or
+     Antigravity Turn planning read-only could stop a Full access Session or
+     start a Codex one at `danger-full-access`. By the lead's decision a
+     caller in Plan has the narrowest level for both tools on every
+     provider, written into the spec with what Plan permits per provider
+     (`a_caller_in_plan_has_the_narrowest_ceiling_whatever_its_runtime_mode`).
+  6. An explicit title scheduled title generation and cancelled it after;
+     it is now never scheduled (`an_explicit_title_starts_no_title_generation`,
+     which configures a title model for the scripted peer).
+  7. A withdrawn credential still passed the answer's liveness check, and
+     Claude treated a refused `mcp_set_servers` as accepted without
+     withdrawing. Both are fixed
+     (`a_credential_withdrawn_after_the_gate_accepted_it_is_refused_by_the_answer`;
+     Claude's `a_refused_handover_works_on_and_its_credential_is_refused`,
+     with a scripted refusal).
+  8. `capabilities` reported the Session's next selection and modes; it now
+     reports the calling Turn's, which the mutations enforce
+     (`capabilities_reports_the_calling_turns_settings`).
+  9. The descendant walk listed children past its budget (a 20-by-10 tree
+     listed 220 processes to inspect 64). A listed process now counts
+     against the 64 and a listing asks for no more than the room left, so a
+     refusal costs at most 64 descriptor reads, 63 child listings (each a
+     kernel scan of the process table) and 63 identity reads; the PID-reuse
+     checks are unchanged (`a_wide_tree_is_listed_no_further_than_the_budget`).
+
+  Adjusted: the review's remedy for a start during a background recheck
+  (`check.checking`) was to admit it on the last passed check. Declined: a
+  recheck clears the catalog it replaces (`begin_instance_check`), the last
+  successful catalog is display-only, and the user's own first message
+  cannot be sent while the draft's check runs, so the start still refuses,
+  now saying the provider is being checked. Per-adapter scrubbing of
+  accumulated text was also declined in favour of the single engine pass.
+  What the cheaper `append` gives up: a credential whole inside one delta
+  past its first 47 bytes, which only an adapter that skipped its per-frame
+  removal or joined frames could send, reaches the live Item and, for an
+  Item its adapter never completes, history at the Turn's end; the old scan
+  caught it except in an Item's first delta. Every adapter removes it per
+  frame, and none joins frames that could hold one (Codex joins only
+  leading whitespace to reasoning); the lead chose this trade for this pass.
 - **Open findings:** a live credential refused for its origin is not logged,
   because the only endpoint kind in the local error log describes a bind
   failure that relaunching fixes; logging it needs a new local error kind,

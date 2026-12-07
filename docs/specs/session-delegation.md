@@ -107,9 +107,9 @@ the app's own data.
   `Engine::accept_agent_credential`, receives the token with the connection's
   client address and refuses one that is not live or is presented from
   outside its runtime's process tree. The answer, `Engine::agent_call`,
-  receives what the gate accepted and refuses a credential revoked since, one
-  whose Session no longer holds an attachment of that generation, and
-  everything once Quit has begun.
+  receives what the gate accepted and refuses a credential revoked or
+  withdrawn since, one whose Session no longer holds an attachment of that
+  generation, and everything once Quit has begun.
 - **Origin.** A token is accepted only on a connection held by the root
   process of the token's own runtime or by a process below it (decided on
   2026-12-07, below). The adapter names that root on the grant, by PID and
@@ -118,7 +118,11 @@ the app's own data.
   root's descriptors and sockets as `lsof` does (`proc_pidinfo` and
   `proc_pidfdinfo`, no privilege needed for the user's own processes) and,
   only if the root does not hold the connection, its children's and theirs,
-  breadth first, at most four levels and 64 processes. It accepts the token
+  breadth first, at most four levels and 64 processes. A process counts
+  against the 64 as soon as it is listed, and a listing asks for no more
+  children than the room left, so a refusal that walks the whole budget
+  costs at most 64 descriptor reads, 63 child listings (each a scan of the
+  kernel's process table) and 63 identity reads. It accepts the token
   if one of them holds the TCP connection from the request's client address
   to the endpoint's address. Every process trusted is checked by its unique
   ID before and after its sockets are read, and a child counts only when the
@@ -156,10 +160,17 @@ the app's own data.
   assembles: each assistant, reasoning or output delta is read together with
   the last 46 bytes of that Item's live text or output, and when it completes
   a credential there, the live Item is rewritten without it before anything is
-  published or saved. What remains: the leading part of such a credential is
-  shown live until the delta that completes it arrives (never saved: an
-  unfinished Item's text is not stored), and text that reaches the app any
-  other way relies on the adapter's per-frame removal.
+  published or saved. Only those bytes and the first 47 bytes of the delta
+  can complete a credential across the boundary, so only they are read, from
+  a fixed buffer, with no copy of the delta. An adapter can also complete an
+  Item with the whole text or output it accumulated from such deltas
+  (Antigravity's reply and reasoning, Codex's command output and
+  reasoning); the engine removes credentials from every completed or
+  replaced Item's text and output as it ingests them, for every provider.
+  What remains: the leading part of such a credential is shown live until
+  the delta that completes it arrives (never saved: an unfinished Item's text
+  is not stored), and a credential whole inside one delta relies on the
+  adapter's per-frame removal.
 - **Why a second Session cannot borrow it.** Every attachment has its own
   token, identity comes from the token alone, and the app never puts it where
   another Session's agent can read it. Probes found it in no process's
@@ -188,7 +199,7 @@ each provider offers them.
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `capabilities` | none | The caller (Session, provider instance, model, permission level, interaction mode); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds` (50). |
+| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds` (50). |
 | `start_session` | `message` (literal text, required); optional `provider_instance`, `model`, `effort`, `permission_level`, `title`, `request_id` | `session_id`, `turn_id`, the effective provider instance, model, effort, permission level and interaction mode, and `replayed`. |
 | `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
 | `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (1 to 50, default 50) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
@@ -220,14 +231,23 @@ Rules:
   the target lists in `capabilities`; an omitted one is the caller's own
   mode where the target offers it within the caller's level, otherwise the
   broadest mode no wider, and `permission_escalation_denied` when it offers
-  none or has no Plan for a caller in Plan. The target instance must have
-  passed its provider check (`provider_unavailable` otherwise); an explicit
-  model must be in its catalog and an explicit effort among that model's
-  (`model_unavailable`); an inherited effort the model does not offer is
-  left to its default. The Session shares the caller's ready linked
-  worktree, recorded as reused. An explicit title is kept and no title is
-  generated for it. The new Session is not selected; its summary names the
-  caller as `created_by_session_id`. `not_admitted` carries `reason`:
+  none or has no Plan for a caller in Plan. A caller in Plan has the
+  narrowest level (the Plan rule below), so its Session starts in Plan at
+  the target's narrowest runtime mode. The target instance must have
+  passed its provider check and not be rechecking (`provider_unavailable`
+  otherwise): a recheck clears the catalog it replaces, and the user's first
+  message waits for it too. An explicit model must be in its catalog and an
+  explicit effort among that model's (`model_unavailable`). The effort is
+  resolved as the user's own selection is, so the target never receives one
+  it cannot run (Claude Code and Antigravity fail a Turn without one): an
+  inherited effort the model does not offer steps to the model's default,
+  and a model with no effort the app can use is `model_unavailable`. The
+  caller's own model missing from the catalog lists no efforts, so there
+  only the caller's own effort is accepted, inherited or named. The Session
+  shares the caller's ready linked worktree, recorded as reused. An explicit
+  title is kept and no title generation is started for it. The new Session
+  is not selected; its summary names the caller as `created_by_session_id`.
+  `not_admitted` carries `reason`:
   `provider_updating`, `provider_changed` (setup, profile or version changed
   during the check), `recovery_pending`, `version_check_failed`,
   `provider_incompatible` or `workspace_unavailable` (the folder changed or
@@ -241,10 +261,15 @@ Rules:
   calling Session is deleted.
 - **`wait`** pins `turn_id`, or the target's active Turn, or else its latest
   Turn, at the time of the call. It subscribes to the engine's events before
-  reading state and reads again if it falls behind. It returns as soon as that
-  Turn settles, or at the deadline with `timed_out: true`; the work continues
-  and the agent calls `wait` again. An idle Session returns at once. A Request
-  opening does not end the wait; its count is in every response. A wait on the
+  reading state, and reads again only when that Turn settles, its Session is
+  deleted, or it falls behind; a working Turn's other changes (each Item,
+  task, usage and model event) do not wake it to read. Every waiter still
+  receives each engine event of the app to match and discard, since the
+  engine has one broadcast and no settlement-only signal. It returns as soon
+  as that Turn settles, or at the deadline with `timed_out: true`; the work
+  continues and the agent calls `wait` again. An idle Session returns at
+  once. A Request opening does not end the wait; its count is in every
+  response. A wait on the
   caller's own Session is `invalid_request`. The deadline is capped at 50 s so
   the call ends before Claude Code's 60 s tool limit; Antigravity allows three
   minutes and Codex longer. A dropped HTTP request (the caller's Turn stopped)
@@ -254,14 +279,25 @@ Rules:
   timer, never a thread or the engine lock.
 - **`stop_session`** is the user's Stop on that Session, through the same
   command. A target with a wider permission level than the caller's is
-  `permission_escalation_denied`; a Session with no active Turn is
-  `no_active_turn`; a settled `turn_id` is `already_settled`. Levels compare
+  `permission_escalation_denied` (a target counts at its runtime mode, in
+  Plan or not); a Session with no active Turn is `no_active_turn`; a
+  settled `turn_id` is `already_settled`. Levels compare
   on the shared permission ladder of each provider's runtime modes; a
   provider without runtime modes counts as the narrowest level as a caller
   and the widest as a target, unless both lack them. The caller's Turn, the
   ceiling and the Stop are checked and committed in one step under the
   engine lock. The result is `stopping` once the Stop is recorded, or
   `interrupted` if the Turn had already ended that way.
+- **A caller in Plan has the narrowest level** for both `start_session`
+  and `stop_session`, on every provider, whatever its runtime mode (decided
+  by the lead on 2026-12-07). On Claude Code and Antigravity, Plan replaces
+  the runtime mode: the provider runs in its own plan mode and the adapter
+  approves nothing but the app's own tools, so anything past reading asks
+  the user, and the
+  ceiling matches what the Turn can do. On Codex, Plan is a collaboration
+  mode over the runtime mode's sandbox and approval policy, so a Codex Turn
+  in Plan at Full access could still write unasked; through the app it is
+  held to the narrowest level anyway, which never widens.
 
 Errors are tool results with `isError: true` and
 `{"error": {"code", "message", "retryable", "reason"?}}`: `invalid_request`,
@@ -341,7 +377,9 @@ What happens when a provider refuses the injected server or cannot reach it:
   not been probed.
 - **Claude Code.** The first prompt waits up to 15 s for the reply to
   `mcp_set_servers`. Any reply, success or error, lets the attachment go on;
-  after an error it works without the tools and the user sees nothing. No
+  after an error the adapter withdraws the credential, so it is refused like
+  a revoked one, and the attachment works without the tools and the user
+  sees nothing. No
   reply within 15 s, or Claude Code ending first, fails the attachment and the
   Turn fails with "Claude did not answer the app's agent tools in time" or
   "Claude ended while receiving the app's agent tools". Stop and Quit end the
@@ -372,8 +410,10 @@ Checkable invariants:
 - `wait` never runs past its deadline, holds no engine lock while it waits and
   leaves the target's work unchanged.
 - `start_session` never creates a Session with a wider permission level or
-  interaction mode than its caller's, never changes the user's selection, and
-  with one `request_id` creates at most one Session.
+  interaction mode than its caller's (a caller in Plan counting as the
+  narrowest level), never commits an effort its target's model does not
+  offer, never changes the user's selection, and with one `request_id`
+  creates at most one Session.
 
 ## Existing foundation and differences from the reference
 
