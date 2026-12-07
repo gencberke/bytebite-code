@@ -213,14 +213,16 @@ fn modes(runtime_mode: &str, interaction_mode: InteractionMode) -> WorkModes {
 }
 
 /// The launch value of Manual, Accept edits and Plan for the scripted
-/// user's files: the app's asks, then the user's global and project denials
-/// (their agent rules and allows are not repeated), then Plan's own policy.
+/// user's files: the app's asks, then the user's global and project rules in
+/// order (their `build` agent rules are not repeated), then Plan's own policy.
 fn ask_rules() -> Value {
     json!({
         "permissions": [
             {"action":"edit","resource":"*","effect":"ask"},
             {"action":"shell","resource":"*","effect":"ask"},
             {"action":"shell","resource":"rm *","effect":"deny"},
+            {"action":"webfetch","resource":"*","effect":"allow"},
+            {"action":"shell","resource":"echo *","effect":"ask"},
             {"action":"edit","resource":"secret/*","effect":"deny"}
         ],
         "agents": {"plan": {"permissions": [
@@ -668,6 +670,8 @@ async fn accept_edits_answers_the_edit_and_shows_the_command() {
     assert_eq!(fixture.violation(), None);
 }
 
+/// OpenCode's own policy allows the edit; the user's `echo *` ask still sends
+/// a request, which Full access answers itself.
 #[tokio::test]
 async fn full_access_answers_every_approval_once_without_asking() {
     let fixture = Fixture::new("edit-and-command");
@@ -681,7 +685,83 @@ async fn full_access_answers_every_approval_once_without_asking() {
             .any(|event| matches!(event, ProviderEvent::Approval { .. }))
     );
     assert!(fixture.workspace().join("hello.txt").exists());
-    assert_eq!(fixture.responses().len(), 2);
+    assert_eq!(
+        fixture
+            .responses()
+            .iter()
+            .map(|response| (
+                response["id"].clone(),
+                response["result"]["outcome"]["optionId"].clone()
+            ))
+            .collect::<Vec<_>>(),
+        [(json!(1), json!("once"))]
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+/// The user denies every command and then allows `echo`: their allow still
+/// wins over their denial, and Manual asks before it instead of running it.
+#[tokio::test]
+async fn a_user_allow_after_their_denial_asks_in_manual() {
+    let fixture = Fixture::new("allowlist/command");
+    let (controls, mut events, task) = fixture.start();
+    let (_, reference) = approval(&mut events).await;
+    answer(&controls, &reference, "allow");
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let (_, command) = *work(&events, "call_shell_1").last().unwrap();
+    assert_eq!(command.status, WorkStatus::Succeeded);
+    assert_eq!(command.output, "hi\n");
+    assert_eq!(
+        fixture.launch_values()[0]["permissions"],
+        json!([
+            {"action":"edit","resource":"*","effect":"ask"},
+            {"action":"shell","resource":"*","effect":"ask"},
+            {"action":"shell","resource":"*","effect":"deny"},
+            {"action":"shell","resource":"echo *","effect":"ask"}
+        ])
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+/// The user denies every action and then allows some: what they allow stays
+/// allowed (edits and commands asking), not denied by their wildcard.
+#[tokio::test]
+async fn a_user_wildcard_denial_followed_by_allows_asks_for_what_they_allow() {
+    let fixture = Fixture::new("wildcard/edit-and-command");
+    let (controls, mut events, task) = fixture.start();
+    for expected in ["permission:0", "permission:1"] {
+        let (_, reference) = approval(&mut events).await;
+        assert_eq!(reference, expected);
+        answer(&controls, &reference, "allow");
+    }
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(fixture.workspace().join("hello.txt").exists());
+    let (_, command) = *work(&events, "call_shell_1").last().unwrap();
+    assert_eq!(command.status, WorkStatus::Succeeded);
+    assert_eq!(fixture.violation(), None);
+}
+
+/// The user's own Plan rule denies Plan's folder: it still wins over the
+/// app's repeat of Plan's policy, which allows that folder.
+#[tokio::test]
+async fn a_user_plan_denial_holds_in_plan() {
+    let fixture = Fixture::new("plan-denial/plan-file");
+    let (_controls, events, task) = fixture.start_in("manual", InteractionMode::Plan);
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Approval { .. }))
+    );
+    let (_, write) = *work(&events, "call_tool_1").last().unwrap();
+    assert_eq!(write.status, WorkStatus::Failed);
+    assert_eq!(fixture.prompted()[0]["mode"], "plan");
     assert_eq!(fixture.violation(), None);
 }
 

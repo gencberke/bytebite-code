@@ -107,10 +107,10 @@ mapping (D-74):
 
 | App mode | Proposed OpenCode behavior |
 | --- | --- |
-| Manual (default) | Native mode `build`. The launch adds rules that ask before every edit and every shell command, then repeats the user's own `deny` rules (decision 8). Each request is shown. |
+| Manual (default) | Native mode `build`. The launch adds rules that ask before every edit and every shell command, then repeats the user's own global and project rules, with their edit and shell allows asking instead (decision 8). Each request is shown. |
 | Accept edits | The same launch. The adapter answers edit requests with `allow_once` itself; command requests are shown. |
 | Full access | Native mode `build`, launched **without** the app's rules (owner, 2026-12-06): OpenCode's own policy and the user's rules apply. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
-| Plan (engine interaction mode only) | Native mode `plan`, on Manual's launch. The app offers no Plan control (D-60). The launch value also carries `agents.plan.permissions` repeating Plan's own read-only policy (`edit *` deny, `edit ~/.opencode/plan/*` allow), because the app's `edit *` ask would otherwise come after Plan's denial and turn it into asking (P1, observed 2026-12-06 in the resolved rules; correction from the GEN-302 plan). |
+| Plan (engine interaction mode only) | Native mode `plan`, on Manual's launch. The app offers no Plan control (D-60). The launch value also carries `agents.plan.permissions` repeating Plan's own read-only policy (`edit *` deny, `edit ~/.opencode/plan/*` allow), because the app's `edit *` ask would otherwise come after Plan's denial and turn it into asking (P1, observed 2026-12-06 in the resolved rules; correction from the GEN-302 plan), then the user's own `agents.plan` rules, changed as in Manual (decision 8). |
 
 The rules are passed in the `OPENCODE_CONFIG_CONTENT` environment variable of
 the launched process (observed to work). No file of the user's is written.
@@ -123,22 +123,33 @@ text said all modes share one launch.)
 Rule ranking (P1, observed 2026-12-06 with temp configuration): the launch
 value ranks after the user's global and project files, and the last matching
 rule wins. In Manual, Accept edits and Plan the app's asks therefore come after
-the user's own `deny` rules, so on their own they would make an action the
-user's configuration denies ask instead. The launch value therefore repeats
-the user's `deny` rules after the app's asks, read at launch, so they stay
-denials (decision 8; P1 observed such a value resolving with the denies last).
+all of the user's own rules, so on their own they would make an action the
+user's configuration denies ask instead, and an allow the user wrote after a
+broader denial (`shell *` deny, then `shell git status` allow) would no longer
+win over that denial once the launch value repeated it. The launch value
+therefore repeats each of the user's global and project rule lists, read at
+launch, in full and in order after the app's asks (decision 8). One change
+keeps Manual asking: an `allow` whose action is `edit` or `shell` becomes
+`ask`, and an `allow` whose wildcard action covers them (such as `*`) stays
+and is followed by an `ask` of `edit` and of `shell` on the same resource, so
+the other actions it allows stay allowed. `deny` and `ask` rules, and other
+actions' rules, are repeated unchanged. A rule with any other effect or
+shape makes the configuration unreadable.
 See the [plan](../plans/opencode-adapter.md#owner-answers-and-decisions).
 
 (Settled by the slice 4 build, 2026-12-07, observed with 2.4.5 and temp
-configuration.) The denials are read from `opencode --standalone debug
+configuration.) The user's rules are read from `opencode --standalone debug
 config`, not `debug agents`: it lists each configuration source the user has
 (global, project, system or an inherited inline value) with its content
 normalized to the `permissions` list, including the older `permission` map,
 while `debug agents` mixes in OpenCode's own built-in agent rules (such as
-`browser * deny`). The `deny` rules of each source's top-level `permissions`
-are repeated in order. Agent rules (`agents.<name>.permissions`) rank after
-every global rule, the launch value's included, so the user's own agent
-rules need no repeating. A launch that cannot read them is refused with the
+`browser * deny`). Each source's top-level `permissions` are repeated in
+order, as above. Agent rules (`agents.<name>.permissions`) rank after every
+global rule, the launch value's included, but the launch value's agent rules
+rank after the user's (observed with 2.4.5, temp configuration, GEN-302
+outside review 3). The user's `agents.plan` rules are therefore repeated after
+the app's Plan policy, changed the same way, so a user's own Plan denial holds.
+A launch that cannot read them is refused with the
 reason; it never starts with the asks alone. Stop or Quit during the read
 ends the launch at once, without starting `opencode acp` (the engine races
 every runtime opening against them; GEN-302, outside review 3). The value Manual, Accept edits
@@ -148,10 +159,11 @@ and Plan launch with is:
 {"permissions": [
    {"action": "edit", "resource": "*", "effect": "ask"},
    {"action": "shell", "resource": "*", "effect": "ask"},
-   …each of the user's deny rules, in order…],
+   …each source's permissions, in order, edit and shell allows asking…],
  "agents": {"plan": {"permissions": [
    {"action": "edit", "resource": "*", "effect": "deny"},
-   {"action": "edit", "resource": "~/.opencode/plan/*", "effect": "allow"}]}}}
+   {"action": "edit", "resource": "~/.opencode/plan/*", "effect": "allow"},
+   …each source's agents.plan permissions, in order, changed the same way…]}}}
 ```
 
 Full access sets no `OPENCODE_CONFIG_CONTENT`; one the user's own environment
@@ -289,7 +301,7 @@ Tool text is bounded as for the other adapters.
 | Failure | Required behavior |
 | --- | --- |
 | Executable missing or not runnable | The check names the path or folders searched. Sending is refused. |
-| The user's permission rules cannot be read | `opencode --standalone debug config` failed, timed out, printed more than 2 MiB (it prints every configuration source whole; GEN-302, outside review 3) or printed a form the app cannot read. The launch is refused with that reason and the Turn fails before `opencode acp` starts, because the app's asks alone would turn the user's denials into questions. Full access does not read them. |
+| The user's permission rules cannot be read | `opencode --standalone debug config` failed, timed out, printed more than 2 MiB (it prints every configuration source whole; GEN-302, outside review 3) or printed a form the app cannot read. The launch is refused with that reason and the Turn fails before `opencode acp` starts, because the app's asks alone would turn the user's allows and denials into questions. Full access does not read them. |
 | Not signed in | Not yet observed. Show the agent's own error; never start a login. The 2.4.2 source answers a prompt whose provider failed authentication with the ACP `authRequired` error "provider authentication required" (read 2026-12-06). With no provider set up, `models` still lists OpenCode's free models (P2), so the check cannot detect a missing sign-in. |
 | Provider error during a Turn | Read from the 2.4.2 source: the prompt fails with JSON-RPC internal error `-32603`, the provider's message, and `data` holding `service`, `errorName` and, when known, the HTTP `status` and `retryAfterMs`. The Turn fails with that message. Whether a quota error arrives this way, and with which status, is not observed; until it is, no usage limit is detected (see the plan), and Resume after a usage limit is not offered for OpenCode Sessions, with no screen copy of its own (decision 9). |
 | Older release | Dismissible warning; work proceeds under the protocol checks. |
@@ -320,7 +332,10 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
 - An edit approval shows Allow once and Deny, carries the request's diff to
   the completed item and echoes the number id; a denial ends the Turn
   Interrupted with its notice; Accept edits answers the edit and shows the
-  command; Full access answers both.
+  command; Full access answers what still asks. The scripted agent evaluates
+  the launch's rules as OpenCode does (last match wins): a user's allow after
+  their own denial, and allows after a wildcard denial, ask in Manual; a
+  user's own Plan denial holds in Plan.
 - A question form is one card answered under `q0`/`q0_custom`, and the
   `question` tool is not work; a withdrawn request closes as cancelled
   without an answer; Stop during an approval, a question or a command sends
@@ -388,7 +403,7 @@ Settled by the owner on 2026-12-06 (D-74), each as recommended:
    after the `plan` agent's own edit denial, so the same rules would make Plan
    ask before edits instead of refusing them. The owner's answer 7 below
    settles Full access; Plan repeats its own policy (see
-   [Runtime modes](#runtime-modes)); decision 8 keeps the user's denials in
+   [Runtime modes](#runtime-modes)); decision 8 keeps the user's rules in
    Manual and Accept edits.
 3. **Model list and effort.** The ids come from `opencode models`; effort is
    offered for a model only after a first Session has reported it. The
@@ -416,8 +431,15 @@ Decided by the lead session on 2026-12-07 under the owner's standing
 instruction for that run (the lead decides questions that follow from
 existing rules and informs the owner):
 
-8. **The user's denials.** In Manual and Accept edits the user's own OpenCode
-   `deny` rules stay denials: the app adds them back after its ask rules (see
-   [Runtime modes](#runtime-modes)). Plan shares that launch.
+8. **The user's rules.** In Manual and Accept edits the user's own OpenCode
+   rules keep their order: the app repeats each global and project rule list
+   in full after its ask rules, with an allow covering `edit` or `shell`
+   asking instead, so Manual still asks (see [Runtime modes](#runtime-modes)).
+   Plan shares that launch and also repeats the user's own `agents.plan`
+   rules after its read-only policy. (Decided by the lead on 2026-12-07 after
+   the third outside review, which showed that repeating only the denials
+   overrode a user's allow written after a broader denial and that the app's
+   Plan policy overrode a user's own Plan denial; it replaces the earlier
+   "denials only" wording.)
 9. **Usage-limit resume.** Resume after a usage limit is not offered for
    OpenCode Sessions. This spec records it; no new screen copy is added.

@@ -585,7 +585,7 @@ its public entry and the modules listed after it.
 | `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context and Turn usage, Requests, withdrawn requests, denials and Stop |
 | `model_options` | What a Session reports about the model it set: its efforts and every model's display name (slice 5) |
 | `request` | Approvals answered per mode and OpenCode's form wording, on the shared Request code |
-| `launch_rules` | The `OPENCODE_CONFIG_CONTENT` value: the app's asks, the user's denials read from `opencode --standalone debug config`, and Plan's policy |
+| `launch_rules` | The `OPENCODE_CONFIG_CONTENT` value: the app's asks, the user's own rules read from `opencode --standalone debug config` and repeated in order with edit and shell allows asking, and Plan's policy |
 | `permission_mode` | The app's permission modes, OpenCode's agents and the two launches |
 | `catalog` | The model catalog from `opencode --standalone models` |
 | `compatibility` | OpenCode's version policy and reading `opencode --version` |

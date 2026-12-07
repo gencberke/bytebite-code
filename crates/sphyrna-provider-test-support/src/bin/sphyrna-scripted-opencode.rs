@@ -12,7 +12,8 @@
 //! Set `SPHYRNA_OPENCODE_SCENARIO` to what a prompt does: `text`,
 //! `fragmented`, `progress`, `approval` (a new file; `reject` ends the prompt
 //! `cancelled`, as OpenCode does after a denial), `command`,
-//! `edit-and-command`, `question`, `withdrawn` (a request withdrawn without a
+//! `edit-and-command`, `question`, `plan-file` (a write to Plan's own folder),
+//! `withdrawn` (a request withdrawn without a
 //! Stop), `stop-approval`, `stop-question`, `stop-command`, `stop-unreported`
 //! (Stop during a command whose end is never reported), `stop-ignored` (a
 //! cancel never answered), `stop-race` (requests already sent when the cancel
@@ -24,7 +25,11 @@
 //! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
 //! `missing-conversation`, `late-acknowledgement` (each setting's reply
 //! still reports the old value and the `config_option_update` after it the
-//! new one) and `refused-setting`; their prompts answer like `text`. Plain
+//! new one) and `refused-setting`; their prompts answer like `text`.
+//! `<user rules>/<scenario>` gives the user other permission rules (see
+//! `user_sources`). Before each permission request the peer evaluates the
+//! rules as OpenCode does: an allowed call goes ahead without a request and
+//! a denied one fails without one. Plain
 //! `models` without `--standalone` would start OpenCode's background service
 //! and is refused.
 //!
@@ -55,6 +60,11 @@ const PLAIN_MODEL: &str = "opencode/big-pickle";
 
 fn main() {
     let scenario = env::var("SPHYRNA_OPENCODE_SCENARIO").unwrap_or_else(|_| "text".into());
+    // `<user rules>/<scenario>` gives the user other permission rules.
+    let (user, scenario) = match scenario.split_once('/') {
+        Some((user, scenario)) => (user.to_owned(), scenario.to_owned()),
+        None => ("default".to_owned(), scenario),
+    };
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -96,8 +106,6 @@ fn main() {
             if scenario == "slow-config" {
                 thread::sleep(Duration::from_secs(8));
             }
-            // The sources a user with a global and a project file has, in the
-            // shape 2.4.5 prints them (observed).
             let cwd = env::current_dir().unwrap();
             // Providers and agents of a large setup: about 150 KiB more.
             let large: Vec<Value> = if scenario == "large-listings" {
@@ -110,17 +118,7 @@ fn main() {
             } else {
                 vec![]
             };
-            let mut sources = json!([
-                {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":{
-                    "permissions":[
-                        {"action":"shell","resource":"rm *","effect":"deny"},
-                        {"action":"webfetch","resource":"*","effect":"allow"}],
-                    "agents":{"build":{"permissions":[
-                        {"action":"websearch","resource":"*","effect":"deny"}]}}}},
-                {"type":"directory","path":"/home/user/.config/opencode"},
-                {"type":"document","path":cwd.join("opencode.json"),"info":{
-                    "permissions":[{"action":"edit","resource":"secret/*","effect":"deny"}]}}
-            ]);
+            let mut sources = user_sources(&user, &cwd);
             sources.as_array_mut().unwrap().extend(large);
             println!("{sources}");
         }
@@ -130,10 +128,17 @@ fn main() {
                 &json!({"pid": std::process::id(),
                         "config_content": env::var("OPENCODE_CONFIG_CONTENT").ok()}),
             );
+            let cwd = env::current_dir().unwrap();
+            let launch_rules = env::var("OPENCODE_CONFIG_CONTENT")
+                .ok()
+                .map(|value| serde_json::from_str(&value).unwrap())
+                .unwrap_or(Value::Null);
             Peer {
                 scenario,
+                user: user_sources(&user, &cwd),
+                launch_rules,
                 control: env::var_os("SPHYRNA_OPENCODE_CONTROL_DIR").map(PathBuf::from),
-                cwd: env::current_dir().unwrap(),
+                cwd,
                 model: PLAIN_MODEL.into(),
                 effort: None,
                 mode: "build".into(),
@@ -163,6 +168,64 @@ fn journal(name: &str, row: &Value) {
             .unwrap();
         writeln!(file, "{row}").unwrap();
     }
+}
+
+/// The configuration sources `debug config` prints, in the shape 2.4.5
+/// prints them (observed).
+///
+/// - `default`: a global file and a project file;
+/// - `allowlist`: every command denied, then `echo` allowed;
+/// - `wildcard`: every action denied, then reads, edits and `echo` allowed;
+/// - `plan-denial`: the plan folder denied to Plan.
+fn user_sources(user: &str, cwd: &std::path::Path) -> Value {
+    let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
+    let global = |info: Value| {
+        json!([
+            {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":info},
+            {"type":"directory","path":"/home/user/.config/opencode"}
+        ])
+    };
+    match user {
+        "default" => json!([
+            {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":{
+                "permissions":[
+                    rule("shell", "rm *", "deny"),
+                    rule("webfetch", "*", "allow"),
+                    rule("shell", "echo *", "ask")],
+                "agents":{"build":{"permissions":[rule("websearch", "*", "deny")]}}}},
+            {"type":"directory","path":"/home/user/.config/opencode"},
+            {"type":"document","path":cwd.join("opencode.json"),"info":{
+                "permissions":[rule("edit", "secret/*", "deny")]}}
+        ]),
+        "allowlist" => global(json!({"permissions":[
+            rule("shell", "*", "deny"), rule("shell", "echo *", "allow")]})),
+        "wildcard" => global(json!({"permissions":[
+            rule("*", "*", "deny"), rule("read", "*", "allow"),
+            rule("edit", "*", "allow"), rule("shell", "echo *", "allow")]})),
+        "plan-denial" => global(json!({"agents":{"plan":{"permissions":[
+            rule("edit", "~/.opencode/plan/*", "deny")]}}})),
+        _ => panic!("unknown user rules {user}"),
+    }
+}
+
+/// Whether wildcard `pattern` (`*` any text, `?` one character) matches all
+/// of `text`.
+fn wildcard(pattern: &str, text: &str) -> bool {
+    match pattern.chars().next() {
+        None => text.is_empty(),
+        Some('*') => (0..=text.len())
+            .filter(|index| text.is_char_boundary(*index))
+            .any(|index| wildcard(&pattern[1..], &text[index..])),
+        Some(first) => text.chars().next().is_some_and(|character| {
+            (first == '?' || first == character)
+                && wildcard(&pattern[first.len_utf8()..], &text[character.len_utf8()..])
+        }),
+    }
+}
+
+/// The rules in `list`, if it is one.
+fn rules_of(list: &Value) -> Vec<Value> {
+    list.as_array().cloned().unwrap_or_default()
 }
 
 fn send(frame: Value) {
@@ -199,10 +262,16 @@ enum Answer {
     Form(Value),
     /// The client stopped the prompt and the peer withdrew the request.
     Withdrawn,
+    /// A rule denied the call: no request was sent and the call failed.
+    Denied,
 }
 
 struct Peer {
     scenario: String,
+    /// The user's configuration sources, as `debug config` prints them.
+    user: Value,
+    /// The launch's `OPENCODE_CONFIG_CONTENT`, or null.
+    launch_rules: Value,
     control: Option<PathBuf>,
     cwd: PathBuf,
     model: String,
@@ -430,10 +499,12 @@ impl Peer {
             "approval" => self.approval(id),
             "command" => {
                 match self.command(json!(0)) {
-                    Answer::Selected(option) if option == "once" => {}
+                    Answer::Selected(option) if option == "once" => {
+                        notify(text("agent_message_chunk", "The command printed hi."));
+                    }
+                    Answer::Denied => notify(text("agent_message_chunk", "A rule denies it.")),
                     _ => self.violation("the command was not allowed"),
                 }
-                notify(text("agent_message_chunk", "The command printed hi."));
                 self.end(id, "end_turn");
             }
             // Accept edits and Full access answer the edit; Full access also
@@ -442,15 +513,18 @@ impl Peer {
                 let path = self.cwd.join("hello.txt");
                 self.announce_write(&path);
                 match self.ask(json!(0), self.write_call(&path, "pending")) {
-                    Answer::Selected(option) if option == "once" => {}
+                    Answer::Selected(option) if option == "once" => {
+                        fs::write(&path, "hi\n").unwrap();
+                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                      "status":"completed",
+                                      "content":text_content("Created file successfully")}));
+                    }
+                    Answer::Denied => {}
                     _ => self.violation("the edit was not allowed"),
                 }
-                fs::write(&path, "hi\n").unwrap();
-                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
-                              "status":"completed",
-                              "content":text_content("Created file successfully")}));
                 match self.command(json!(1)) {
                     Answer::Selected(option) if option == "once" => {}
+                    Answer::Denied => {}
                     _ => self.violation("the command was not allowed"),
                 }
                 notify(text(
@@ -460,6 +534,21 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             "question" => self.question(id),
+            // In Plan: a write to the plan folder, which is never created.
+            "plan-file" => {
+                let path = PathBuf::from("~/.opencode/plan/notes.md");
+                self.announce_write(&path);
+                match self.ask(json!(0), self.write_call(&path, "pending")) {
+                    Answer::Selected(option) if option == "once" => {
+                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                      "status":"completed",
+                                      "content":text_content("Wrote the plan")}));
+                    }
+                    Answer::Denied => {}
+                    _ => self.violation("unexpected plan answer"),
+                }
+                self.end(id, "end_turn");
+            }
             // OpenCode withdraws a request it no longer needs; the Turn goes on.
             "withdrawn" => {
                 let path = self.cwd.join("hello.txt");
@@ -645,6 +734,7 @@ impl Peer {
                               "content":text_content("The user declined this tool call")}));
                 self.end(id, "cancelled");
             }
+            Answer::Denied => self.end(id, "end_turn"),
             _ => self.violation("unexpected approval answer"),
         }
     }
@@ -703,7 +793,72 @@ impl Peer {
         self.withdrawn.push(request_id);
     }
 
+    /// What the rules say of `call` in the current mode, as OpenCode
+    /// evaluates them: the last matching rule wins. They are its default
+    /// allow, Plan's own policy in Plan, the user's global and project rules,
+    /// the launch value's, then the user's and the launch value's rules for
+    /// the mode's agent (the order resolved in P1 and the slice 4 build,
+    /// observed with 2.4.5). A call other than an edit or a command asks.
+    fn decide(&self, call: &Value) -> String {
+        let action = match call["kind"].as_str() {
+            Some("edit") => "edit",
+            Some("execute") => "shell",
+            _ => return "ask".into(),
+        };
+        let resource = if action == "edit" {
+            let path = PathBuf::from(call["rawInput"]["path"].as_str().unwrap_or_default());
+            path.strip_prefix(&self.cwd)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            call["rawInput"]["command"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
+        let sources = rules_of(&self.user);
+        let mut rules = vec![rule("*", "*", "allow")];
+        if self.mode == "plan" {
+            rules.push(rule("edit", "*", "deny"));
+            rules.push(rule("edit", "~/.opencode/plan/*", "allow"));
+        }
+        for source in &sources {
+            rules.extend(rules_of(&source["info"]["permissions"]));
+        }
+        rules.extend(rules_of(&self.launch_rules["permissions"]));
+        for source in &sources {
+            rules.extend(rules_of(
+                &source["info"]["agents"][&self.mode]["permissions"],
+            ));
+        }
+        rules.extend(rules_of(
+            &self.launch_rules["agents"][&self.mode]["permissions"],
+        ));
+        let matching = rules.iter().rev().find(|rule| {
+            wildcard(rule["action"].as_str().unwrap(), action)
+                && wildcard(rule["resource"].as_str().unwrap(), &resource)
+        });
+        matching.unwrap()["effect"].as_str().unwrap().to_owned()
+    }
+
+    /// Ask the client about `call`, unless the rules allow or deny it: an
+    /// allowed call goes ahead as if allowed once, and a denied one fails
+    /// without a request.
     fn ask(&mut self, request_id: Value, call: Value) -> Answer {
+        match self.decide(&call).as_str() {
+            "allow" => return Answer::Selected("once".into()),
+            "deny" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":call["toolCallId"],
+                              "status":"failed",
+                              "content":text_content("The user has specified a rule which prevents you from using this specific tool call.")}),
+                );
+                return Answer::Denied;
+            }
+            _ => {}
+        }
         send(
             json!({"jsonrpc":"2.0","id":request_id,"method":"session/request_permission","params":{
             "sessionId":SESSION,"toolCall":call,"options":options()}}),

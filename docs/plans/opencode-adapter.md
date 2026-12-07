@@ -235,8 +235,9 @@ windows: run only the named ones, after saying so.
    `providerPickerOpenCode`; the rows wait for the owner (checkpoint). Left:
    register OpenCode in `main.rs` beside Antigravity.
 4. **Turns.** Launch per mode: Manual, Accept edits and Plan with the app's
-   asks, the user's own `deny` rules repeated after them (decision A) and
-   `agents.plan.permissions` repeating Plan's read-only policy; Full access with no `OPENCODE_CONFIG_CONTENT` (owner,
+   asks, the user's own global and project rules repeated after them (decision
+   A) and `agents.plan.permissions` repeating Plan's read-only policy, then the
+   user's own Plan rules; Full access with no `OPENCODE_CONFIG_CONTENT` (owner,
    2026-12-06), the reuse key telling the two launches apart. `initialize`
    with the form capability, verify version 1 and `loadSession`, `session/new`
    or `session/load` (updates before the reply dropped; a missing conversation
@@ -272,7 +273,7 @@ windows: run only the named ones, after saying so.
    `permission_mode.rs` and `launch_rules.rs`; no `model_options.rs` or
    `command_catalog.rs` until slices 5 and 6.
 
-   Settled by the build: the user's denials are read from `opencode
+   Settled by the build: the user's rules are read from `opencode
    --standalone debug config` (each source's normalized `permissions`), not
    `debug agents`, which mixes in OpenCode's own built-in agent rules (spec,
    Runtime modes); a launch that cannot read them is refused. Every setting
@@ -525,13 +526,18 @@ instruction for that run (the lead decides questions that follow from
 existing rules and informs the owner), and recorded in the spec's Owner
 decisions 8 and 9:
 
-- **A. The user's denials in Manual.** P1 showed the app's asks come after the
-  user's own `deny` rules, so a denied action would ask instead. In Manual and
-  Accept edits the user's `deny` rules stay denials: the launch value repeats
-  them after the app's asks (read at launch; observed in P1 to resolve with
-  the denies last). Plan shares that launch. (The slice 4 build reads them
-  from `opencode --standalone debug config` instead of `debug agents`; see
-  slice 4.)
+- **A. The user's rules in Manual.** P1 showed the app's asks come after the
+  user's own rules, so a denied action would ask instead. In Manual and
+  Accept edits the launch value repeats each of the user's global and project
+  rule lists in full and in order after the app's asks (read at launch), with
+  one change: an allow covering `edit` or `shell` asks instead, so Manual
+  still asks. Plan shares that launch and repeats the user's own
+  `agents.plan` rules after its read-only policy. (The slice 4 build reads
+  them from `opencode --standalone debug config` instead of `debug agents`;
+  see slice 4.) Decided by the lead on 2026-12-07 after the third outside
+  review: the first build repeated only the denials, which made a denial win
+  over an allow the user wrote after it and let the app's Plan policy win
+  over a user's own Plan denial (observed with 2.4.5 in temp configuration).
 - **B. Usage-limit resume on OpenCode.** Resume after a usage limit is not
   offered for OpenCode Sessions. The specs record it; no new screen copy.
 
