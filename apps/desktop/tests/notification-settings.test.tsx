@@ -8,6 +8,7 @@ import type { SessionController } from '../src/app/session-controller'
 import type {
   Command,
   EngineUpdate,
+  HistoryTextValue,
   SessionSummary,
   SettingsSnapshot,
   Snapshot,
@@ -48,6 +49,7 @@ type Harness = {
     patch?: Partial<TurnOverview>
   ): TurnOverview
   sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary
+  textValue(id: string, preview?: string): HistoryTextValue
 }
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
 
@@ -394,6 +396,101 @@ test('the real source delivers a completed Turn with the Session title, and a cl
       await flush()
       assert.equal(controller.frame.read().selected, undefined, 'a Session that no longer exists opens New session')
       assert.equal(controller.actionError, 'The session from this notification no longer exists.')
+    } finally {
+      app.close()
+    }
+  })
+})
+
+test('a delegated child notifies only when it waits for the user, naming the child and opening its parent', async () => {
+  await withPage(async () => {
+    const { ScriptedEngine, openRealController, turnOverview, sessionSummary, textValue } = (await import(
+      harnessUrl
+    )) as Harness
+    const engine = new ScriptedEngine()
+    const host = scripted(engine, {
+      permission: 'authorized',
+      saved: { enabled: true, workCompletes: true, inputNeeded: true }
+    })
+    const delegatedBy = { parentSessionId: 'parent', taskId: 'task-1' }
+    engine.addSession('parent', { status: 'working', summary: { title: 'Plan the release' } })
+    engine.addSession('child', { status: 'working', summary: { title: 'Review the diff', delegatedBy } })
+    engine.addSession('failing', { status: 'working', summary: { title: 'Run the tests', delegatedBy } })
+    const app = await openRealController(engine)
+    try {
+      await app.source.settingsStore.load()
+      // A child's end reaches its parent as a delivery Turn: the child itself notifies nothing.
+      for (const [id, status] of [
+        ['child', 'completed'],
+        ['failing', 'failed']
+      ] as const) {
+        engine.emit({
+          kind: 'turnChanged',
+          sessionId: id,
+          turn: turnOverview(id, `${id}-t1`, 1, status, { settledAtMs: 500 })
+        })
+        engine.emit({
+          kind: 'sessionChanged',
+          session: sessionSummary(id, {
+            title: id === 'child' ? 'Review the diff' : 'Run the tests',
+            latestTurnStatus: status,
+            delegatedBy
+          })
+        })
+      }
+      engine.emit({ kind: 'turnChanged', sessionId: 'child', turn: turnOverview('child', 'child-t2', 2, 'working') })
+      engine.emit({
+        kind: 'sessionChanged',
+        session: sessionSummary('child', { title: 'Review the diff', latestTurnStatus: 'working', delegatedBy })
+      })
+      for (let round = 0; round < 5; round++) await setImmediate()
+      assert.deepEqual(host.calls('deliver_notification'), [], 'a child completing or failing notifies nothing')
+
+      // A child waiting for an approval notifies, names the child and, as a click opens the
+      // notification's Session, opens the parent.
+      engine.emit({
+        kind: 'requestChanged',
+        sessionId: 'child',
+        request: {
+          question: null,
+          id: 'approval-1',
+          turnId: 'child-t2',
+          providerReference: 'provider-1',
+          itemId: null,
+          title: 'Run a command',
+          subject: 'pnpm test',
+          isCommand: true,
+          reason: '',
+          scope: '',
+          details: '',
+          options: [],
+          status: 'pending',
+          selectedOption: null,
+          responseSubmitted: false,
+          uncertain: false
+        },
+        history: {
+          id: 'approval-1',
+          turnId: 'child-t2',
+          itemId: null,
+          position: 1,
+          status: 'pending',
+          isQuestion: false,
+          hasSelectedOption: false,
+          responseSubmitted: false,
+          uncertain: false,
+          title: textValue('approval-title', 'Run a command'),
+          subject: textValue('approval-subject', 'pnpm test'),
+          selectedOptionLabel: null,
+          questionCount: 0,
+          hasAnswers: false
+        }
+      })
+      for (let round = 0; round < 5; round++) await setImmediate()
+      assert.deepEqual(
+        host.calls('deliver_notification').map((call) => call.args.notification),
+        [{ sessionId: 'parent', kind: 'approval', title: 'Approval needed', body: 'Review the diff' }]
+      )
     } finally {
       app.close()
     }

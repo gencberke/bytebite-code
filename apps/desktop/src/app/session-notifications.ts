@@ -27,6 +27,8 @@ const settled = (status: TurnStatus) => status !== 'working' && status !== 'stop
 /** What one Session's notifications depend on, and what already notified. */
 type Observed = {
   title: string
+  /** The Session that delegated this one, whose chat shows it (session delegation spec). */
+  parentSessionId?: string
   status: TurnStatus
   /** A completed Turn leaves the Session idle unless a queued message starts the next one. */
   idleAfterCompletion: boolean
@@ -48,6 +50,7 @@ type Observed = {
 function observed(summary: SessionSummary, prior: Observed | undefined, baseline: number): Observed {
   const next: Observed = {
     title: summary.title,
+    parentSessionId: summary.delegatedBy?.parentSessionId,
     status: summary.latestTurnStatus,
     idleAfterCompletion: summary.queue.entries.length === 0 || summary.queue.paused,
     turn: prior?.turn,
@@ -127,7 +130,10 @@ export class SessionNotifications {
         if (!session || !request || request.status !== 'pending' || request.responseSubmitted) return
         // An answer the provider has not acknowledged yet is still an answer.
         if (request.selectedOption !== null || (request.question?.answers ?? null) !== null) return
-        this.notify(update.sessionId, session, `request:${request.id}`, request.question ? 'question' : 'approval')
+        // A delegated child's Request opens its parent, where the user follows the child.
+        const parent = session.parentSessionId
+        const target = parent !== undefined && this.sessions.has(parent) ? parent : update.sessionId
+        this.notify(target, session, `request:${request.id}`, request.question ? 'question' : 'approval')
         return
       }
       case 'sessionArchived':
@@ -162,7 +168,8 @@ export class SessionNotifications {
    * The Session and its latest Turn agree on how the Turn settled. A completed Turn notifies once
    * the Session is idle; a failed one notifies failure, or usage limit when a limit stopped it,
    * never completion; a stopped or interrupted one notifies nothing. Each settlement is handled
-   * once; a Turn resumed after a limit or restart settles again.
+   * once; a Turn resumed after a limit or restart settles again. A delegated child's settlement
+   * notifies nothing: its result reaches the parent, whose own Turn then notifies.
    */
   private settle(sessionId: string, session: Observed) {
     const turn = session.turn
@@ -171,6 +178,7 @@ export class SessionNotifications {
     if (settlement === session.handledSettlement || turn.settledAtMs <= session.baseline) return
     if (turn.status === 'completed' && !session.idleAfterCompletion) return
     session.handledSettlement = settlement
+    if (session.parentSessionId !== undefined) return
     if (turn.status === 'failed') this.deliver(sessionId, session, turn.limited ? 'usageLimit' : 'failure')
     else if (turn.status === 'completed' && !turn.stopping) this.deliver(sessionId, session, 'completion')
   }
