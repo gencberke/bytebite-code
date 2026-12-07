@@ -1,4 +1,4 @@
-import type { ArchivedSession, CommandReceipt } from '../generated/contracts'
+import type { ArchiveDelegatedTasks, ArchivedSession, CommandReceipt } from '../generated/contracts'
 
 /**
  * The archived Sessions the window has read, newest archived first (GEN-45). It reads while open,
@@ -19,8 +19,15 @@ export type ArchivedSessionsState = {
 }
 
 export interface SessionArchiveSource {
-  /** Archives a Session; a refusal arrives as the receipt's error, and nothing is interrupted. */
+  /**
+   * Archives a Session; a refusal arrives as the receipt's error, and nothing is interrupted. Running
+   * delegated tasks also name themselves in the receipt's `archiveBlocker` (GEN-69).
+   */
   archive(sessionId: string): Promise<CommandReceipt>
+  /** Archives a Session whose delegated tasks run: once they end, or now by stopping them (GEN-69). */
+  archiveWithDelegatedTasks(sessionId: string, tasks: ArchiveDelegatedTasks): Promise<CommandReceipt>
+  /** Drops a request to archive the Session once its delegated tasks end; the Session stays. */
+  cancelArchiveWait(sessionId: string): Promise<CommandReceipt>
   /** Restores a Session; the list and the receipt both record the outcome. */
   restore(sessionId: string): Promise<CommandReceipt>
   readArchived(): ArchivedSessionsState

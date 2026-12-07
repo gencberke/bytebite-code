@@ -12,6 +12,7 @@ import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { ProviderMark } from './provider-mark'
 import type { DelegatedArchiveTaskView, DelegatedArchiveView } from './delegated-archive-view'
 import {
+  archiveAlreadyWaits,
   archiveWhenTheyEnd,
   delegatedArchiveTitle,
   delegatedResultsNotSent,
@@ -28,19 +29,24 @@ type DelegatedArchiveDialogProps = {
   view: DelegatedArchiveView
   onArchiveWhenTheyEnd: () => void
   onStopAndArchive: () => void
+  /** Gives focus back when the dialog has gone, since the menu that opened it is gone too. */
+  returnFocus?: () => void
 }
 
 /**
- * Pending (GEN-69, variant A): Archive met running delegated tasks, so the dialog names them and
- * offers the owner's three choices (D-77). Cancel holds focus, Escape is Cancel, and Stop and
- * archive carries the destructive fill. A refusal from another blocker stays in the dialog.
+ * Pending (GEN-69, variant A, the owner's choice of 2026-12-07): Archive met running delegated
+ * tasks, so the dialog names them and offers the owner's three choices (D-77). Cancel holds focus,
+ * Escape is Cancel, and Stop and archive carries the destructive fill. A refusal from another
+ * blocker stays in the dialog. While an archive already waits, Archive offers the same choice and
+ * says it waits: Archive when they end keeps that request, Stop and archive replaces it.
  */
 export function DelegatedArchiveDialog({
   open,
   onOpenChange,
   view,
   onArchiveWhenTheyEnd,
-  onStopAndArchive
+  onStopAndArchive,
+  returnFocus
 }: DelegatedArchiveDialogProps) {
   const cancel = useRef<HTMLButtonElement>(null)
   const count = view.tasks.length
@@ -54,11 +60,19 @@ export function DelegatedArchiveDialog({
           event.preventDefault()
           cancel.current?.focus()
         }}
+        onCloseAutoFocus={
+          returnFocus &&
+          ((event) => {
+            event.preventDefault()
+            returnFocus()
+          })
+        }
       >
         <DialogHeader>
           <DialogTitle>{delegatedArchiveTitle(view.sessionTitle)}</DialogTitle>
           <DialogDescription>
-            {delegatedTasksRunning(count)} {delegatedResultsNotSent(count)}
+            {delegatedTasksRunning(count)} {view.waiting ? `${archiveAlreadyWaits(count)} ` : null}
+            {delegatedResultsNotSent(count)}
           </DialogDescription>
         </DialogHeader>
         <TaskList tasks={view.tasks} />

@@ -31,6 +31,7 @@ import { modelLabels } from './model-labels'
 import { OpenSession } from './open-session'
 import type { VersionWarnings } from './provider-target'
 import { sessionMenuActions, useSessionShortcuts } from './session-commands'
+import { SessionArchiveChoice } from './session-archive-choice'
 import { ComposerPane } from './session-composer'
 import { LaunchPane } from './session-launch'
 import { SessionDeletion } from './session-deletion'
@@ -103,6 +104,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         controller.source.diagnostics?.closeLog()
         setSettingsOpen(false)
         setDeleting(undefined)
+        controller.archiveChoice.close()
         void controller.openFromNotification(id)
       }),
     [controller, notifications]
@@ -282,7 +284,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   const settingsCovered = settingsOpen && !!controller.source.providers
-  const modalCovered = settingsCovered || Boolean(native && inspection.target) || Boolean(deleting)
+  const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
+  const modalCovered =
+    settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>
@@ -414,6 +418,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               />
             ) : null}
             <SessionDeletion controller={controller} session={deleting} onClose={() => setDeleting(undefined)} />
+            <SessionArchiveChoice controller={controller} />
             <span
               data-engine-ready={frame.connected ? 'true' : 'false'}
               data-selection-pending={String(frame.selectionPending)}

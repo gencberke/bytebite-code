@@ -12,11 +12,6 @@ export function delegatedTasksRunning(count: number): string {
     : `This session has ${count} delegated tasks running.`
 }
 
-/** The menu's heading over the tasks it names. */
-export function delegatedTasksRunningLabel(count: number): string {
-  return count === 1 ? '1 delegated task running' : `${count} delegated tasks running`
-}
-
 export function delegatedResultsNotSent(count: number): string {
   return count === 1
     ? 'Either way, its result is not sent to this session’s agent.'
@@ -27,18 +22,17 @@ export function archiveWhenTheyEnd(count: number): string {
   return count === 1 ? 'Archive when it ends' : 'Archive when they end'
 }
 
+/** The choice offered again while an archive already waits for the tasks to end. */
+export function archiveAlreadyWaits(count: number): string {
+  return count === 1 ? 'Its archive already waits for it to end.' : 'Its archive already waits for them to end.'
+}
+
 export const stopAndArchive = 'Stop and archive'
-export const stopAndArchiveNow = 'Stop and archive now'
 export const cancelArchive = 'Cancel archive'
 
 /** The waiting request, in the Session: parallel to the armed usage-limit resume ("Resumes at …"). */
 export function archivesWhenTheyEnd(count: number): string {
   return count === 1 ? 'Archives when its delegated task ends.' : 'Archives when its delegated tasks end.'
-}
-
-/** The Session menu's Archive row while it waits. */
-export function waitsForTasks(count: number): string {
-  return count === 1 ? 'Waits for its delegated task' : 'Waits for its delegated tasks'
 }
 
 /** True of every way work starts in the Session: a message, an agent's message, a continuation. */

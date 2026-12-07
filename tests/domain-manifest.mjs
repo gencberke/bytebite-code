@@ -132,6 +132,7 @@ export const DOMAINS = [
       'apps/desktop/tests/session-checkouts.test.tsx',
       'apps/desktop/tests/sidebar-view-preferences.test.tsx',
       'apps/desktop/tests/session-archive.test.tsx',
+      'apps/desktop/tests/delegated-archive.test.tsx',
       'apps/desktop/tests/delegated-child-listing.test.tsx',
       'apps/desktop/tests/session-tabs.test.tsx',
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',

@@ -44,6 +44,8 @@ const several: DelegatedArchiveTaskView[] = [
 export const delegatedArchive = {
   oneTask: { sessionTitle: parentTitle, tasks: [review] },
   severalTasks: { sessionTitle: parentTitle, tasks: several },
+  /** Archive again while an archive already waits for two tasks to end. */
+  waiting: { sessionTitle: parentTitle, tasks: several.slice(0, 2), waiting: true },
   /** Stop and archive met queued messages, which the engine checks before it stops anything. */
   refused: {
     sessionTitle: parentTitle,

@@ -2,6 +2,7 @@ import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
 import { WorktreeFlow } from './worktree-flow.ts'
+import { ArchiveChoice } from './archive-choice.ts'
 import type {
   ApprovalRequest,
   Command,
@@ -161,6 +162,8 @@ export class SessionController {
   /** The composer's branch picker and New session's pending branch. */
   readonly branches: BranchFlow
   readonly worktrees: WorktreeFlow
+  /** The choice Archive offers while a Session's delegated tasks run (GEN-69). */
+  readonly archiveChoice = new ArchiveChoice(() => this.source.sessionArchive)
   readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [], readAtMs: {} })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
@@ -324,6 +327,8 @@ export class SessionController {
       event: (event) => {
         const update = event.update
         this.childHistories.event(event.sequence, update)
+        if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived')
+          this.archiveChoice.forget(update.sessionId)
         if (update.kind === 'sessionRemoved') this.removed(update.sessionId)
         else if (update.kind === 'worktreeRemoval') {
           const { outcome } = update
@@ -1110,6 +1115,18 @@ export class SessionController {
     this.once(`resume-limited:${sessionId}`, () =>
       this.action({ kind: 'resumeLimitedTurn', commandId: this.commandId(), sessionId, turnId })
     )
+
+  /**
+   * Cancels a request to archive the Session once its delegated tasks end (GEN-69); a refusal shows
+   * with the Session. A repeated click while it is pending sends nothing.
+   */
+  cancelArchiveWait = (sessionId: string) => {
+    const archive = this.source.sessionArchive
+    if (!archive) return Promise.resolve()
+    return this.once(`cancel-archive:${sessionId}`, () =>
+      this.workAction(() => archive.cancelArchiveWait(sessionId), sessionTarget(sessionId))
+    )
+  }
 
   /** Resume at reset, or Cancel it, for a Turn stopped by a usage limit. */
   setLimitAutoResume = (sessionId: string, turnId: string, enabled: boolean) =>

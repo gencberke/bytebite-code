@@ -82,3 +82,16 @@ export function rememberSessionNeighbors(id: string) {
     })
   return () => settle(30)
 }
+
+/**
+ * Before a Session menu's action opens a dialog: the returned call gives focus back to the control
+ * that opened the menu, else the Session's own row. The menu may still be closing when the dialog
+ * opens, so the dialog cannot learn this from the focus it found.
+ */
+export function rememberMenuOpener(id: string) {
+  const opener = document.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
+  return () => {
+    const target = opener?.isConnected ? opener : sessionButton(id)
+    target?.focus({ preventScroll: true })
+  }
+}

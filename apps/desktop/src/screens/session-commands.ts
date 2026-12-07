@@ -1,6 +1,6 @@
 import type { SessionController } from '@/app/session-controller'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
-import { rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
+import { rememberMenuOpener, rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { activitySections, localDayStart } from './activity-sections'
@@ -78,7 +78,8 @@ export function useSessionShortcuts(
 /**
  * A Session row's menu commands; renaming and deleting go through the frame, which owns their state.
  * Archive is offered where the source can archive (GEN-45). A refusal, such as a working Turn, shows
- * where the user is, as the other sidebar actions' failures do; nothing is interrupted.
+ * where the user is, as the other sidebar actions' failures do; nothing is interrupted. A refusal
+ * for running delegated tasks opens the choice instead, which answers it (GEN-69).
  */
 export function sessionMenuActions(
   controller: SessionController,
@@ -111,10 +112,15 @@ export function sessionMenuActions(
       ? () => {
           const archive = controller.source.sessionArchive!
           const restoreFocus = rememberSessionNeighbors(row.id)
+          const returnFocus = rememberMenuOpener(row.id)
           void controller.workAction(async () => {
             const receipt = await archive.archive(row.id)
             if (receipt.accepted) restoreFocus()
-            return receipt
+            const blocker = receipt.archiveBlocker
+            if (blocker?.kind !== 'delegatedTasks') return receipt
+            controller.archiveChoice.open(row.id, blocker.tasks, { opener: returnFocus, neighbors: restoreFocus })
+            // The choice answers this refusal, so it is not shown as an error.
+            return { ...receipt, accepted: true, error: null }
           })
         }
       : undefined,

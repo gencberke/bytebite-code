@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { Fragment, useMemo, type ReactNode } from 'react'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
@@ -18,6 +18,7 @@ import { awaitingQuestionTitle, awaitingTitle } from './request-mapping'
 import { LatestSteer } from './steer-mapping'
 import { SubagentNavigation, childWaitingKey, childWaitingOf } from './child-work-mapping'
 import { SessionSubagentsProvider } from './subagent-lines'
+import { SessionArchiveWait } from './session-archive-wait'
 import { providerMark } from './provider-mapping'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { shownBlock } from './session-composer'
@@ -90,6 +91,14 @@ export function OpenSessionTimeline({
     [waiting, provider, onOpenSubagent, selectedSubagentId]
   )
   const timeline = view.timeline
+  // A request to archive once the delegated tasks end shows after the Turn it was asked at, and its
+  // end stays there; one whose Turn is not in view waits at the end of the conversation (GEN-69).
+  const archiveWait = session?.archiveWait
+  const archiveWaitAt =
+    archiveWait && turns.some((row) => row.id === archiveWait.turnId) ? archiveWait.turnId : undefined
+  const archiveWaitLine = archiveWait ? (
+    <SessionArchiveWait wait={archiveWait} onCancel={() => void controller.cancelArchiveWait(session.id)} />
+  ) : null
   return (
     <SessionBackgroundTasks.Provider value={controller}>
       <LatestSteer.Provider value={latestSteer}>
@@ -112,65 +121,68 @@ export function OpenSessionTimeline({
                 const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
                 const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                 return (
-                  <HistoryTurn
-                    key={row.id}
-                    history={timeline}
-                    turn={row}
-                    onOpenChanges={onOpenChanges}
-                    active={active}
-                    creatingWorktree={active && row.id === latest?.id && session?.worktree?.state === 'provisioning'}
-                    continuedTasks={continuedTasks}
-                    modelLabel={modelLabel}
-                    tokensLabel={turnTokensLabel(row.progress?.usage)}
-                    attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
-                    workFooter={
-                      <>
-                        {pending.map((request) => (
-                          <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
-                        ))}
-                        {pendingQuestions.map((request) => (
-                          <AwaitingRequestRow
-                            key={request.id}
-                            kind="question"
-                            title={awaitingQuestionTitle(request, questionFallbackTitle)}
-                          />
-                        ))}
-                        {/* A working Turn says so only in its line above the work (owner, 2026-11-27). */}
-                        {active && row.status === 'stopping' && !pending.length && !pendingQuestions.length ? (
-                          <TurnActivityLine label={turnStoppingLabel} />
-                        ) : null}
-                      </>
-                    }
-                    artifacts={<ConversationArtifacts {...artifacts} />}
-                    limit={
-                      row.status === 'failed' && row.limit
-                        ? {
-                            view: (nowMs) => limitNoticeView(row, session, nowMs),
-                            changesAtMs: (nowMs) => limitNoticeChangesAtMs(row, session, nowMs),
-                            onResume: () => void controller.resumeLimited(row.sessionId, row.id),
-                            onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
-                            onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
-                          }
-                        : undefined
-                    }
-                    kept={
-                      <>
-                        {recovery ? (
-                          <RecoveryNotice
-                            view={{
-                              ...recovery,
-                              canContinue: recovery.canContinue && !block,
-                              reason: block?.kind === 'engine' ? block.reason : recovery.reason
-                            }}
-                            onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
-                            onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
-                          />
-                        ) : null}
-                      </>
-                    }
-                  />
+                  <Fragment key={row.id}>
+                    <HistoryTurn
+                      history={timeline}
+                      turn={row}
+                      onOpenChanges={onOpenChanges}
+                      active={active}
+                      creatingWorktree={active && row.id === latest?.id && session?.worktree?.state === 'provisioning'}
+                      continuedTasks={continuedTasks}
+                      modelLabel={modelLabel}
+                      tokensLabel={turnTokensLabel(row.progress?.usage)}
+                      attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
+                      workFooter={
+                        <>
+                          {pending.map((request) => (
+                            <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                          ))}
+                          {pendingQuestions.map((request) => (
+                            <AwaitingRequestRow
+                              key={request.id}
+                              kind="question"
+                              title={awaitingQuestionTitle(request, questionFallbackTitle)}
+                            />
+                          ))}
+                          {/* A working Turn says so only in its line above the work (owner, 2026-11-27). */}
+                          {active && row.status === 'stopping' && !pending.length && !pendingQuestions.length ? (
+                            <TurnActivityLine label={turnStoppingLabel} />
+                          ) : null}
+                        </>
+                      }
+                      artifacts={<ConversationArtifacts {...artifacts} />}
+                      limit={
+                        row.status === 'failed' && row.limit
+                          ? {
+                              view: (nowMs) => limitNoticeView(row, session, nowMs),
+                              changesAtMs: (nowMs) => limitNoticeChangesAtMs(row, session, nowMs),
+                              onResume: () => void controller.resumeLimited(row.sessionId, row.id),
+                              onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
+                              onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
+                            }
+                          : undefined
+                      }
+                      kept={
+                        <>
+                          {recovery ? (
+                            <RecoveryNotice
+                              view={{
+                                ...recovery,
+                                canContinue: recovery.canContinue && !block,
+                                reason: block?.kind === 'engine' ? block.reason : recovery.reason
+                              }}
+                              onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
+                              onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
+                            />
+                          ) : null}
+                        </>
+                      }
+                    />
+                    {row.id === archiveWaitAt ? archiveWaitLine : null}
+                  </Fragment>
                 )
               })}
+              {archiveWaitAt === undefined && archiveWait?.state.kind === 'waiting' ? archiveWaitLine : null}
             </SessionSubagentsProvider>
           ) : null}
           {error ? <ActionErrorNotice error={error} /> : null}

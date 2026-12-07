@@ -617,6 +617,8 @@ export class ScriptedEngine implements EngineTransport {
     }
     const decision = this.decide(command)
     if (typeof decision === 'string') return { ...receipt, accepted: false, error: decision }
+    // A refusal shaped by the test, such as one with a typed blocker, changes nothing either.
+    if (decision?.accepted === false) return { ...receipt, ...decision }
     if (command.kind === 'sendMessage') {
       const latest = this.latestTurn(command.sessionId)
       const turn = turnOverview(

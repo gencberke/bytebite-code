@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { ArchivedSessionsState, SessionArchiveSource } from '../app-source/session-archive-source'
 import type {
+  ArchiveDelegatedTasks,
   ArchivedSessionPage,
   ArchivedSessionQuery,
   Command,
@@ -73,6 +74,12 @@ export class RealSessionArchive implements SessionArchiveSource {
 
   archive = (sessionId: string) =>
     this.transport.dispatch({ kind: 'archiveSession', commandId: this.commandId(), sessionId })
+
+  archiveWithDelegatedTasks = (sessionId: string, tasks: ArchiveDelegatedTasks) =>
+    this.transport.dispatch({ kind: 'archiveWithDelegatedTasks', commandId: this.commandId(), sessionId, tasks })
+
+  cancelArchiveWait = (sessionId: string) =>
+    this.transport.dispatch({ kind: 'cancelArchiveWait', commandId: this.commandId(), sessionId })
 
   restore = async (sessionId: string): Promise<CommandReceipt> => {
     if (this.list.status !== 'closed') {

@@ -18,6 +18,8 @@ export type DelegatedArchiveTaskView = {
 export type DelegatedArchiveView = {
   sessionTitle: string
   tasks: readonly DelegatedArchiveTaskView[]
+  /** An archive already waits for the tasks to end: Archive in the Session menu offers the same choice again. */
+  waiting?: boolean
   /** The engine's reason, when the chosen action was refused by something else that blocks archive. */
   refusal?: string
 }
