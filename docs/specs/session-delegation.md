@@ -84,6 +84,9 @@ Built:
   child's last Turn, its child entry follows it, and its result reaches the
   parent's agent once as a queued delivery Turn, also across Quit and
   restart; see the [as-built notes](#result-delivery).
+- The parent's Stop reaching its delegated tasks and their descendants, and
+  `stop_session` cancelling the caller's own child (GEN-69 slice 5); see the
+  [as-built notes](#delegated-task-lifecycle).
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -104,7 +107,7 @@ Built:
   (`screens/session-list-mapping.ts`) and no screen reads
   `createdBySessionId`.
 
-Missing: the parent's Stop reaching delegated children; acknowledgement
+Missing: acknowledgement
 by a read and the steered delivery ([question 1](#open-questions), plan
 slice 6); the child entry's live progress, waiting state and Requests in
 the parent's chat (slice 7); limits on depth and count ([question 2](#open-questions)); and the
@@ -414,6 +417,27 @@ New error codes: `session_archived`, `not_steerable`, and `limit_reached` if
 | running | The child's runtime is lost | The Turn ends interrupted through the existing lifecycle; the task settles interrupted and its outcome is delivered. |
 | any | The parent is deleted | Deliveries still owed are disposed (T3 `ThreadDeletion`). The child stays an ordinary Session whose `delegated_by` names a parent that no longer exists; a running child goes on. |
 | settled | The child is deleted | Allowed when no Turn is active (built rule). The child entry keeps its brief and result; Open Session says the Session was deleted. Inferred; T3 Code was not traced for this case. |
+
+As built (GEN-69 slice 5; `Engine::stop_delegated_tasks` and
+`cancel_task` in `crates/sphyrna-engine/src/delegated_tasks.rs`), where the
+rules above leave a detail open:
+
+- **Which Stop.** The walk follows a Stop that moves a Session's working
+  Turn to stopping, whoever issues it (the user, `stop_session`, or a walk
+  above it), within the same hold of the engine lock. A Stop of a Turn
+  already settled walks nothing.
+- **Order.** Each running task is first committed cancelled, its delivery
+  disposed and its child entry stopped, with no result; then its child is
+  stopped: a working Turn through the user's Stop, whose own walk reaches
+  the child's tasks; a child with no working Turn has its own tasks
+  stopped, its delivery entries disposed and its waiting queue held. A
+  child Session stays usable afterwards like any stopped Session.
+- **`stop_session` on the caller's own child** cancels that task before the
+  Stop, so nothing is delivered. When the child's Turn has ended but its
+  task still owes work (a task of its own running, or a delivery waiting),
+  the task is cancelled the same way and the call answers
+  `already_settled` with the child's latest Turn. On a child whose task
+  has settled it is the plain Stop it is on any Session.
 
 ## Result delivery
 

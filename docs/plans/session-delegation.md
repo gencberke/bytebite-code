@@ -328,9 +328,11 @@ the narrowest level), and GEN-309's archive rule for provider children.
 ## Implementation review
 
 - **State:** slices 1 (`1ab043d3`, store schema 16 and contracts), 2
-  (`a45aa4e4`, `send_message`), 3 (`8b983b75`, `delegate` commit only) and 4
+  (`a45aa4e4`, `send_message`), 3 (`8b983b75`, `delegate` commit only), 4
   (`f1cda528`, settlement and result delivery, `delegate` on the endpoint)
-  are on `main` with their checks. Their as-built details are in the spec
+  and 5 (`bab1e03b`, Stop reaches children) are on `main` with their
+  checks; `611dc82f` fixed the fourth outside review's `send_message`
+  findings. Their as-built details are in the spec
   under each tool and under result delivery.
 - **Last review:** none.
 - **Open findings:** not assessed. The tool definitions number seven since
@@ -339,4 +341,5 @@ the narrowest level), and GEN-309's archive rule for provider children.
 ## Next step
 
 Put the spec's six questions to the owner on GEN-69 and GEN-301. Meanwhile run
-probes P1 to P4 and build slice 5.
+probes P1 to P4; slices 6 to 10 wait for the owner's answers and design,
+and slice 7's engine part can start.
