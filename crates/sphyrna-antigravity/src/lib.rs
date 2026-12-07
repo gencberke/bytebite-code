@@ -1,15 +1,12 @@
 //! The Antigravity adapter: the user's installed `agy` CLI as a provider,
 //! driven through its Agent Client Protocol server (`agy acp`).
 
-mod attached_input;
 mod catalog;
 mod command_catalog;
 mod compatibility;
-mod edit_patch;
 mod permission_mode;
 mod request;
 mod subagent;
-mod tool_item;
 mod turn;
 
 use async_trait::async_trait;

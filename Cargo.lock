@@ -3672,7 +3672,9 @@ dependencies = [
 name = "sphyrna-acp"
 version = "0.1.16"
 dependencies = [
+ "base64 0.22.1",
  "serde_json",
+ "sphyrna-contracts",
  "sphyrna-provider",
  "sphyrna-runtime",
  "tokio",
@@ -3697,7 +3699,6 @@ name = "sphyrna-antigravity"
 version = "0.1.16"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
  "serde_json",
  "sphyrna-acp",
  "sphyrna-agent-endpoint",

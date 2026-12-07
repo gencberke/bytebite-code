@@ -1,3 +1,4 @@
+//! An ACP tool call as a transcript item, shared by the ACP adapters.
 use crate::edit_patch;
 use serde_json::Value;
 use sphyrna_contracts::{FileChange, ItemKind, ToolAction, ToolActionKind, WorkItem, WorkStatus};
@@ -7,8 +8,9 @@ use std::path::Path;
 /// Longest tool title or input kept, in bytes.
 const TEXT_LIMIT: usize = 8_000;
 
-/// The shell command of a tool call, from the fields Antigravity has used for it.
-pub(crate) fn command(tool: &Value) -> Option<String> {
+/// The shell command of a tool call, from the fields Antigravity has used for
+/// it; OpenCode's `rawInput.command` is among them.
+pub fn command(tool: &Value) -> Option<String> {
     [&tool["rawInput"], &tool["args"], &tool["rawOutput"]]
         .into_iter()
         .flat_map(|fields| {
@@ -22,7 +24,7 @@ pub(crate) fn command(tool: &Value) -> Option<String> {
 }
 
 /// The file a tool call names first.
-pub(crate) fn path(tool: &Value) -> Option<String> {
+pub fn path(tool: &Value) -> Option<String> {
     let listed = |name: &str| {
         tool[name]
             .as_array()
@@ -38,7 +40,7 @@ pub(crate) fn path(tool: &Value) -> Option<String> {
 }
 
 /// One tool call as a transcript item: its kind, its text and its work.
-pub(crate) fn item(tool: &Value, workspace: &Path, denied: bool) -> (ItemKind, String, WorkItem) {
+pub fn item(tool: &Value, workspace: &Path, denied: bool) -> (ItemKind, String, WorkItem) {
     let command = command(tool);
     let kind = match tool["kind"].as_str() {
         Some(kind) if !kind.is_empty() => kind,

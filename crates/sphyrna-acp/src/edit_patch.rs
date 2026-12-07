@@ -1,5 +1,5 @@
-//! Antigravity reports an edit as the old and the new text. The transcript
-//! shows a patch, so the two are compared line by line here.
+//! ACP agents report an edit as the old and the new text (Antigravity, OpenCode).
+//! The transcript shows a patch, so the two are compared line by line here.
 
 const CONTEXT: usize = 3;
 /// Largest table of line pairs compared exactly; a larger edit is shown as
