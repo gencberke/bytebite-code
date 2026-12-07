@@ -84,7 +84,7 @@ pub fn approval_options(allow: Option<&str>, deny: Option<&str>) -> Vec<Approval
             id: "allow".into(),
             label: "Allow once".into(),
             detail: "Allow this action once.".into(),
-            kind: None,
+            kind: Some(ApprovalOptionKind::AllowOnce),
         });
     }
     if deny.is_some() {
@@ -338,11 +338,10 @@ impl Pending {
 mod tests {
     use super::*;
 
-    /// Only the plain refusal names a kind an agent answering for its
-    /// child may choose; allowing stays the user's (GEN-69, sixth outside
-    /// review).
+    /// Only the single-use answers name a kind an agent answering for its
+    /// child may choose (GEN-69, owner's answer of 2026-12-08).
     #[test]
-    fn only_the_refusal_names_a_kind() {
+    fn only_the_single_use_answers_name_a_kind() {
         let kinds: Vec<_> = approval_options(Some("allow-once"), Some("reject-once"))
             .into_iter()
             .map(|option| (option.id, option.kind))
@@ -350,7 +349,7 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                ("allow".to_owned(), None),
+                ("allow".to_owned(), Some(ApprovalOptionKind::AllowOnce)),
                 ("deny".to_owned(), Some(ApprovalOptionKind::Deny))
             ]
         );

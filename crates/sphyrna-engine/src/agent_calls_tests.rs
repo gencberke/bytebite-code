@@ -307,7 +307,7 @@ impl ProviderRuntime for Connection {
                         id: "allow".into(),
                         label: "Allow".into(),
                         detail: String::new(),
-                        kind: None,
+                        kind: Some(ApprovalOptionKind::AllowOnce),
                     },
                     ApprovalOption {
                         id: "deny".into(),

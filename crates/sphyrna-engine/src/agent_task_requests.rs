@@ -3,12 +3,15 @@
 //! `task_answer` answers one. The answer is the child Session's own Request
 //! answered, through the path the user's answer takes, so the first answer
 //! wins and the parent's dock clears as it does for the user's. A question
-//! takes any answer it allows. An approval may only be denied, with its
-//! plain denial: the owner agreed to an agent answering its child's
-//! question, and until the owner decides otherwise (the spec's question 7)
-//! allowing stays the user's, in the parent's chat or the child Session.
+//! takes any answer it allows. An approval is denied with its plain
+//! denial, or allowed once only while the caller's own Turn works at full
+//! access outside Plan, where the caller's provider would run any action
+//! unasked: the parent never grants what it could not do itself (owner's
+//! answer of 2026-12-08, the spec's question 7). Anything else stays the
+//! user's, in the parent's chat or the child Session.
 use super::agent_calls::{
-    LABEL_BYTES, LABEL_CHARACTERS, cut, encoded_size, endpoint_error, invalid, working_turn,
+    LABEL_BYTES, LABEL_CHARACTERS, caller_level, cut, encoded_size, endpoint_error, invalid,
+    working_turn,
 };
 use super::agent_credentials::CallerScope;
 use super::agent_session_start::{REQUEST_ID_BYTES, TASK_ANSWER_RECEIPTS};
@@ -24,7 +27,8 @@ use sphyrna_contracts::agent_calls::{
     AgentTaskAnswer, AgentTaskRequest, TaskAnswerCall,
 };
 use sphyrna_contracts::{
-    ApprovalOptionKind, ApprovalRequest, CommandReceipt, QuestionAnswer, RequestStatus,
+    ApprovalOptionKind, ApprovalRequest, CommandReceipt, PermissionLevel, QuestionAnswer,
+    RequestStatus, WorkModes,
 };
 
 impl Engine {
@@ -131,22 +135,34 @@ impl Engine {
                 );
                 (effect, AgentAnswer::Answered)
             }
-            (None, Some(AgentDecision::Allow), None) => {
-                return Err(AgentCallError::new(
-                    AgentErrorCode::PermissionEscalationDenied,
-                    "Only the user can allow an approval; it stays open for them. You may deny it.",
-                )
-                .into());
-            }
-            (None, Some(AgentDecision::Deny), None) => {
-                let Some(option) = request
+            (None, Some(decision), None) => {
+                let (kind, answer) = match decision {
+                    AgentDecision::Allow => (ApprovalOptionKind::AllowOnce, AgentAnswer::Allowed),
+                    AgentDecision::Deny => (ApprovalOptionKind::Deny, AgentAnswer::Denied),
+                };
+                let option = request
                     .options
                     .iter()
-                    .find(|option| option.kind == Some(ApprovalOptionKind::Deny))
-                else {
-                    return Err(invalid(
-                        "This approval offers no plain denial; only the user can answer it.",
-                    ));
+                    .find(|option| option.kind == Some(kind));
+                let option = match (decision, option) {
+                    (AgentDecision::Allow, Some(option))
+                        if may_allow(state, scope, caller_turn.work_modes.as_ref()) =>
+                    {
+                        option
+                    }
+                    (AgentDecision::Allow, _) => {
+                        return Err(AgentCallError::new(
+                            AgentErrorCode::PermissionEscalationDenied,
+                            "You may allow only what you could do yourself without asking (full access, not Plan), and only an approval that allows its one action once. The user answers this one; it stays open for them. You may deny it.",
+                        )
+                        .into());
+                    }
+                    (AgentDecision::Deny, Some(option)) => option,
+                    (AgentDecision::Deny, None) => {
+                        return Err(invalid(
+                            "This approval offers no plain denial; only the user can answer it.",
+                        ));
+                    }
                 };
                 let effect = self.answer(
                     state,
@@ -156,7 +172,7 @@ impl Engine {
                     request.id.clone(),
                     option.id.clone(),
                 );
-                (effect, AgentAnswer::Denied)
+                (effect, answer)
             }
             (Some(_), _, _) => {
                 return Err(invalid(
@@ -277,12 +293,25 @@ pub(super) fn unanswered_requests(state: &State, child: &str) -> u32 {
     })
 }
 
-/// The child's open Requests not yet answered, with what each asks, as
-/// many as fit in `room` bytes of a result.
-pub(super) fn open_requests(state: &State, child: &str, mut room: usize) -> Vec<AgentTaskRequest> {
+/// The child's open Requests not yet answered, with what each asks and
+/// the decisions the caller may make now, as many as fit in `room` bytes
+/// of a result.
+pub(super) fn open_requests(
+    state: &State,
+    scope: &CallerScope,
+    child: &str,
+    mut room: usize,
+) -> Vec<AgentTaskRequest> {
     let Some(session) = state.sessions.get(child) else {
         return vec![];
     };
+    // Advice only: `task_answer` decides again from the caller's working Turn.
+    let caller_modes = state
+        .sessions
+        .get(&scope.session_id)
+        .and_then(|session| session.detail.turns.last())
+        .and_then(|turn| turn.work_modes.as_ref());
+    let allow = may_allow(state, scope, caller_modes);
     let mut listed = vec![];
     for request in session
         .detail
@@ -290,7 +319,7 @@ pub(super) fn open_requests(state: &State, child: &str, mut room: usize) -> Vec<
         .iter()
         .filter(|request| unanswered(request))
     {
-        let entry = listed_request(request);
+        let entry = listed_request(request, allow);
         let size = encoded_size(&entry) + 1;
         if size > room {
             break;
@@ -301,18 +330,23 @@ pub(super) fn open_requests(state: &State, child: &str, mut room: usize) -> Vec<
     listed
 }
 
-fn listed_request(request: &ApprovalRequest) -> AgentTaskRequest {
+fn listed_request(request: &ApprovalRequest, allow: bool) -> AgentTaskRequest {
     let label = |text: &str| cut(text, LABEL_CHARACTERS, LABEL_BYTES).0;
-    let deny = request.question.is_none()
-        && request
+    let offers = |kind| {
+        request
             .options
             .iter()
-            .any(|option| option.kind == Some(ApprovalOptionKind::Deny));
-    let decisions = if deny {
-        vec![AgentDecision::Deny]
-    } else {
-        vec![]
+            .any(|option| option.kind == Some(kind))
     };
+    let mut decisions = vec![];
+    if request.question.is_none() {
+        if allow && offers(ApprovalOptionKind::AllowOnce) {
+            decisions.push(AgentDecision::Allow);
+        }
+        if offers(ApprovalOptionKind::Deny) {
+            decisions.push(AgentDecision::Deny);
+        }
+    }
     AgentTaskRequest {
         request_id: request.id.clone(),
         kind: if request.question.is_some() {
@@ -358,6 +392,14 @@ fn unanswered(request: &ApprovalRequest) -> bool {
             .question
             .as_ref()
             .is_none_or(|question| question.answers.is_none())
+}
+
+/// Whether the caller's Turn would run any action without asking: full
+/// access, outside Plan (which counts as the narrowest level). Below that
+/// the app cannot tell which actions the caller's provider would ask
+/// about, so allowing stays the user's.
+fn may_allow(state: &State, scope: &CallerScope, modes: Option<&WorkModes>) -> bool {
+    caller_level(state, &scope.provider_instance, modes) == Some(PermissionLevel::FullAccess)
 }
 
 fn already_answered() -> AgentCallFailure {

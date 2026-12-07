@@ -1729,8 +1729,10 @@ pub struct ApprovalOption {
     pub id: String,
     pub label: String,
     pub detail: String,
-    /// What choosing it decides, where its adapter knows exactly. A
-    /// parent's agent chooses only an option that says (GEN-69).
+    /// What choosing it decides, where its adapter knows exactly; absent
+    /// for an option that saves a rule, grants more than the one action,
+    /// cancels the Turn or consents for the user. A parent's agent chooses
+    /// only an option that says (GEN-69).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub kind: Option<ApprovalOptionKind>,
@@ -1740,6 +1742,8 @@ pub struct ApprovalOption {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ApprovalOptionKind {
+    /// Allows this one action once, and nothing more.
+    AllowOnce,
     /// Refuses this action and nothing more; the agent may go on. Not a
     /// cancel of the Turn.
     Deny,

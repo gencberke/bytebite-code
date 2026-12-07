@@ -578,6 +578,7 @@ pub struct AgentTaskCancel {
 #[serde(rename_all = "snake_case")]
 pub enum AgentAnswer {
     Answered,
+    Allowed,
     Denied,
 }
 

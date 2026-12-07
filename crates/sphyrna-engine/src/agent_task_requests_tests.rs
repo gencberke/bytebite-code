@@ -242,18 +242,27 @@ async fn the_users_answer_and_the_agents_race_and_exactly_one_wins() {
     fixture.script.release("hold:parent");
 }
 
-/// A parent's agent may deny its child's approval but never allow it, at
-/// any permission level, until the owner decides otherwise (the spec's
-/// question 7): the refusal leaves the Request to the user and saves
-/// nothing, so the parent can still deny it. A parent whose Turn ended
-/// can answer nothing.
+/// A parent's agent allows its child's approval only while its own Turn
+/// would run any action unasked (full access, not Plan), and only with the
+/// option that allows the one action once, never the lasting one; in a
+/// narrower mode the refusal leaves the Request to the user and saves
+/// nothing, so the parent can still deny it (owner's answer of
+/// 2026-12-08). A parent whose Turn ended can answer nothing.
 #[tokio::test]
-async fn a_parent_can_deny_an_approval_but_never_allow_it() {
+async fn a_parent_allows_only_what_it_could_do_itself_and_can_deny() {
     let (fixture, _store) = checked_fixture().await;
-    for level in ["safe", "full"] {
-        let parent_prompt = format!("hold:{level} parent");
-        let child_prompt = format!("hold:asking {level} child");
-        let (parent, token) = fixture.session_in(level, &parent_prompt).await;
+    let plan_at_full = WorkModes {
+        runtime_mode: "full".into(),
+        interaction_mode: InteractionMode::Plan,
+    };
+    for (name, parent_modes) in [
+        ("safe", modes("safe")),
+        ("edits", modes("edits")),
+        ("plan", plan_at_full),
+    ] {
+        let parent_prompt = format!("hold:{name} parent");
+        let child_prompt = format!("hold:asking {name} child");
+        let (parent, token) = fixture.session_with(parent_modes, &parent_prompt).await;
         let task = fixture
             .delegate(
                 &token,
@@ -271,7 +280,7 @@ async fn a_parent_can_deny_an_approval_but_never_allow_it() {
             (listed.kind, listed.subject.as_str()),
             (AgentRequestKind::Approval, "cargo test")
         );
-        assert_eq!(listed.decisions, [AgentDecision::Deny], "at {level}");
+        assert_eq!(listed.decisions, [AgentDecision::Deny], "in {name}");
         assert_eq!(
             code(
                 fixture
@@ -282,27 +291,9 @@ async fn a_parent_can_deny_an_approval_but_never_allow_it() {
                     .await
             ),
             AgentErrorCode::PermissionEscalationDenied,
-            "at {level}"
+            "in {name}"
         );
         assert_eq!(fixture.open_in(&task.session_id), 1, "it stays the user's");
-
-        // Its Turn ended, the parent can answer nothing.
-        fixture.script.release(&parent_prompt);
-        fixture.settled(&parent, 1).await;
-        assert_eq!(
-            code(
-                fixture
-                    .task_answer(&token, decide(&task.task_id, &request, AgentDecision::Deny))
-                    .await
-            ),
-            AgentErrorCode::CallerNotActive
-        );
-        assert_eq!(fixture.open_in(&task.session_id), 1);
-
-        let again = format!("{parent_prompt} again");
-        fixture.follow(&parent, &again);
-        fixture.received_all(&[again.as_str()]).await;
-        let token = fixture.script.token(&again);
         let denied = fixture
             .task_answer(&token, decide(&task.task_id, &request, AgentDecision::Deny))
             .await
@@ -312,8 +303,60 @@ async fn a_parent_can_deny_an_approval_but_never_allow_it() {
         until(|| fixture.answers().last().map(String::as_str) == Some("deny")).await;
         fixture.script.answers.lock().unwrap().clear();
         fixture.script.release(&child_prompt);
-        fixture.script.release(&again);
+        fixture.script.release(&parent_prompt);
+        fixture.settled(&parent, 1).await;
     }
+
+    // At full access: allowed once, its child asking at a narrower level.
+    let (parent, token) = fixture.session_in("full", "hold:full parent").await;
+    let task = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                permission_level: Some("safe".into()),
+                ..delegate_call("hold:asking full child")
+            },
+        )
+        .await
+        .unwrap();
+    let request = fixture.asked(&task.session_id).await;
+    let status = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert_eq!(
+        status.requests[0].decisions,
+        [AgentDecision::Allow, AgentDecision::Deny]
+    );
+
+    // Its Turn ended, the parent can answer nothing.
+    fixture.script.release("hold:full parent");
+    fixture.settled(&parent, 1).await;
+    assert_eq!(
+        code(
+            fixture
+                .task_answer(
+                    &token,
+                    decide(&task.task_id, &request, AgentDecision::Allow)
+                )
+                .await
+        ),
+        AgentErrorCode::CallerNotActive
+    );
+    assert_eq!(fixture.open_in(&task.session_id), 1);
+
+    fixture.follow(&parent, "hold:full again");
+    fixture.received_all(&["hold:full again"]).await;
+    let token = fixture.script.token("hold:full again");
+    let allowed = fixture
+        .task_answer(
+            &token,
+            decide(&task.task_id, &request, AgentDecision::Allow),
+        )
+        .await
+        .unwrap();
+    assert_eq!(allowed.answer, AgentAnswer::Allowed);
+    // The option that allows once, never the lasting "always".
+    until(|| fixture.answers() == ["allow"]).await;
+    fixture.script.release("hold:asking full child");
+    fixture.script.release("hold:full again");
 }
 
 /// The same answer again returns the first receipt, also after Quit and

@@ -225,11 +225,14 @@ pub(crate) fn normalize(
     Ok((Approval { id, choices }, event))
 }
 
-/// A decision that only refuses the action asked about: a decline, or
-/// granting no permissions. Allowing, a saved rule and a cancel of the
-/// Turn name no kind (GEN-69).
+/// What a decision does where it decides exactly the one action asked
+/// about: `accept` runs or applies it once, and a decline, or granting no
+/// permissions, refuses it. A grant for the Turn, a saved rule, a cancel
+/// and an MCP server's consent name no kind (GEN-69).
 fn kind(response: &Value) -> Option<ApprovalOptionKind> {
-    if [
+    if *response == json!({"decision":"accept"}) {
+        Some(ApprovalOptionKind::AllowOnce)
+    } else if [
         json!({"decision":"decline"}),
         json!({"action":"decline"}),
         json!({"permissions":{},"scope":"turn"}),
@@ -315,11 +318,12 @@ mod tests {
             .collect()
     }
 
-    /// Only a plain refusal names a kind a parent's agent may choose:
-    /// allowing, a saved rule and a cancel of the Turn stay the user's.
+    /// Only the single-use answers name a kind a parent's agent may choose:
+    /// a grant for the Turn, a saved rule, a cancel of the Turn and an MCP
+    /// server's consent stay the user's.
     #[test]
-    fn only_declining_names_a_kind() {
-        use ApprovalOptionKind::Deny;
+    fn only_running_once_and_declining_name_a_kind() {
+        use ApprovalOptionKind::{AllowOnce, Deny};
         let command = kinds(
             "item/commandExecution/requestApproval",
             json!({"command": "cargo test", "cwd": "/w",
@@ -329,7 +333,7 @@ mod tests {
         assert_eq!(
             command,
             [
-                ("Run once".into(), None),
+                ("Run once".into(), Some(AllowOnce)),
                 ("Allow for this turn".into(), None),
                 ("Allow matching commands".into(), None),
                 ("Apply network rule (allow)".into(), None),
@@ -356,7 +360,7 @@ mod tests {
         assert_eq!(
             files,
             [
-                ("Allow once".into(), None),
+                ("Allow once".into(), Some(AllowOnce)),
                 ("Allow for this turn".into(), None),
                 ("Deny".into(), Some(Deny)),
                 ("Cancel turn".into(), None),

@@ -74,8 +74,12 @@ impl Engine {
             let room = AGENT_RESULT_BYTES
                 .saturating_sub(encoded_size(&reply))
                 .saturating_sub(RESULT_SLACK);
-            reply.requests =
-                super::agent_task_requests::open_requests(state, &task.child_session_id, room);
+            reply.requests = super::agent_task_requests::open_requests(
+                state,
+                scope,
+                &task.child_session_id,
+                room,
+            );
         }
         if let Some(result) = &task.result {
             let room = AGENT_RESULT_BYTES

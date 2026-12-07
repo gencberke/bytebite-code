@@ -163,7 +163,7 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
                 id: "allow".into(),
                 label: "Allow once".into(),
                 detail: "Allow this action once.".into(),
-                kind: None,
+                kind: Some(ApprovalOptionKind::AllowOnce),
             },
             ApprovalOption {
                 id: "deny".into(),
@@ -292,12 +292,12 @@ mod tests {
             .collect()
     }
 
-    /// Only a plain refusal names a kind an agent answering for its child
-    /// may choose; allowing, and an MCP server's cancel, stay the user's
-    /// (GEN-69, sixth outside review).
+    /// Only the single-use answers name a kind an agent answering for its
+    /// child may choose; an MCP server's consent and its cancel stay the
+    /// user's (GEN-69).
     #[test]
-    fn only_a_refusal_names_a_kind() {
-        use ApprovalOptionKind::Deny;
+    fn only_the_single_use_answers_name_a_kind() {
+        use ApprovalOptionKind::{AllowOnce, Deny};
         let (_, tool) = normalize(
             "r1",
             &json!({"tool_name": "Bash", "tool_use_id": "t1",
@@ -306,7 +306,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             kinds(tool),
-            [("allow".to_owned(), None), ("deny".to_owned(), Some(Deny))]
+            [
+                ("allow".to_owned(), Some(AllowOnce)),
+                ("deny".to_owned(), Some(Deny))
+            ]
         );
         let (_, consent) = crate::mcp_approval::normalize(
             "r2",

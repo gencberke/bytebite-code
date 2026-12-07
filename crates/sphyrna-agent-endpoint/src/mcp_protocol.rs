@@ -259,7 +259,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_answer",
-            "description": "Answer an open Request of a task you delegated, from task_status: a question with answers; an approval you may only deny. The user can answer first.",
+            "description": "Answer an open Request of a task you delegated, from task_status: a question with answers, an approval with a decision it lists (allow only at full access, outside Plan). The user can answer first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
