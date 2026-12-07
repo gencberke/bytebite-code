@@ -281,7 +281,9 @@ impl Engine {
                 skills: vec![],
                 conversation_reference: None,
                 timestamp,
-                sender_session_id: None,
+                // A delegated task's brief is the parent's agent's message, so the child's
+                // notifications can tell the user's own messages from it (GEN-69).
+                sender_session_id: delegation.as_ref().map(|_| scope.session_id.clone()),
             },
         );
         let reply = AgentStart {

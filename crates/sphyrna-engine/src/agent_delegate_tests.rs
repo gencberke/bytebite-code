@@ -166,7 +166,13 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
                 task_id: reply.task_id.clone(),
             })
         );
-        assert_eq!(child.latest_turn.unwrap().id, reply.turn_id);
+        let first = child.latest_turn.unwrap();
+        assert_eq!(first.id, reply.turn_id);
+        // The brief is the caller's agent's message, not the user's own (GEN-69).
+        assert_eq!(
+            first.user_message.unwrap().sender_session_id.as_deref(),
+            Some(caller.as_str())
+        );
         if let Some(title) = title {
             assert_eq!(child.summary.title, title);
         }
