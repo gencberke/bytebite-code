@@ -1,3 +1,4 @@
+pub mod agent_endpoint;
 pub mod execution;
 
 pub mod liveness;

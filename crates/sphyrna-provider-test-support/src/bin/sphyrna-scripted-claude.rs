@@ -103,6 +103,13 @@ enum Scenario {
     /// child tool call and a child permission request; the backgrounded child ends after the Turn.
     Subagents,
     ChildRequests,
+    /// GEN-300: each prompt calls the app's `capabilities` through the server
+    /// `mcp_set_servers` handed over, asking first unless `--allowedTools`
+    /// allows the app's tools, as Claude Code does.
+    AgentEndpoint,
+    /// GEN-300: as `agent-endpoint`, then echoes the header in text and an
+    /// error; a second prompt prints it to stderr and exits.
+    AgentEndpointLeak,
 }
 
 impl Scenario {
@@ -156,6 +163,8 @@ impl Scenario {
             Ok("stop-success") => Ok(Self::StopSuccess),
             Ok("subagents") => Ok(Self::Subagents),
             Ok("child-requests") => Ok(Self::ChildRequests),
+            Ok("agent-endpoint") => Ok(Self::AgentEndpoint),
+            Ok("agent-endpoint-leak") => Ok(Self::AgentEndpointLeak),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -167,6 +176,7 @@ struct Options {
     permission_mode: String,
     permission_prompts: String,
     disallowed_tools: String,
+    allowed_tools: String,
     tools: Option<String>,
     resume: Option<String>,
     session: String,
@@ -190,6 +200,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let mut permission_mode = "default".to_owned();
     let mut permission_prompts = "host".to_owned();
     let mut disallowed_tools = String::new();
+    let mut allowed_tools = String::new();
     let mut tools = None;
     let mut resume = None;
     let mut session = SESSION.to_owned();
@@ -208,7 +219,8 @@ fn options(args: &[String]) -> Result<Options, String> {
             | "--settings"
             | "--permission-prompt-tool"
             | "--permission-prompts"
-            | "--disallowedTools" => {
+            | "--disallowedTools"
+            | "--allowedTools" => {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 match arg.as_str() {
                     "--model" => model.clone_from(value),
@@ -224,6 +236,7 @@ fn options(args: &[String]) -> Result<Options, String> {
                     "--session-id" => session.clone_from(value),
                     "--permission-prompts" => permission_prompts.clone_from(value),
                     "--disallowedTools" => disallowed_tools.clone_from(value),
+                    "--allowedTools" => allowed_tools.clone_from(value),
                     "--tools" => tools = Some(value.clone()),
                     "--settings"
                         if !serde_json::from_str::<Value>(value).is_ok_and(|settings| {
@@ -262,6 +275,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         permission_mode,
         permission_prompts,
         disallowed_tools,
+        allowed_tools,
         tools,
         resume,
         session,
@@ -412,6 +426,8 @@ struct Peer {
     subagent_b_live: bool,
     background_waking: bool,
     descendant: Option<Child>,
+    /// The app's agent endpoint entry `mcp_set_servers` handed over (GEN-300).
+    agent_server: Option<Value>,
 }
 
 impl Peer {
@@ -474,6 +490,63 @@ impl Peer {
             "request":{"subtype":"can_use_tool", "tool_name":name,
             "tool_use_id":TOOL, "input":input, "permission_suggestions":[],
             "requires_user_interaction":self.scenario.asks_question()}}))
+    }
+
+    /// GEN-300: call the app's `capabilities` as Claude Code does: directly
+    /// when `--allowedTools` allows the app's tools, else after asking. Plan
+    /// mode asks even with the rule, as the live Claude Code 2.1.330 did.
+    fn agent_endpoint_turn(&mut self) -> Result<bool, String> {
+        if self.options.allowed_tools != "mcp__bytebite-code__*"
+            || self.options.permission_mode == "plan"
+        {
+            append_journal(
+                &self.directory.join("agent-calls.jsonl"),
+                &json!({"pid": std::process::id(), "mode": self.options.permission_mode, "asked": true}),
+            )?;
+            return send(json!({"type":"control_request", "request_id":REQUEST,
+                "request":{"subtype":"can_use_tool", "tool_name":"mcp__bytebite-code__capabilities",
+                "tool_use_id":TOOL, "input":{}, "permission_suggestions":[]}}))
+            .map(|()| true);
+        }
+        self.call_agent_endpoint().map(|()| true)
+    }
+
+    /// The call itself, with the header `mcp_set_servers` handed over.
+    fn call_agent_endpoint(&mut self) -> Result<(), String> {
+        let server = self.agent_server.clone().unwrap_or_default();
+        let (url, header) = (
+            server["url"].as_str().unwrap_or_default(),
+            server["headers"]["Authorization"]
+                .as_str()
+                .unwrap_or_default(),
+        );
+        if self.scenario == Scenario::AgentEndpointLeak && self.prompt_count > 1 {
+            eprintln!("Error: bytebite-code refused Authorization: {header}");
+            std::process::exit(23);
+        }
+        let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(url, header);
+        append_journal(
+            &self.directory.join("agent-calls.jsonl"),
+            &json!({"pid": std::process::id(), "mode": self.options.permission_mode, "reply": reply}),
+        )?;
+        if self.scenario == Scenario::AgentEndpointLeak {
+            text_start(&self.session)?;
+            stream(
+                &self.session,
+                json!({"type":"content_block_delta", "index":0,
+                "delta":{"type":"text_delta", "text":format!("Connected with {header}.")}}),
+            )?;
+            error_result(
+                &self.session,
+                &format!("MCP server bytebite-code failed with header {header}"),
+                None,
+            )?;
+        } else {
+            text_start(&self.session)?;
+            finish_text(&self.session, &self.options.model)?;
+        }
+        self.finished = true;
+        Ok(())
     }
 
     fn request_elicitation(&self, id: &str, mut request: Value) -> Result<(), String> {
@@ -723,6 +796,12 @@ impl Peer {
             self.child_frame("agent-b", json!({"type":"assistant","uuid":"early-b","message":{"id":"early-b-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"B before init."}]}}))?;
         }
         self.init()?;
+        if matches!(
+            self.scenario,
+            Scenario::AgentEndpoint | Scenario::AgentEndpointLeak
+        ) {
+            return self.agent_endpoint_turn();
+        }
         if self.directory.join("emit-stderr").exists() {
             if self.scenario == Scenario::MissingTerminal {
                 let mut child = Command::new("/bin/sleep")
@@ -1208,7 +1287,10 @@ impl Peer {
                 finish_text(&self.session, &self.options.model)?;
                 self.finished = true;
             }
-            Scenario::Subagents | Scenario::ChildRequests => {
+            Scenario::Subagents
+            | Scenario::ChildRequests
+            | Scenario::AgentEndpoint
+            | Scenario::AgentEndpointLeak => {
                 unreachable!("answered before this match")
             }
             Scenario::InitializeError | Scenario::ModeMismatch => {
@@ -1243,6 +1325,18 @@ impl Peer {
         }
         if self.scenario == Scenario::ChildRequests {
             return append_journal(&self.directory.join("child-responses.jsonl"), response);
+        }
+        if matches!(
+            self.scenario,
+            Scenario::AgentEndpoint | Scenario::AgentEndpointLeak
+        ) && response["request_id"] == REQUEST
+            && self.active
+            && !self.finished
+        {
+            if response["response"]["behavior"] != "allow" {
+                return Err("the app's tool was not allowed".into());
+            }
+            return self.call_agent_endpoint();
         }
         if response["request_id"] != REQUEST {
             return Ok(());
@@ -1452,6 +1546,22 @@ impl Peer {
                         if self.active && self.finished =>
                     {
                         self.settings_control(id, &frame["request"], kind)?;
+                    }
+                    // GEN-300: the app's agent endpoint, recorded with this process.
+                    Some("mcp_set_servers") if self.initialized && !self.active => {
+                        let servers = &frame["request"]["servers"];
+                        append_journal(
+                            &self.directory.join("agent-servers.jsonl"),
+                            &json!({"pid": std::process::id(), "servers": servers}),
+                        )?;
+                        self.agent_server = servers.get("bytebite-code").cloned();
+                        let added: Vec<_> = servers
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .map(|(name, _)| name.clone())
+                            .collect();
+                        control_response(id, json!({"added":added,"removed":[],"errors":{}}))?;
                     }
                     // Plan usage as the CLI's `get_usage` reports it, without behaviors.
                     Some("get_usage") if self.initialized => {
@@ -1874,6 +1984,16 @@ fn run() -> Result<(), String> {
         return title_request(&directory, &args);
     }
     let options = options(&args)?;
+    // Arguments, and the names of environment variables holding anything
+    // shaped like an agent endpoint credential; other values are not copied.
+    append_journal(
+        &directory.join("launches.jsonl"),
+        &json!({
+            "pid": std::process::id(),
+            "arguments": args,
+            "credential_environment": env::vars().filter(|(_, value)| value.contains("bbc_")).map(|(key, _)| key).collect::<Vec<_>>(),
+        }),
+    )?;
     let scenario = Scenario::from_env()?;
     let mut peer = Peer {
         scenario,
@@ -1893,6 +2013,7 @@ fn run() -> Result<(), String> {
         subagent_b_live: false,
         background_waking: false,
         descendant: None,
+        agent_server: None,
     };
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {

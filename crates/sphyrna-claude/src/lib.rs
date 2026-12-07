@@ -27,6 +27,7 @@ use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
     execution::{FollowupSettings, PromptReadiness, RuntimeActivity},
+    is_agent_tool,
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
@@ -108,6 +109,10 @@ impl Mode {
         }
     }
 }
+/// The allowed-tools rule for the app's agent endpoint (GEN-300). Plan mode
+/// asks for the endpoint's tools even so; the Turn allows those itself.
+const AGENT_TOOLS_RULE: &str = "mcp__bytebite-code__*";
+
 #[derive(Clone, Default)]
 struct Selection {
     generation: u64,
@@ -641,7 +646,7 @@ impl Provider for ClaudeProvider {
         } else {
             "--session-id"
         };
-        let args = [
+        let mut args = vec![
             "-p",
             "--input-format",
             "stream-json",
@@ -667,6 +672,12 @@ impl Provider for ClaudeProvider {
             flag,
             &reference,
         ];
+        if request.agent_endpoint.is_some() {
+            // The app's own tools never ask: the endpoint enforces the
+            // caller's permission ceiling (GEN-300). A rule naming tools, not
+            // a secret; the server itself arrives over stdin in `attach`.
+            args.extend(["--allowedTools", AGENT_TOOLS_RULE]);
+        }
         let runtime = Runtime::spawn(
             &path,
             &request.workspace,
@@ -675,6 +686,9 @@ impl Provider for ClaudeProvider {
             self.home_environment(),
         )
         .await?;
+        if let Some(grant) = &request.agent_endpoint {
+            grant.origin.bind(runtime.job.root.root_process());
+        }
         let config_dir = self.configuration_directory(&request.workspace);
         Ok(Box::new(AttachedRuntime {
             runtime,
@@ -753,6 +767,13 @@ impl ProviderRuntime for AttachedRuntime {
         });
         self.catalog = init["models"].take();
         turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
+        if let Some(grant) = &self.launch.agent_endpoint {
+            // The first prompt waits for Claude's reply.
+            self.runtime
+                .set_agent_server(&grant.url, &grant.authorization)
+                .await
+                .map_err(|e| format!("Claude {}: {e}", self.version))?;
+        }
         self.runtime.idle_without_task_owner().await;
         Ok(AttachmentStatus::Ready)
     }
@@ -1585,6 +1606,25 @@ async fn read_turn(
                                     "Unsupported blocking Claude request: {}",
                                     native["subtype"]
                                 ));
+                            }
+                            // The app's own tools never ask, in any mode (GEN-300,
+                            // decision 1). Plan mode asks for them past the
+                            // allowed-tools rule, so the adapter allows them there.
+                            // Elsewhere only a user's own ask rule sends one here,
+                            // and that is shown as a normal approval.
+                            if matches!(mode, Mode::Plan)
+                                && launch.agent_endpoint.is_some()
+                                && native["tool_name"]
+                                    .as_str()
+                                    .is_some_and(|name| is_agent_tool(name, "mcp__", "__"))
+                            {
+                                let input = native["input"].clone();
+                                rt.write(&request::response(
+                                    &id,
+                                    json!({"behavior":"allow","updatedInput":input}),
+                                ))
+                                .await?;
+                                break 'request;
                             }
                             if let Some(plan) = request::mode_transition(native)? {
                                 if let Some((reference, text)) = plan {

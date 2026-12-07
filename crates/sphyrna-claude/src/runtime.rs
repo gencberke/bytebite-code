@@ -1,7 +1,7 @@
 use crate::{background_task::TaskFrames, subagent::Subagents};
 use serde_json::{Value, json};
 use sphyrna_provider::{
-    ProviderControl, RuntimeRegistry,
+    AGENT_SERVER, ProviderControl, RuntimeRegistry,
     background_task::BackgroundChannel,
     execution::{PromptReadiness, RuntimeActivity},
 };
@@ -101,6 +101,10 @@ impl Runtime {
                 }
                 result = self.output.read_routed() => {
                     let (bytes, old) = result.map_err(|failure| self.read_error(failure))?;
+                    // Claude can echo the agent endpoint credential it was
+                    // given (its `mcp_status` reply does); nothing past here
+                    // may see it (GEN-300).
+                    let bytes = sphyrna_provider::redact_agent_credential_bytes(&bytes);
                     let frame: Value = serde_json::from_slice(&bytes)
                         .map_err(|e| format!("Claude protocol: invalid JSON: {e}"))?;
                     observe_subagent_task(&mut self.subagents, &self.tasks, &frame);
@@ -141,26 +145,30 @@ impl Runtime {
             let mut idle_request = None;
             let mut invalid = None;
             self.output
-                .before_prompt_until(|bytes| match serde_json::from_slice::<Value>(bytes) {
-                    Ok(frame) => {
-                        observe_subagent_task(subagents, tasks, &frame);
-                        if tasks.observe(&frame, false) {
-                            return false;
+                .before_prompt_until(|bytes| {
+                    match serde_json::from_slice::<Value>(
+                        &sphyrna_provider::redact_agent_credential_bytes(bytes),
+                    ) {
+                        Ok(frame) => {
+                            observe_subagent_task(subagents, tasks, &frame);
+                            if tasks.observe(&frame, false) {
+                                return false;
+                            }
+                            emit_idle_child_frame(subagents, tasks, workspace, &frame);
+                            if let Some(task_id) = tasks.take_wake(&frame) {
+                                *wake = Some((task_id, frame, std::time::Instant::now()));
+                                return true;
+                            }
+                            if frame["type"] == "control_request" {
+                                idle_request = Some(frame);
+                                return true;
+                            }
+                            false
                         }
-                        emit_idle_child_frame(subagents, tasks, workspace, &frame);
-                        if let Some(task_id) = tasks.take_wake(&frame) {
-                            *wake = Some((task_id, frame, std::time::Instant::now()));
-                            return true;
+                        Err(error) => {
+                            invalid = Some(error);
+                            true
                         }
-                        if frame["type"] == "control_request" {
-                            idle_request = Some(frame);
-                            return true;
-                        }
-                        false
-                    }
-                    Err(error) => {
-                        invalid = Some(error);
-                        true
                     }
                 })
                 .await
@@ -274,6 +282,34 @@ impl Runtime {
         })
         .await
         .map_err(|_| "Claude initialization timed out".to_string())?
+    }
+    /// Hand Claude the app's agent endpoint with `mcp_set_servers`, before
+    /// the first prompt, and wait for its reply (GEN-300). Claude connects to
+    /// the server as it applies the request. A refusal leaves the attachment
+    /// working without the app's tools, so it does not fail the attachment.
+    /// The reply is never kept: Claude's server replies can echo the header.
+    pub async fn set_agent_server(&mut self, url: &str, authorization: &str) -> Result<(), String> {
+        let id = "sphyrna:agent-server";
+        self.write(&json!({"type":"control_request","request_id":id,"request":{
+            "subtype":"mcp_set_servers",
+            "servers":{(AGENT_SERVER):{"type":"http","url":url,"headers":{"Authorization":authorization}}}
+        }}))
+        .await?;
+        timeout(CONTROL_TIMEOUT, async {
+            for _ in 0..1024 {
+                let frame = self.read().await?;
+                if frame["type"] == "result" {
+                    return Err("Claude ended while receiving the app's agent tools".into());
+                }
+                if frame["type"] == "control_response" && frame["response"]["request_id"] == id {
+                    return Ok(());
+                }
+                self.refuse_idle_request(&frame).await?;
+            }
+            Err("Claude sent excessive frames while receiving the app's agent tools".into())
+        })
+        .await
+        .map_err(|_| "Claude did not answer the app's agent tools in time".to_string())?
     }
     pub async fn acknowledge_setting(
         &mut self,

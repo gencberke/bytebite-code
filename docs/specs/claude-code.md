@@ -33,7 +33,15 @@ non-interactive mode with newline-delimited JSON on stdin and stdout:
 - the user's normal Claude Code setup (CLAUDE.md, skills, plugins, hooks, MCP
   servers) is loaded, as in the terminal; only the permission mode and the
   `--disallowedTools` list for plan transitions (see runtime modes) are always
-  overridden.
+  overridden;
+- when the app's [agent endpoint](session-delegation.md#agent-endpoint) is
+  running, `--allowedTools mcp__bytebite-code__*`, and after `initialize` and
+  before the first prompt an `mcp_set_servers` control request that adds the
+  `bytebite-code` server with its URL and the attachment's credential header.
+  The credential is never an argument, an environment value or a file, the
+  adapter scrubs it from everything Claude Code prints, and control replies
+  are never logged whole. In Plan mode Claude Code asks for the endpoint's
+  tools despite the rule, and the adapter allows exactly those itself.
 
 Each launch first sends an `initialize` control request and verifies the reply
 before the first user message is written. A ready attachment serves compatible
