@@ -666,18 +666,30 @@ pub(super) fn caller_level(
     provider_instance: &str,
     modes: Option<&WorkModes>,
 ) -> Option<PermissionLevel> {
-    let plan = match modes {
-        Some(modes) => modes.interaction_mode == InteractionMode::Plan,
+    if caller_interaction(state, provider_instance, modes) == InteractionMode::Plan {
+        return Some(PermissionLevel::ApprovalRequired);
+    }
+    permission_level(state, provider_instance, modes)
+}
+
+/// The interaction mode a caller's Turn works in: its own, or for a Turn
+/// that recorded none its provider's default, as [`caller_level`] reads it
+/// (sixth outside review).
+pub(super) fn caller_interaction(
+    state: &State,
+    provider_instance: &str,
+    modes: Option<&WorkModes>,
+) -> InteractionMode {
+    match modes {
+        Some(modes) => modes.interaction_mode,
         None => state
             .providers
             .adapter(provider_instance)
             .and_then(|adapter| adapter.work_mode_catalog())
-            .is_some_and(|catalog| catalog.default_modes.interaction_mode == InteractionMode::Plan),
-    };
-    if plan {
-        return Some(PermissionLevel::ApprovalRequired);
+            .map_or(InteractionMode::Default, |catalog| {
+                catalog.default_modes.interaction_mode
+            }),
     }
-    permission_level(state, provider_instance, modes)
 }
 
 pub(super) fn rank(level: PermissionLevel) -> u8 {

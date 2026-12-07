@@ -783,3 +783,34 @@ async fn a_message_receipt_replays_across_a_restart() {
     assert_eq!(fixture.queue(&target).entries.len(), 1);
     fixture.script.release("hold:caller again");
 }
+
+/// A caller whose Turn recorded no work modes works in its provider's
+/// default ones: in Plan when those are, so it cannot send work to a Session
+/// out of Plan, as `caller_level` already read it (sixth outside review).
+#[tokio::test]
+async fn a_caller_without_recorded_modes_is_held_to_its_default_plan() {
+    let (fixture, _store) = checked_fixture().await;
+    let (target, _) = fixture.session("hold:target").await;
+    fixture.script.release("hold:target");
+    fixture.settled(&target, 0).await;
+    fixture.configure(&target, modes("safe"));
+    let (caller, token) = fixture.session("hold:caller").await;
+    fixture
+        .script
+        .plan_by_default
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let session = state.sessions.get_mut(&caller).unwrap();
+        session.detail.turns.last_mut().unwrap().work_modes = None;
+    }
+    assert_eq!(
+        code(
+            fixture
+                .send(&token, send_call(&target, "out of Plan", None))
+                .await
+        ),
+        AgentErrorCode::PermissionEscalationDenied
+    );
+    fixture.script.release("hold:caller");
+}

@@ -9,8 +9,8 @@
 //! agent's message never releases a held queue.
 use super::admission::{AdmissionPath, CheckedStart, Obstacle};
 use super::agent_calls::{
-    caller_level, caller_not_active, endpoint_error, invalid, permission_level, session_not_found,
-    wider, working_turn,
+    caller_interaction, caller_level, caller_not_active, endpoint_error, invalid, permission_level,
+    session_not_found, wider, working_turn,
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::agent_session_start::{caller_request_id, provider_unavailable};
@@ -288,8 +288,8 @@ impl Engine {
             .get(&scope.session_id)
             .and_then(|caller| caller.detail.turns.last());
         let caller_modes = caller.and_then(|turn| turn.work_modes.as_ref());
-        let caller_plan =
-            caller_modes.is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);
+        let caller_plan = caller_interaction(state, &scope.provider_instance, caller_modes)
+            == InteractionMode::Plan;
         let target_plan = target_modes
             .as_ref()
             .is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);

@@ -58,6 +58,8 @@ struct Script {
     /// A runtime mode the first instance no longer offers, as OpenCode
     /// dropped all but Full access (D-76).
     dropped_mode: Option<&'static str>,
+    /// Whether the first instance's default modes are in Plan.
+    plan_by_default: std::sync::atomic::AtomicBool,
 }
 
 impl Script {
@@ -123,9 +125,18 @@ impl Provider for Peer {
                 ("full", PermissionLevel::FullAccess),
             ]
         };
+        let mut default_modes = modes(levels[0].0);
+        if !self.1
+            && self
+                .0
+                .plan_by_default
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            default_modes.interaction_mode = InteractionMode::Plan;
+        }
         Some(WorkModeCatalog {
             plan_runtime_label: None,
-            default_modes: modes(levels[0].0),
+            default_modes,
             runtime_modes: levels
                 .iter()
                 .copied()

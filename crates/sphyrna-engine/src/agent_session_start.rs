@@ -9,7 +9,8 @@
 //! the task and the child entry in that transaction (`agent_delegate`).
 use super::admission::{AdmissionPath, CheckedStart, Obstacle};
 use super::agent_calls::{
-    caller_level, caller_not_active, endpoint_error, invalid, rank, wider, working_turn,
+    caller_interaction, caller_level, caller_not_active, endpoint_error, invalid, rank, wider,
+    working_turn,
 };
 use super::agent_credentials::{CallerScope, TokenHash};
 use super::agent_delegate::{Delegation, delegated_parts};
@@ -543,10 +544,11 @@ fn plan(
         &caller.provider_instance,
         caller_turn.work_modes.as_ref(),
     );
-    let interaction_mode = caller_turn
-        .work_modes
-        .as_ref()
-        .map_or(InteractionMode::Default, |modes| modes.interaction_mode);
+    let interaction_mode = caller_interaction(
+        state,
+        &caller.provider_instance,
+        caller_turn.work_modes.as_ref(),
+    );
     let escalation = |message: &str| -> AgentCallFailure {
         AgentCallError::new(AgentErrorCode::PermissionEscalationDenied, message).into()
     };
