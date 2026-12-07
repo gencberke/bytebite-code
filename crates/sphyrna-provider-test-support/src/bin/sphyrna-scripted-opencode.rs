@@ -176,7 +176,8 @@ fn journal(name: &str, row: &Value) {
 /// - `default`: a global file and a project file;
 /// - `allowlist`: every command denied, then `echo` allowed;
 /// - `wildcard`: every action denied, then reads, edits and `echo` allowed;
-/// - `plan-denial`: the plan folder denied to Plan.
+/// - `plan-denial`: the plan folder denied to Plan;
+/// - `agent-allow`: every command allowed to the `build` agent.
 fn user_sources(user: &str, cwd: &std::path::Path) -> Value {
     let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
     let global = |info: Value| {
@@ -204,6 +205,8 @@ fn user_sources(user: &str, cwd: &std::path::Path) -> Value {
             rule("edit", "*", "allow"), rule("shell", "echo *", "allow")]})),
         "plan-denial" => global(json!({"agents":{"plan":{"permissions":[
             rule("edit", "~/.opencode/plan/*", "deny")]}}})),
+        "agent-allow" => global(json!({"agents":{"build":{"permissions":[
+            rule("shell", "*", "allow")]}}})),
         _ => panic!("unknown user rules {user}"),
     }
 }

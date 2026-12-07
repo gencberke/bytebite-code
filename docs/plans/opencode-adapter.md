@@ -532,7 +532,13 @@ decisions 8 and 9:
   rule lists in full and in order after the app's asks (read at launch), with
   one change: an allow covering `edit` or `shell` asks instead, so Manual
   still asks. Plan shares that launch and repeats the user's own
-  `agents.plan` rules after its read-only policy. (The slice 4 build reads
+  `agents.plan` rules after its read-only policy. Every other agent's rules
+  the user configured are repeated the same way as that agent's rules
+  (decided by the lead on 2026-12-07, built with slice 4b): agent rules rank
+  after the app's asks, so a user's `agents.build` allow made Manual run
+  commands without asking (observed with 2.4.5 in temp configuration).
+  Agents defined in Markdown files are not listed by `debug config` and are
+  not covered (spec, Runtime modes). (The slice 4 build reads
   them from `opencode --standalone debug config` instead of `debug agents`;
   see slice 4.) Decided by the lead on 2026-12-07 after the third outside
   review: the first build repeated only the denials, which made a denial win

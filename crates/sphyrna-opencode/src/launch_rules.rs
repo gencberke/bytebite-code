@@ -7,15 +7,18 @@
 //!    so a later allow or deny of theirs still wins over the asks (decision
 //!    8). One change: an allow that covers `edit` or `shell` asks instead, so
 //!    Manual still asks;
-//! 3. Plan's read-only policy again as `agents.plan.permissions`, because the
-//!    app's `edit` ask would otherwise come after Plan's own denial, then the
-//!    user's own `agents.plan` rules, changed the same way, because the
-//!    launch value's agent rules rank after the user's.
+//! 3. every agent's rules the user configured (`agents.<name>.permissions`),
+//!    changed the same way, as that agent's rules: an agent's rules rank after
+//!    every global rule, the app's asks included, and the launch value's
+//!    agent rules after the user's (observed with 2.4.5), so a user's allow
+//!    for `build` or for a subagent would otherwise run without asking;
+//! 4. for `plan`, Plan's read-only policy first, because the app's `edit` ask
+//!    would otherwise come after Plan's own denial.
 //!
 //! Nothing is written to the user's files.
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sphyrna_provider::RuntimeRegistry;
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 pub(crate) const VARIABLE: &str = "OPENCODE_CONFIG_CONTENT";
 
@@ -27,8 +30,8 @@ const ASKED: [&str; 2] = ["edit", "shell"];
 pub(crate) struct UserRules {
     /// Every source's top-level `permissions`.
     global: Vec<Value>,
-    /// Every source's `agents.plan.permissions`.
-    plan: Vec<Value>,
+    /// Every source's `agents.<name>.permissions`, by agent.
+    agents: BTreeMap<String, Vec<Value>>,
 }
 
 fn rule(action: &str, resource: &str, effect: &str) -> Value {
@@ -39,12 +42,23 @@ fn rule(action: &str, resource: &str, effect: &str) -> Value {
 pub(crate) fn config_content(user: &UserRules) -> String {
     let mut permissions = vec![rule("edit", "*", "ask"), rule("shell", "*", "ask")];
     permissions.extend(user.global.iter().cloned());
-    let mut plan = vec![
-        rule("edit", "*", "deny"),
-        rule("edit", "~/.opencode/plan/*", "allow"),
-    ];
-    plan.extend(user.plan.iter().cloned());
-    json!({"permissions": permissions, "agents": {"plan": {"permissions": plan}}}).to_string()
+    let mut agents = Map::new();
+    agents.insert(
+        "plan".into(),
+        json!({"permissions": [
+            rule("edit", "*", "deny"),
+            rule("edit", "~/.opencode/plan/*", "allow"),
+        ]}),
+    );
+    for (agent, rules) in &user.agents {
+        let entry = agents
+            .entry(agent.clone())
+            .or_insert_with(|| json!({"permissions": []}));
+        if let Some(list) = entry["permissions"].as_array_mut() {
+            list.extend(rules.iter().cloned());
+        }
+    }
+    json!({"permissions": permissions, "agents": agents}).to_string()
 }
 
 /// Whether OpenCode's wildcard `pattern` (`*` any text, `?` one character)
@@ -124,7 +138,17 @@ pub(crate) fn user_rules(listing: &str) -> Result<UserRules, String> {
     for source in sources.as_array().ok_or_else(unknown)? {
         let info = &source["info"];
         add(info.get("permissions"), &mut user.global)?;
-        add(info.pointer("/agents/plan/permissions"), &mut user.plan)?;
+        let Some(agents) = info.get("agents") else {
+            continue;
+        };
+        for (agent, settings) in agents.as_object().ok_or_else(unknown)? {
+            if !settings.is_object() {
+                return Err(unknown());
+            }
+            if let Some(rules) = settings.get("permissions") {
+                add(Some(rules), user.agents.entry(agent.clone()).or_default())?;
+            }
+        }
     }
     Ok(user)
 }
@@ -179,12 +203,15 @@ mod tests {
                                {"action":"*","resource":"secret/*","effect":"deny"},
                                {"action":"*","resource":"docs/*","effect":"allow"},
                                {"action":"read","resource":".env","effect":"ask"}],
-                "agents":{"build":{"permissions":[{"action":"webfetch","resource":"*","effect":"deny"}]},
+                "agents":{"build":{"permissions":[{"action":"webfetch","resource":"*","effect":"deny"},
+                                                  {"action":"shell","resource":"*","effect":"allow"}]},
                           "plan":{"permissions":[{"action":"edit","resource":"~/.opencode/plan/*","effect":"deny"},
-                                                 {"action":"edit","resource":"PLAN.md","effect":"allow"}]}}}},
+                                                 {"action":"edit","resource":"PLAN.md","effect":"allow"}]},
+                          "reviewer":{"description":"Reviews code"}}}},
             {"type":"directory","path":"/home/.config/opencode"},
             {"type":"document","path":"/work/opencode.json","info":{
-                "permissions":[{"action":"edit","resource":"secret/*","effect":"deny"}]}},
+                "permissions":[{"action":"edit","resource":"secret/*","effect":"deny"}],
+                "agents":{"build":{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}}}},
             {"type":"document","info":{"model":"opencode/big-pickle"}}
         ]"#;
         let user = user_rules(listing).unwrap();
@@ -203,10 +230,25 @@ mod tests {
                     rule("read", ".env", "ask"),
                     rule("edit", "secret/*", "deny"),
                 ],
-                plan: vec![
-                    rule("edit", "~/.opencode/plan/*", "deny"),
-                    rule("edit", "PLAN.md", "ask"),
-                ],
+                agents: BTreeMap::from([
+                    (
+                        "build".into(),
+                        vec![
+                            rule("webfetch", "*", "deny"),
+                            rule("shell", "*", "ask"),
+                            rule("*", "*", "allow"),
+                            rule("edit", "*", "ask"),
+                            rule("shell", "*", "ask"),
+                        ]
+                    ),
+                    (
+                        "plan".into(),
+                        vec![
+                            rule("edit", "~/.opencode/plan/*", "deny"),
+                            rule("edit", "PLAN.md", "ask"),
+                        ]
+                    ),
+                ]),
             }
         );
         let value: Value = serde_json::from_str(&config_content(&user)).unwrap();
@@ -216,14 +258,27 @@ mod tests {
             [rule("edit", "*", "ask"), rule("shell", "*", "ask")]
         );
         assert_eq!(permissions[2..], user.global);
+        // Plan's own policy comes first; every agent's rules follow, in order.
         assert_eq!(
-            value["agents"]["plan"]["permissions"],
-            json!([
+            value["agents"],
+            json!({
+                "plan": {"permissions": [
+                    rule("edit", "*", "deny"),
+                    rule("edit", "~/.opencode/plan/*", "allow"),
+                    rule("edit", "~/.opencode/plan/*", "deny"),
+                    rule("edit", "PLAN.md", "ask"),
+                ]},
+                "build": {"permissions": user.agents["build"]},
+            })
+        );
+        // Without the user's agent rules, Plan's policy is still carried.
+        let value: Value = serde_json::from_str(&config_content(&UserRules::default())).unwrap();
+        assert_eq!(
+            value["agents"],
+            json!({"plan": {"permissions": [
                 rule("edit", "*", "deny"),
                 rule("edit", "~/.opencode/plan/*", "allow"),
-                rule("edit", "~/.opencode/plan/*", "deny"),
-                rule("edit", "PLAN.md", "ask"),
-            ])
+            ]}})
         );
         assert_eq!(user_rules("[]"), Ok(UserRules::default()));
         for unreadable in [
@@ -233,6 +288,9 @@ mod tests {
             r#"[{"info":{"permissions":[{"action":"edit","effect":"deny"}]}}]"#,
             r#"[{"info":{"permissions":[{"action":"edit","resource":"*","effect":"maybe"}]}}]"#,
             r#"[{"info":{"agents":{"plan":{"permissions":[{"action":"edit"}]}}}}]"#,
+            r#"[{"info":{"agents":{"build":{"permissions":{"edit":"allow"}}}}}]"#,
+            r#"[{"info":{"agents":["build"]}}]"#,
+            r#"[{"info":{"agents":{"build":"allow"}}}]"#,
         ] {
             assert!(user_rules(unreadable).is_err(), "{unreadable}");
         }

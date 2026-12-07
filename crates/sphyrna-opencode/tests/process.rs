@@ -214,7 +214,7 @@ fn modes(runtime_mode: &str, interaction_mode: InteractionMode) -> WorkModes {
 
 /// The launch value of Manual, Accept edits and Plan for the scripted
 /// user's files: the app's asks, then the user's global and project rules in
-/// order (their `build` agent rules are not repeated), then Plan's own policy.
+/// order, then Plan's own policy and the user's `build` agent rules.
 fn ask_rules() -> Value {
     json!({
         "permissions": [
@@ -225,10 +225,15 @@ fn ask_rules() -> Value {
             {"action":"shell","resource":"echo *","effect":"ask"},
             {"action":"edit","resource":"secret/*","effect":"deny"}
         ],
-        "agents": {"plan": {"permissions": [
-            {"action":"edit","resource":"*","effect":"deny"},
-            {"action":"edit","resource":"~/.opencode/plan/*","effect":"allow"}
-        ]}}
+        "agents": {
+            "plan": {"permissions": [
+                {"action":"edit","resource":"*","effect":"deny"},
+                {"action":"edit","resource":"~/.opencode/plan/*","effect":"allow"}
+            ]},
+            "build": {"permissions": [
+                {"action":"websearch","resource":"*","effect":"deny"}
+            ]}
+        }
     })
 }
 
@@ -721,6 +726,27 @@ async fn a_user_allow_after_their_denial_asks_in_manual() {
             {"action":"shell","resource":"*","effect":"deny"},
             {"action":"shell","resource":"echo *","effect":"ask"}
         ])
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+/// The user allows every command for their `build` agent: an agent's rules
+/// rank after the app's asks, so the launch repeats them asking and Manual
+/// still asks before the command.
+#[tokio::test]
+async fn a_user_agent_allow_asks_in_manual() {
+    let fixture = Fixture::new("agent-allow/command");
+    let (controls, mut events, task) = fixture.start();
+    let (_, reference) = approval(&mut events).await;
+    answer(&controls, &reference, "allow");
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let (_, command) = *work(&events, "call_shell_1").last().unwrap();
+    assert_eq!(command.status, WorkStatus::Succeeded);
+    assert_eq!(
+        fixture.launch_values()[0]["agents"]["build"]["permissions"],
+        json!([{"action":"shell","resource":"*","effect":"ask"}])
     );
     assert_eq!(fixture.violation(), None);
 }
