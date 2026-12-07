@@ -256,6 +256,21 @@ Compact/Keep choice (the drawing agent recommends A, the review B) and the
 resource popover (the agent A, the review C). On the other eight both
 recommend A.
 
+**Archive with delegated tasks running (2026-12-07).** The choice D-77
+offers when Archive meets running delegated tasks (archive when they end,
+stop and archive, or cancel), the waiting archive and its end have no
+approved reference. They are pending composites at `34673976`, two variants
+for owner review on [GEN-69](https://linear.app/gencberke/issue/GEN-69), in
+`session-list/delegated-archive`; nothing is wired, and B's Session menu is
+drawn by fixture support, not by `SessionMenu`. Recommended (A): a dialog
+naming the tasks, Cancel focused (`dialogOneTaskA`, `dialogSeveralTasksA`,
+`dialogRefusedA`), and the wait as a faint line with Cancel at the end of the
+conversation (`waitingA`, `notArchivedA`). For comparison (B): the Archive
+row's submenu (`menuOneTaskB`, `menuSeveralTasksB`, `menuWaitingB`), the wait
+as a tray on the composer (`waitingB`, `notArchivedB`) and the refusal as
+archive's notice (`refusedB`). Both need engine work before wiring: Cancel for
+a waiting archive, a published waiting state, and why a wait ended.
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.
