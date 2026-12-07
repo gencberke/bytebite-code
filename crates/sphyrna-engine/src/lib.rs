@@ -1549,6 +1549,11 @@ impl Engine {
         agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
         let children = delegated_children::ChildChanges::of(state, &changes);
+        let notices = child_request_notices::NoticeChanges::of(
+            state,
+            &changes,
+            agent.map_or(&[][..], |agent| &agent.tasks),
+        );
         // The parents whose running tasks the commit may change.
         let task_parents: Vec<String> = agent.map_or_else(Vec::new, |agent| {
             agent
@@ -1562,6 +1567,7 @@ impl Engine {
             if committed {
                 self.show_running_tasks(state, task_parents);
                 self.show_delegated_children(state, children);
+                self.tell_parents(state, notices);
             }
             return committed;
         }
@@ -1570,11 +1576,6 @@ impl Engine {
             Ok(disposed) => disposed,
             Err(error) => {
                 self.fail_storage_read(state, &error);
-        let notices = child_request_notices::NoticeChanges::of(
-            state,
-            &changes,
-            agent.map_or(&[][..], |agent| &agent.tasks),
-        );
                 return false;
             }
         };
@@ -1588,7 +1589,6 @@ impl Engine {
                 tasks: explicit.iter().cloned().chain(disposed).collect(),
             };
             self.commit_transition(state, changes, receipt, durable, Some(&records))
-                self.tell_parents(state, notices);
         };
         if committed && !settling.is_empty() && !state.closing {
             self.settle_delegated_tasks(state, &settling);
@@ -1599,6 +1599,7 @@ impl Engine {
             }
             self.show_running_tasks(state, task_parents);
             self.show_delegated_children(state, children);
+            self.tell_parents(state, notices);
         }
         committed
     }
@@ -1620,7 +1621,6 @@ impl Engine {
                         .is_some_and(|attachment| attachment.queue_waits_for_tasks) =>
                 {
                     Some((
-            self.tell_parents(state, notices);
                         session.id.clone(),
                         state.waiting_for_background_tasks(&session.id),
                     ))

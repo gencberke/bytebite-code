@@ -140,8 +140,6 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delegated_task_ids: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
     /// The open Request of the delegated child that sent this message,
     /// which tells its parent's agent the child asks (GEN-69). It leaves
     /// the queue unstarted once the Request is answered or withdrawn or the
@@ -149,6 +147,8 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub child_request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub attachments: Option<Vec<MessageAttachment>>,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
