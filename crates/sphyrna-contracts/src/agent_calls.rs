@@ -32,6 +32,16 @@ pub enum AgentCall {
     StartSession(StartSessionCall),
     SendMessage(SendMessageCall),
     Delegate(DelegateCall),
+    TaskStatus(TaskCall),
+    TaskCancel(TaskCall),
+}
+
+/// One of the caller's own delegated tasks, by the `task_id` `delegate`
+/// returned (`task_status`, `task_cancel`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCall {
+    pub task_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -173,6 +183,8 @@ pub enum AgentReply {
     StartSession(AgentStart),
     SendMessage(AgentSend),
     Delegate(AgentDelegate),
+    TaskStatus(AgentTask),
+    TaskCancel(AgentTaskCancel),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -395,6 +407,67 @@ pub struct AgentDelegate {
     pub next: String,
 }
 
+/// Where a delegated task stands (session delegation spec, task states).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTaskStatus {
+    Running,
+    /// Running with a Request in its child Session waiting for the user.
+    Waiting,
+    Completed,
+    Failed,
+    Interrupted,
+    Cancelled,
+}
+
+/// Where a settled task's result stands on its way to the parent's agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTaskDelivery {
+    /// Owed: it comes as a message once it can.
+    Pending,
+    /// Waits in the parent's queue as a message.
+    Queued,
+    Delivered,
+    /// The parent's agent read it through `task_status` first.
+    Acknowledged,
+    /// Never sent: the parent stopped, or the task was cancelled.
+    Disposed,
+}
+
+/// `task_status`: one of the caller's delegated tasks and, once it ended,
+/// its outcome.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTask {
+    pub task_id: String,
+    /// The child Session.
+    pub session_id: String,
+    pub title: String,
+    pub status: AgentTaskStatus,
+    /// Open Requests in the child Session while the task runs.
+    pub open_requests: u32,
+    /// The child's error when it did not complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// The child's final reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub result_truncated: bool,
+    pub delivery: AgentTaskDelivery,
+    /// What the agent does next, while the task runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// `task_cancel`: the task's state after the call. A task that had already
+/// ended keeps its state and result.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTaskCancel {
+    pub task_id: String,
+    pub status: AgentTaskStatus,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentErrorCode {
@@ -413,6 +486,8 @@ pub enum AgentErrorCode {
     SessionArchived,
     /// `steer` named a Session whose Turn does not accept guidance.
     NotSteerable,
+    /// The caller delegated no task with that id.
+    TaskNotFound,
 }
 
 /// Why `start_session` was `not_admitted`: an obstacle the user's own first

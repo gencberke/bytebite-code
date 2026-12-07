@@ -374,6 +374,8 @@ impl Peer {
             "start_session",
             "send_message",
             "delegate",
+            "task_status",
+            "task_cancel",
         ] {
             let call = json!({"toolCallId":tool,"title":name,"kind":"other",
                               "status":"pending","name":format!("mcp_bytebite-code_{name}"),"rawInput":{}});

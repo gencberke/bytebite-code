@@ -518,47 +518,21 @@ async fn a_settled_sibling_keeps_its_result_when_the_parent_stops() {
     assert!(fixture.delivery_prompts().is_empty());
 }
 
-/// `stop_session` on the caller's own child cancels that task and stops its
-/// descendants, delivering nothing; the user's Stop in a child stops its
-/// descendants and delivers the child's interrupted result.
+/// `stop_session` on the caller's own child is the user's Stop there, as T3
+/// Code's thread interrupt is: the child's descendants are stopped with no
+/// delivery, and the child's task ends interrupted and its result is
+/// delivered. Cancelling is `task_cancel`'s.
 #[tokio::test]
-async fn stopping_a_child_cancels_it_for_its_parent_and_delivers_it_for_the_user() {
+async fn stop_session_on_ones_own_child_is_the_users_stop_and_delivers_its_result() {
     let (fixture, _store) = checked_fixture().await;
     let (parent, child, grandchild) = three_levels(&fixture).await;
     let token = fixture.script.token("hold:parent");
     let stopped = fixture.stop(&token, &child.session_id, None).await.unwrap();
     assert_eq!(stopped.result, AgentStopResult::Stopping);
+    let cancelled = fixture.task(&child.session_id, &grandchild.task_id);
     assert_eq!(
-        fixture.task(&parent, &child.task_id).state,
-        TaskState::Cancelled
-    );
-    assert_eq!(
-        fixture.task(&child.session_id, &grandchild.task_id).state,
-        TaskState::Cancelled
-    );
-    fixture.settled(&grandchild.session_id, 0).await;
-    fixture.settled(&child.session_id, 0).await;
-    assert!(fixture.queue_of(&parent).entries.is_empty());
-    assert!(fixture.queue_of(&child.session_id).entries.is_empty());
-
-    // Another tree, stopped by the user inside the child.
-    let child = fixture
-        .delegate(&token, titled("hold:second child", "Second"))
-        .await
-        .unwrap();
-    fixture.received_all(&["hold:second child"]).await;
-    let grandchild = fixture
-        .delegate(
-            &fixture.script.token("hold:second child"),
-            titled("hold:second grandchild", "Grandchild"),
-        )
-        .await
-        .unwrap();
-    fixture.received_all(&["hold:second grandchild"]).await;
-    fixture.stop_turn(&child.session_id);
-    assert_eq!(
-        fixture.task(&child.session_id, &grandchild.task_id).state,
-        TaskState::Cancelled
+        (cancelled.state, cancelled.delivery),
+        (TaskState::Cancelled, DeliveryState::Disposed)
     );
     fixture
         .until_delivery(&parent, &child.task_id, DeliveryState::Queued)
@@ -574,7 +548,7 @@ async fn stopping_a_child_cancels_it_for_its_parent_and_delivers_it_for_the_user
     assert_eq!(prompts.len(), 1);
     assert!(
         prompts[0].starts_with(&format!(
-            "Delegated task {} (Second) [interrupted]",
+            "Delegated task {} (Child) [interrupted]",
             child.task_id
         )),
         "{prompts:?}"

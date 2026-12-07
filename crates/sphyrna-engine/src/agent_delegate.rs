@@ -21,7 +21,7 @@ use sphyrna_contracts::{
 
 /// What `delegate` tells the agent to do next (spec; T3
 /// `ORCHESTRATOR_MCP_RUNNING_TASK_NEXT`).
-const NEXT: &str =
+pub(super) const NEXT: &str =
     "Its result comes to you as a message when it ends. End your Turn or go on; do not poll it.";
 
 /// What a child Session's start carries beyond `start_session`'s input.

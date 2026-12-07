@@ -28,12 +28,12 @@ use tokio::sync::broadcast::error::RecvError;
 
 /// A title or a Turn's error is cut to this many characters and bytes in a
 /// result, so the fixed part of a result stays a small share of its bound.
-const LABEL_CHARACTERS: usize = 500;
-const LABEL_BYTES: usize = 1024;
+pub(super) const LABEL_CHARACTERS: usize = 500;
+pub(super) const LABEL_BYTES: usize = 1024;
 /// The most open Requests `read_session` lists.
 const LISTED_REQUESTS: usize = 20;
 /// Room kept in a result's byte bound for `next` and the list separators.
-const RESULT_SLACK: usize = 128;
+pub(super) const RESULT_SLACK: usize = 128;
 
 impl Engine {
     /// The bound endpoint's address; attachments opened afterwards receive it.
@@ -203,6 +203,12 @@ impl Engine {
             Some(AgentCall::StopSession(stop)) => self
                 .stop_session(state, scope, stop)
                 .map(|reply| Some(AgentReply::StopSession(reply))),
+            Some(AgentCall::TaskStatus(call)) => self
+                .task_status(state, scope, &call.task_id)
+                .map(|reply| Some(AgentReply::TaskStatus(reply))),
+            Some(AgentCall::TaskCancel(call)) => self
+                .task_cancel(state, scope, &call.task_id)
+                .map(|reply| Some(AgentReply::TaskCancel(reply))),
             // Answered by `agent_call` itself.
             Some(
                 AgentCall::Wait(_)
@@ -351,18 +357,9 @@ impl Engine {
         if self.load_latest_turn(state, &stop.session_id).is_err() {
             return Err(endpoint_error());
         }
-        // A task of the caller's own that this Session still runs ends
-        // cancelled, with no delivery (GEN-69; T3 `task_cancel`).
-        let owned = match state.store.as_ref().map(|store| {
-            super::delegated_tasks::running_of_child(&store.connection, &stop.session_id)
-        }) {
-            Some(Ok(task)) => task.filter(|task| task.parent_session_id == scope.session_id),
-            Some(Err(error)) => {
-                self.fail_storage_read(state, &error);
-                return Err(endpoint_error());
-            }
-            None => return Err(endpoint_error()),
-        };
+        // On the caller's own delegated child too this is the user's Stop:
+        // its task ends interrupted and its result is delivered, as T3
+        // Code's thread interrupt does. `task_cancel` cancels a task.
         let target = &state.sessions[&stop.session_id];
         let latest = target
             .detail
@@ -371,33 +368,6 @@ impl Engine {
             .filter(|turn| turn.status.is_active());
         let turn_id = match (stop.turn_id, latest) {
             (None, Some(turn)) => turn.id.clone(),
-            // Its Turn ended, but the task still owes work of its own.
-            (None, None) if owned.is_some() => {
-                let Some(settled) = target.detail.turns.last() else {
-                    return Err(endpoint_error());
-                };
-                let level = permission_level(
-                    state,
-                    &target.summary.provider_instance,
-                    settled.work_modes.as_ref(),
-                );
-                let caller = caller_level(
-                    state,
-                    &scope.provider_instance,
-                    caller_turn.work_modes.as_ref(),
-                );
-                if wider(level, caller) {
-                    return Err(wider_target());
-                }
-                let turn_id = settled.id.clone();
-                if let Some(task) = owned {
-                    self.cancel_task(state, task);
-                }
-                return Ok(AgentStop {
-                    turn_id,
-                    result: AgentStopResult::AlreadySettled,
-                });
-            }
             (None, None) => {
                 return Err(AgentCallError::new(
                     AgentErrorCode::NoActiveTurn,
@@ -439,25 +409,20 @@ impl Engine {
         if wider(target_level, caller_level) {
             return Err(wider_target());
         }
-        if let Some(task) = owned {
-            // Cancelled first, so the Stop that follows delivers nothing.
-            self.cancel_task(state, task);
-        } else {
-            let receipt = self.dispatch_locked(
-                &mut *state,
-                Command::Interrupt {
-                    command_id: format!("agent-stop-{}", super::id()),
-                    session_id: stop.session_id.clone(),
-                    turn_id: turn_id.clone(),
-                },
-                None,
-                &mut None,
-                None,
-                &super::folder_reads::FolderReads::default(),
-            );
-            if !receipt.accepted {
-                return Err(endpoint_error());
-            }
+        let receipt = self.dispatch_locked(
+            &mut *state,
+            Command::Interrupt {
+                command_id: format!("agent-stop-{}", super::id()),
+                session_id: stop.session_id.clone(),
+                turn_id: turn_id.clone(),
+            },
+            None,
+            &mut None,
+            None,
+            &super::folder_reads::FolderReads::default(),
+        );
+        if !receipt.accepted {
+            return Err(endpoint_error());
         }
         let status = state
             .sessions
@@ -731,7 +696,7 @@ pub(super) fn session_not_found(session_id: &str) -> AgentCallFailure {
     .into()
 }
 
-fn encoded_size(value: &impl serde::Serialize) -> usize {
+pub(super) fn encoded_size(value: &impl serde::Serialize) -> usize {
     serde_json::to_vec(value).map_or(usize::MAX, |encoded| encoded.len())
 }
 

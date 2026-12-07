@@ -1627,3 +1627,6 @@ mod agent_delegate_tests;
 
 #[path = "delegated_tasks_tests.rs"]
 mod delegated_tasks_tests;
+
+#[path = "agent_tasks_tests.rs"]
+mod agent_tasks_tests;

@@ -11,7 +11,9 @@
 //! neither loses nor repeats a result. The entry starts a delivery Turn in
 //! queue order; that start records each task in it delivered. An entry that
 //! leaves the queue unstarted (the user removes it, the parent is stopped or
-//! deleted) disposes its tasks in the same commit.
+//! deleted) disposes its tasks in the same commit. The parent's agent
+//! reading a settled result through `task_status` first acknowledges it:
+//! the result leaves its entry, and an entry left empty leaves the queue.
 use super::history_store::AgentRecords;
 use super::provider_continuation::hold_reason;
 use super::{Engine, State, history_canonical, id, now};
@@ -204,7 +206,10 @@ pub(super) fn running_of_child(
     .pop())
 }
 
-fn by_id(connection: &Connection, task_id: &str) -> Result<Option<DelegatedTask>, String> {
+pub(super) fn by_id(
+    connection: &Connection,
+    task_id: &str,
+) -> Result<Option<DelegatedTask>, String> {
     Ok(select(connection, "id=?1", [task_id])?.pop())
 }
 
@@ -668,6 +673,75 @@ impl Engine {
             EntityUpdate::SessionChanged { session: summary },
             kick,
         )))
+    }
+
+    /// The parent's agent read this settled task's result itself
+    /// (`task_status`): its delivery ends acknowledged, and a delivery
+    /// entry not started yet no longer carries it; an entry left empty
+    /// leaves the queue (T3 `task_status`: "Reading it marks it
+    /// delivered"). A delivery already delivered or disposed stays so.
+    /// `None` when the write failed, which the commit has already reported.
+    pub(super) fn acknowledge_delivery(
+        &self,
+        state: &mut State,
+        mut task: DelegatedTask,
+    ) -> Result<Option<DelegatedTask>, String> {
+        if task.state == TaskState::Running
+            || !matches!(
+                task.delivery,
+                DeliveryState::Pending | DeliveryState::Queued
+            )
+        {
+            return Ok(Some(task));
+        }
+        let mut changes = vec![];
+        let mut kick = false;
+        if let (DeliveryState::Queued, Some(entry_id)) = (task.delivery, &task.delivery_entry_id)
+            && let Some(session) = state.sessions.get(&task.parent_session_id)
+        {
+            let connection = &state
+                .store
+                .as_ref()
+                .ok_or("History is unavailable")?
+                .connection;
+            let mut summary = session.summary.clone();
+            if let Some(index) = summary
+                .queue
+                .entries
+                .iter()
+                .position(|entry| &entry.id == entry_id)
+            {
+                let entry = &mut summary.queue.entries[index];
+                let task_ids = entry.delegated_task_ids.get_or_insert_default();
+                task_ids.retain(|id| id != &task.id);
+                if task_ids.is_empty() {
+                    summary.queue.entries.remove(index);
+                } else {
+                    let mut titles = vec![];
+                    for task_id in task_ids.iter() {
+                        if let Some(other) = by_id(connection, task_id)? {
+                            titles.push(other.title);
+                        }
+                    }
+                    entry.text = notice(&titles);
+                }
+                kick = !summary.queue.paused && !summary.queue.entries.is_empty();
+                changes.push(EntityUpdate::SessionChanged { session: summary });
+            }
+        }
+        task.delivery = DeliveryState::Acknowledged;
+        task.delivery_entry_id = None;
+        let records = AgentRecords {
+            request: None,
+            tasks: vec![task.clone()],
+        };
+        if !self.transition_recording(state, changes, None, true, Some(&records)) {
+            return Ok(None);
+        }
+        if kick {
+            self.schedule_queue(state, task.parent_session_id.clone());
+        }
+        Ok(Some(task))
     }
 
     /// A Stop of `parent`'s working Turn reaches every task it delegated

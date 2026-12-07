@@ -103,6 +103,12 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "delegate" => serde_json::from_value(arguments)
             .map(AgentCall::Delegate)
             .map_err(unfit),
+        "task_status" => serde_json::from_value(arguments)
+            .map(AgentCall::TaskStatus)
+            .map_err(unfit),
+        "task_cancel" => serde_json::from_value(arguments)
+            .map(AgentCall::TaskCancel)
+            .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
         )),
@@ -136,6 +142,12 @@ fn initialize(params: &Value) -> Value {
 fn tools() -> Value {
     let session = json!({ "type": "string", "description": "A Session id." });
     let turn = json!({ "type": "string", "description": "A Turn id; default: the active or latest Turn." });
+    let task = json!({
+        "type": "object",
+        "properties": { "task_id": { "type": "string", "description": "From delegate." } },
+        "required": ["task_id"],
+        "additionalProperties": false,
+    });
     json!([
         {
             "name": "capabilities",
@@ -172,7 +184,7 @@ fn tools() -> Value {
         },
         {
             "name": "stop_session",
-            "description": "Stop another Session's active Turn, as the user's Stop does.",
+            "description": "Stop another Session's active Turn, as the user's Stop does. For a task you delegated, use task_cancel.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "session_id": session, "turn_id": turn },
@@ -215,7 +227,7 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Hand a brief to a new child Session you own. Only the brief reaches it; its result comes back to you as a message when it ends.",
+            "description": "Hand a brief to a new child Session you own. Only the brief reaches it; its result comes back to you as a message when it ends. Keep task_id for task_status and task_cancel.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -231,6 +243,16 @@ fn tools() -> Value {
                 "required": ["brief"],
                 "additionalProperties": false,
             },
+        },
+        {
+            "name": "task_status",
+            "description": "A task you delegated: its status and, once ended, its result. Reading an ended result means it is not sent to you as a message.",
+            "inputSchema": task.clone(),
+        },
+        {
+            "name": "task_cancel",
+            "description": "Cancel a task you delegated: its child Session stops and its result is not sent to you. An ended task keeps its result.",
+            "inputSchema": task,
         },
     ])
 }

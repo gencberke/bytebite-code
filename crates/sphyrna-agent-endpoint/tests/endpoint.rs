@@ -652,7 +652,9 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
             "stop_session",
             "start_session",
             "send_message",
-            "delegate"
+            "delegate",
+            "task_status",
+            "task_cancel"
         ]
     );
 
@@ -826,6 +828,12 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         )
         .await;
     assert_eq!(reply.unwrap()["result"].get("isError"), None);
+    for name in ["task_status", "task_cancel"] {
+        let (_, _, reply) = running
+            .rpc(FIRST, tool_call(1, name, json!({"task_id": "k"})))
+            .await;
+        assert_eq!(reply.unwrap()["result"].get("isError"), None);
+    }
     for (name, arguments) in [
         ("read_session", json!({})),
         ("read_session", json!({"session_id": "s", "extra": true})),
@@ -837,6 +845,8 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         ),
         ("delegate", json!({"title": "No brief"})),
         ("delegate", json!({"brief": "b", "role": "boss"})),
+        ("task_status", json!({})),
+        ("task_cancel", json!({"task_id": "k", "reason": "done"})),
     ] {
         let (_, _, reply) = running.rpc(FIRST, tool_call(2, name, arguments)).await;
         let result = &reply.unwrap()["result"];
@@ -847,7 +857,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         );
     }
     let calls = running.handler.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls.len(), 5, "{calls:?}");
     assert!(matches!(
         &calls[0],
         AgentCall::ReadSession(read) if read.session_id == "s"
@@ -864,4 +874,6 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
             && delegate.role == Some(AgentTaskRole::Review)
             && delegate.title.as_deref() == Some("Review") && delegate.request_id.as_deref() == Some("d")
     ));
+    assert!(matches!(&calls[3], AgentCall::TaskStatus(task) if task.task_id == "k"));
+    assert!(matches!(&calls[4], AgentCall::TaskCancel(task) if task.task_id == "k"));
 }

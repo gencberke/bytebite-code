@@ -1,0 +1,175 @@
+//! `task_status` and `task_cancel` (GEN-69): the parent's agent follows and
+//! cancels the delegated tasks it started. They are apart from the Session
+//! tools, which work on any Session and stay as they are (owner, 2026-12-07,
+//! as T3 Code keeps `task_status` and `task_cancel` apart from its thread
+//! tools). Each answers only for a task the calling Session delegated.
+//! Reading a settled result acknowledges its delivery, so it never also
+//! arrives as a message; cancelling ends a running task with no delivery
+//! and stops its child, as the parent's Stop does for each of its tasks.
+use super::agent_calls::{
+    LABEL_BYTES, LABEL_CHARACTERS, RESULT_SLACK, caller_level, cut, encoded_size, endpoint_error,
+    permission_level, wider, working_turn,
+};
+use super::agent_credentials::CallerScope;
+use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
+use super::{Engine, State};
+use sphyrna_contracts::agent_calls::{
+    AGENT_RESULT_BYTES, AGENT_TEXT_CHARACTERS, AgentCallError, AgentCallFailure, AgentErrorCode,
+    AgentTask, AgentTaskCancel, AgentTaskDelivery, AgentTaskStatus,
+};
+
+impl Engine {
+    /// `task_status`: the task and, once it settled, its outcome. A settled
+    /// result whose delivery has not started is acknowledged in the same
+    /// hold of the lock.
+    pub(super) fn task_status(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        task_id: &str,
+    ) -> Result<AgentTask, AgentCallFailure> {
+        let task = self.owned_task(state, scope, task_id)?;
+        let task = match self.acknowledge_delivery(state, task) {
+            Ok(Some(task)) => task,
+            Ok(None) => return Err(endpoint_error()),
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                return Err(endpoint_error());
+            }
+        };
+        let open_requests = state
+            .sessions
+            .get(&task.child_session_id)
+            .filter(|_| task.state == TaskState::Running)
+            .map_or(0, |child| child.summary.pending_requests);
+        let mut reply = AgentTask {
+            task_id: task.id.clone(),
+            session_id: task.child_session_id.clone(),
+            title: cut(&task.title, LABEL_CHARACTERS, LABEL_BYTES).0,
+            status: match task.state {
+                TaskState::Running if open_requests > 0 => AgentTaskStatus::Waiting,
+                state => status(state),
+            },
+            open_requests,
+            failure: task
+                .failure
+                .as_deref()
+                .map(|failure| cut(failure, LABEL_CHARACTERS, LABEL_BYTES).0),
+            result: None,
+            result_truncated: false,
+            delivery: delivery(task.delivery),
+            next: (task.state == TaskState::Running)
+                .then(|| super::agent_delegate::NEXT.to_string()),
+        };
+        if let Some(result) = &task.result {
+            let room = AGENT_RESULT_BYTES
+                .saturating_sub(encoded_size(&reply))
+                .saturating_sub(RESULT_SLACK);
+            let (text, truncated) = cut(result, AGENT_TEXT_CHARACTERS, room);
+            reply.result = Some(text);
+            reply.result_truncated = truncated || task.result_truncated;
+        }
+        Ok(reply)
+    }
+
+    /// `task_cancel`: a running task ends cancelled, its result kept and
+    /// not delivered, and its child is stopped (T3 `task_cancel`). It needs
+    /// the caller's working Turn, and a child working wider than the caller
+    /// is the user's to stop. A settled task keeps its state and result.
+    pub(super) fn task_cancel(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        task_id: &str,
+    ) -> Result<AgentTaskCancel, AgentCallFailure> {
+        let caller_turn = working_turn(state, &scope.session_id)?;
+        let task = self.owned_task(state, scope, task_id)?;
+        if task.state != TaskState::Running {
+            return Ok(AgentTaskCancel {
+                task_id: task.id,
+                status: status(task.state),
+            });
+        }
+        if state.sessions.contains_key(&task.child_session_id) {
+            if self
+                .load_latest_turn(state, &task.child_session_id)
+                .is_err()
+            {
+                return Err(endpoint_error());
+            }
+            let child = &state.sessions[&task.child_session_id];
+            let level = permission_level(
+                state,
+                &child.summary.provider_instance,
+                child
+                    .detail
+                    .turns
+                    .last()
+                    .and_then(|turn| turn.work_modes.as_ref()),
+            );
+            let caller = caller_level(
+                state,
+                &scope.provider_instance,
+                caller_turn.work_modes.as_ref(),
+            );
+            if wider(level, caller) {
+                return Err(AgentCallError::new(
+                    AgentErrorCode::PermissionEscalationDenied,
+                    "That task's Session works at a wider permission level than yours; only the user can stop it.",
+                )
+                .into());
+            }
+        }
+        self.cancel_task(state, task);
+        let task = self.owned_task(state, scope, task_id)?;
+        Ok(AgentTaskCancel {
+            task_id: task.id,
+            status: status(task.state),
+        })
+    }
+
+    /// The task `task_id` if the calling Session delegated it.
+    fn owned_task(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        task_id: &str,
+    ) -> Result<DelegatedTask, AgentCallFailure> {
+        let found = match state.store.as_ref() {
+            Some(store) => delegated_tasks::by_id(&store.connection, task_id),
+            None => return Err(endpoint_error()),
+        };
+        match found {
+            Ok(Some(task)) if task.parent_session_id == scope.session_id => Ok(task),
+            Ok(_) => Err(AgentCallError::new(
+                AgentErrorCode::TaskNotFound,
+                "You delegated no task with that id. Use the task_id delegate returned.",
+            )
+            .into()),
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                Err(endpoint_error())
+            }
+        }
+    }
+}
+
+fn status(state: TaskState) -> AgentTaskStatus {
+    match state {
+        TaskState::Running => AgentTaskStatus::Running,
+        TaskState::Completed => AgentTaskStatus::Completed,
+        TaskState::Failed => AgentTaskStatus::Failed,
+        TaskState::Interrupted => AgentTaskStatus::Interrupted,
+        TaskState::Cancelled => AgentTaskStatus::Cancelled,
+    }
+}
+
+fn delivery(delivery: DeliveryState) -> AgentTaskDelivery {
+    match delivery {
+        DeliveryState::Pending => AgentTaskDelivery::Pending,
+        DeliveryState::Queued => AgentTaskDelivery::Queued,
+        DeliveryState::Delivered => AgentTaskDelivery::Delivered,
+        DeliveryState::Acknowledged => AgentTaskDelivery::Acknowledged,
+        DeliveryState::Disposed => AgentTaskDelivery::Disposed,
+    }
+}
