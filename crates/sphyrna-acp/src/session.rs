@@ -227,7 +227,8 @@ impl Connection {
             return Ok(options);
         }
         // One bound from the reply: nothing that follows, a repeated reply
-        // included, extends it.
+        // included, extends it. A refusal names the latest value reported.
+        let mut reported = reported;
         let update = time::timeout(UPDATE_LIMIT, async {
             loop {
                 match self.read().await? {
@@ -237,8 +238,12 @@ impl Connection {
                             && params["update"]["sessionUpdate"] == "config_option_update" =>
                     {
                         let options = config_options(&params["update"]);
-                        if current_value(&options, config_id) == Some(value) {
-                            return Ok::<_, String>(options);
+                        match current_value(&options, config_id) {
+                            Some(current) if current == value => {
+                                return Ok::<_, String>(options);
+                            }
+                            Some(current) => reported = Some(current.to_owned()),
+                            None => {}
                         }
                     }
                     Incoming::Request { id, .. } => self.refuse(&id).await?,

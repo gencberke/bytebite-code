@@ -127,6 +127,24 @@ async fn the_bound_after_a_stale_reply_starts_once() {
 }
 
 #[tokio::test]
+async fn an_unapplied_change_names_the_latest_value_the_agent_reported() {
+    // GEN-302: an update after the stale reply reports yet another value.
+    let script = [
+        READ_REQUEST,
+        &say(reply("default")),
+        &say(update("s1", "medium")),
+        HOLD,
+    ]
+    .concat();
+    assert_eq!(
+        set_low_effort(&script).await,
+        Err(CallFailure::Refused(
+            "Agent did not apply effort: requested low, reported medium".into()
+        ))
+    );
+}
+
+#[tokio::test]
 async fn a_refused_change_names_the_agents_reason() {
     let error = json!({"jsonrpc": "2.0", "id": 1,
                        "error": {"code": -32602, "message": "Invalid params", "data": "effort max"}});
