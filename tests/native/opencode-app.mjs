@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { alive, chooseHarness, CodexApp, exists, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
 import { openProviders, closeProviders } from './provider-profiles.mjs'
@@ -24,12 +23,9 @@ export class OpenCodeApp extends CodexApp {
     return jsonLines(join(this.control, 'launches.jsonl'))
   }
   /** Every frame the app wrote to the peer, across its launches. */
-  async received() {
-    const text = await readFile(join(this.control, 'received'), 'utf8').catch(() => '')
-    return text
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line))
+  received() {
+    // The peer may still be appending a frame while it is read (jsonLines keeps whole lines).
+    return jsonLines(join(this.control, 'received'))
   }
   async gone() {
     await super.gone()
