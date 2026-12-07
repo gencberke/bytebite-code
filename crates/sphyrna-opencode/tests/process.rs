@@ -1440,7 +1440,7 @@ async fn a_subagent_is_a_child_whose_work_and_approval_are_its_own() {
                 .iter()
                 .filter(|report| report.reference == child)
                 .filter_map(|report| report.state)
-                .last(),
+                .next_back(),
             Some(SubagentState::Completed),
             "{child}"
         );
@@ -1465,7 +1465,7 @@ async fn a_subagent_is_a_child_whose_work_and_approval_are_its_own() {
             } if reference == "ses_child1:call_c1" => Some((*completed, work)),
             _ => None,
         })
-        .last()
+        .next_back()
         .expect("the child's command");
     assert!(command.0);
     assert_eq!(command.1.title, "echo probe-child");
