@@ -19,9 +19,8 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { BringBackButton, BringBackIcon, bringBackBusyLabel, bringBackLabel, type BringBackView } from './bring-back'
+import { BringBackButton, BringBackIcon, bringBackLabel, type BringBackVerb, type BringBackView } from './bring-back'
 import { SessionActions } from './session-actions'
 
 const sourceTitle = 'Ledger migration plan'
@@ -58,31 +57,55 @@ function WindowBar({ children, room }: { children: ReactNode; room?: boolean }) 
   )
 }
 
-/**
- * Variant A (recommended): a labelled control at the window bar's end, before Fork session.
- * Unavailable it stays with its reason in the tooltip and its name; busy shows the spinner.
- */
-export const windowBarA = defineFixture({
-  render: () => (
+function WindowBarStates({ verb }: { verb: BringBackVerb }) {
+  return (
     <div className="flex w-160 flex-col gap-4">
-      <State name="Available">
-        <WindowBar>
-          <BringBackButton view={views.available} onBringBack={noop} />
+      <State name="Available (name and tooltip: the verb and the source)">
+        <WindowBar room>
+          <BringBackButton view={views.available} verb={verb} onBringBack={noop} tooltipOpen />
         </WindowBar>
       </State>
       <State name="Unavailable: the source is working (tooltip shown)">
         <WindowBar room>
-          <BringBackButton view={views.unavailable} onBringBack={noop} tooltipOpen />
+          <BringBackButton view={views.unavailable} verb={verb} onBringBack={noop} tooltipOpen />
         </WindowBar>
       </State>
       <State name="Unavailable: no completed Turn in the fork (tooltip shown)">
         <WindowBar room>
-          <BringBackButton view={views.noTurn} onBringBack={noop} tooltipOpen />
+          <BringBackButton view={views.noTurn} verb={verb} onBringBack={noop} tooltipOpen />
         </WindowBar>
       </State>
-      <State name="Busy">
+      <State name="Busy, keeping focus">
         <WindowBar>
-          <BringBackButton view={views.busy} onBringBack={noop} />
+          <BringBackButton view={views.busy} verb={verb} onBringBack={noop} />
+        </WindowBar>
+      </State>
+    </div>
+  )
+}
+
+/**
+ * Variant A (recommended): a control labelled "Bring back" at the window bar's end, before Fork
+ * session; its name and tooltip say where. Unavailable it stays with its reason in the tooltip
+ * and its name; busy shows the spinner and keeps focus.
+ */
+export const windowBarA = defineFixture({ render: () => <WindowBarStates verb="Bring back" /> })
+
+/** Variant A with T3 Code's name, "Merge back", for open question 4 (the spec recommends Bring back). */
+export const windowBarAMergeBack = defineFixture({ render: () => <WindowBarStates verb="Merge back" /> })
+
+/** Variant A in a narrow window: the window bar's end with both names. */
+export const windowBarANarrow = defineFixture({
+  render: () => (
+    <div className="flex w-96 flex-col gap-4">
+      <State name="Bring back">
+        <WindowBar>
+          <BringBackButton view={views.available} onBringBack={noop} />
+        </WindowBar>
+      </State>
+      <State name="Merge back">
+        <WindowBar>
+          <BringBackButton view={views.available} verb="Merge back" onBringBack={noop} />
         </WindowBar>
       </State>
     </div>
@@ -92,13 +115,13 @@ export const windowBarA = defineFixture({
 const stayOpen = (event: Event) => event.preventDefault()
 
 /**
- * Variant B, drawn by fixture support rather than the product menu: Bring back in the Session's
- * menu (the tab's "···" and the sidebar row's menus), after Fork. Unavailable, the item is
- * disabled and its reason is its second line; busy, the spinner takes its icon's place.
+ * Variant B, hand-drawn by fixture support rather than the product menu: Bring back in the
+ * Session's menu (the tab's "···" and the sidebar row's menus), after Fork. Unavailable, the item
+ * is disabled and its reason follows it as plain text at full strength, outside the dimmed item.
+ * There is no busy state to draw: choosing the item closes the menu and opens the source.
  */
 function SessionMenuB({ view }: { view: BringBackView }) {
   const unavailable = view.state === 'unavailable'
-  const busy = view.state === 'busy'
   return (
     <div className="flex h-96 w-160 justify-end bg-sidebar p-2">
       <DropdownMenu modal={false} defaultOpen>
@@ -107,7 +130,12 @@ function SessionMenuB({ view }: { view: BringBackView }) {
             <DotsHorizontalIcon />
           </IconButton>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-72" onFocusOutside={stayOpen}>
+        <DropdownMenuContent
+          align="end"
+          className="w-72"
+          onFocusOutside={stayOpen}
+          aria-describedby={unavailable ? 'bring-back-reason' : undefined}
+        >
           <DropdownMenuItem>
             <PencilIcon />
             Rename
@@ -124,19 +152,15 @@ function SessionMenuB({ view }: { view: BringBackView }) {
             <BranchAltIcon />
             Fork
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={unavailable || busy} className={unavailable ? 'items-start py-1.5' : undefined}>
-            {busy ? <Spinner /> : <BringBackIcon className={unavailable ? 'mt-0.5' : undefined} />}
-            {unavailable ? (
-              <span className="flex min-w-0 flex-col">
-                <span>{bringBackLabel(view)}</span>
-                <span className="text-xs text-muted-foreground">{view.reason}</span>
-              </span>
-            ) : busy ? (
-              bringBackBusyLabel
-            ) : (
-              bringBackLabel(view)
-            )}
+          <DropdownMenuItem disabled={unavailable}>
+            <BringBackIcon />
+            {bringBackLabel(view)}
           </DropdownMenuItem>
+          {unavailable ? (
+            <p id="bring-back-reason" className="px-2 pb-1.5 pl-8 text-xs text-foreground">
+              {view.reason}
+            </p>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem>
             <ArchiveIcon />
@@ -154,7 +178,5 @@ function SessionMenuB({ view }: { view: BringBackView }) {
 
 /** Variant B, available. */
 export const sessionMenuB = defineFixture({ render: () => <SessionMenuB view={views.available} /> })
-/** Variant B, unavailable with its reason as the item's second line. */
+/** Variant B, unavailable with its reason under the item. */
 export const sessionMenuBUnavailable = defineFixture({ render: () => <SessionMenuB view={views.unavailable} /> })
-/** Variant B, busy. */
-export const sessionMenuBBusy = defineFixture({ render: () => <SessionMenuB view={views.busy} /> })

@@ -15,10 +15,18 @@ type AssistantMessageProps = {
    * They may reveal themselves on hover and focus through the `group/reply` the reply carries.
    */
   actions?: ReactNode
+  /** Pending (GEN-67): a reply inherited from a fork's source keeps its time and offers no actions, Copy included. */
+  inherited?: boolean
 }
 
 /** The agent's reply: unboxed prose across the column. */
-export function AssistantMessage({ message, showControls, streaming = false, actions }: AssistantMessageProps) {
+export function AssistantMessage({
+  message,
+  showControls,
+  streaming = false,
+  actions,
+  inherited = false
+}: AssistantMessageProps) {
   const { text, coveredSource } = usePacedText(message.text, streaming)
   return (
     <div data-slot="assistant-message" className="group/reply flex flex-col gap-1">
@@ -31,9 +39,9 @@ export function AssistantMessage({ message, showControls, streaming = false, act
       />
       {showControls && !streaming && (
         <div className="-ml-1 flex items-center gap-1 text-xs text-chat-foreground-faint">
-          <CopyButton text={message.text} label="Copy reply" />
-          <span className="tabular-nums">{message.timeLabel}</span>
-          {actions}
+          {inherited ? null : <CopyButton text={message.text} label="Copy reply" />}
+          <span className={inherited ? 'pl-1 tabular-nums' : 'tabular-nums'}>{message.timeLabel}</span>
+          {inherited ? null : actions}
         </div>
       )}
     </div>

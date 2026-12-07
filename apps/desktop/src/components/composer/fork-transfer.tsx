@@ -11,18 +11,10 @@ export const stagedTransferPlaceholder = "Add a message to send with the fork's 
 
 const removeLabel = (view: StagedTransferView) => `Remove ${view.forkTitle} from the next message`
 
-/** Present while empty, so assistive technology announces a refusal when it appears. */
-function Refusal({ view }: { view: StagedTransferView }) {
-  return (
-    <p role="status" className="px-1 py-1 text-xs text-muted-foreground empty:hidden">
-      {view.refusal}
-    </p>
-  )
-}
-
 /**
  * Variant A (recommended): a pill in the draft's column, where attachments and Skill pills sit,
- * since it goes with the next message as they do. Its remove mark keeps focus in the draft.
+ * since it goes with the next message as they do. "From" names it once the placeholder is gone;
+ * its remove mark keeps focus in the draft. A refused Send says why in the composer's own line.
  */
 export function StagedTransferPill({ view, onRemove }: { view: StagedTransferView; onRemove?: () => void }) {
   return (
@@ -30,13 +22,14 @@ export function StagedTransferPill({ view, onRemove }: { view: StagedTransferVie
       <div className="flex px-1 pt-1.5">
         <div
           role="group"
-          aria-label={`Brings back ${view.forkTitle}, ${view.turnsLabel}, with the next message`}
+          aria-label={`Bringing back ${view.forkTitle}, ${view.turnsLabel}, with the next message`}
           className={cn(
             'flex h-control-xs max-w-full min-w-0 items-center gap-1 rounded-md bg-accent pl-1.5 text-xs text-accent-foreground',
             onRemove ? 'pr-0.5' : 'pr-1.5'
           )}
         >
           <BranchAltIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="shrink-0 text-muted-foreground">From</span>
           <span className="min-w-0 truncate">{view.forkTitle}</span>
           <span className="shrink-0 text-muted-foreground">· {view.turnsLabel}</span>
           {onRemove ? (
@@ -55,7 +48,6 @@ export function StagedTransferPill({ view, onRemove }: { view: StagedTransferVie
           ) : null}
         </div>
       </div>
-      <Refusal view={view} />
     </div>
   )
 }
@@ -84,11 +76,6 @@ export function StagedTransferTray({ view, onRemove }: { view: StagedTransferVie
           </Button>
         ) : null}
       </div>
-      {view.refusal ? (
-        <p role="status" className="pb-1 pl-6 text-muted-foreground">
-          {view.refusal}
-        </p>
-      ) : null}
     </section>
   )
 }

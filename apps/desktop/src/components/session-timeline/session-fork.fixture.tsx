@@ -43,16 +43,16 @@ function State({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/** A settled Turn with its reply; `actions` follow the reply's Copy, `controls` false drops them. */
+/** A settled Turn with its reply; `actions` follow the reply's Copy and time; `inherited` keeps only the time. */
 function Turn({
   turn,
   bar = { ...bars.completed, model: 'Opus 5.5' },
-  controls = true,
+  inherited = false,
   actions
 }: {
   turn: { user: UserMessageView; answer: AssistantMessageView }
   bar?: TurnBarView
-  controls?: boolean
+  inherited?: boolean
   actions?: ReactNode
 }) {
   return (
@@ -60,7 +60,7 @@ function Turn({
       user={<UserMessage message={turn.user} />}
       bar={bar}
       work={<ToolRun run={settledRun} />}
-      answer={<AssistantMessage message={turn.answer} showControls={controls} actions={actions} />}
+      answer={<AssistantMessage message={turn.answer} showControls actions={actions} inherited={inherited} />}
     />
   )
 }
@@ -89,8 +89,8 @@ export const replyActionA = defineFixture({
       <State name="Not a fork point: a stopped Turn keeps Copy only">
         <Turn turn={forkPointTurn} bar={bars.interrupted} />
       </State>
-      <State name="Inherited row in a fork: no actions">
-        <Turn turn={forkPointTurn} controls={false} />
+      <State name="Inherited row in a fork: the time, no actions">
+        <Turn turn={forkPointTurn} inherited />
       </State>
     </ChatFrame>
   )
@@ -120,8 +120,8 @@ export const replyActionB = defineFixture({
       <State name="Not a fork point: a stopped Turn keeps Copy only">
         <Turn turn={forkPointTurn} bar={bars.interrupted} />
       </State>
-      <State name="Inherited row in a fork: no actions">
-        <Turn turn={forkPointTurn} controls={false} />
+      <State name="Inherited row in a fork: the time, no actions">
+        <Turn turn={forkPointTurn} inherited />
       </State>
     </ChatFrame>
   )
@@ -153,14 +153,34 @@ export const markerA = defineFixture({ render: () => <Markers Marker={ForkMarker
 /** Variant B: a well that marks the boundary, with Open and a line saying which Turns are whose. */
 export const markerB = defineFixture({ render: () => <Markers Marker={ForkMarkerWell} /> })
 
+/** Both marker variants in a narrow conversation (the side panel open at the minimum width). */
+export const markerNarrow = defineFixture({
+  render: () => (
+    <div className="flex w-96 flex-col gap-6 bg-chat-canvas px-4 py-6 text-chat-foreground">
+      <State name="A, in the fork">
+        <ForkMarkerLine marker={forkMarkers.fromSource} onOpen={noop} />
+      </State>
+      <State name="A, in the source">
+        <ForkMarkerLine marker={forkMarkers.toFork} onOpen={noop} />
+      </State>
+      <State name="B, in the fork">
+        <ForkMarkerWell marker={forkMarkers.fromSource} onOpen={noop} />
+      </State>
+      <State name="B, in the source">
+        <ForkMarkerWell marker={forkMarkers.toFork} onOpen={noop} />
+      </State>
+    </div>
+  )
+})
+
 // 3. Inherited history in a fork: unsent with an empty composer, and bound with its own Turns.
 
 /** Variant A (recommended): inherited Turns read as ordinary Turns without reply actions. */
 function InheritedPlain() {
   return (
     <>
-      <Turn turn={firstTurn} controls={false} />
-      <Turn turn={forkPointTurn} controls={false} />
+      <Turn turn={firstTurn} inherited />
+      <Turn turn={forkPointTurn} inherited />
     </>
   )
 }
@@ -170,9 +190,9 @@ function InheritedFolded() {
   return (
     <>
       <InheritedHistoryFold count={1} sourceTitle={sourceTitle}>
-        <Turn turn={firstTurn} controls={false} />
+        <Turn turn={firstTurn} inherited />
       </InheritedHistoryFold>
-      <Turn turn={forkPointTurn} controls={false} />
+      <Turn turn={forkPointTurn} inherited />
     </>
   )
 }
@@ -227,6 +247,10 @@ export const inheritedBoundB = defineFixture({
 
 // 6. The source's message that carried a fork brought back.
 
+const longCarried = {
+  forkTitle: 'Ledger migration plan with batching by account and a consistency check after each batch fork'
+}
+
 const uncertain: UserMessageView = {
   ...carryingMessage,
   delivery: 'uncertain',
@@ -253,6 +277,9 @@ export const carriedLineA = defineFixture({
       <State name="Delivery uncertain">
         <UserMessage message={uncertain} lead={<CarriedForkLead carried={carriedFork} />} />
       </State>
+      <State name="A long fork title wraps">
+        <UserMessage message={carryingMessage} lead={<CarriedForkLead carried={longCarried} />} />
+      </State>
     </ChatFrame>
   )
 })
@@ -272,6 +299,9 @@ export const carriedLineB = defineFixture({
       </State>
       <State name="Delivery uncertain">
         <UserMessage message={uncertain} attachments={<CarriedForkAbove carried={carriedFork} />} />
+      </State>
+      <State name="A long fork title wraps">
+        <UserMessage message={carryingMessage} attachments={<CarriedForkAbove carried={longCarried} />} />
       </State>
     </ChatFrame>
   )

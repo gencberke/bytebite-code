@@ -12,29 +12,36 @@ export function forkMarkerLead(marker: ForkMarkerView) {
 
 /** The marker's sentence once the other Session was deleted. */
 export function forkMarkerDeleted(marker: ForkMarkerView) {
-  return marker.direction === 'from' ? 'Forked from a deleted session' : 'Forked to a deleted session'
+  return marker.direction === 'from' ? 'Forked from a deleted Session' : 'Forked to a deleted Session'
 }
 
-/** Variant B's second line: where the boundary between the two histories lies. */
+/**
+ * Variant B's second line: which Turns belong where. In the source the marker sits after the
+ * latest Turn at the time of forking, while the fork may start at an earlier reply, so it says
+ * only what the fork holds. A deleted fork holds nothing to explain, so it has no second line.
+ */
 export function forkMarkerBoundary(marker: ForkMarkerView) {
   if (marker.direction === 'from')
     return marker.title
       ? `The Turns above are from ${marker.title}. This fork's own Turns start here.`
-      : "The Turns above are from the deleted session. This fork's own Turns start here."
-  return 'Turns after this point are not in the fork.'
+      : "The Turns above are from the deleted Session. This fork's own Turns start here."
+  return marker.title ? "The fork holds this Session's Turns up to the reply it was forked from." : undefined
 }
 
 /** The inherited Turns folded behind one line (variant B). */
 export function inheritedFoldLabel(count: number, sourceTitle?: string) {
   const turns = count === 1 ? '1 earlier Turn' : `${count} earlier Turns`
-  return sourceTitle ? `${turns} from ${sourceTitle}` : `${turns} from the deleted session`
+  return sourceTitle ? `${turns} from ${sourceTitle}` : `${turns} from the deleted Session`
 }
 
 export function carriedForkLine(carried: CarriedForkView) {
   return `Brought back from ${carried.forkTitle}`
 }
 
-/** The receipt's note when the message that carried a fork may not have arrived. */
+/**
+ * The receipt's note when the message that carried a fork may not have arrived. It says only what
+ * was attached; whether the provider received it is what is uncertain.
+ */
 export function carriedForkUncertainNote(carried: CarriedForkView) {
-  return `The context from ${carried.forkTitle} went with it and is not sent again.`
+  return `The context from ${carried.forkTitle} was attached to this message and is not attached again.`
 }

@@ -54,7 +54,7 @@ export function ForkReplyAction({ view, onFork, revealed }: ForkReplyActionProps
         busy && 'cursor-default'
       )}
     >
-      {busy ? <Spinner className="h-3.5 w-3.5" /> : <BranchAltIcon />}
+      {busy ? <Spinner /> : <BranchAltIcon />}
     </IconButton>
   )
 }
@@ -83,7 +83,7 @@ export function ForkReplyMenu({
         aria-busy
         className="cursor-default text-chat-foreground-faint"
       >
-        <Spinner className="h-3.5 w-3.5" />
+        <Spinner />
       </IconButton>
     )
   return (
@@ -150,6 +150,7 @@ export function ForkMarkerLine({ marker, onOpen }: ForkMarkerProps) {
  * Session named with Open, and a second line saying which Turns belong where.
  */
 export function ForkMarkerWell({ marker, onOpen }: ForkMarkerProps) {
+  const boundary = forkMarkerBoundary(marker)
   return (
     <section
       data-slot="fork-marker"
@@ -159,7 +160,8 @@ export function ForkMarkerWell({ marker, onOpen }: ForkMarkerProps) {
     >
       <BranchAltIcon aria-hidden="true" className="size-4 shrink-0 text-chat-foreground-faint" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="truncate">
+        {/* A long title wraps rather than being cut, so it needs no tooltip to be read whole. */}
+        <p className="break-words">
           {marker.title ? (
             <>
               <span className="text-chat-foreground-faint">{forkMarkerLead(marker)} </span>
@@ -169,7 +171,7 @@ export function ForkMarkerWell({ marker, onOpen }: ForkMarkerProps) {
             <span className="text-chat-foreground-faint">{forkMarkerDeleted(marker)}</span>
           )}
         </p>
-        <p className="text-xs text-chat-foreground-faint">{forkMarkerBoundary(marker)}</p>
+        {boundary ? <p className="text-xs text-chat-foreground-faint">{boundary}</p> : null}
       </div>
       {marker.title ? (
         <Button variant="outline" size="sm" aria-label={`Open ${marker.title}`} onClick={onOpen}>
@@ -183,7 +185,9 @@ export function ForkMarkerWell({ marker, onOpen }: ForkMarkerProps) {
 /**
  * Variant B of the inherited history: the Turns before the fork point fold behind one quiet line
  * that names where they came from; the fork point's own Turn stays open above the marker.
- * Variant A needs nothing of its own: inherited Turns are ordinary Turns without reply actions.
+ * Variant A needs nothing of its own: inherited Turns are ordinary Turns that keep the reply's
+ * time and drop its actions. The line's chevron shows on hover and focus, as on the Turn line,
+ * since `DisclosureRow` draws it so; at rest the line reads as a quiet heading.
  */
 export function InheritedHistoryFold({
   count,
@@ -213,9 +217,9 @@ export function InheritedHistoryFold({
  */
 export function CarriedForkLead({ carried }: { carried: CarriedForkView }) {
   return (
-    <p data-slot="carried-fork" className="flex items-center gap-1 text-xs text-chat-foreground-faint">
-      <BranchAltIcon aria-hidden="true" className="size-3 shrink-0" />
-      <span className="min-w-0 truncate">{carriedForkLine(carried)}</span>
+    <p data-slot="carried-fork" className="flex items-start gap-1 text-xs text-chat-foreground-faint">
+      <BranchAltIcon aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+      <span className="min-w-0 break-words">{carriedForkLine(carried)}</span>
     </p>
   )
 }
@@ -223,9 +227,9 @@ export function CarriedForkLead({ carried }: { carried: CarriedForkView }) {
 /** Variant B of the carried line: above the bubble, where its attachments sit. */
 export function CarriedForkAbove({ carried }: { carried: CarriedForkView }) {
   return (
-    <p data-slot="carried-fork" className="flex max-w-4/5 items-center gap-1 px-1 text-xs text-chat-foreground-faint">
-      <BranchAltIcon aria-hidden="true" className="size-3 shrink-0" />
-      <span className="min-w-0 truncate">{carriedForkLine(carried)}</span>
+    <p data-slot="carried-fork" className="flex max-w-4/5 items-start gap-1 px-1 text-xs text-chat-foreground-faint">
+      <BranchAltIcon aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+      <span className="min-w-0 break-words">{carriedForkLine(carried)}</span>
     </p>
   )
 }
