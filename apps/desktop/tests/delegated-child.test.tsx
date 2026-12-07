@@ -36,6 +36,7 @@ type Engine = {
   latestTurn(id: string): TurnOverview | null
   changeTurn(turn: TurnOverview): void
   emit(update: EngineUpdate): void
+  decide: (command: { kind: string }) => string | undefined
   items: Map<string, HistoryItem[]>
   controls: Map<string, Partial<Pick<SessionControl, 'pendingRequests' | 'runtimePresent'>>>
   calls: { name: string; args: CallArgs }[]
@@ -450,5 +451,97 @@ test("a delegated child's later Turns load in the Subagents tab, on a budget apa
     app.controller.historyBudget.usage(),
     parentRetained,
     "the child's history counts against a budget of its own, never the parent timeline's"
+  )
+})
+
+test("a refused answer to a delegated child's question shows in the parent it was given from", async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  let parent = engine.addSession('parent', {
+    status: 'working',
+    summary: { title: 'Queue work', workspace: '/projects/queue', provider: 'Codex', runningDelegatedTasks: 1 }
+  })
+  const child = engine.addSession('child', {
+    status: 'working',
+    summary: {
+      title: 'Review',
+      workspace: '/projects/queue',
+      provider: 'Claude',
+      providerInstance: 'claude',
+      createdBySessionId: parent.id,
+      delegatedBy: { parentSessionId: parent.id, taskId: 'task-1' },
+      pendingRequests: 1,
+      pendingQuestions: 1
+    }
+  })
+  const question: ApprovalRequest = {
+    question: {
+      questions: [
+        {
+          id: 'crate',
+          prompt: 'Which crate should I test?',
+          options: [{ id: 'engine', label: 'sphyrna-engine' }],
+          multiSelect: false,
+          allowFreeText: false,
+          optional: false
+        }
+      ],
+      answers: null
+    },
+    id: 'child-question',
+    turnId: engine.latestTurn(child.id)!.id,
+    providerReference: 'question-1',
+    itemId: null,
+    title: 'Which crate?',
+    subject: '',
+    isCommand: false,
+    reason: '',
+    scope: '',
+    details: '',
+    options: [],
+    status: 'pending',
+    selectedOption: null,
+    responseSubmitted: false,
+    uncertain: false
+  }
+  engine.controls.set(child.id, { pendingRequests: [question] })
+  parent = { ...parent, childRequests: [{ sessionId: child.id, itemId: 'entry', requests: 1, questions: 1 }] }
+  engine.snapshot = {
+    ...engine.snapshot,
+    sessions: engine.snapshot.sessions.map((row) => (row.id === parent.id ? parent : row))
+  }
+  // The parent's agent answered first: the user's answer is refused.
+  engine.decide = (command) =>
+    command.kind === 'answerQuestion' ? 'That Request was answered already; the first answer stands.' : undefined
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(parent.id)
+    await settle()
+  })
+  const card = ui.container.querySelector('[data-question-request="child-question"]')
+  assert.ok(card, "the child's question shows in the parent's dock")
+  const choose = (label: RegExp) =>
+    ui.act(async () => {
+      ;[...card!.querySelectorAll<HTMLButtonElement>('button')]
+        .find((button) => label.test(button.textContent!))!
+        .click()
+      await settle()
+    })
+  await choose(/sphyrna-engine/)
+  await choose(/^Submit$/)
+  assert.deepEqual(
+    engine.dispatched
+      .filter((command) => command.kind === 'answerQuestion')
+      .map(({ sessionId, requestId }) => ({ sessionId, requestId })),
+    [{ sessionId: child.id, requestId: 'child-question' }]
+  )
+  assert.match(
+    ui.container.textContent!,
+    /That Request was answered already/,
+    'the refusal shows in the parent, where the answer was given'
   )
 })

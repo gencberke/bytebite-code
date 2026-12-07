@@ -772,7 +772,10 @@ open:
   `deliveryGroupedB` states.
 - **Listing.** The sidebar's mapping leaves out a Session whose
   `delegatedBy` names an active Session; the Session store keeps it, so
-  selection, the composer and notifications work as for any Session.
+  selection, the composer and notifications work as for any Session. Next
+  and previous session follow the sidebar's listing, so they never select
+  such a child. An answer to a child's question given in its parent, when
+  refused, shows its reason in the parent.
 
 ## Messages between Sessions
 
@@ -922,7 +925,11 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
   archive, and Archive when it (they) end(s). An accepted choice closes it;
   a refusal by another blocker stays in it. Closing gives focus back to
   the control that opened the menu, or after Stop and archive, to a
-  neighbouring row. Archive again while a request waits opens the same
+  neighbouring row; so does Archive when they end once the Session's row
+  goes, as when its tasks had ended by then. While it is open the window's
+  shortcuts do nothing behind it, and a connection gap whose snapshot no
+  longer lists the Session closes it. The waiting line's count is the
+  Session's own count of running delegated tasks. Archive again while a request waits opens the same
   choice and says the archive already waits: Archive when they end keeps
   the request, Stop and archive replaces it (decided by the implementing
   session, as the brief asked, 2026-12-07).

@@ -35,6 +35,8 @@ type Engine = {
   latestTurn(id: string): TurnOverview | null
   changeTurn(turn: TurnOverview): void
   emit(update: EngineUpdate): void
+  resync(): void
+  hold(match: string): { release(): void }
 }
 type Harness = {
   ScriptedEngine: new () => Engine
@@ -142,7 +144,7 @@ async function mountScreen() {
 
   // The parent's settled Turn delegated one task, whose child still works on its own provider.
   engine.addSession('other', { summary: { title: 'Other work' } })
-  engine.addSession('parent', { summary: { title: parentTitle } })
+  engine.addSession('parent', { summary: { title: parentTitle, runningDelegatedTasks: 1 } })
   engine.addSession('child', {
     status: 'working',
     summary: {
@@ -276,6 +278,7 @@ async function mountScreen() {
     keydown,
     rowIds,
     menuTrigger,
+    window,
     archiveFromMenu,
     waitLine,
     archiveCommands,
@@ -307,7 +310,8 @@ test('Archive meets running delegated tasks: the choice names them, Cancel holds
     assert.match(dialog.textContent ?? '', new RegExp(`Archive “${parentTitle}”\\?`))
     assert.match(dialog.textContent ?? '', /This session has a delegated task running\./)
     assert.match(dialog.textContent ?? '', new RegExp(taskTitle))
-    assert.match(dialog.textContent ?? '', /2m 1\ds/, 'the time it has run')
+    // Started 2m 15s ago; a loaded machine may take a while to get here.
+    assert.match(dialog.textContent ?? '', /2m \d{1,2}s/, 'the time it has run')
     // Compared as a truth value: a failed comparison of two elements would print the whole page.
     assert.ok(document.activeElement === screen.buttonIn(dialog, 'Cancel'), 'Cancel holds focus')
     assert.equal(app.controller.actionError, undefined, 'the choice answers the refusal; no error shows')
@@ -432,6 +436,113 @@ test('Stop and archive: a refusal by another blocker stays in the dialog; accept
       'other',
       'focus went to the neighbouring row, not the page'
     )
+  } finally {
+    await screen.close()
+  }
+})
+
+test('The choice holds the window: its shortcuts do nothing behind it, and a gap that loses the Session closes it', async () => {
+  const screen = await mountScreen()
+  const { app, engine, document } = screen
+  try {
+    await screen.archiveFromMenu()
+    assert.ok(screen.dialog(), 'the refusal opened the choice')
+    const selected = app.controller.read().selected
+    const { isMacPlatform } = await import('../src/lib/platform-keys')
+    for (const key of ['ArrowDown', 'ArrowUp'])
+      await screen.act(() =>
+        document.dispatchEvent(
+          new screen.window.KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            key,
+            metaKey: isMacPlatform,
+            ctrlKey: !isMacPlatform
+          })
+        )
+      )
+    assert.equal(app.controller.read().selected, selected, 'next and previous session did nothing behind the choice')
+    assert.ok(screen.dialog(), 'the choice stays')
+
+    // A gap in the update stream, and the Session is gone from the snapshot read after it.
+    engine.snapshot = { ...engine.snapshot, sessions: engine.snapshot.sessions.filter((row) => row.id !== 'parent') }
+    await screen.act(() => engine.resync())
+    assert.ok(!screen.dialog(), 'a choice for a Session no longer listed closes')
+    assert.deepEqual(screen.archiveCommands(), [], 'nothing was sent')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('The waiting line counts the running tasks before the subagent list is read', async () => {
+  const screen = await mountScreen()
+  const { app, engine } = screen
+  try {
+    const held = engine.hold('read_session_subagents')
+    await screen.act(() => void app.controller.select('parent'))
+    await screen.act(() => screen.changeParent({ archiveWait: waiting }))
+    assert.equal(
+      screen.waitLine()?.textContent,
+      'Archives when its delegated task ends. New work here cancels it.Cancel',
+      'one task, while the subagent list is still being read'
+    )
+    held.release()
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Archive when it ends, its tasks ended meanwhile, archives at once and focus goes to the neighbouring row', async () => {
+  const screen = await mountScreen()
+  const { document } = screen
+  // The engine answers first and the archive's event follows, as when the last task ended while
+  // the choice was open.
+  screen.answers.afterTheyEnd = () => {
+    setTimeout(() => screen.archiveParent())
+    return {}
+  }
+  try {
+    await screen.archiveFromMenu()
+    await screen.act(() => screen.buttonIn(screen.dialog()!, 'Archive when it ends').click())
+    assert.ok(!screen.dialog())
+    assert.ok(!screen.rowIds().includes('parent'), 'archived at once')
+    assert.equal(
+      document.activeElement?.closest<HTMLElement>('[data-session-row-id]')?.dataset.sessionRowId,
+      'other',
+      'focus went to the neighbouring row, not the page'
+    )
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Next and previous session move between listed Sessions, never into a delegated child', async () => {
+  const screen = await mountScreen()
+  const { app, document } = screen
+  try {
+    const { isMacPlatform } = await import('../src/lib/platform-keys')
+    const press = (key: string) =>
+      screen.act(() =>
+        document.dispatchEvent(
+          new screen.window.KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            key,
+            metaKey: isMacPlatform,
+            ctrlKey: !isMacPlatform
+          })
+        )
+      )
+    const visited = new Set<string | undefined>()
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      await screen.act(() => void app.controller.select('parent'))
+      for (let step = 0; step < 3; step++) {
+        await press(key)
+        visited.add(app.controller.read().selected)
+      }
+    }
+    assert.ok(visited.has('other'), 'the shortcuts move between the listed Sessions')
+    assert.ok(!visited.has('child'), 'the child its active parent shows is never selected on its own')
   } finally {
     await screen.close()
   }

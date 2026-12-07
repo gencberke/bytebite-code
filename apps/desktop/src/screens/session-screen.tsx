@@ -193,7 +193,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
     }
   })
   const inspection = useAttachmentInspection(controller, selected, settingsOpen)
-  const shortcutsEnabled = !settingsOpen && !inspection.target
+  const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
+  // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
+  const shortcutsEnabled = !settingsOpen && !inspection.target && !archiveChoice
   useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
   useSessionShortcuts(controller, {
     selected,
@@ -284,7 +286,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   const settingsCovered = settingsOpen && !!controller.source.providers
-  const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   const modalCovered =
     settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
 

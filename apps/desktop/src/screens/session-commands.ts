@@ -4,12 +4,16 @@ import { rememberMenuOpener, rememberSessionNeighbors } from '@/components/sessi
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { activitySections, localDayStart } from './activity-sections'
-import { orderedProjects, orderedSessions } from './session-list-mapping'
+import { listedSessions, orderedProjects, orderedSessions } from './session-list-mapping'
 import { chooseSidebar } from './sidebar-preferences'
 
-/** The Sessions in the order the sidebar lists them, in the view it shows. */
+/**
+ * The Sessions in the order the sidebar lists them, in the view it shows: a delegated child its
+ * active parent leads to is not among them (D-77, sixth outside review).
+ */
 function sidebarOrder(controller: SessionController) {
-  const { sessions, projects } = controller.sidebar.read()
+  const { sessions: all, projects } = controller.sidebar.read()
+  const sessions = listedSessions(all)
   const preferences = controller.source.sidebarPreferences?.read()
   if (preferences?.view === 'activity')
     return activitySections(

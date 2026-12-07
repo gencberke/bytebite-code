@@ -97,7 +97,11 @@ export function OpenSessionTimeline({
   const archiveWaitAt =
     archiveWait && turns.some((row) => row.id === archiveWait.turnId) ? archiveWait.turnId : undefined
   const archiveWaitLine = archiveWait ? (
-    <SessionArchiveWait wait={archiveWait} onCancel={() => void controller.cancelArchiveWait(session.id)} />
+    <SessionArchiveWait
+      wait={archiveWait}
+      running={session.runningDelegatedTasks ?? 0}
+      onCancel={() => void controller.cancelArchiveWait(session.id)}
+    />
   ) : null
   return (
     <SessionBackgroundTasks.Provider value={controller}>

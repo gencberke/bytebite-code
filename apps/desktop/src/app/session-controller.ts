@@ -314,6 +314,10 @@ export class SessionController {
             ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
             : {})
         })
+        // A gap can hide the archive or deletion of the Session an archive choice was asked for.
+        const choice = this.archiveChoice.read()
+        if (choice && !snapshot.sessions.some((session) => session.id === choice.sessionId))
+          this.archiveChoice.forget(choice.sessionId)
         if (replaceHistory) {
           // A Session selected during the renewal read its control before this
           // snapshot; retire that read like the one the gap interrupted.
@@ -877,7 +881,9 @@ export class SessionController {
   answerQuestion = async (request: QuestionRequest) => {
     const source = this.source.conversation
     if (this.closed || !source) return
-    const target = sessionTarget(request.sessionId)
+    // A delegated child's question is answered from its parent: the refusal shows where it was
+    // given, the open Session, not in the child the window does not show (sixth outside review).
+    const target = this.composerTarget()
     try {
       const receipt = await source.answer(request.id, this.questionDraft(request).answers, this.commandId())
       // An accepted retry clears the error its failed dispatch left, as other actions do.
@@ -890,7 +896,7 @@ export class SessionController {
     const source = this.source.conversation
     const question = source?.read().questions.find((request) => request.id === id)
     if (this.closed || !source?.cancel || !question?.canCancel) return
-    const target = sessionTarget(question.sessionId)
+    const target = this.composerTarget()
     try {
       const receipt = await source.cancel(id, this.commandId())
       if (!receipt.accepted) this.setActionError(target, receipt.error ?? 'Cancellation rejected')

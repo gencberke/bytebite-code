@@ -92,8 +92,18 @@ export class ArchiveChoice {
     if (this.state !== choice) return
     this.choosing = false
     if (receipt?.accepted) {
-      // Stopped and archived, the Session's row leaves the sidebar: a neighbour takes focus.
-      this.end(tasks === 'stopThem' ? this.focus?.neighbors : this.focus?.opener)
+      const focus = this.focus
+      // Stopped and archived, the Session's row leaves the sidebar: a neighbour takes focus. Archive
+      // when they end archives at once when none runs any more by then, so focus goes back to what
+      // opened the menu, and to a neighbour once the row has gone (sixth outside review).
+      this.end(
+        tasks === 'stopThem'
+          ? focus?.neighbors
+          : () => {
+              focus?.opener?.()
+              focus?.neighbors?.()
+            }
+      )
       return
     }
     this.publish({ ...choice, refusal: refusal ?? '' })
