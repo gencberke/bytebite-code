@@ -1142,7 +1142,9 @@ async fn read_turn_frames(
     loop {
         let incoming = tokio::select! {
             biased;
-            control=controls.recv(), if !stopping => Incoming::Control(control),
+            // Controls stay read while stopping, so Quit is not held up by
+            // Stop's deadline (GEN-298, sixth outside review).
+            control=controls.recv() => Incoming::Control(control),
             _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
             _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
             frame=async {
@@ -1168,6 +1170,12 @@ async fn read_turn_frames(
                 return Err("Claude ended without a result".into());
             }
             Incoming::Control(control) => match control {
+                // Stop was sent; nothing is answered after it.
+                Some(
+                    ProviderControl::Interrupt
+                    | ProviderControl::Answer { .. }
+                    | ProviderControl::AnswerQuestion { .. },
+                ) if stopping => {}
                 Some(ProviderControl::Interrupt) => {
                     // A child outlives Stop when it runs in the background; its open request
                     // is denied now, since clearing it leaves nothing to deny when Stop settles.

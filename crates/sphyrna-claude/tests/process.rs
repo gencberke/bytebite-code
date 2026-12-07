@@ -272,6 +272,39 @@ async fn stop_without_terminal_settles_after_deadline() {
     }
     task.await.unwrap().unwrap();
 }
+/// Quit after a Stop Claude never answers ends the Turn at once: Stop's 3 s
+/// deadline does not hold up shutdown, and the process, still working, is
+/// asked to end at once (GEN-298, sixth outside review).
+#[tokio::test]
+async fn quit_after_stop_does_not_wait_for_the_stop_deadline() {
+    let f = Fixture::new("interrupt-no-terminal");
+    let (controls, mut events, task) = f.start();
+    loop {
+        if matches!(next(&mut events).await, ProviderEvent::ItemDelta { .. }) {
+            break;
+        }
+    }
+    controls.send(ProviderControl::Interrupt).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let quit = std::time::Instant::now();
+    controls.send(ProviderControl::Shutdown).unwrap();
+    timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        quit.elapsed() < Duration::from_secs(2),
+        "shutdown waited {:?}",
+        quit.elapsed()
+    );
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, ProviderEvent::Terminal { .. }),
+            "the Turn was left to shutdown: {event:?}"
+        );
+    }
+}
 #[tokio::test]
 async fn setup_is_passive_and_reports_catalog() {
     let f = Fixture::new("text");
