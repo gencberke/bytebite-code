@@ -119,10 +119,14 @@ text.
   steer) gets that reason and starts no catalog read.
 - Quitting asks running catalog reads to stop and waits for them alongside the
   rest of shutdown, at most 2 seconds, so a read that cleans up in time closes
-  what it started (Antigravity its probe conversation). A read still running
-  then, or when Quit's own limit ends shutdown first, is aborted: its provider
-  process ends with it, and an Antigravity probe conversation it had not
-  closed may stay in agy's history.
+  what it started (Antigravity its probe conversation). A stopped OpenCode read
+  opens no conversation, and has 1.2 s in all to learn and remove one it
+  opened, so it ends inside the wait. A read still running then is aborted
+  and Quit waits for the abort: its provider process ends with it, a Claude
+  one after its exit grace ([Claude spec](claude-code.md#ending-a-claude-process)),
+  and an Antigravity probe conversation it had not closed may stay in agy's
+  history (GEN-298, GEN-302, sixth outside review). One still running when
+  Quit's own limit ends shutdown first is aborted without that wait.
 - `CommandCatalogChanged(catalog)` is published on every change of state or
   entries, and `CommandCatalogRemoved(instance, folder)` when one is let go.
 - Send, queue and `EditQueuedMessage` carry the Skill selection beside the text

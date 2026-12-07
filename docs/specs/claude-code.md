@@ -218,19 +218,35 @@ itself before the owned job's kill sweep, which still ends every descendant:
 
 | Process | How it ends |
 | --- | --- |
-| Idle: a check's or usage read's runtime after its answer, a slash-menu read's runtime, a Turn runtime released, closed as quiet or stale, replaced for a launch setting or closed at Quit while no Turn is working; a probe or title request past its own end | Close stdin. Up to 3 s for it to exit, then SIGTERM to every process of its job, up to 2 s more, then the kill sweep (at most 2 s). |
+| Idle: a check's or usage read's runtime after its answer, a slash-menu read's runtime, a Turn runtime released, closed as quiet or stale, replaced for a launch setting or closed at Quit while no Turn is working; a title request past its own end | Close stdin. Up to 3 s for it to exit, then SIGTERM to every process of its job, up to 2 s more, then the kill sweep (at most 2 s). |
+| A version or `auth status` probe past its own end | It reads no input, so closing stdin asks nothing: SIGTERM at once, up to 2 s, then the kill sweep. |
 | Working: a Turn that ended without Claude confirming it stopped (an unanswered Stop, Quit or a failure during the Turn) | Closing stdin does not end it, so it gets SIGTERM at once and the 700 ms the app gave it before, then the kill sweep. |
-| Cancelled work, such as a check aborted at Quit | The kill sweep at once. |
+| Cancelled work, such as a check or usage read aborted at Quit, Recheck or Rename | SIGTERM at once, up to 2 s (700 ms for a working runtime), then the kill sweep. |
 | Sign-in | It ends by itself when the browser returns; a cancelled sign-in is ended at once. |
 
 The waits run on a blocking thread while the process's output is drained,
-never under the engine lock. A Stop Claude confirms keeps the runtime and ends
-no process. A Turn settles before its runtime is released, so an unanswered
-Stop still settles Interrupted at its 3 s deadline; a follow-up then waits for
-that cleanup as before, at most 700 ms and the kill sweep. Quit's worst case,
-7 s, fits its 10 s limit. A version or `auth status` probe and a title request
-have usually exited by the time their cleanup runs, so their grace applies
-only after a timeout or a failed read.
+never under the engine lock. While SIGTERM's grace runs, the app watches only
+the processes it signalled and looks for new ones in the job once they are
+gone, since searching the job asks about every process on the Mac. A cleanup
+whose caller is cancelled mid-way still finishes before that caller does, so
+whatever awaited the cancelled work waits for the process too. A Stop Claude
+confirms keeps the runtime and ends no process. A Turn settles before its
+runtime is released, so an unanswered Stop still settles Interrupted at its
+3 s deadline; a follow-up then waits for that cleanup as before, at most
+700 ms and the kill sweep. Quit after an unanswered Stop does not wait for
+that deadline: the Turn ends at once and its process is ended as a working
+one. A version or `auth status` probe and a title request have usually
+exited by the time their cleanup runs, so their grace applies only after a
+timeout or a failed read.
+
+Quit's worst case for a Claude process is 7 s, inside its 10 s limit: a
+runtime's 3 s, 2 s and 2 s sweep. A slash menu read Quit stopped is let end
+the same way; Quit waits 2 s for it, then aborts it and waits for the abort,
+which lets its process's cleanup finish within the same 7 s from the stop.
+Cancelled checks and usage reads take at most 2 s and the sweep (GEN-298,
+sixth outside review). Every line the app writes to Claude's input reaches it
+whole, also when the wait writing it is dropped, as the idle wait's refusal
+of a request is whenever the engine takes an event.
 
 Claude's background roster and task notifications update a separate Session
 task even during live settings acknowledgement and after the originating Turn
@@ -385,7 +401,7 @@ labels.
 | Failure | Required behavior |
 | --- | --- |
 | Executable missing or not runnable | Check reports it with the path searched: an installed provider lists every searched folder, a configured executable names its path. Send refused. |
-| Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. |
+| Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. A status without `loggedIn` is an invalid status, not a sign-out (GEN-298, sixth outside review). |
 | Older release | Dismissible warning. Work proceeds under the normal protocol checks. |
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
 | Live setting refused or unacknowledged after 15 seconds | Keep the prompt unsent. Replace an unpinned runtime and resume the Turn, or fail the Turn with the enforcement-conflict message and preserve the pinned runtime. |

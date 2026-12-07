@@ -249,8 +249,11 @@ Cleanup removes a record only after confirmed coalition/job cleanup; failure
 keeps it and blocks new work. A provider can give its jobs an exit grace (Claude
 does, [GEN-298](https://linear.app/gencberke/issue/GEN-298)): async cleanup then
 waits a bounded time for the root to exit after its input closed, sends SIGTERM
-to the job and waits again before the kill sweep. Cleanup after a cancellation
-and Drop still kill at once. A failed async cleanup retries on a blocking
+to the job and waits again before the kill sweep; a probe's job, which reads
+no input, goes straight to SIGTERM. Drop after a cancellation sends such a job
+SIGTERM and its wait before the sweep; other jobs are killed at once. An async
+cleanup whose caller is cancelled mid-way still finishes before the caller's
+task does. A failed async cleanup retries on a blocking
 thread even when its caller is canceled before taking the result. Launch
 reaping runs outside the engine lock, so history is readable immediately.
 Until reaping succeeds, setup and sends are

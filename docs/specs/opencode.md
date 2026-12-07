@@ -224,20 +224,28 @@ What the adapter does:
   Turns is refused, since no Turn can answer it (GEN-68); the refusal reaches
   OpenCode whole even when the engine interrupts the wait, as every line the
   client writes does (outside review 5). The runtime remembers the 256
-  children that ended last, as the engine does, and forgets older ones.
+  children that ended last, as the engine does, and forgets older ones; a
+  forgotten child that works again is carried by a task named apart from
+  every earlier one (outside review 6). A Turn that fails or closes its
+  runtime carries no child: its process ends, and the Turn's settling ends
+  each child still working unknown (outside review 6).
 - **Stop closes the process when children are open** (owner, D-76). OpenCode's
   cancel cannot end a child, so a Stop while any child is open sends no
   `session/cancel`: every open child ends Stopped (its open calls
   interrupted), the Turn settles Interrupted and the runtime closes, which
   ends `opencode acp` and the children's work below it. The next Turn opens a
   new runtime that reopens the conversation with `session/load`. A Stop with
-  no child open still cancels the prompt and keeps the runtime. A Stop that
+  no child open still cancels the prompt and keeps the runtime, unless a
+  child is created before the cancelled prompt's result: that child outlives
+  the cancel too, so it ends Stopped and the runtime closes (outside
+  review 6). A Stop that
   arrives after a later Turn's settings were applied and before its prompt
   was written ends the open children the same way, writing no prompt
   (outside review 5). Stopping a child's background task between Turns does
   the same: every open child ends Stopped, their tasks end, and the runtime
   closes once they have; one process carries all of them, so one cannot be
-  stopped alone. Whichever Stop ends them, every task carrying a child ends
+  stopped alone. A task's Stop that arrives after every child has ended
+  changes nothing and keeps the runtime (outside review 6). Whichever Stop ends them, every task carrying a child ends
   Stopped, as the user stopped it, never Exited (outside review 5).
 - The conversation's own reply after a child ends, arriving between Turns,
   is not shown (no prompt and no end signal carry it). It is in OpenCode's
@@ -342,6 +350,7 @@ The differences:
 | Running or Waiting | Stop with a child open | Ready | No `session/cancel`: every open child ends Stopped with its task, the Turn settles Interrupted and the runtime closes, ending `opencode acp` and the children's work (D-76). The next Turn loads the conversation in a new runtime |
 | Ready, the next Turn's settings applied | Stop before its prompt with a child open | Ready (runtime closed) | No prompt is written; as for a Stop with a child open (outside review 5) |
 | Running or Waiting | Stop with no child open | Stopping | `session/cancel` sent. OpenCode withdraws open requests itself with `$/cancel_request`; the adapter marks them cancelled and writes no answer to a withdrawn request |
+| Stopping | The prompt ends while a child created after the cancel works | Ready (runtime closed) | The child ends Stopped with its task, as for a Stop with a child open (outside review 6) |
 | Stopping | `session/request_permission` or `elicitation/create` already sent before the cancel arrived | Stopping | Not shown and not answered, since OpenCode withdraws it with `$/cancel_request` like any open request; one still open at the prompt result is answered cancelled there (GEN-302, outside review 3) |
 | Stopping | `session/update` | Stopping | Read as while Running: OpenCode fails the calls the cancel ended ("Command interrupted by the user", observed), and a call failed after Stop shows interrupted, as T3 Code shows it |
 | Waiting | `$/cancel_request` for a shown Request without a Stop | Running | The Request closes as withdrawn |
@@ -375,7 +384,7 @@ stays declined. A shutdown leaves them to startup recovery.
 | Other tool calls | Tool activity, titled from `title` |
 | `usage_update {used, size, cost}` | Latest context usage. The cost is not shown |
 | Prompt result `usage` | Turn usage (source `openCodePromptResult`), complete for a completed Turn and partial for a stopped one. OpenCode counts it for the Turn alone (`usage.turn`, summed over the Turn's steps). Its `inputTokens` leave out cached reads and cache writes and its `outputTokens` leave out thinking (read from the 2.4.5 bundle, where input is `nonCachedInputTokens` and output the visible output; the cache-read part confirmed live), so input is `inputTokens + cachedReadTokens + cachedWriteTokens` and output `outputTokens + thoughtTokens`, with reads, writes and thinking as their subsets (GEN-302, 2026-12-07) |
-| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind. A runtime passes on each list its conversation reports: when it opens, during a Turn and between Turns, whenever OpenCode's commands or Skills change. The list holds OpenCode's commands, `compact` and the Skills it found, by name and without saying which are Skills, so every entry is a command, sent as `/name` text, which OpenCode runs (read from the 2.4.5 bundle; GEN-302 slice 6) |
+| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind; a stopped read opens no conversation and has 1.2 s in all to learn and remove one it opened, inside Quit's 2 s wait for it (outside review 6). A runtime passes on each list its conversation reports: when it opens, during a Turn and between Turns, whenever OpenCode's commands or Skills change. The list holds OpenCode's commands, `compact` and the Skills it found, by name and without saying which are Skills, so every entry is a command, sent as `/name` text, which OpenCode runs (read from the 2.4.5 bundle; GEN-302 slice 6) |
 | `config_option_update` | No item |
 
 Tool text is bounded as for the other adapters.

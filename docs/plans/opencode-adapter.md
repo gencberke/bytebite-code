@@ -853,6 +853,29 @@ Questions A and B are decided (see
 
 ## Implementation review
 
+- **Sixth outside review (2026-12-08,
+  `artifacts/night-shift/gemini-review-6.md`, local), process, transport and
+  adapter part:** fixed with a test that failed before each behaviour fix:
+  a request dropped mid-write spends its JSON-RPC id, so the next request
+  never shares it; the ACP and Claude idle waits send what a dropped write
+  left before waiting, keep one process-check timer across waits, and
+  Claude's input frames stay whole as ACP's do; a write the agent never
+  takes keeps its stderr detail; a stale task Stop no longer marks a reused
+  OpenCode runtime stopped for good; a failed or closing Turn carries no
+  child; a child created after Stop's cancel ends with that Stop; a Stop
+  before the prompt marks its runtime closing before the Turn settles, so
+  it never evicts a quiet runtime; a forgotten child working again gets a
+  task of its own; a stopped list read opens no conversation and ends
+  inside Quit's 2 s wait (2.74 s before with a slow removal). The Quit and
+  Claude process findings (GEN-298) are in the
+  [Claude spec](../specs/claude-code.md#ending-a-claude-process). A written
+  line no longer keeps its buffer (4 MiB to at most 64 KiB). Refuted: the
+  per-call idle timer's cost (a timer is microseconds; the real fault was
+  the check put off, fixed). Left: the blanket `CLAUDE_CODE_*` filter,
+  which makes a terminal start match a Dock start; narrowing it to the
+  agent session's own variables is the owner's choice. The delegated-task,
+  desktop, `task_answer` and agent endpoint findings belong to GEN-69 and
+  GEN-300.
 - **Fifth outside review (2026-12-07,
   `artifacts/night-shift/gemini-review-5.md`, local), OpenCode part:**
   fixed with a test that failed before each behaviour fix: every line the
