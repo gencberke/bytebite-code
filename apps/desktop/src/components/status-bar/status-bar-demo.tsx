@@ -22,6 +22,8 @@ export type StatusBarDemoProps = {
   planned?: boolean
   /** Pending (GEN-44): the system refused Keep awake's assertion, with this reason. */
   keepAwakeFailure?: string
+  /** Pending (GEN-44): the resource popover's shared runtime as a row (A) or a group (C). */
+  sharedRuntime?: 'row' | 'group'
 }
 
 export function StatusBarDemo({
@@ -33,7 +35,8 @@ export function StatusBarDemo({
   resourcesOpen,
   keepAwakeOpen,
   planned = false,
-  keepAwakeFailure
+  keepAwakeFailure,
+  sharedRuntime
 }: StatusBarDemoProps) {
   const [mode, setMode] = useState<KeepAwakeMode>(initialMode)
   // A refused assertion holds nothing, whatever the mode asks for.
@@ -43,7 +46,12 @@ export function StatusBarDemo({
       <ProviderUsageIndicator usage={usage} onRefresh={() => undefined} defaultOpen={usageOpen} />
       {planned ? (
         <>
-          <ResourceUsageIndicator usage={resources} onOpenSession={() => undefined} defaultOpen={resourcesOpen} />
+          <ResourceUsageIndicator
+            usage={resources}
+            onOpenSession={() => undefined}
+            defaultOpen={resourcesOpen}
+            sharedRuntime={sharedRuntime}
+          />
           <KeepAwakeMenu
             keepAwake={{ mode, active, failure: keepAwakeFailure }}
             onModeChange={setMode}

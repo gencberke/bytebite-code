@@ -44,10 +44,12 @@ const resourceB = (usage: Parameters<typeof ResourceVariantBDemo>[0]['usage']) =
     )
   })
 
-// 9. Resource popover. Variant A (recommended): CPU waits as a dash, a shared runtime is one row
-// naming its Sessions that opens nothing, partial and uncounted-window are quiet notes under the
-// rows, a failed read replaces the rows. Variant B: states as lines under the header, no CPU
-// column until measured, a shared runtime as a group whose Sessions each open.
+// 9. Resource popover. Variant A: CPU waits as a dash, a shared runtime is one row naming its
+// Sessions that opens nothing, partial and uncounted-window are quiet notes under the rows, a
+// failed read replaces the rows. Variant B: states as lines under the header, no CPU column until
+// measured, a shared runtime as a group whose Sessions each open. Variant C: A with B's shared
+// runtime group; it differs from A only in that state. The agent that drew them recommends A,
+// the design review C; the owner chooses.
 
 export const resourcesFirstSampleA = resourceA(firstSampleUsage)
 export const resourcesSharedRuntimeA = resourceA(sharedRuntimeUsage)
@@ -55,13 +57,23 @@ export const resourcesPartialA = resourceA(partialUsage)
 export const resourcesReadFailedA = resourceA(readFailedUsage)
 export const resourcesWindowExcludedA = resourceA(windowExcludedUsage)
 
+/** Variant C: A with B's shared-runtime group, every Session named and openable, figures not split. */
+export const resourcesSharedRuntimeC = defineFixture({
+  width: 800,
+  render: () => (
+    <Frame>
+      <StatusBarDemo planned resources={sharedRuntimeUsage} resourcesOpen sharedRuntime="group" />
+    </Frame>
+  )
+})
+
 export const resourcesFirstSampleB = resourceB(firstSampleUsage)
 export const resourcesSharedRuntimeB = resourceB(sharedRuntimeUsage)
 export const resourcesPartialB = resourceB(partialUsage)
 export const resourcesReadFailedB = resourceB(readFailedUsage)
 export const resourcesWindowExcludedB = resourceB(windowExcludedUsage)
 
-// 10. Keep awake refused. Variant A (recommended): the cup's dot turns to the warning tone, the
+// 10. Keep awake refused. Variant A (recommended): a small warning mark takes the dot's place, the
 // tooltip and the menu header read "Agent · Failed", and the reason sits under the header.
 // Variant B: the whole cup in the warning tone and a well with the reason opening the menu.
 

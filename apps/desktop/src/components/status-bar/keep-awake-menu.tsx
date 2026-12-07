@@ -1,4 +1,5 @@
-import { CoffeeIcon } from '@/components/ui/icons'
+import { useId } from 'react'
+import { CoffeeIcon, WarningIcon } from '@/components/ui/icons'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,18 +39,21 @@ export function keepAwakeStatus(keepAwake: KeepAwakeView) {
 }
 
 /** Pending (GEN-44): what a refused assertion means, and when it is tried again. */
-export const keepAwakeFailedTitle = 'Could not keep this Mac awake'
+export const keepAwakeFailedTitle = 'Could not keep this computer awake'
 export const keepAwakeRetryNote = 'ByteBite Code tries again when the mode or the running work changes.'
 
 /**
  * Keeps the computer from sleeping (orca-screens.md, answer 15), as a coffee cup in the status
  * bar after Capy. The cup brightens and carries a dot while the computer is kept awake; the
- * tooltip and the menu name the mode. Pending (GEN-44, variant A): when the system refuses, the
- * dot turns to the warning tone, the status reads Failed and the menu says why under its header.
+ * tooltip and the menu name the mode. Pending (GEN-44, variant A): when the system refuses, a
+ * small warning mark takes the dot's place (a shape of its own, not only a color, as the failed
+ * provider update has), the status reads Failed and the menu says why under its header; the menu
+ * names that reason as its description.
  */
 export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwakeMenuProps) {
   const status = keepAwakeStatus(keepAwake)
   const failed = keepAwake.failure !== undefined
+  const reasonId = useId()
   return (
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
       <DropdownMenuTrigger asChild>
@@ -61,25 +65,33 @@ export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwak
         >
           <span className="relative flex">
             <CoffeeIcon />
-            {keepAwake.active || failed ? (
+            {failed ? (
+              <WarningIcon
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 size-2.5 rounded-xs bg-sidebar text-status-warning-text"
+              />
+            ) : keepAwake.active ? (
               <span
                 aria-hidden="true"
-                className={cn(
-                  'absolute -top-0.5 -right-0.5 size-1.5 rounded-full',
-                  failed ? 'bg-status-warning' : 'bg-sidebar-foreground'
-                )}
+                className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-sidebar-foreground"
               />
             ) : null}
           </span>
         </StatusBarIcon>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-72" onFocusOutside={defaultOpen ? stayOpen : undefined}>
+      <DropdownMenuContent
+        side="top"
+        align="end"
+        className="w-72"
+        aria-describedby={failed ? reasonId : undefined}
+        onFocusOutside={defaultOpen ? stayOpen : undefined}
+      >
         <DropdownMenuLabel className="flex items-center justify-between gap-3">
           <span className="whitespace-nowrap">Keep computer awake</span>
           <span className={cn('font-normal whitespace-nowrap', failed && 'text-status-warning-text')}>{status}</span>
         </DropdownMenuLabel>
         {failed ? (
-          <div role="status" className="flex flex-col gap-0.5 px-2 pb-1.5 text-xs">
+          <div id={reasonId} role="status" className="flex flex-col gap-0.5 px-2 pb-1.5 text-xs">
             <p className="text-foreground">{keepAwakeFailedTitle}</p>
             <p className="text-muted-foreground">
               {keepAwake.failure} {keepAwakeRetryNote}

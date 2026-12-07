@@ -10,6 +10,12 @@ type ResourceUsageIndicatorProps = {
   onOpenSession: (sessionId: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
+  /**
+   * Pending (GEN-44): how a runtime several Sessions share is drawn. `row` (variant A): one row
+   * naming its Sessions that opens nothing. `group` (variant C): its figures on a heading, and
+   * each of its Sessions a row of its own that opens it, with no figures, since use is not split.
+   */
+  sharedRuntime?: 'row' | 'group'
 }
 
 /** CPU before a second reading exists: never 0% (GEN-44). */
@@ -18,10 +24,14 @@ const notMeasured = '—'
 /** The readout's figures for its icon: `CPU · memory`, or that the read failed. */
 function summary(usage: ResourceUsageView) {
   if (usage.readError) return { label: 'Resource usage could not be read', tooltip: 'Resources · Could not read' }
-  const cpu = usage.cpuLabel ?? notMeasured
+  if (usage.cpuLabel === undefined)
+    return {
+      label: `Resource usage: memory ${usage.memoryLabel}, CPU not measured yet`,
+      tooltip: `Resources · ${usage.memoryLabel}`
+    }
   return {
-    label: `Resource usage: CPU ${usage.cpuLabel ?? 'not measured yet'}, memory ${usage.memoryLabel}`,
-    tooltip: `Resources · CPU ${cpu} · ${usage.memoryLabel}`
+    label: `Resource usage: CPU ${usage.cpuLabel}, memory ${usage.memoryLabel}`,
+    tooltip: `Resources · CPU ${usage.cpuLabel} · ${usage.memoryLabel}`
   }
 }
 
@@ -49,7 +59,7 @@ function Figures({ cpuLabel, memoryLabel }: { cpuLabel?: string; memoryLabel: st
 function notes(usage: ResourceUsageView) {
   if (usage.readError) return []
   return [
-    usage.cpuLabel === undefined ? 'CPU shows after a second reading.' : undefined,
+    usage.cpuLabel === undefined ? 'CPU shows after the next reading.' : undefined,
     usage.unreadProcesses
       ? `${usage.unreadProcesses === 1 ? '1 process' : `${usage.unreadProcesses} processes`} could not be read, so these figures may be low.`
       : undefined,
@@ -63,7 +73,12 @@ function notes(usage: ResourceUsageView) {
  * Sessions share is one row naming them that opens nothing, a partial read and an uncounted window
  * are quiet notes under the rows, and a failed read replaces the rows with its reason.
  */
-export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: ResourceUsageIndicatorProps) {
+export function ResourceUsageIndicator({
+  usage,
+  onOpenSession,
+  defaultOpen,
+  sharedRuntime = 'row'
+}: ResourceUsageIndicatorProps) {
   const { label, tooltip } = summary(usage)
   const runtimes = usage.runtimes ?? []
   const footer = notes(usage)
@@ -83,8 +98,9 @@ export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: Re
         <div className="flex items-baseline justify-between gap-3 px-3 pt-3 pb-1">
           <span className="font-medium text-muted-foreground">Resources</span>
           {usage.readError ? null : (
+            // The first sample names only what it has; the note below says when CPU follows.
             <span className="text-muted-foreground tabular-nums">
-              CPU {usage.cpuLabel ?? notMeasured} · {usage.memoryLabel}
+              {usage.cpuLabel === undefined ? usage.memoryLabel : `CPU ${usage.cpuLabel} · ${usage.memoryLabel}`}
             </span>
           )}
         </div>
@@ -106,18 +122,39 @@ export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: Re
                 </RowButton>
               </li>
             ))}
-            {runtimes.map((runtime) => (
-              <li key={runtime.id} className="flex items-start gap-2 rounded-md px-2 py-1.5">
-                <ProviderMark provider={runtime.provider} className="mt-0.5" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-foreground">{runtime.provider.name} runtime</span>
-                  <span className="truncate text-muted-foreground">
-                    {runtime.sessions.map((session) => session.title).join(', ')}
+            {runtimes.map((runtime) =>
+              sharedRuntime === 'group' ? (
+                <li key={runtime.id} className="flex flex-col">
+                  <div className="flex min-h-control-sm items-center gap-2 px-2 text-muted-foreground">
+                    <ProviderMark provider={runtime.provider} />
+                    <span className="min-w-0 flex-1 truncate">
+                      {runtime.provider.name} · shared by {runtime.sessions.length}
+                    </span>
+                    <Figures cpuLabel={runtime.cpuLabel} memoryLabel={runtime.memoryLabel} />
+                  </div>
+                  <ul className="flex flex-col">
+                    {runtime.sessions.map((session) => (
+                      <li key={session.id}>
+                        <RowButton variant="menu" onClick={() => onOpenSession(session.id)} className="pl-8 text-xs">
+                          <span className="min-w-0 flex-1 truncate text-foreground">{session.title}</span>
+                        </RowButton>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ) : (
+                <li key={runtime.id} className="flex items-start gap-2 rounded-md px-2 py-1.5">
+                  <ProviderMark provider={runtime.provider} className="mt-0.5" />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-foreground">{runtime.provider.name} runtime</span>
+                    <span className="truncate text-muted-foreground">
+                      {runtime.sessions.map((session) => session.title).join(', ')}
+                    </span>
                   </span>
-                </span>
-                <Figures cpuLabel={runtime.cpuLabel} memoryLabel={runtime.memoryLabel} />
-              </li>
-            ))}
+                  <Figures cpuLabel={runtime.cpuLabel} memoryLabel={runtime.memoryLabel} />
+                </li>
+              )
+            )}
           </ul>
         )}
         {footer.length ? (
