@@ -1615,10 +1615,13 @@ async fn read_turn(
                             }
                             // The app's own tools never ask, in any mode (GEN-300,
                             // decision 1). Plan mode asks for them past the
-                            // allowed-tools rule, so the adapter allows them there.
-                            // Elsewhere only a user's own ask rule sends one here,
-                            // and that is shown as a normal approval.
-                            if matches!(mode, Mode::Plan)
+                            // allowed-tools rule, so the adapter allows them there,
+                            // once this Turn's mode and workspace are verified: a
+                            // background child's request before `init` is shown as
+                            // a normal approval. Elsewhere only a user's own ask
+                            // rule sends one here, and that is shown the same way.
+                            if verified
+                                && matches!(mode, Mode::Plan)
                                 && launch.agent_endpoint.is_some()
                                 && native["tool_name"]
                                     .as_str()

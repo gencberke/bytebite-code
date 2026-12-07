@@ -794,6 +794,12 @@ impl Peer {
         {
             // The background child reports before the next Turn's own `init`.
             self.child_frame("agent-b", json!({"type":"assistant","uuid":"early-b","message":{"id":"early-b-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"B before init."}]}}))?;
+            if self.directory.join("child-agent-tool-before-init").exists() {
+                // GEN-300: it asks for the app's own tool, as Plan mode asks.
+                send(
+                    json!({"type":"control_request","request_id":"child-agent-tool","request":{"subtype":"can_use_tool","tool_name":"mcp__bytebite-code__capabilities","tool_use_id":"b-capabilities","agent_id":"task-b","input":{},"permission_suggestions":[]}}),
+                )?;
+            }
         }
         self.init()?;
         if matches!(
@@ -1319,6 +1325,9 @@ impl Peer {
         }
         if self.scenario == Scenario::McpApproval {
             return self.answer_elicitation(response);
+        }
+        if self.scenario == Scenario::Subagents && response["request_id"] == "child-agent-tool" {
+            return append_journal(&self.directory.join("child-agent-tool.jsonl"), response);
         }
         if self.scenario == Scenario::Subagents {
             return self.answer_subagent(response);

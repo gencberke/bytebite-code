@@ -448,6 +448,53 @@ async fn a_credential_claude_echoes_never_reaches_history_or_failure_detail() {
     fixture.finish().await;
 }
 
+/// In Plan, a background child of an earlier Turn asking for the app's tool
+/// before the next Turn's `init` is not allowed by the adapter: that Turn's
+/// mode and workspace are not verified yet (GEN-300, outside review item 7).
+#[tokio::test]
+async fn plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified() {
+    let fixture = Fixture::scripted("subagents");
+    for marker in ["child-before-init", "child-agent-tool-before-init"] {
+        std::fs::write(fixture.control.join(marker), "").unwrap();
+    }
+    fixture.ready("haiku").await;
+    fixture.draft_ready().await;
+    fixture.select_modes("manual", InteractionMode::Plan);
+    let session = fixture.start("first").await;
+    // Turn 1: the foreground child asks for a shell command; allow it.
+    let control = || fixture.engine.read_session_control(&session).unwrap();
+    wait(SCRIPTED, || control().pending_requests.len() == 1).await;
+    let request = control().pending_requests[0].clone();
+    let answer = fixture.engine.dispatch(Command::AnswerRequest {
+        command_id: "allow-child".into(),
+        session_id: session.clone(),
+        request_id: request.id.clone(),
+        option_id: "allow".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    fixture.settled(&session, 0, SCRIPTED).await;
+    // Turn 2: the background child asks for the app's tool before `init`.
+    fixture.follow(&session, "next");
+    fixture.settled(&session, 1, SCRIPTED).await;
+    let answers: Vec<_> = fixture
+        .journal("child-agent-tool.jsonl")
+        .into_iter()
+        .map(|response| response["response"]["behavior"].clone())
+        .collect();
+    assert!(!answers.contains(&json!("allow")), "{answers:?}");
+    // It was shown as a normal approval of the child's instead.
+    let detail = fixture.engine.detail(&session).unwrap().session;
+    assert!(
+        detail.requests.iter().any(|request| request
+            .title
+            .contains("mcp__bytebite-code__capabilities")
+            && request.child_item_id.is_some()),
+        "{:?}",
+        detail.requests
+    );
+    fixture.finish().await;
+}
+
 /// Stop right after the first message does not wait for Claude to answer the
 /// handover of the app's agent tools (GEN-300, outside review item 2).
 #[tokio::test]
