@@ -13,5 +13,6 @@ sphyrna-provider = { path = "../sphyrna-provider" }
 sphyrna-runtime = { path = "../sphyrna-runtime" }
 
 [dev-dependencies]
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
 sphyrna-engine = { path = "../sphyrna-engine", features = ["diagnostics"] }
 tempfile = "3"

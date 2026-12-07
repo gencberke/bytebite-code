@@ -1,4 +1,3 @@
-use crate::permission_mode::Mode;
 use serde_json::Value;
 use sphyrna_acp::{
     FormElicitation, PermissionRequest,
@@ -29,11 +28,12 @@ pub(crate) fn form(native_id: &Value, form: &FormElicitation) -> Option<(Pending
 }
 
 /// OpenCode offers `once` (allow once), `always` and `reject` (observed).
-/// Only the single-use answers are shown or chosen, so no rule is saved.
+/// Only the single-use answers are shown or chosen, so no rule is saved. In
+/// Full access, OpenCode's one mode, every request is allowed once; one
+/// without that answer is shown.
 pub(crate) fn normalize(
     native_id: &Value,
     request: &PermissionRequest,
-    mode: Mode,
 ) -> Result<Normalized, String> {
     let tool = &request.tool_call;
     let option = |kind: &str| {
@@ -45,10 +45,8 @@ pub(crate) fn normalize(
     };
     let (allow, deny) = (option("allow_once"), option("reject_once"));
     let kind = tool["kind"].as_str().unwrap_or("");
-    if mode.answers(kind)
-        && let Some(allow) = allow
-    {
-        return Ok(Normalized::Allow(allow));
+    if let Some(allow) = &allow {
+        return Ok(Normalized::Allow(allow.clone()));
     }
     let options = approval_options(allow.as_deref(), deny.as_deref());
     if options.is_empty() {

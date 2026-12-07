@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 //! An OpenCode Session through the engine: the runtime it keeps between
-//! Turns, the conversation it reopens after a restart or a change of launch,
-//! and Requests that end with a denial or a Stop.
+//! Turns, the conversation it reopens after a restart or a Stop that closed
+//! its process, its one permission mode, and Requests that end with a Stop.
 
 use sphyrna_contracts::{
     Command, InteractionMode, ItemKind, RequestStatus, TurnStatus, TurnUsageCoverage,
@@ -93,14 +93,14 @@ impl Fixture {
             .collect()
     }
 
-    /// Each `acp` launch's `OPENCODE_CONFIG_CONTENT`, if it had one.
-    fn acp_launches(&self) -> Vec<Option<String>> {
+    /// Each `acp` launch's process id, in order.
+    fn acp_launches(&self) -> Vec<u64> {
         fs::read_to_string(self.control.join("launches.jsonl"))
             .unwrap_or_default()
             .lines()
             .map(|line| {
                 let launch: serde_json::Value = serde_json::from_str(line).unwrap();
-                launch["config_content"].as_str().map(str::to_owned)
+                launch["pid"].as_u64().unwrap()
             })
             .collect()
     }
@@ -151,13 +151,38 @@ async fn configured(engine: &Engine, workspace: &Path) {
 }
 
 fn start(engine: &Engine) -> String {
+    start_with(engine, "first", "first message")
+}
+
+fn start_with(engine: &Engine, id: &str, text: &str) -> String {
     let started = engine.dispatch(Command::StartSession {
-        command_id: "first".into(),
-        text: "first message".into(),
+        command_id: id.into(),
+        text: text.into(),
         expected_draft_revision: None,
     });
     assert!(started.accepted, "{started:?}");
     started.session_id.unwrap()
+}
+
+/// Whether the process `pid` still runs.
+fn running(pid: u64) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// The background tasks that carry the Session's children.
+fn agent_tasks(engine: &Engine, session: &str) -> Vec<sphyrna_contracts::BackgroundTask> {
+    engine
+        .read_background_tasks(session)
+        .unwrap()
+        .tasks
+        .into_iter()
+        .filter(|task| task.kind == sphyrna_contracts::BackgroundTaskKind::Agent)
+        .collect()
 }
 
 fn follow(engine: &Engine, session: &str, id: &str) {
@@ -287,86 +312,73 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
     engine.shutdown().await;
 }
 
-/// Full access launches without the app's rules, so changing to it starts a
-/// new runtime that reopens the conversation; Accept edits does not.
+/// OpenCode offers only Full access, without Plan (D-76): the default
+/// permission setting cannot move a draft elsewhere, and a Session saved in
+/// another mode, as earlier builds offered, continues in Full access.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn full_access_starts_its_own_runtime_and_reopens_the_conversation() {
+async fn a_session_saved_in_another_mode_continues_in_full_access() {
+    let full_access = WorkModes {
+        runtime_mode: "full-access".into(),
+        interaction_mode: InteractionMode::Default,
+    };
     let fixture = Fixture::new("text");
     let engine = fixture.open();
+    let saved = engine.dispatch(Command::SaveSetting {
+        command_id: "default-permissions".into(),
+        setting: sphyrna_contracts::Setting {
+            key: "general.defaultRuntimeMode".into(),
+            value: serde_json::json!("approval-required"),
+        },
+    });
+    assert!(saved.accepted, "{saved:?}");
     configured(&engine, &fixture.workspace).await;
+    let draft = engine.subscribe().snapshot.draft.unwrap();
+    assert_eq!(draft.work_modes.as_ref(), Some(&full_access));
+    assert_eq!(draft.runtime_mode, "Full access");
     let session = start(&engine);
     wait_turn(&engine, &session, 1).await;
-    let change = |id: &str, runtime_mode: &str| {
-        let receipt = engine.dispatch(Command::ConfigureWorkModes {
-            command_id: id.into(),
-            expected_provider_instance: "opencode".into(),
-            expected_draft_revision: None,
-            session_id: Some(session.clone()),
-            modes: WorkModes {
-                runtime_mode: runtime_mode.into(),
-                interaction_mode: InteractionMode::Default,
-            },
-        });
-        assert!(receipt.accepted, "{receipt:?}");
-    };
-    change("accept-edits", "accept-edits");
+    engine.shutdown().await;
+    drop(engine);
+
+    // An earlier build saved the Session in Manual with Plan on.
+    let store =
+        rusqlite::Connection::open(fixture.root.path().join("store/history.sqlite3")).unwrap();
+    let changed = store
+        .execute(
+            "UPDATE sessions SET payload=json_set(payload,'$.nextWorkModes',json(?1)) WHERE id=?2",
+            [
+                r#"{"runtimeMode":"manual","interactionMode":"plan"}"#,
+                session.as_str(),
+            ],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(store);
+
+    let engine = fixture.open();
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    let summary = engine
+        .subscribe()
+        .snapshot
+        .sessions
+        .into_iter()
+        .find(|summary| summary.id == session)
+        .unwrap();
+    assert_eq!(summary.next_work_modes.as_ref(), Some(&full_access));
     follow(&engine, &session, "second");
     wait_turn(&engine, &session, 2).await;
     assert_completed(&engine, &session, 1);
-    assert_eq!(fixture.acp_launches().len(), 1);
-
-    change("full-access", "full-access");
-    follow(&engine, &session, "third");
-    wait_turn(&engine, &session, 3).await;
-    assert_completed(&engine, &session, 2);
-    let launches = fixture.acp_launches();
-    assert_eq!(launches.len(), 2);
-    assert!(
-        launches[0].is_some(),
-        "the first launch carries the ask rules"
-    );
-    assert_eq!(launches[1], None, "Full access carries no rules");
-    assert!(fixture.methods().contains(&"session/load".to_owned()));
-    assert_eq!(
-        items(&engine, &session, ItemKind::AssistantMessage),
-        ["Hello, Turn 1.", "Hello, Turn 2.", "Resumed. Turn 1."]
-    );
+    let turn = &engine.detail(&session).unwrap().session.turns[1];
+    assert_eq!(turn.work_modes.as_ref(), Some(&full_access));
+    assert_eq!(turn.runtime_mode, "Full access");
     engine.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_denied_approval_settles_the_turn_interrupted_with_its_notice() {
-    let fixture = Fixture::new("approval");
-    let engine = fixture.open();
-    configured(&engine, &fixture.workspace).await;
-    let session = start(&engine);
-    let control = || engine.read_session_control(&session).unwrap();
-    wait(|| control().pending_requests.len() == 1).await;
-    let request = control().pending_requests[0].clone();
-    let denied = engine.dispatch(Command::AnswerRequest {
-        command_id: "deny".into(),
-        session_id: session.clone(),
-        request_id: request.id.clone(),
-        option_id: "deny".into(),
-    });
-    assert!(denied.accepted, "{denied:?}");
-    wait_turn(&engine, &session, 1).await;
-    let saved = engine.detail(&session).unwrap().session;
-    assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
-    assert_eq!(
-        items(&engine, &session, ItemKind::Notice),
-        ["OpenCode ended this Turn because you denied a step."]
-    );
-    assert_eq!(saved.requests[0].status, RequestStatus::Resolved);
-    assert!(!fixture.workspace.join("hello.txt").exists());
-    engine.shutdown().await;
-}
-
-/// Stop during an approval: the Request closes as cancelled, OpenCode
+/// Stop during a question: the Request closes as cancelled, OpenCode
 /// withdraws it, and nothing answers it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stop_during_an_approval_cancels_its_request_without_an_answer() {
-    let fixture = Fixture::new("stop-approval");
+async fn stop_during_a_question_cancels_its_request_without_an_answer() {
+    let fixture = Fixture::new("stop-question");
     let engine = fixture.open();
     configured(&engine, &fixture.workspace).await;
     let session = start(&engine);
@@ -384,6 +396,11 @@ async fn stop_during_an_approval_cancels_its_request_without_an_answer() {
     assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
     assert_eq!(saved.requests[0].status, RequestStatus::Cancelled);
     assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+    assert_eq!(
+        fixture.acp_launches().len(),
+        1,
+        "no child: the process stays"
+    );
     assert!(
         fixture
             .received()
@@ -540,9 +557,9 @@ fn child_said(engine: &Engine, session: &str, child: &str, kind: ItemKind) -> Ve
 }
 
 /// GEN-68 on OpenCode (slice 4b): the delegation is a child of the parent's
-/// Turn, its approval is asked for the child, its command and reply are its
-/// own, the child it starts is its child, and the parent's reply holds none of
-/// it. The children and their work are history after a restart.
+/// Turn, its request is answered for the child, its command and reply are
+/// its own, the child it starts is its child, and the parent's reply holds
+/// none of it. The children and their work are history after a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_delegation_is_a_child_with_its_own_work_also_after_a_restart() {
     use sphyrna_contracts::SubagentState;
@@ -550,25 +567,15 @@ async fn a_delegation_is_a_child_with_its_own_work_also_after_a_restart() {
     let engine = fixture.open();
     configured(&engine, &fixture.workspace).await;
     let session = start(&engine);
-    let control = || engine.read_session_control(&session).unwrap();
-    wait(|| control().pending_requests.len() == 1).await;
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
     let child = children(&engine, &session)[0].clone();
     let subagent = child.subagent.clone().unwrap();
     assert_eq!(subagent.title, "Echo probe");
     assert_eq!(subagent.role.as_deref(), Some("general"));
     assert_eq!(subagent.brief.as_deref(), Some("Run echo probe-child."));
-    assert_eq!(subagent.state, SubagentState::Running);
-    let request = control().pending_requests[0].clone();
-    assert_eq!(request.child_item_id.as_deref(), Some(child.id.as_str()));
-    let answer = engine.dispatch(Command::AnswerRequest {
-        command_id: "allow-child".into(),
-        session_id: session.clone(),
-        request_id: request.id.clone(),
-        option_id: "allow".into(),
-    });
-    assert!(answer.accepted, "{answer:?}");
-    wait_turn(&engine, &session, 1).await;
-    assert_completed(&engine, &session, 0);
+    // Full access answers the child's request itself; none is shown.
+    assert!(engine.detail(&session).unwrap().session.requests.is_empty());
 
     let check = |engine: &Engine| {
         let entries = children(engine, &session);
@@ -661,6 +668,11 @@ async fn a_child_reports_between_turns_until_it_ends() {
     let answer: serde_json::Value = serde_json::from_str(answers.trim()).unwrap();
     assert_eq!(answer["id"], 1);
     assert!(answer.get("error").is_some(), "refused: {answer}");
+    // A background task carried the child while it worked and ended with it.
+    let tasks = agent_tasks(&engine, &session);
+    assert_eq!(tasks.len(), 1, "{tasks:?}");
+    assert_eq!(tasks[0].item_id.as_deref(), Some(child.id.as_str()));
+    assert!(!tasks[0].state.is_live(), "{:?}", tasks[0].state);
     assert!(!fixture.control.join("violation").exists());
     engine.shutdown().await;
 }
@@ -732,17 +744,32 @@ async fn a_child_that_ends_while_settings_are_applied_ends() {
     engine.shutdown().await;
 }
 
-/// Stop ends the Turn but not OpenCode's child (observed with 2.4.5): the
-/// child keeps running in the background and its command ends as OpenCode
-/// reports it, not as stopped.
+/// The parts of a Session's first child that Stop settles: its state, its
+/// command's status and whether its entry is complete.
+fn stopped_child(engine: &Engine, session: &str) -> (sphyrna_contracts::SubagentState, WorkStatus) {
+    let saved = engine.detail(session).unwrap().session;
+    let child = children(engine, session)[0].subagent.clone().unwrap();
+    let command = saved
+        .items
+        .iter()
+        .find(|item| item.kind == ItemKind::CommandExecution)
+        .unwrap();
+    assert!(command.completed);
+    (child.state, command.work.as_ref().unwrap().status)
+}
+
+/// OpenCode's cancel ends the prompt but not a child, which ran on (observed
+/// with 2.4.5); Stop with a child working therefore closes the process (D-76).
+/// The child ends stopped, its command interrupted, the process is gone, and
+/// the next Turn reopens the conversation in a new process.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stop_leaves_the_child_running_until_opencode_ends_it() {
+async fn stop_with_a_child_working_closes_the_process_and_the_next_turn_resumes() {
     use sphyrna_contracts::SubagentState;
     let fixture = Fixture::new("subagent-stop");
     let engine = fixture.open();
     configured(&engine, &fixture.workspace).await;
     let session = start(&engine);
-    let running = || {
+    let working = || {
         engine.detail(&session).is_ok_and(|detail| {
             detail
                 .session
@@ -751,7 +778,7 @@ async fn stop_leaves_the_child_running_until_opencode_ends_it() {
                 .any(|item| item.kind == ItemKind::CommandExecution)
         })
     };
-    wait(running).await;
+    wait(working).await;
     let turn = engine.detail(&session).unwrap().session.turns[0].id.clone();
     let stopped = engine.dispatch(Command::Interrupt {
         command_id: "stop".into(),
@@ -762,73 +789,120 @@ async fn stop_leaves_the_child_running_until_opencode_ends_it() {
     wait_turn(&engine, &session, 1).await;
     let saved = engine.detail(&session).unwrap().session;
     assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
-    let ended = || {
-        children(&engine, &session)
-            .first()
-            .is_some_and(|child| child.subagent.as_ref().unwrap().state == SubagentState::Completed)
-    };
-    wait(ended).await;
-    let child = children(&engine, &session)[0].clone();
-    let saved = engine.detail(&session).unwrap().session;
-    let command = saved
-        .items
-        .iter()
-        .find(|item| item.kind == ItemKind::CommandExecution)
-        .unwrap();
-    assert!(command.completed);
-    assert_eq!(command.work.as_ref().unwrap().status, WorkStatus::Succeeded);
     assert_eq!(
-        child_said(&engine, &session, &child.id, ItemKind::AssistantMessage),
-        ["slept"]
+        stopped_child(&engine, &session),
+        (SubagentState::Stopped, WorkStatus::Interrupted)
     );
+    let first = fixture.acp_launches()[0];
+    wait(|| !running(first)).await;
+
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    assert_eq!(fixture.acp_launches().len(), 2);
+    assert!(fixture.methods().contains(&"session/load".to_owned()));
+    assert_eq!(
+        items(&engine, &session, ItemKind::AssistantMessage),
+        ["Resumed. Turn 1."]
+    );
+    // The child never came back: its later work died with the process.
+    assert_eq!(
+        stopped_child(&engine, &session),
+        (SubagentState::Stopped, WorkStatus::Interrupted)
+    );
+    assert!(!fixture.control.join("violation").exists());
     engine.shutdown().await;
 }
 
-/// Stop and Quit while the launch still reads the user's configuration end
-/// it at once: neither waits for the read, and Stop starts no `opencode acp`.
+/// Between Turns the task carrying a working child stops it: OpenCode cannot
+/// stop one child, so every child ends stopped and the runtime closes once
+/// the tasks end; the next Turn reopens the conversation (D-76).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stop_and_quit_do_not_wait_for_the_configuration_read() {
-    for quit in [false, true] {
-        let fixture = Fixture::new("slow-config");
-        let engine = fixture.open();
-        configured(&engine, &fixture.workspace).await;
-        let session = start(&engine);
-        let reading = || {
-            fs::read_to_string(fixture.control.join("launches"))
-                .unwrap_or_default()
-                .contains("debug config")
-        };
-        wait(reading).await;
-        let asked = std::time::Instant::now();
-        if quit {
-            engine.shutdown().await;
-        } else {
-            let turn = engine.detail(&session).unwrap().session.turns[0].id.clone();
-            let stopped = engine.dispatch(Command::Interrupt {
-                command_id: "stop".into(),
-                session_id: session.clone(),
-                turn_id: turn,
-            });
-            assert!(stopped.accepted, "{stopped:?}");
-            wait_turn(&engine, &session, 1).await;
-            assert_eq!(
-                engine.detail(&session).unwrap().session.turns[0].status,
-                TurnStatus::Interrupted
-            );
+async fn stopping_a_background_child_closes_the_process_and_the_next_turn_resumes() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState, SubagentState};
+    let fixture = Fixture::new("subagent-linger");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start_with(&engine, "linger", "linger please");
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+    wait(|| agent_tasks(&engine, &session).len() == 1).await;
+    let task = agent_tasks(&engine, &session).remove(0);
+    assert_eq!(task.state, BackgroundTaskState::Running);
+    let child = children(&engine, &session)[0].clone();
+    assert_eq!(task.item_id.as_deref(), Some(child.id.as_str()));
+    assert!(child.subagent.unwrap().background);
+
+    let stop = engine.dispatch(Command::StopBackgroundTask {
+        command_id: "stop-child".into(),
+        session_id: session.clone(),
+        task_id: task.id.clone(),
+    });
+    assert!(stop.accepted, "{stop:?}");
+    wait(|| {
+        children(&engine, &session)[0]
+            .subagent
+            .as_ref()
+            .unwrap()
+            .state
+            == SubagentState::Stopped
+    })
+    .await;
+    assert_eq!(
+        stopped_child(&engine, &session),
+        (SubagentState::Stopped, WorkStatus::Interrupted)
+    );
+    wait(|| !agent_tasks(&engine, &session)[0].state.is_live()).await;
+    assert!(matches!(
+        agent_tasks(&engine, &session)[0].state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Stopped,
+            ..
         }
-        assert!(
-            asked.elapsed() < Duration::from_secs(4),
-            "quit={quit}: waited {:?}",
-            asked.elapsed()
-        );
-        assert!(fixture.acp_launches().is_empty(), "quit={quit}");
-        if !quit {
-            engine.shutdown().await;
-        }
-    }
+    ));
+    let first = fixture.acp_launches()[0];
+    wait(|| !running(first)).await;
+
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    assert_eq!(fixture.acp_launches().len(), 2);
+    assert!(fixture.methods().contains(&"session/load".to_owned()));
+    assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
 }
 
-/// Live acceptance (GEN-302 slices 4 and 5, OL1-OL5), run explicitly from staged
+/// A working background child keeps its runtime: finishing Turns in five
+/// other Sessions fills OpenCode's cap of quiet runtimes, and the cap closes
+/// none that carries a child (D-76). The same pin holds the runtime past
+/// the 30-minute quiet limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_working_background_child_keeps_its_runtime_under_the_quiet_cap() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-linger");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let lingering = start_with(&engine, "linger", "linger please");
+    wait_turn(&engine, &lingering, 1).await;
+    assert_completed(&engine, &lingering, 0);
+    let pid = fixture.acp_launches()[0];
+    let others: Vec<String> = (0..5)
+        .map(|index| start_with(&engine, &format!("other-{index}"), "hello"))
+        .collect();
+    for session in &others {
+        wait_turn(&engine, session, 1).await;
+        assert_completed(&engine, session, 0);
+    }
+    // Give a close the cap would have asked for time to land.
+    sleep(Duration::from_millis(500)).await;
+    let child = children(&engine, &lingering)[0].subagent.clone().unwrap();
+    assert_eq!(child.state, SubagentState::Running, "{child:?}");
+    assert!(running(pid), "the runtime carrying the child was closed");
+    assert!(agent_tasks(&engine, &lingering)[0].state.is_live());
+    engine.shutdown().await;
+}
+
+/// Live acceptance (GEN-302 slices 4 and 5, OL1, OL2 and OL4-OL6), run explicitly from staged
 /// binaries against the installed OpenCode on the only model and effort the
 /// owner allows: `opencode/deepseek-v4.1-flash-free` at `low` (2026-12-06).
 mod live {
@@ -926,21 +1000,6 @@ mod live {
                 workspace,
                 engine,
             }
-        }
-
-        fn modes(&self, runtime_mode: &str) {
-            let setup = self.engine.subscribe().snapshot.draft.unwrap();
-            let changed = self.engine.dispatch(Command::ConfigureWorkModes {
-                command_id: format!("mode-{runtime_mode}"),
-                session_id: None,
-                expected_provider_instance: setup.provider_instance,
-                expected_draft_revision: Some(setup.work_mode_revision),
-                modes: WorkModes {
-                    runtime_mode: runtime_mode.into(),
-                    interaction_mode: InteractionMode::Default,
-                },
-            });
-            assert!(changed.accepted, "{changed:?}");
         }
 
         fn start(&self, text: &str) -> String {
@@ -1169,56 +1228,12 @@ mod live {
         );
     }
 
-    /// OL3: one approval allowed once and one denied, in Manual.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "live: runs real OpenCode Turns"]
-    async fn live_approval_allowed_once_and_denied() {
-        let live = Live::new().await;
-        let session = live.start(
-            "Use your write tool to create a file named allowed.txt containing the word yes. Do nothing else.",
-        );
-        live.settled_or_asking(&session, 1, true).await;
-        let request = live.pending(&session);
-        let allowed = live.engine.dispatch(Command::AnswerRequest {
-            command_id: "allow".into(),
-            session_id: session.clone(),
-            request_id: request.id,
-            option_id: "allow".into(),
-        });
-        assert!(allowed.accepted, "{allowed:?}");
-        live.settled_or_asking(&session, 1, false).await;
-        live.follow(
-            &session,
-            "Use your write tool to create a file named denied.txt containing the word no. Do nothing else.",
-        );
-        live.settled_or_asking(&session, 2, true).await;
-        let request = live.pending(&session);
-        let denied = live.engine.dispatch(Command::AnswerRequest {
-            command_id: "deny".into(),
-            session_id: session.clone(),
-            request_id: request.id,
-            option_id: "deny".into(),
-        });
-        assert!(denied.accepted, "{denied:?}");
-        live.settled_or_asking(&session, 2, false).await;
-        live.record("OL3", &session);
-        let files = (
-            live.workspace.join("allowed.txt").exists(),
-            live.workspace.join("denied.txt").exists(),
-        );
-        let statuses = (status(&live, &session, 0), status(&live, &session, 1));
-        live.finish(&[&session]).await;
-        assert_eq!(files, (true, false));
-        assert_eq!(statuses, (TurnStatus::Completed, TurnStatus::Interrupted));
-    }
-
-    /// OL4: Stop during a command, in Full access, and the command's process
-    /// is gone afterwards.
+    /// OL4: Stop during a command, and the command's process is gone
+    /// afterwards.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "live: runs real OpenCode Turns"]
     async fn live_stop_during_a_command_ends_its_process() {
         let live = Live::new().await;
-        live.modes("full-access");
         let session = live.start(
             "Run the shell command `sleep 47` with your shell tool and wait for it to finish. Then reply done.",
         );
@@ -1320,14 +1335,14 @@ mod live {
         );
     }
 
-    /// OL6: one delegation to a subagent, and Stop while it runs. Full access,
-    /// so the child's command runs without a Request between Turns.
+    /// OL6: one delegation to a subagent, Stop while it runs, then a
+    /// follow-up. Stop closes the process, so the child ends stopped and its
+    /// `sleep 20` with it, and the follow-up reopens the conversation (D-76).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "live: runs real OpenCode Turns"]
-    async fn live_subagent_delegation_with_stop_while_it_runs() {
+    async fn live_stop_while_a_child_runs_ends_it_and_the_next_turn_resumes() {
         use sphyrna_contracts::SubagentState;
         let live = Live::new().await;
-        live.modes("full-access");
         let session = live.start(
             "Use the subagent tool exactly once: start a `general` subagent with the \
              description `Sleep probe` and the prompt `Run the shell command: sleep 20. \
@@ -1342,7 +1357,19 @@ mod live {
                 .into_iter()
                 .find(|item| item.kind == ItemKind::Subagent)
         };
-        wait_long(TURN_LIMIT, || child().is_some()).await;
+        let child_sleeping = || {
+            live.engine.detail(&session).is_ok_and(|detail| {
+                detail.session.items.iter().any(|item| {
+                    item.child_item_id.is_some()
+                        && item
+                            .work
+                            .as_ref()
+                            .is_some_and(|work| work.title.contains("sleep 20"))
+                })
+            })
+        };
+        wait_long(TURN_LIMIT, child_sleeping).await;
+        let sleeping_before = sleeping("sleep 20");
         let turn = live.engine.detail(&session).unwrap().session.turns[0].clone();
         let stop = live.engine.dispatch(Command::Interrupt {
             command_id: "stop".into(),
@@ -1354,23 +1381,26 @@ mod live {
             stop.accepted
         );
         live.settled_or_asking(&session, 1, false).await;
-        live.record("OL6 after the Turn", &session);
-        wait_long(Duration::from_secs(150), || {
-            child().is_some_and(|item| item.subagent.unwrap().state.is_terminal())
-        })
-        .await;
-        live.record("OL6 after the child", &session);
-        let entry = child().unwrap();
-        let subagent = entry.subagent.clone().unwrap();
-        println!("LIVE OL6 child: {subagent:?}");
-        let finished = subagent.state;
-        live.finish(&[&session]).await;
-        assert_eq!(finished, SubagentState::Completed);
-        assert_eq!(subagent.role.as_deref(), Some("general"));
-        assert!(
-            subagent
-                .brief
-                .is_some_and(|brief| brief.contains("sleep 20"))
+        sleep(Duration::from_secs(2)).await;
+        let sleeping_after = sleeping("sleep 20");
+        println!(
+            "LIVE OL6: `sleep 20` processes before Stop {sleeping_before}, after {sleeping_after}"
         );
+        live.record("OL6 after Stop", &session);
+        let stopped = child().unwrap().subagent.unwrap();
+        println!("LIVE OL6 child: {stopped:?}");
+        live.follow(&session, "Reply with only the word again.");
+        live.settled_or_asking(&session, 2, false).await;
+        live.record("OL6 after the follow-up", &session);
+        let statuses = (status(&live, &session, 0), status(&live, &session, 1));
+        // The child's state after the follow-up: it never came back.
+        let after = child().unwrap().subagent.unwrap().state;
+        live.finish(&[&session]).await;
+        assert!(stop.accepted);
+        assert_eq!(stopped.state, SubagentState::Stopped);
+        assert_eq!(after, SubagentState::Stopped);
+        assert_eq!(sleeping_after, 0);
+        assert_eq!(statuses, (TurnStatus::Interrupted, TurnStatus::Completed));
+        assert_eq!(stopped.role.as_deref(), Some("general"));
     }
 }

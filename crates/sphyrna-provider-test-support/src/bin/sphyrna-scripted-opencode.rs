@@ -1,8 +1,7 @@
 //! Deterministic external peer for the OpenCode adapter; not an OpenCode implementation.
 //!
 //! It answers the ways the adapter runs `opencode`: `--version`, `--standalone
-//! models`, `--standalone debug config` and `acp` (Agent Client Protocol,
-//! JSON-RPC 2.0 lines on stdio). Message shapes follow OpenCode 2.4.2 as the
+//! models` and `acp` (Agent Client Protocol, JSON-RPC 2.0 lines on stdio). Message shapes follow OpenCode 2.4.2 as the
 //! OpenCode protocol findings record it: number request ids, the options
 //! `once`, `always` and `reject`, questions as a form with `q0` and
 //! `q0_custom`, open requests withdrawn with `$/cancel_request` after a
@@ -10,35 +9,30 @@
 //! The scripted order and every failure are fixtures.
 //!
 //! Set `SPHYRNA_OPENCODE_SCENARIO` to what a prompt does: `text`,
-//! `fragmented`, `progress`, `approval` (a new file; `reject` ends the prompt
-//! `cancelled`, as OpenCode does after a denial), `command`,
-//! `edit-and-command`, `question`, `plan-file` (a write to Plan's own folder),
-//! `withdrawn` (a request withdrawn without a
-//! Stop), `stop-approval`, `stop-question`, `stop-command`, `stop-unreported`
-//! (Stop during a command whose end is never reported), `stop-ignored` (a
-//! cancel never answered), `stop-race` (requests already sent when the cancel
-//! arrives; answers after the result go to `late-answers.jsonl`),
-//! `redundant-update`, `subagent` (a delegation whose child runs a command
-//! that asks, starts a child of its own and ends within the prompt),
-//! `subagent-background` (the child works on after the prompt and asks
-//! between Turns), `subagent-settings` (the child ends while the next
-//! Turn's effort is set: its reply before the setting's reply, which still
-//! reports the old value, its end before the update that confirms it),
-//! `subagent-reply` (a delegation between two pieces of one reply),
-//! `subagent-stop` (Stop leaves the child running, as
-//! OpenCode 2.4.5 did), `subagent-failed` (a launch that fails and a child
-//! that fails), `large-listings` (models and configuration over
-//! 64 KiB), `large-version` (a version over 64 KiB), `slow-config` (`debug
-//! config` takes 8 seconds),
-//! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
-//! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
-//! `missing-conversation`, `late-acknowledgement` (each setting's reply
-//! still reports the old value and the `config_option_update` after it the
-//! new one) and `refused-setting`; their prompts answer like `text`.
-//! `<user rules>/<scenario>` gives the user other permission rules (see
-//! `user_sources`). Before each permission request the peer evaluates the
-//! rules as OpenCode does: an allowed call goes ahead without a request and
-//! a denied one fails without one. Plain
+//! `fragmented`, `progress`, `approval` (a new file), `edit-and-command`,
+//! `question`, `withdrawn` (a question withdrawn without a Stop),
+//! `stop-question`, `stop-command`, `stop-unreported` (Stop during a command
+//! whose end is never reported), `stop-ignored` (a cancel never answered),
+//! `stop-race` (requests already sent when the cancel arrives; answers after
+//! the result go to `late-answers.jsonl`), `redundant-update`, `subagent` (a
+//! delegation whose child runs a command that asks, starts a child of its
+//! own and ends within the prompt), `subagent-background` (the child works
+//! on after the prompt and asks between Turns), `subagent-settings` (the
+//! child ends while the next Turn's effort is set: its reply before the
+//! setting's reply, which still reports the old value, its end before the
+//! update that confirms it), `subagent-reply` (a delegation between two
+//! pieces of one reply), `subagent-stop` (a cancel would leave the child
+//! running, as OpenCode 2.4.5 did; a reopened conversation answers like
+//! `text`), `subagent-linger` (a prompt starting `linger` leaves a child
+//! working until the process ends; other prompts answer like `text`),
+//! `subagent-failed` (a launch that fails and a child that fails),
+//! `large-listings` (models over 64 KiB), `large-version` (a version over
+//! 64 KiB), `exit-without-result`, `malformed` or `prompt-error`. Launch
+//! scenarios: `old-version`, `no-models`, `missing-conversation`,
+//! `late-acknowledgement` (each setting's reply still reports the old value
+//! and the `config_option_update` after it the new one) and
+//! `refused-setting`; their prompts answer like `text`. Every edit and
+//! command asks, as the user's own ask rules would make OpenCode do. Plain
 //! `models` without `--standalone` would start OpenCode's background service
 //! and is refused.
 //!
@@ -46,7 +40,7 @@
 //! Every received line is appended to `received` there; an answer to a
 //! withdrawn request, an always-allow answer or an unexpected frame creates
 //! `violation`; an allowed write creates its file in the session's
-//! workspace; `launches.jsonl` records each `acp` launch's
+//! workspace; `launches.jsonl` records each `acp` launch's process id and
 //! `OPENCODE_CONFIG_CONTENT`; and `child-answers.jsonl` the app's reply to
 //! a child's request between Turns.
 //!
@@ -77,11 +71,6 @@ const PLAIN_MODEL: &str = "opencode/big-pickle";
 
 fn main() {
     let scenario = env::var("SPHYRNA_OPENCODE_SCENARIO").unwrap_or_else(|_| "text".into());
-    // `<user rules>/<scenario>` gives the user other permission rules.
-    let (user, scenario) = match scenario.split_once('/') {
-        Some((user, scenario)) => (user.to_owned(), scenario.to_owned()),
-        None => ("default".to_owned(), scenario),
-    };
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -114,31 +103,6 @@ fn main() {
             eprintln!("scripted peer: plain `models` would start the background service");
             exit(3);
         }
-        ["--standalone", "debug", "config"] => {
-            if scenario == "unreadable-rules" {
-                eprintln!("Error: invalid configuration");
-                exit(1);
-            }
-            // A configuration read that takes long, for Stop and Quit to race.
-            if scenario == "slow-config" {
-                thread::sleep(Duration::from_secs(8));
-            }
-            let cwd = env::current_dir().unwrap();
-            // Providers and agents of a large setup: about 150 KiB more.
-            let large: Vec<Value> = if scenario == "large-listings" {
-                (0..1500)
-                    .map(|index| {
-                        json!({"type":"document","path":format!("/home/user/agents/{index}.md"),
-                        "info":{"instructions":"x".repeat(80)}})
-                    })
-                    .collect()
-            } else {
-                vec![]
-            };
-            let mut sources = user_sources(&user, &cwd);
-            sources.as_array_mut().unwrap().extend(large);
-            println!("{sources}");
-        }
         ["acp"] => {
             journal(
                 "launches.jsonl",
@@ -146,14 +110,8 @@ fn main() {
                         "config_content": env::var("OPENCODE_CONFIG_CONTENT").ok()}),
             );
             let cwd = env::current_dir().unwrap();
-            let launch_rules = env::var("OPENCODE_CONFIG_CONTENT")
-                .ok()
-                .map(|value| serde_json::from_str(&value).unwrap())
-                .unwrap_or(Value::Null);
             Peer {
                 scenario,
-                user: user_sources(&user, &cwd),
-                launch_rules,
                 control: env::var_os("SPHYRNA_OPENCODE_CONTROL_DIR").map(PathBuf::from),
                 cwd,
                 model: PLAIN_MODEL.into(),
@@ -169,9 +127,7 @@ fn main() {
             .serve()
         }
         _ => {
-            eprintln!(
-                "usage: sphyrna-scripted-opencode --version | --standalone models | --standalone debug config | acp"
-            );
+            eprintln!("usage: sphyrna-scripted-opencode --version | --standalone models | acp");
             exit(2);
         }
     }
@@ -187,75 +143,6 @@ fn journal(name: &str, row: &Value) {
             .unwrap();
         writeln!(file, "{row}").unwrap();
     }
-}
-
-/// The configuration sources `debug config` prints, in the shape 2.4.5
-/// prints them (observed).
-///
-/// - `default`: a global file and a project file;
-/// - `allowlist`: every command denied, then `echo` allowed;
-/// - `wildcard`: every action denied, then reads, edits and `echo` allowed;
-/// - `plan-denial`: the plan folder denied to Plan;
-/// - `global-edit-denial`, `global-denial` and `global-plan-denial`: every
-///   edit, every action (then reads allowed), or the plan folder denied in
-///   the user's global rules;
-/// - `agent-allow`: every command allowed to the `build` agent.
-fn user_sources(user: &str, cwd: &std::path::Path) -> Value {
-    let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
-    let global = |info: Value| {
-        json!([
-            {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":info},
-            {"type":"directory","path":"/home/user/.config/opencode"}
-        ])
-    };
-    match user {
-        "default" => json!([
-            {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":{
-                "permissions":[
-                    rule("shell", "rm *", "deny"),
-                    rule("webfetch", "*", "allow"),
-                    rule("shell", "echo *", "ask")],
-                "agents":{"build":{"permissions":[rule("websearch", "*", "deny")]}}}},
-            {"type":"directory","path":"/home/user/.config/opencode"},
-            {"type":"document","path":cwd.join("opencode.json"),"info":{
-                "permissions":[rule("edit", "secret/*", "deny")]}}
-        ]),
-        "allowlist" => global(json!({"permissions":[
-            rule("shell", "*", "deny"), rule("shell", "echo *", "allow")]})),
-        "wildcard" => global(json!({"permissions":[
-            rule("*", "*", "deny"), rule("read", "*", "allow"),
-            rule("edit", "*", "allow"), rule("shell", "echo *", "allow")]})),
-        "plan-denial" => global(json!({"agents":{"plan":{"permissions":[
-            rule("edit", "~/.opencode/plan/*", "deny")]}}})),
-        "global-edit-denial" => global(json!({"permissions":[rule("edit", "*", "deny")]})),
-        "global-denial" => global(json!({"permissions":[
-            rule("*", "*", "deny"), rule("read", "*", "allow")]})),
-        "global-plan-denial" => global(json!({"permissions":[
-            rule("edit", "~/.opencode/plan/*", "deny")]})),
-        "agent-allow" => global(json!({"agents":{"build":{"permissions":[
-            rule("shell", "*", "allow")]}}})),
-        _ => panic!("unknown user rules {user}"),
-    }
-}
-
-/// Whether wildcard `pattern` (`*` any text, `?` one character) matches all
-/// of `text`.
-fn wildcard(pattern: &str, text: &str) -> bool {
-    match pattern.chars().next() {
-        None => text.is_empty(),
-        Some('*') => (0..=text.len())
-            .filter(|index| text.is_char_boundary(*index))
-            .any(|index| wildcard(&pattern[1..], &text[index..])),
-        Some(first) => text.chars().next().is_some_and(|character| {
-            (first == '?' || first == character)
-                && wildcard(&pattern[first.len_utf8()..], &text[character.len_utf8()..])
-        }),
-    }
-}
-
-/// The rules in `list`, if it is one.
-fn rules_of(list: &Value) -> Vec<Value> {
-    list.as_array().cloned().unwrap_or_default()
 }
 
 fn send(frame: Value) {
@@ -292,16 +179,10 @@ enum Answer {
     Form(Value),
     /// The client stopped the prompt and the peer withdrew the request.
     Withdrawn,
-    /// A rule denied the call: no request was sent and the call failed.
-    Denied,
 }
 
 struct Peer {
     scenario: String,
-    /// The user's configuration sources, as `debug config` prints them.
-    user: Value,
-    /// The launch's `OPENCODE_CONFIG_CONTENT`, or null.
-    launch_rules: Value,
     control: Option<PathBuf>,
     cwd: PathBuf,
     model: String,
@@ -440,7 +321,7 @@ impl Peer {
                     reply(&id, json!({"configOptions":self.config_options()}));
                 }
                 Some("session/set_config_option") => self.setting(&id, params),
-                Some("session/prompt") => self.prompt(&id),
+                Some("session/prompt") => self.prompt(&id, params),
                 // A cancel with no running prompt has nothing to stop.
                 Some("session/cancel") => {}
                 other => self.violation(&format!("unexpected frame {other:?}: {frame}")),
@@ -510,7 +391,7 @@ impl Peer {
         );
     }
 
-    fn prompt(&mut self, id: &Value) {
+    fn prompt(&mut self, id: &Value, params: &Value) {
         self.prompts += 1;
         journal(
             "prompts.jsonl",
@@ -556,18 +437,8 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             "approval" => self.approval(id),
-            "command" => {
-                match self.command(json!(0)) {
-                    Answer::Selected(option) if option == "once" => {
-                        notify(text("agent_message_chunk", "The command printed hi."));
-                    }
-                    Answer::Denied => notify(text("agent_message_chunk", "A rule denies it.")),
-                    _ => self.violation("the command was not allowed"),
-                }
-                self.end(id, "end_turn");
-            }
-            // Accept edits and Full access answer the edit; Full access also
-            // the command. Each answer is in the received log.
+            // Full access answers the edit and the command. Each answer is in
+            // the received log.
             "edit-and-command" => {
                 let path = self.cwd.join("hello.txt");
                 self.announce_write(&path);
@@ -578,12 +449,10 @@ impl Peer {
                                       "status":"completed",
                                       "content":text_content("Created file successfully")}));
                     }
-                    Answer::Denied => {}
                     _ => self.violation("the edit was not allowed"),
                 }
                 match self.command(json!(1)) {
                     Answer::Selected(option) if option == "once" => {}
-                    Answer::Denied => {}
                     _ => self.violation("the command was not allowed"),
                 }
                 notify(text(
@@ -593,48 +462,20 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             "question" => self.question(id),
-            // In Plan: a write to the plan folder, which is never created.
-            "plan-file" => {
-                let path = PathBuf::from("~/.opencode/plan/notes.md");
-                self.announce_write(&path);
-                match self.ask(json!(0), self.write_call(&path, "pending")) {
-                    Answer::Selected(option) if option == "once" => {
-                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
-                                      "status":"completed",
-                                      "content":text_content("Wrote the plan")}));
-                    }
-                    Answer::Denied => {}
-                    _ => self.violation("unexpected plan answer"),
-                }
-                self.end(id, "end_turn");
-            }
-            // OpenCode withdraws a request it no longer needs; the Turn goes on.
+            // OpenCode withdraws a question it no longer needs; the Turn goes on.
             "withdrawn" => {
-                let path = self.cwd.join("hello.txt");
-                self.announce_write(&path);
-                send(
-                    json!({"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{
-                    "sessionId":SESSION,"toolCall":self.write_call(&path, "pending"),
-                    "options":options()}}),
-                );
+                notify(self.question_call("tool_call", "pending"));
+                self.send_form(json!(0));
+                // The app takes its time with a question: nothing answers it
+                // before the withdrawal.
+                thread::sleep(Duration::from_millis(200));
                 self.withdraw(json!(0));
-                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
-                              "status":"failed","content":text_content("Tool call cancelled")}));
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":QUESTION_TOOL,
+                              "status":"failed","content":text_content("Tool call cancelled")}),
+                );
                 notify(text("agent_message_chunk", "I no longer need that."));
                 self.end(id, "end_turn");
-            }
-            "stop-approval" => {
-                let path = self.cwd.join("hello.txt");
-                self.announce_write(&path);
-                match self.ask(json!(0), self.write_call(&path, "pending")) {
-                    Answer::Withdrawn => {
-                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
-                                      "status":"failed",
-                                      "content":text_content("The user declined this tool call")}));
-                        self.end(id, "cancelled");
-                    }
-                    _ => self.violation("the stopped request was answered"),
-                }
             }
             "stop-question" => {
                 notify(self.question_call("tool_call", "pending"));
@@ -766,7 +607,7 @@ impl Peer {
                 self.end(id, "end_turn");
                 self.working_child = true;
             }
-            "subagent-stop" => {
+            "subagent-stop" if !self.loaded => {
                 self.launch_child(LAUNCH, "Run sleep 30.");
                 self.child_work("tool_call", "call_c1", "sleep 30", "in_progress", None);
                 loop {
@@ -775,7 +616,7 @@ impl Peer {
                         break;
                     }
                 }
-                // Stop ends the prompt, not the child (observed with 2.4.5).
+                // A cancel ends the prompt, not the child (observed with 2.4.5).
                 self.end(id, "cancelled");
                 thread::sleep(Duration::from_millis(300));
                 self.child_work(
@@ -799,6 +640,18 @@ impl Peer {
                     "Echo probe",
                     json!({"status":"completed"}),
                 );
+            }
+            // A child that works until the process ends; the prompt ends at
+            // once, as OpenCode's does.
+            "subagent-linger"
+                if params["prompt"][0]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.starts_with("linger")) =>
+            {
+                self.launch_child(LAUNCH, "Run sleep 600.");
+                self.child_work("tool_call", "call_c1", "sleep 600", "in_progress", None);
+                notify(text("agent_message_chunk", "launched"));
+                self.end(id, "end_turn");
             }
             "subagent-failed" => {
                 // A launch naming no agent fails without a child.
@@ -1070,14 +923,6 @@ impl Peer {
                 notify(text("agent_message_chunk", "Wrote hello.txt."));
                 self.end(id, "end_turn");
             }
-            // A rejected approval ends the prompt; the model gets no further step.
-            Answer::Selected(option) if option == "reject" => {
-                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
-                              "status":"failed",
-                              "content":text_content("The user declined this tool call")}));
-                self.end(id, "cancelled");
-            }
-            Answer::Denied => self.end(id, "end_turn"),
             _ => self.violation("unexpected approval answer"),
         }
     }
@@ -1136,72 +981,9 @@ impl Peer {
         self.withdrawn.push(request_id);
     }
 
-    /// What the rules say of `call` in the current mode, as OpenCode
-    /// evaluates them: the last matching rule wins. They are its default
-    /// allow, Plan's own policy in Plan, the user's global and project rules,
-    /// the launch value's, then the user's and the launch value's rules for
-    /// the mode's agent (the order resolved in P1 and the slice 4 build,
-    /// observed with 2.4.5). A call other than an edit or a command asks.
-    fn decide(&self, call: &Value) -> String {
-        let action = match call["kind"].as_str() {
-            Some("edit") => "edit",
-            Some("execute") => "shell",
-            _ => return "ask".into(),
-        };
-        let resource = if action == "edit" {
-            let path = PathBuf::from(call["rawInput"]["path"].as_str().unwrap_or_default());
-            path.strip_prefix(&self.cwd)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned()
-        } else {
-            call["rawInput"]["command"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
-        let sources = rules_of(&self.user);
-        let mut rules = vec![rule("*", "*", "allow")];
-        if self.mode == "plan" {
-            rules.push(rule("edit", "*", "deny"));
-            rules.push(rule("edit", "~/.opencode/plan/*", "allow"));
-        }
-        for source in &sources {
-            rules.extend(rules_of(&source["info"]["permissions"]));
-        }
-        rules.extend(rules_of(&self.launch_rules["permissions"]));
-        for source in &sources {
-            rules.extend(rules_of(
-                &source["info"]["agents"][&self.mode]["permissions"],
-            ));
-        }
-        rules.extend(rules_of(
-            &self.launch_rules["agents"][&self.mode]["permissions"],
-        ));
-        let matching = rules.iter().rev().find(|rule| {
-            wildcard(rule["action"].as_str().unwrap(), action)
-                && wildcard(rule["resource"].as_str().unwrap(), &resource)
-        });
-        matching.unwrap()["effect"].as_str().unwrap().to_owned()
-    }
-
-    /// Ask the client about `call`, unless the rules allow or deny it: an
-    /// allowed call goes ahead as if allowed once, and a denied one fails
-    /// without a request.
+    /// Ask the client about `call`, as the user's own ask rule makes
+    /// OpenCode do.
     fn ask(&mut self, request_id: Value, call: Value) -> Answer {
-        match self.decide(&call).as_str() {
-            "allow" => return Answer::Selected("once".into()),
-            "deny" => {
-                notify(
-                    json!({"sessionUpdate":"tool_call_update","toolCallId":call["toolCallId"],
-                              "status":"failed",
-                              "content":text_content("The user has specified a rule which prevents you from using this specific tool call.")}),
-                );
-                return Answer::Denied;
-            }
-            _ => {}
-        }
         send(
             json!({"jsonrpc":"2.0","id":request_id,"method":"session/request_permission","params":{
             "sessionId":SESSION,"toolCall":call,"options":options()}}),
@@ -1222,6 +1004,14 @@ impl Peer {
 
     /// Ask the question form OpenCode 2.4.2 sent (observed).
     fn ask_form(&mut self, request_id: Value) -> Answer {
+        self.send_form(request_id.clone());
+        match self.wait(&request_id) {
+            Some(response) => Answer::Form(response),
+            None => Answer::Withdrawn,
+        }
+    }
+
+    fn send_form(&self, request_id: Value) {
         send(
             json!({"jsonrpc":"2.0","id":request_id,"method":"elicitation/create","params":{
             "sessionId":SESSION,"toolCallId":QUESTION_TOOL,"mode":"form","message":"Questions",
@@ -1231,10 +1021,6 @@ impl Peer {
                     {"const":"Blue","title":"Blue","description":"Cool"}]},
                 "q0_custom":{"type":"string","title":"Type your own answer"}}}}}),
         );
-        match self.wait(&request_id) {
-            Some(response) => Answer::Form(response),
-            None => Answer::Withdrawn,
-        }
     }
 
     /// The response to `request_id`, or `None` when a cancel came first: as

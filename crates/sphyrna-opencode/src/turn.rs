@@ -1,6 +1,5 @@
 use crate::{
     AGENT, AttachedRuntime,
-    permission_mode::Mode,
     request::{self, Normalized, Pending},
     subagent::{self, Children, Launch},
 };
@@ -56,6 +55,7 @@ pub(crate) async fn run_turn(
         .ok_or("OpenCode has no open conversation")?;
     // A child working in the background may have reported since the last
     // read between Turns.
+    attached.pass_on_between();
     let mut reported = vec![];
     let (children, workspace) = (&mut attached.children, &attached.launch.workspace);
     attached
@@ -77,7 +77,11 @@ pub(crate) async fn run_turn(
     {
         PromptWrite::Sent(id) => id,
         PromptWrite::Held(PromptReadiness::Stopped) => {
-            return Ok(Some(Outcome::Interrupted.into()));
+            return Ok(Some(stop_children(
+                &mut attached.children,
+                &attached.launch.workspace,
+                events,
+            )));
         }
         // A stale attachment can still own pinned work. The engine closes it
         // when quiet and excludes it from admission for future prompts.
@@ -105,7 +109,6 @@ pub(crate) async fn run_turn(
     let mut turn = Turn {
         session: &session,
         workspace: &attached.launch.workspace,
-        mode: settings.mode,
         children: &mut attached.children,
         events,
         streams: Streams::default(),
@@ -133,11 +136,27 @@ pub(crate) async fn run_turn(
     end
 }
 
+/// Stop while a child works: every child ends stopped, and the Turn ends
+/// interrupted with its runtime closing, which ends the children's process
+/// tree (D-76). Without a working child Stop only interrupts the Turn.
+pub(crate) fn stop_children(
+    children: &mut Children,
+    workspace: &Path,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> TurnEnd {
+    if !children.any_open() {
+        return Outcome::Interrupted.into();
+    }
+    for event in children.stop_all(workspace) {
+        let _ = events.send(event);
+    }
+    TurnEnd::closing(Outcome::Interrupted)
+}
+
 /// The state of one running prompt.
 struct Turn<'a> {
     session: &'a str,
     workspace: &'a Path,
-    mode: Mode,
     /// The runtime's subagents, which outlive this Turn.
     children: &'a mut Children,
     events: &'a mpsc::UnboundedSender<ProviderEvent>,
@@ -228,6 +247,16 @@ impl Turn<'_> {
                         | ProviderControl::Answer { .. }
                         | ProviderControl::AnswerQuestion { .. },
                     ) if self.stopping => {}
+                    // OpenCode's cancel ends no child (observed with 2.4.5),
+                    // so with a child working Stop closes the process
+                    // instead; the next Turn reopens the conversation.
+                    Some(ProviderControl::Interrupt) if self.children.any_open() => {
+                        return Ok(Some(stop_children(
+                            self.children,
+                            self.workspace,
+                            self.events,
+                        )));
+                    }
                     // OpenCode withdraws its open requests itself after the
                     // cancel (`$/cancel_request`), so none is answered here;
                     // the engine already closed them as cancelled.
@@ -568,7 +597,7 @@ impl Turn<'_> {
                 }
             }
         }
-        match request::normalize(id, &request, self.mode)? {
+        match request::normalize(id, &request)? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
             Normalized::Ask(pending, event) => {
                 // The approval points at its tool call, so that item comes first.

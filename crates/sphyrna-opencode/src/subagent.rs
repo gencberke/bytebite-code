@@ -7,16 +7,21 @@
 //! ordinary methods on the root conversation, naming the child.
 //!
 //! Children run in the background: the `subagent` tool returns at once, the
-//! prompt ends while a child still works, and Stop does not end a child
-//! (observed with 2.4.5). Their state therefore lives with the runtime, not
-//! with one Turn, and their reports between Turns go through the runtime's
-//! background channel.
+//! prompt ends while a child still works, and `session/cancel` does not end a
+//! child (observed with 2.4.5). Their state therefore lives with the runtime,
+//! not with one Turn, and their reports between Turns go through the
+//! runtime's background channel. A child that outlives its Turn is carried by
+//! a background task of kind `agent`, which keeps the runtime open while it
+//! works; Stop ends every child by closing the process (D-76).
 
 use crate::turn::with_diff;
 use serde_json::Value;
 use sphyrna_acp::{SessionUpdate, Streams, ToolCalls, tool_item, update_content};
-use sphyrna_contracts::{ItemKind, SubagentState, WorkStatus};
-use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
+use sphyrna_contracts::{BackgroundTaskKind, ItemKind, SubagentState, WorkStatus};
+use sphyrna_provider::{
+    background_task::{BackgroundEvent, DescribedTask},
+    protocol::{ProviderEvent, SubagentEvent},
+};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -68,6 +73,9 @@ pub(crate) struct Children {
     questions: HashSet<String>,
     /// Collects what a child's reply and calls emit, for every report.
     relay: Relay,
+    /// Stop ended every child and the process is closing: nothing it still
+    /// reports is believed.
+    stopped: bool,
 }
 
 /// One channel, reused for every report, that gathers what a child's
@@ -106,6 +114,8 @@ struct Child {
     title: Option<String>,
     /// Whether OpenCode has not yet reported its end.
     open: bool,
+    /// Whether a background task carries it past its Turn.
+    task: bool,
     streams: Streams,
     tools: ToolCalls,
 }
@@ -202,6 +212,7 @@ impl Children {
             Child {
                 title,
                 open: true,
+                task: false,
                 streams: Streams::default(),
                 tools: ToolCalls::default(),
             },
@@ -218,6 +229,9 @@ impl Children {
         workspace: &Path,
     ) -> Vec<ProviderEvent> {
         let mut events = vec![];
+        if self.stopped {
+            return events;
+        }
         let (Some(child), Some(true)) = (
             text(&params["childSessionId"]),
             params["rootSessionId"].as_str().map(|id| id == root),
@@ -436,6 +450,7 @@ impl Children {
             return;
         };
         known.open = false;
+        let task = std::mem::take(&mut known.task);
         // What was kept for the child's calls goes with its end, and so does
         // a launch of its own that never ended. The child itself stays
         // known: a follow-up can reopen it.
@@ -452,6 +467,16 @@ impl Children {
                 ..SubagentEvent::default()
             },
         });
+        if task {
+            events.push(ProviderEvent::BackgroundTask {
+                event: BackgroundEvent::Ended {
+                    id: child.into(),
+                    exit_code: None,
+                    stopped: state == SubagentState::Stopped,
+                    request_continuation: false,
+                },
+            });
+        }
     }
 
     fn settle(
@@ -506,9 +531,11 @@ impl Children {
     }
 
     /// The parent's Turn ended while children still work. OpenCode keeps
-    /// them running in the background, after a Stop too (observed), so each
-    /// is marked as background work and goes on reporting between Turns. Its
-    /// reply so far closes, so the Turn holds no open stream.
+    /// them running in the background, so each is marked as background work
+    /// and goes on reporting between Turns. Its reply so far closes, so the
+    /// Turn holds no open stream. A background task of kind `agent` carries
+    /// each child until it ends, so neither the quiet-runtime limit nor the
+    /// cap closes the runtime under it (D-76).
     ///
     /// A launch of the conversation's that never ended was cut short with
     /// the Turn, by Stop or a failure. It is forgotten: left unlinked, it
@@ -530,12 +557,50 @@ impl Children {
             });
             events.push(ProviderEvent::Subagent {
                 event: SubagentEvent {
-                    reference: child,
+                    reference: child.clone(),
                     background: Some(true),
                     ..SubagentEvent::default()
                 },
             });
+            let known = self.known.get_mut(&child).unwrap();
+            if !std::mem::replace(&mut known.task, true) {
+                events.push(ProviderEvent::BackgroundTask {
+                    event: BackgroundEvent::Observed(DescribedTask {
+                        id: child.clone(),
+                        item_reference: Some(child),
+                        kind: BackgroundTaskKind::Agent,
+                        label: known.title.clone().unwrap_or_else(|| "Subagent".into()),
+                        output_while_running: false,
+                    }),
+                });
+            }
         }
+        events
+    }
+
+    /// Whether a child is still working.
+    pub fn any_open(&self) -> bool {
+        !self.stopped && self.known.values().any(|known| known.open)
+    }
+
+    /// Stop: OpenCode's cancel ends no child (observed with 2.4.5), so the
+    /// process that runs them closes. Every child still working ends
+    /// stopped, its open calls interrupted and the task carrying it
+    /// stopped; nothing reported after this is believed.
+    pub fn stop_all(&mut self, workspace: &Path) -> Vec<ProviderEvent> {
+        let mut open: Vec<String> = self
+            .known
+            .iter()
+            .filter(|(_, known)| known.open)
+            .map(|(child, _)| child.clone())
+            .collect();
+        open.sort();
+        let mut events = vec![];
+        for child in open {
+            self.end(&child, SubagentState::Stopped, None, workspace, &mut events);
+        }
+        self.forget_launches(None);
+        self.stopped = true;
         events
     }
 }

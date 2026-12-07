@@ -2,13 +2,13 @@
 //! driven through its Agent Client Protocol server (`opencode acp`).
 //!
 //! Checks, the descriptor and the work-mode catalog came with GEN-302 slice
-//! 2; Turns (launch per mode, settings, approvals, questions, Stop and
-//! resume) with slice 4; efforts and labels learned from Sessions with
-//! slice 5; OpenCode's own subagents with slice 4b.
+//! 2; Turns (settings, approvals, questions, Stop and resume) with slice 4;
+//! efforts and labels learned from Sessions with slice 5; OpenCode's own
+//! subagents with slice 4b. OpenCode offers one permission mode, Full
+//! access, and no Plan (D-76).
 
 mod catalog;
 mod compatibility;
-mod launch_rules;
 mod model_options;
 mod permission_mode;
 mod request;
@@ -16,7 +16,6 @@ mod subagent;
 mod turn;
 
 use async_trait::async_trait;
-use permission_mode::{Launch, Mode};
 use sphyrna_acp::{CallFailure, ConfigOption, Connection};
 use sphyrna_contracts::{
     InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
@@ -25,7 +24,7 @@ use sphyrna_contracts::{
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
-    background_task::BackgroundChannel,
+    background_task::{BackgroundChannel, BackgroundControl, BackgroundEvent},
     execution::{FollowupSettings, PromptGuard, RuntimeActivity, RuntimeReuseKey},
     protocol::{Outcome, ProviderEvent},
 };
@@ -112,8 +111,8 @@ pub(crate) fn probe_failure(failure: ProbeFailure) -> String {
     }
 }
 
-/// The failure of a probe that lists the user's models or configuration,
-/// read up to [`sphyrna_runtime::LISTING_OUTPUT_LIMIT`].
+/// The failure of a probe that lists the user's models, read up to
+/// [`sphyrna_runtime::LISTING_OUTPUT_LIMIT`].
 pub(crate) fn listing_failure(failure: ProbeFailure) -> String {
     match failure {
         ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
@@ -182,15 +181,15 @@ async fn models(
 
 #[async_trait]
 impl Provider for OpenCodeProvider {
-    /// Model, effort and mode change on a live runtime; the launch rules do
-    /// not, so Full access and the other modes never share a runtime.
+    /// Model and effort change on a live runtime, and every Turn runs in Full
+    /// access, so one launch serves every Turn.
     fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
-        let mode = Mode::selected(launch.work_modes.as_ref(), Mode::default()).ok()?;
+        permission_mode::check(launch.work_modes.as_ref()).ok()?;
         Some(RuntimeReuseKey {
             executable: self.selected.lock().unwrap().path.clone(),
             workspace: Some(launch.workspace.clone()),
             config_home: None,
-            tool_restrictions: Some(mode.launch().reuse_name()),
+            tool_restrictions: None,
         })
     }
 
@@ -238,40 +237,24 @@ impl Provider for OpenCodeProvider {
         }
     }
 
-    /// The modes Antigravity offers, mapped onto OpenCode's permission rules
-    /// (spec, Runtime modes).
+    /// OpenCode's one mode, Full access, and no Plan (owner, 2026-12-07,
+    /// D-76; spec, Runtime modes).
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         Some(WorkModeCatalog {
             default_modes: WorkModes {
-                runtime_mode: "manual".into(),
+                runtime_mode: permission_mode::FULL_ACCESS.into(),
                 interaction_mode: InteractionMode::Default,
             },
-            runtime_modes: vec![
-                WorkModeInfo {
-                    id: "manual".into(),
-                    label: "Manual".into(),
-                    description: "Ask before edits and commands.".into(),
-                    warning: false,
-                    level: PermissionLevel::ApprovalRequired,
-                },
-                WorkModeInfo {
-                    id: "accept-edits".into(),
-                    label: "Accept edits".into(),
-                    description: "Accept file edits and ask about other actions.".into(),
-                    warning: false,
-                    level: PermissionLevel::AutoAcceptEdits,
-                },
-                WorkModeInfo {
-                    id: "full-access".into(),
-                    label: "Full access".into(),
-                    description: "Allow each action without asking; questions still wait for you."
-                        .into(),
-                    warning: true,
-                    level: PermissionLevel::FullAccess,
-                },
-            ],
-            supports_plan: true,
-            plan_runtime_label: Some("Plan".into()),
+            runtime_modes: vec![WorkModeInfo {
+                id: permission_mode::FULL_ACCESS.into(),
+                label: "Full access".into(),
+                description: "Allow each action without asking; questions still wait for you."
+                    .into(),
+                warning: true,
+                level: PermissionLevel::FullAccess,
+            }],
+            supports_plan: false,
+            plan_runtime_label: None,
         })
     }
 
@@ -279,7 +262,7 @@ impl Provider for OpenCodeProvider {
         ProviderDescriptor {
             name: AGENT.into(),
             requires_setup: true,
-            runtime_mode: "Manual".into(),
+            runtime_mode: "Full access".into(),
             capabilities: ProviderCapabilities {
                 attachments: true,
                 continuation: true,
@@ -345,7 +328,7 @@ impl Provider for OpenCodeProvider {
         launch: RuntimeLaunch,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
-        let mode = Mode::selected(launch.work_modes.as_ref(), Mode::default())?;
+        permission_mode::check(launch.work_modes.as_ref())?;
         let prepared = self.prepared.lock().unwrap().clone();
         let path = self.resolve_executable().await?;
         let version = match prepared {
@@ -360,35 +343,17 @@ impl Provider for OpenCodeProvider {
         if let Some(message) = compatibility::classify(&version).refusal() {
             return Err(message.into());
         }
-        let started = match mode.launch() {
-            Launch::AskRules => {
-                let rules =
-                    launch_rules::read(&path, &launch.workspace, launch.runtime_registry.clone())
-                        .await?;
-                Connection::spawn_with_environment(
-                    AGENT,
-                    &path,
-                    &launch.workspace,
-                    &["acp"],
-                    launch.runtime_registry.clone(),
-                    &[(launch_rules::VARIABLE, &rules)],
-                )
-                .await
-            }
-            // Full access: OpenCode's own policy and the user's rules apply.
-            Launch::Plain => {
-                Connection::spawn(
-                    AGENT,
-                    &path,
-                    &launch.workspace,
-                    &["acp"],
-                    launch.runtime_registry.clone(),
-                    None,
-                )
-                .await
-            }
-        };
-        let connection = started?;
+        // Full access: OpenCode's own policy and the user's rules apply; the
+        // app passes no rules of its own.
+        let connection = Connection::spawn(
+            AGENT,
+            &path,
+            &launch.workspace,
+            &["acp"],
+            launch.runtime_registry.clone(),
+            None,
+        )
+        .await?;
         // The app's agent endpoint reaches OpenCode with GEN-302 slice 7; until
         // then no conversation receives it, and its credential is accepted from
         // no process.
@@ -399,7 +364,6 @@ impl Provider for OpenCodeProvider {
             connection,
             launch,
             version,
-            started: mode.launch(),
             session: None,
             fresh: false,
             options: vec![],
@@ -408,24 +372,22 @@ impl Provider for OpenCodeProvider {
             prompt_guard: None,
             children: subagent::Children::default(),
             background: None,
+            between: mpsc::unbounded_channel(),
         }))
     }
 }
 
-/// The model, effort and mode a Turn runs with.
+/// The model and effort a Turn runs with, always in Full access.
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
     model: String,
     effort: Option<String>,
-    mode: Mode,
 }
 
 struct AttachedRuntime {
     connection: Connection,
     launch: RuntimeLaunch,
     version: String,
-    /// The rules this process was launched with.
-    started: Launch,
     /// The conversation this runtime serves, once opened.
     session: Option<String>,
     /// Whether the conversation is new and no prompt has been accepted yet.
@@ -441,6 +403,13 @@ struct AttachedRuntime {
     children: subagent::Children,
     /// Where a child working in the background reports between Turns.
     background: Option<BackgroundChannel>,
+    /// A child's reports read while waiting between Turns and not yet passed
+    /// on. The wait is dropped whenever the engine takes an event, so they
+    /// outlive it, and go on before anything read later.
+    between: (
+        mpsc::UnboundedSender<ProviderEvent>,
+        mpsc::UnboundedReceiver<ProviderEvent>,
+    ),
 }
 
 /// OpenCode's effort setting, which exists only once a model offering it is
@@ -454,10 +423,10 @@ impl AttachedRuntime {
         selection: &ModelSelection,
         modes: Option<&WorkModes>,
     ) -> Result<Settings, String> {
+        permission_mode::check(modes)?;
         Ok(Settings {
             model: selection.model.clone(),
             effort: selection.effort.clone(),
-            mode: Mode::selected(modes, Mode::default())?,
         })
     }
 
@@ -528,12 +497,6 @@ impl AttachedRuntime {
     async fn apply(&mut self, settings: &Settings) -> Result<(), CallFailure> {
         self.applied = None;
         self.reported = None;
-        if settings.mode.launch() != self.started {
-            return Err(CallFailure::Refused(format!(
-                "OpenCode needs a new runtime for {}",
-                settings.mode.native()
-            )));
-        }
         self.set("model", "model", &settings.model).await?;
         self.reported =
             model_options::report(&settings.model, self.option("model"), self.option(EFFORT));
@@ -553,7 +516,8 @@ impl AttachedRuntime {
             (None, Some(true)) => self.set(EFFORT, "effort", "default").await?,
             (None, Some(false) | None) => {}
         }
-        self.set("mode", "mode", settings.mode.native()).await?;
+        self.set("mode", "mode", permission_mode::NATIVE_MODE)
+            .await?;
         self.applied = Some(settings.clone());
         Ok(())
     }
@@ -596,6 +560,7 @@ impl AttachedRuntime {
             _ => {}
         }
         let config_id = known.map_or(id, |option| option.id.as_str()).to_owned();
+        self.pass_on_between();
         let session = self
             .session
             .clone()
@@ -629,10 +594,26 @@ fn child_reports<'a>(
             && let Some(channel) = channel
         {
             for event in children.notification(session, params, workspace) {
-                channel.emit_subagent(event);
+                emit_between_turns(channel, event);
             }
         }
     }
+}
+
+/// One report about a child outside a Turn: its record and work, or the
+/// background task that carries it.
+fn emit_between_turns(channel: &BackgroundChannel, event: ProviderEvent) {
+    match event {
+        ProviderEvent::BackgroundTask { event } => channel.emit(event),
+        event => channel.emit_subagent(event),
+    }
+}
+
+/// What happened while the runtime waited between Turns.
+enum Waited {
+    Report(Box<ProviderEvent>),
+    Control(BackgroundControl),
+    Exited(String),
 }
 
 /// Resolves when the Turn is stopped or its controls end.
@@ -656,9 +637,19 @@ impl AttachedRuntime {
         }
     }
 
+    /// Pass on the child's reports read between Turns that are still held.
+    fn pass_on_between(&mut self) {
+        while let Ok(event) = self.between.1.try_recv() {
+            if let Some(channel) = &self.background {
+                emit_between_turns(channel, event);
+            }
+        }
+    }
+
     /// Settle what arrived since the last exchange, passing a child's
     /// reports to the background channel.
     async fn leave_idle(&mut self) -> Result<(), String> {
+        self.pass_on_between();
         let Some(session) = self.session.as_deref() else {
             return self.connection.leave_idle().await;
         };
@@ -727,6 +718,16 @@ impl ProviderRuntime for AttachedRuntime {
                 // A reply may still be on its way, so nothing reported is trusted.
                 self.applied = None;
                 self.options.clear();
+                // Stop with a child working closes the process (D-76): the
+                // runtime retires once the tasks carrying children end.
+                if self.children.any_open() {
+                    let _ = events.send(ProviderEvent::BackgroundTask {
+                        event: BackgroundEvent::RetireAfterTasks,
+                    });
+                    for event in self.children.stop_all(&self.launch.workspace) {
+                        let _ = events.send(event);
+                    }
+                }
                 Ok(FollowupSettings::Interrupted)
             }
         };
@@ -746,19 +747,61 @@ impl ProviderRuntime for AttachedRuntime {
     }
 
     /// Between Turns a child working in the background still reports; its
-    /// requests are refused, as no Turn can answer them (GEN-68).
+    /// requests are refused, as no Turn can answer them (GEN-68). Stopping
+    /// the task that carries a child ends every child: OpenCode cannot stop
+    /// one, so the runtime retires and its process closes (D-76).
     async fn wait_for_activity(&mut self) -> RuntimeActivity {
-        let (Some(channel), Some(session)) = (&self.background, self.session.as_deref()) else {
+        let Some(session) = self.session.clone() else {
             return RuntimeActivity::Exited(self.connection.wait_for_exit().await);
         };
-        let reports = child_reports(
-            &mut self.children,
-            Some(channel),
-            session,
-            &self.launch.workspace,
-        );
-        let detail = self.connection.wait_for_exit_observing(reports).await;
-        RuntimeActivity::Exited(detail)
+        if self.background.is_none() {
+            return RuntimeActivity::Exited(self.connection.wait_for_exit().await);
+        }
+        loop {
+            let waited = {
+                let (children, workspace) = (&mut self.children, &self.launch.workspace);
+                let (reported, reports) = (&self.between.0, &mut self.between.1);
+                let observe = |method: &str, params: &serde_json::Value| {
+                    if method == subagent::CHILD_UPDATE {
+                        for event in children.notification(&session, params, workspace) {
+                            let _ = reported.send(event);
+                        }
+                    }
+                };
+                // Each wait is cancel-safe, so the one that loses is dropped.
+                tokio::select! {
+                    biased;
+                    Some(event) = reports.recv() => Waited::Report(Box::new(event)),
+                    control = BackgroundChannel::recv(&mut self.background) => Waited::Control(control),
+                    detail = self.connection.wait_for_exit_observing(observe) => Waited::Exited(detail),
+                }
+            };
+            match waited {
+                Waited::Report(event) => {
+                    if let Some(channel) = &self.background {
+                        emit_between_turns(channel, *event);
+                    }
+                }
+                Waited::Control(BackgroundControl::Stop(_)) => {
+                    self.pass_on_between();
+                    let stopped = self.children.stop_all(&self.launch.workspace);
+                    if let Some(channel) = &self.background
+                        && !stopped.is_empty()
+                    {
+                        channel.emit(BackgroundEvent::RetireAfterTasks);
+                        for event in stopped {
+                            emit_between_turns(channel, event);
+                        }
+                    }
+                }
+                // A child's output is its own work, not a task's output.
+                Waited::Control(_) => {}
+                Waited::Exited(detail) => {
+                    self.pass_on_between();
+                    return RuntimeActivity::Exited(detail);
+                }
+            }
+        }
     }
 
     async fn wait_for_exit(&mut self) -> String {

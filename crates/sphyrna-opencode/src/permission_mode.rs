@@ -1,75 +1,26 @@
 use sphyrna_contracts::{InteractionMode, WorkModes};
 
-/// The app's permission mode for a Turn (spec, Runtime modes).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) enum Mode {
-    #[default]
-    Manual,
-    AcceptEdits,
-    FullAccess,
-    Plan,
-}
+/// The one permission mode OpenCode offers: Full access, without Plan (owner,
+/// 2026-12-07, D-76). OpenCode has no permission modes of its own; launched
+/// without the app's rules, its own policy and the user's rules apply, and
+/// the adapter allows once each approval that still arrives.
+pub(crate) const FULL_ACCESS: &str = "full-access";
 
-/// How the `opencode acp` process is started. OpenCode has no permission
-/// modes of its own; whether it asks follows the rules it was launched with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Launch {
-    /// With the app's ask rules in `OPENCODE_CONFIG_CONTENT`: Manual, Accept
-    /// edits and Plan share it, so moving between them needs no restart.
-    AskRules,
-    /// Without them (owner, 2026-12-06): Full access.
-    Plain,
-}
+/// The value of OpenCode's `mode` setting, its agent. It is set on every
+/// launch, so a conversation last run in `plan` never stays there.
+pub(crate) const NATIVE_MODE: &str = "build";
 
-impl Launch {
-    /// The part of the runtime reuse key that tells the launches apart.
-    pub(crate) fn reuse_name(self) -> &'static str {
-        match self {
-            Self::AskRules => "opencode-ask-rules",
-            Self::Plain => "opencode-plain",
+/// Refuse work modes OpenCode does not offer. None is the catalog's default,
+/// Full access.
+pub(crate) fn check(modes: Option<&WorkModes>) -> Result<(), String> {
+    match modes {
+        None => Ok(()),
+        Some(modes)
+            if modes.runtime_mode == FULL_ACCESS
+                && modes.interaction_mode == InteractionMode::Default =>
+        {
+            Ok(())
         }
-    }
-}
-
-impl Mode {
-    pub(crate) fn selected(modes: Option<&WorkModes>, default: Self) -> Result<Self, String> {
-        let Some(modes) = modes else {
-            return Ok(default);
-        };
-        let execution = match modes.runtime_mode.as_str() {
-            "manual" => Self::Manual,
-            "accept-edits" => Self::AcceptEdits,
-            "full-access" => Self::FullAccess,
-            _ => return Err("Unsupported OpenCode permission mode".into()),
-        };
-        Ok(match modes.interaction_mode {
-            InteractionMode::Default => execution,
-            InteractionMode::Plan => Self::Plan,
-        })
-    }
-
-    pub(crate) fn launch(self) -> Launch {
-        match self {
-            Self::FullAccess => Launch::Plain,
-            Self::Manual | Self::AcceptEdits | Self::Plan => Launch::AskRules,
-        }
-    }
-
-    /// The value of OpenCode's `mode` setting: its agent.
-    pub(crate) fn native(self) -> &'static str {
-        match self {
-            Self::Plan => "plan",
-            Self::Manual | Self::AcceptEdits | Self::FullAccess => "build",
-        }
-    }
-
-    /// Whether the adapter allows this approval once without asking: every
-    /// approval in Full access, edits in Accept edits.
-    pub(crate) fn answers(self, kind: &str) -> bool {
-        match self {
-            Self::FullAccess => true,
-            Self::AcceptEdits => kind == "edit",
-            Self::Manual | Self::Plan => false,
-        }
+        Some(_) => Err("OpenCode offers only Full access".into()),
     }
 }
