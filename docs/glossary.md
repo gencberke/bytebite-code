@@ -115,6 +115,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Fork point | Proposed. A settled Turn a fork starts after, inclusive: the fork's provider conversation holds the source's history through it and nothing later. [Session fork](specs/session-fork.md). |
 | Unsent fork | Proposed. A fork before its first message: it shows the source's history through the fork point but has no provider conversation or Turn of its own yet. |
 | Bring back | Proposed. Stage a fork's work since its fork point as context for the source's next message. T3 Code: merge back. [Session fork](specs/session-fork.md). |
+| Compaction | Proposed. The provider replacing its context for a conversation with a summary of it; the saved history is unchanged. Started by `/compact`, or by the app when a Session goes idle. [Compaction](specs/idle-compaction.md). |
 | Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |
 | Child      | A subagent as its parent Session records it: title, state, progress, result and its own activity, under the Turn that launched it, shown there as one compact line that opens its detail in the side panel's Subagents tab. Provider-native or delegated ([provider subagents](specs/provider-subagents.md); T3 Code: subagent node). |
 
