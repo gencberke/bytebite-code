@@ -283,12 +283,11 @@ owner's answers of 2026-12-07 revise the child-work composite at
 samples (`delegatedChild`, `narrowColumn`) drop the kind `Task` and show
 the title alone, the detail's usage line reads "claude-opus-5-5 · High",
 and an end line keeps how its child ended in sight beside a long title.
-One Turn delivering three tasks (one failed, one with a long title) has
-two pending states: `deliveryStackedA`, the end lines stacked as the app
-draws them, 12px apart in the Turn's gap, and `deliveryGroupedB`, drawn by
-fixture support, under one header ("3 delegated tasks ended · 1 failed")
-on the nesting rail. The parent's sidebar row with only a delegated task
-running uses the approved background-task mark of
+One Turn delivering three tasks (one failed, one with a long title) is
+`deliveryStackedA`: the end lines stacked as the app draws them, 12px
+apart in the Turn's gap. The owner chose it on 2026-12-08 ("stacked looks
+clean"); the grouped variant B is removed. The parent's sidebar row with
+only a delegated task running uses the approved background-task mark of
 `session-list/background-session:amongStates`.
 
 **Archive with delegated tasks running (2026-12-07).** The choice D-77

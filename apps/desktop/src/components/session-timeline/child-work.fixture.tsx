@@ -12,7 +12,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-work-panel'
-import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMark, ChildWorkMessage, ChildWorkRow } from './child-work-row'
+import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
 import {
   childApproval,
   childWork,
@@ -30,8 +30,7 @@ import {
   severalLive,
   severalSettled
 } from './child-work-samples'
-import { childRequestTitle, childWorkGroupCounts } from './child-work-wording'
-import { DisclosureRow } from './disclosure-row'
+import { childRequestTitle } from './child-work-wording'
 import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
@@ -450,35 +449,10 @@ const deliveredLines = deliveredTasks.map(({ provider, ...child }) => (
 ))
 
 /**
- * Pending (GEN-69): one Turn delivers three delegated tasks. A: one end line per task, stacked as the
- * app opens the delivery Turn today, each opening its child in the Subagents tab.
+ * One Turn delivers three delegated tasks (GEN-69): one end line per task, stacked as the app opens
+ * the delivery Turn, each opening its child in the Subagents tab. The owner chose this, A, over one
+ * header for them all on 2026-12-08.
  */
 export const deliveryStackedA = defineFixture({
   render: () => <DeliveryChat opening={<>{deliveredLines}</>} />
-})
-
-/** Drawn by fixture support: B's header, in the shape of a group of children launched together. */
-function DeliveredGroup() {
-  const [expanded, setExpanded] = useState(true)
-  const counts = childWorkGroupCounts(deliveredTasks)
-  return (
-    <div className="flex flex-col">
-      <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)}>
-        <ChildWorkMark state="failed" />
-        <span className="shrink-0">{deliveredTasks.length} delegated tasks ended</span>
-        {counts ? <span className="min-w-0 truncate text-xs">· {counts}</span> : null}
-      </DisclosureRow>
-      {expanded ? (
-        <div className="ml-3 flex flex-col border-l border-chat-code-border pl-3">{deliveredLines}</div>
-      ) : null}
-    </div>
-  )
-}
-
-/**
- * Pending (GEN-69): B, the same delivery under one header, as children launched together are
- * grouped: the count and what needs a look, then the end lines on the nesting rail.
- */
-export const deliveryGroupedB = defineFixture({
-  render: () => <DeliveryChat opening={<DeliveredGroup />} />
 })

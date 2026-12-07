@@ -118,8 +118,8 @@ Use the affected revision and its issue when comparing a changed surface.
   ([plan](plans/session-delegation.md#implementation-review)). The owner's answers of the
   same day are built: a child's line is its title alone, its usage shows
   its model id with its effort, and a parent whose own Turn has ended
-  shows a running child as background work; how several deliveries in one
-  Turn look waits for the owner's choice (A stacked, B grouped). All of it
+  shows a running child as background work; several deliveries in one
+  Turn stack their end lines, the owner's choice of 2026-12-08. All of it
   waits for the owner In Review, compared only on scripted captures, not
   native. The next steps are GEN-300 slices 4 to 6. The other M2 specs are
   still drafts in the [spec index](specs/README.md), revised when their

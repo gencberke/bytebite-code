@@ -781,9 +781,8 @@ open:
   approval or question still shows the parent needing approval or an
   answer, which wins over the mark.
 - **Several deliveries.** A delivery Turn for several tasks opens with one
-  end line per task, stacked. Whether they stack or share one header is
-  the owner's choice between the pending `deliveryStackedA` and
-  `deliveryGroupedB` states.
+  end line per task, stacked (`deliveryStackedA`), the owner's choice of
+  2026-12-08 over one header for them all.
 - **Listing.** The sidebar's mapping leaves out a Session whose
   `delegatedBy` names an active Session; the Session store keeps it, so
   selection, the composer and notifications work as for any Session. Next
