@@ -88,6 +88,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 background_task_id: None,
                 sender_session_id: None,
                 delegated_task_ids: None,
+                child_request_id: None,
                 attachments,
                 work_modes: input.work_modes.cloned(),
                 id: entry_id,
@@ -119,7 +120,10 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             let Some(entry) = queue.entries.iter_mut().find(|entry| entry.id == entry_id) else {
                 return Err(NO_LONGER_QUEUED);
             };
-            if entry.background_task_id.is_some() || entry.delegated_task_ids.is_some() {
+            if entry.background_task_id.is_some()
+                || entry.delegated_task_ids.is_some()
+                || entry.child_request_id.is_some()
+            {
                 return Err("A task follow-up cannot be edited");
             }
             if let Some(skills) = skills {

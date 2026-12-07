@@ -190,7 +190,15 @@ impl State {
                 "This Session has background tasks running. Stop them or wait for them to finish, then archive.",
             );
         }
-        if !session.summary.queue.entries.is_empty() {
+        // A delegated child's Request notice goes with the archive, as an
+        // owed result does (GEN-69).
+        if session
+            .summary
+            .queue
+            .entries
+            .iter()
+            .any(|entry| entry.child_request_id.is_none())
+        {
             return blocker("This Session has queued messages. Send or remove them, then archive.");
         }
         if self
@@ -385,6 +393,10 @@ impl Engine {
                 reason,
             });
             summary.archive_wait = None;
+            summary
+                .queue
+                .entries
+                .retain(|entry| entry.child_request_id.is_none());
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         receipt.accepted = true;
@@ -485,6 +497,10 @@ impl Engine {
             reason: ArchiveReason::Manual,
         });
         summary.archive_wait = None;
+        summary
+            .queue
+            .entries
+            .retain(|entry| entry.child_request_id.is_none());
         // No task of its runs once this commits: its live counts go with
         // the archive rather than in a second announcement of it.
         if !cancelled.stopping.is_empty() {

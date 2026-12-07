@@ -36,6 +36,9 @@ const ASKING: &str = "hold:asking";
 /// A prompt starting with this asks which crate to test, a choice or the
 /// user's own words, and completes replying with the answer once one comes.
 const QUESTION: &str = "question:";
+/// How a delegated child's Request notice to its parent's agent begins; held
+/// as a `hold:` prompt is while `Script::hold_notices` is set.
+const NOTICE: &str = "Your delegated task ";
 
 #[derive(Default)]
 struct Script {
@@ -60,6 +63,8 @@ struct Script {
     dropped_mode: Option<&'static str>,
     /// Whether the first instance's default modes are in Plan.
     plan_by_default: std::sync::atomic::AtomicBool,
+    /// Whether a child's Request notice is held working until released.
+    hold_notices: std::sync::atomic::AtomicBool,
 }
 
 impl Script {
@@ -370,7 +375,13 @@ impl ProviderRuntime for Connection {
             }
             return Ok(Some(Outcome::Interrupted.into()));
         }
-        if request.text.starts_with(HOLD) {
+        if request.text.starts_with(HOLD)
+            || (request.text.starts_with(NOTICE)
+                && self
+                    .script
+                    .hold_notices
+                    .load(std::sync::atomic::Ordering::Relaxed))
+        {
             let release = self.script.release_of(&request.text);
             loop {
                 tokio::select! {
@@ -1924,3 +1935,6 @@ mod delegated_children_tests;
 
 #[path = "agent_task_requests_tests.rs"]
 mod agent_task_requests_tests;
+
+#[path = "child_request_notices_tests.rs"]
+mod child_request_notices_tests;

@@ -40,17 +40,28 @@ pub(super) const REQUEST_ID_BYTES: usize = 256;
 /// `task_answer:` and the Request's id.
 pub(super) const TASK_ANSWER_RECEIPTS: &str = "task_answer:";
 
+/// Where a delegated child's Request notice keeps its receipt among its
+/// parent's request ids: `child_request:` and the Request's id.
+pub(super) const CHILD_REQUEST_RECEIPTS: &str = "child_request:";
+
 /// A `request_id` a caller chose: 1 to [`REQUEST_ID_BYTES`] bytes, outside
-/// the keys `task_answer` gives its receipts, so neither tool's receipt can
-/// answer for the other's call (sixth outside review).
+/// the keys `task_answer` gives its receipts and those of a child's Request
+/// notices, so no tool's receipt can answer for another's call (sixth
+/// outside review).
 pub(super) fn caller_request_id(request: Option<&str>) -> Result<(), AgentCallFailure> {
     match request {
         Some(request) if request.is_empty() || request.len() > REQUEST_ID_BYTES => Err(invalid(
             format!("`request_id` is 1 to {REQUEST_ID_BYTES} bytes."),
         )),
-        Some(request) if request.starts_with(TASK_ANSWER_RECEIPTS) => Err(invalid(format!(
-            "A `request_id` may not start with `{TASK_ANSWER_RECEIPTS}`."
-        ))),
+        Some(request)
+            if [TASK_ANSWER_RECEIPTS, CHILD_REQUEST_RECEIPTS]
+                .iter()
+                .any(|reserved| request.starts_with(reserved)) =>
+        {
+            Err(invalid(format!(
+                "A `request_id` may not start with `{TASK_ANSWER_RECEIPTS}` or `{CHILD_REQUEST_RECEIPTS}`."
+            )))
+        }
         _ => Ok(()),
     }
 }

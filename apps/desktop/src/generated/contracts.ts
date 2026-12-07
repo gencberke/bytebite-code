@@ -335,7 +335,14 @@ senderSessionId?: string,
  * with a background task, the text is a notice and the provider input
  * is built from the task records at dispatch.
  */
-delegatedTaskIds?: Array<string>, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
+delegatedTaskIds?: Array<string>, 
+/**
+ * The open Request of the delegated child that sent this message,
+ * which tells its parent's agent the child asks (GEN-69). It leaves
+ * the queue unstarted once the Request is answered or withdrawn or the
+ * task ends, and it is neither edited nor steered.
+ */
+childRequestId?: string, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
 
 export type TaskStatus = "pending" | "inProgress" | "completed";
 

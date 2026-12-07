@@ -11,6 +11,7 @@ mod attachments;
 mod background_task_store;
 mod background_tasks;
 mod branches;
+mod child_request_notices;
 mod command_catalog;
 mod continuation;
 mod default_runtime_mode;
@@ -1535,8 +1536,10 @@ impl Engine {
     /// receipt (GEN-300) and its delegated tasks (GEN-69) in the same
     /// transaction. A result delivery the change ends unstarted is disposed
     /// in it; once it commits, a child Session it lets settle settles its
-    /// task (`delegated_tasks`), and new work it gives a Session waiting to
-    /// be archived once its tasks end ends that request (`session_archive`).
+    /// task (`delegated_tasks`), new work it gives a Session waiting to be
+    /// archived once its tasks end ends that request (`session_archive`),
+    /// and a Request it opens in a running task's child is told to the
+    /// parent's agent (`child_request_notices`).
     fn transition_recording(
         &self,
         state: &mut State,
@@ -1567,6 +1570,11 @@ impl Engine {
             Ok(disposed) => disposed,
             Err(error) => {
                 self.fail_storage_read(state, &error);
+        let notices = child_request_notices::NoticeChanges::of(
+            state,
+            &changes,
+            agent.map_or(&[][..], |agent| &agent.tasks),
+        );
                 return false;
             }
         };
@@ -1580,6 +1588,7 @@ impl Engine {
                 tasks: explicit.iter().cloned().chain(disposed).collect(),
             };
             self.commit_transition(state, changes, receipt, durable, Some(&records))
+                self.tell_parents(state, notices);
         };
         if committed && !settling.is_empty() && !state.closing {
             self.settle_delegated_tasks(state, &settling);
@@ -1611,6 +1620,7 @@ impl Engine {
                         .is_some_and(|attachment| attachment.queue_waits_for_tasks) =>
                 {
                     Some((
+            self.tell_parents(state, notices);
                         session.id.clone(),
                         state.waiting_for_background_tasks(&session.id),
                     ))
@@ -3177,12 +3187,13 @@ impl Engine {
                                 summary.pending_requests = 0;
                                 summary.pending_questions = 0;
                                 // A Stop disposes the delegated task results
-                                // owed to this Session that have not started
+                                // owed to this Session that have not started,
+                                // and clears its children's Request notices
                                 // (GEN-69); the commit records the disposal.
-                                summary
-                                    .queue
-                                    .entries
-                                    .retain(|entry| entry.delegated_task_ids.is_none());
+                                summary.queue.entries.retain(|entry| {
+                                    entry.delegated_task_ids.is_none()
+                                        && entry.child_request_id.is_none()
+                                });
                                 summary.queue = sphyrna_queue::hold_waiting(
                                     &summary.queue,
                                     "Stopped by the user",

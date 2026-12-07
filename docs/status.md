@@ -105,7 +105,9 @@ Use the affected revision and its issue when comparing a changed surface.
   notification rules followed the same day, then `task_answer`: the
   parent's agent answers its child's question and may deny an approval,
   and since the owner's answer of 2026-12-08 allow one once while its own
-  Turn is at full access outside Plan. Slice 7 (2026-12-07) shows a
+  Turn is at full access outside Plan; since the same answers, a child's
+  open Request also reaches its parent's agent as one queued message from
+  the child. Slice 7 (2026-12-07) shows a
   child in its parent's chat: its line with its own provider's mark and
   live progress, its Requests answered from the parent, its own history in
   the Subagents tab, Open Session, and a delivery Turn naming each child; a

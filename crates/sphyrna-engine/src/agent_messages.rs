@@ -484,7 +484,7 @@ impl Engine {
     /// Why the target could not run a new Turn now, as the user's Send
     /// would find: recovery pending, a worktree not made or still cleaned
     /// up, or a provider conversation never confirmed.
-    fn cannot_run(&self, state: &State, target: &str) -> Option<AgentCallFailure> {
+    pub(super) fn cannot_run(&self, state: &State, target: &str) -> Option<AgentCallFailure> {
         let session = &state.sessions[target];
         if let Some(error) = &state.runtime_recovery_error {
             return Some(self.refusal(

@@ -439,6 +439,16 @@ impl Engine {
         {
             return;
         }
+        // A child's Request notice starts only while its Request is open
+        // and its task runs; otherwise it leaves and the next entry goes.
+        if !super::child_request_notices::still_open(
+            &state,
+            &session_id,
+            &session.summary.queue.entries[0],
+        ) {
+            self.drop_stale_notices(&mut state, &session_id);
+            return;
+        }
         let workspace = PathBuf::from(&session.detail.workspace);
         if workspace != prepared.workspace {
             self.hold_queue_head(

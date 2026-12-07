@@ -92,6 +92,11 @@ impl Engine {
                     receipt.error = Some("A delegated task's result starts as its own Turn".into());
                     return None;
                 }
+                if entry.child_request_id.is_some() {
+                    receipt.error =
+                        Some("A delegated task's Request notice starts as its own Turn".into());
+                    return None;
+                }
                 if entry
                     .attachments
                     .as_ref()

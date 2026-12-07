@@ -1003,6 +1003,7 @@ impl Engine {
                     background_task_id: None,
                     sender_session_id: None,
                     delegated_task_ids: Some(tasks.iter().map(|task| task.id.clone()).collect()),
+                    child_request_id: None,
                     text: notice(
                         &tasks
                             .iter()
@@ -1212,10 +1213,9 @@ impl Engine {
             }
             _ => {
                 let mut summary = session.summary.clone();
-                summary
-                    .queue
-                    .entries
-                    .retain(|entry| entry.delegated_task_ids.is_none());
+                summary.queue.entries.retain(|entry| {
+                    entry.delegated_task_ids.is_none() && entry.child_request_id.is_none()
+                });
                 summary.queue = sphyrna_queue::hold_waiting(&summary.queue, "Stopped by the user");
                 if summary != session.summary {
                     self.transition(
@@ -1290,6 +1290,23 @@ impl Engine {
         match result {
             Ok(()) => self.settle_delegated_tasks(&mut state, &children),
             Err(error) => self.fail_storage_read(&mut state, &error),
+        }
+        // A child's Request notice outlives no restart: its Request expired.
+        let noticed: Vec<String> = state
+            .sessions
+            .iter()
+            .filter(|(_, session)| {
+                session
+                    .summary
+                    .queue
+                    .entries
+                    .iter()
+                    .any(|entry| entry.child_request_id.is_some())
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for parent in noticed {
+            self.drop_stale_notices(&mut state, &parent);
         }
         state.holding_deliveries = false;
     }

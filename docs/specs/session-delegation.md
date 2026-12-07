@@ -122,14 +122,14 @@ Built:
   Turn recording its tasks, and the UI that shows them on the child-work
   composite, with Open Session; a delegated child is off the sidebar while
   its parent is active (D-77). See the [as-built notes](#how-a-child-appears-in-the-parent-chat).
+- The parent's agent told when its child asks (GEN-69, the owner's answer
+  of 2026-12-08): one queued message per Request, the child as its sender;
+  see [as built](#telling-the-parents-agent-its-child-asks).
 
 Missing: the steered delivery to a working Codex parent (plan slice 6,
 after probe P2); a task held open for a child's armed automatic continuation
-([answer 6](#open-questions)); a message that wakes the parent's agent
-when its child asks (T3 Code's `DelegatedTaskQuestionReactor`), so today
-it learns of a Request only by calling `task_status`, `read_session` or
-`wait`; and the presentation of a message's sender and of a child
-Session's parent in its own view (slice 10).
+([answer 6](#open-questions)); and the presentation of a message's sender
+and of a child Session's parent in its own view (slice 10).
 
 ## What the agent and the user can do
 
@@ -540,8 +540,9 @@ As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
   driver has ended, before its end is recorded, the Turn takes no answer:
   the agent's is `request_not_open` and the user's is refused, so no
   answer or receipt commits that the provider never gets.
-- **Not built:** waking the parent's agent when its child asks; see
-  [what is missing](#what-is-built-and-what-is-missing).
+- **Telling the parent's agent:** a Request opened in the child queues
+  one message to the parent; see
+  [telling the parent's agent](#telling-the-parents-agent-its-child-asks).
 
 ### The Session tools on delegated children
 
@@ -733,6 +734,9 @@ The child entry is the provider subagents entry
   with what they ask; it answers them with [`task_answer`](#taskanswer),
   and may deny an approval, or allow it once at full access outside Plan
   (owner, 2026-12-08; T3 `pendingApproval`: "Grants no approval rights").
+- **The parent's agent is told.** A Request the child opens while its task
+  runs queues one message to the parent's agent, sent by the child
+  ([below](#telling-the-parents-agent-its-child-asks)).
 - **Several children.** Children delegated in one Turn are siblings in launch
   order; children delegated together may share one group header as provider
   children do.
@@ -789,6 +793,47 @@ open:
   and previous session follow the sidebar's listing, so they never select
   such a child. An answer to a child's question given in its parent, when
   refused, shows its reason in the parent.
+
+### Telling the parent's agent its child asks
+
+T3 Code's `DelegatedTaskQuestionReactor` wakes the parent's agent when its
+child asks. The owner agreed on 2026-12-08 to the cheaper design here,
+which adds a visible queued line in the parent ("fine, no problem").
+As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
+
+- **One message per Request.** When a running task's child gains an open
+  Request, approval or question, one ordinary queued agent message goes to
+  the end of the parent's queue, the child as its sender, with the parent's
+  next model selection and work modes as an agent's queued message takes
+  them. Its text, which is also what the parent's provider receives, is one
+  line: "Your delegated task `<title>` asks: `<the first question>`" or
+  "asks for approval: `<title>` (`<subject>`)", then "Read it with
+  task_status (task_id `<id>`) and answer it with task_answer (request_id
+  `<id>`)." What the child asks is cut at 200 characters.
+- **Once, also across a restart.** Its receipt commits with it in
+  `agent_requests` under the parent's key `child_request:` and the
+  Request's id, so the Request reported again queues nothing. A caller's
+  `request_id` may not start with `child_request:`.
+- **Dropped when it no longer applies.** A notice not yet started leaves
+  the queue once its Request is answered (by the user or the parent's
+  agent), expired or cancelled, or its task ends or its child is deleted;
+  its start checks the same again, and a stale one leaves then and the
+  queue goes on. Quit and an unexpected restart expire the Request, so the
+  next launch drops the notice and keeps its receipt.
+- **Waits as an agent's message does.** Behind a working parent Turn it
+  waits in the queue, never steered, also on Codex; in a held queue it
+  stays held and never releases it; in an idle parent it starts at once.
+  Nothing is queued for a parent waiting to be archived once its tasks
+  end, an archived one, or an idle one no message could start; the Request
+  is still shown and counted on the parent.
+- **Cleared as a delivery is.** The parent's Stop clears it with the
+  deliveries owed; archiving takes it with the archive's commit, and it
+  does not block the archive as a queued message does. It cannot be edited
+  or steered, also from the queued row (`child_request_id` on the queued
+  entry, generated into TypeScript).
+- **Notifies nothing more.** The child's Request notifies once and opens
+  the parent ([notifications](notifications.md)); the parent's Turn the
+  notice starts notifies no completion.
 
 ## Messages between Sessions
 
@@ -1002,6 +1047,7 @@ shows them; they are not delegated tasks and never reach the parent.
 - Concurrent messages to one Session commit in one order and each appears once
   in its history.
 - An agent's message never releases a held queue.
+- A child's open Request is told to its parent's agent at most once.
 - No call mutates an archived Session or a Session wider than its caller.
 - An agent allows an approval only once and only at full access outside
   Plan, and one Request takes one answer.
@@ -1427,8 +1473,9 @@ For delegation and messages, against T3 Code:
   `t3_pending_request` for one's own tasks only, its read folded into
   `task_status`, and departs from it on approvals: T3 Code's agent can
   answer no approval; here it may deny one, and allow one once at full
-  access outside Plan ([question 7](#open-questions)). No message wakes the
-  parent when its child asks, as T3 Code's question reactor does.
+  access outside Plan ([question 7](#open-questions)). Where T3 Code's
+  question reactor wakes the parent, here one queued message from the
+  child tells its agent ([as built](#telling-the-parents-agent-its-child-asks)).
 - Not carried over: T3 Code's `create_threads` batch, `t3_thread_list`, the
   `activity` read view, `t3_thread_update`, `restart`
   and `freshContext` send modes, `t3_workflow_stop`, `t3_background_wait`,

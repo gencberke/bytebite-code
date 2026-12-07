@@ -44,6 +44,7 @@ pub(super) fn enqueue(
         background_task_id: Some(record.task.id.clone()),
         sender_session_id: None,
         delegated_task_ids: None,
+        child_request_id: None,
         text: notice(&record.task),
         attachments: None,
         work_modes: latest.work_modes.clone(),

@@ -326,9 +326,10 @@ async fn a_parent_allows_only_what_it_could_do_itself_and_can_deny() {
         [AgentDecision::Allow, AgentDecision::Deny]
     );
 
-    // Its Turn ended, the parent can answer nothing.
+    // Its Turn ended, the parent can answer nothing. The notice of the
+    // open Request then starts the parent's next Turn, which ends too.
     fixture.script.release("hold:full parent");
-    fixture.settled(&parent, 1).await;
+    fixture.settled(&parent, 2).await;
     assert_eq!(
         code(
             fixture
@@ -515,7 +516,8 @@ async fn a_narrowed_parent_cannot_answer_a_wider_child_and_answers_stay_bounded(
         .unwrap();
     let request = fixture.asked(&task.session_id).await;
     fixture.script.release("hold:parent");
-    fixture.settled(&parent, 1).await;
+    // The notice of the child's question starts the next Turn.
+    fixture.settled(&parent, 2).await;
     fixture.configure(&parent, modes("safe"));
     fixture.follow(&parent, "hold:parent narrowed");
     until(|| {

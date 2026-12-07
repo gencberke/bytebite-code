@@ -385,7 +385,7 @@ fn listed_request(request: &ApprovalRequest, allow: bool) -> AgentTaskRequest {
 }
 
 /// Pending, and no answer chosen or submitting yet.
-fn unanswered(request: &ApprovalRequest) -> bool {
+pub(super) fn unanswered(request: &ApprovalRequest) -> bool {
     request.status == RequestStatus::Pending
         && request.selected_option.is_none()
         && request
