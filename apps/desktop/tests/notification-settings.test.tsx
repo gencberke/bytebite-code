@@ -8,6 +8,7 @@ import type { SessionController } from '../src/app/session-controller'
 import type {
   Command,
   EngineUpdate,
+  HistoryItem,
   HistoryTextValue,
   SessionSummary,
   SettingsSnapshot,
@@ -50,6 +51,13 @@ type Harness = {
   ): TurnOverview
   sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary
   textValue(id: string, preview?: string): HistoryTextValue
+  historyItem(
+    sessionId: string,
+    turnId: string,
+    id: string,
+    position: number,
+    patch?: Partial<HistoryItem>
+  ): HistoryItem
 }
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
 
@@ -404,7 +412,7 @@ test('the real source delivers a completed Turn with the Session title, and a cl
 
 test('a delegated child notifies only when it waits for the user, naming the child and opening its parent', async () => {
   await withPage(async () => {
-    const { ScriptedEngine, openRealController, turnOverview, sessionSummary, textValue } = (await import(
+    const { ScriptedEngine, openRealController, turnOverview, sessionSummary, textValue, historyItem } = (await import(
       harnessUrl
     )) as Harness
     const engine = new ScriptedEngine()
@@ -416,6 +424,9 @@ test('a delegated child notifies only when it waits for the user, naming the chi
     engine.addSession('parent', { status: 'working', summary: { title: 'Plan the release' } })
     engine.addSession('child', { status: 'working', summary: { title: 'Review the diff', delegatedBy } })
     engine.addSession('failing', { status: 'working', summary: { title: 'Run the tests', delegatedBy } })
+    // A task's Turn is started by its brief, the parent's agent's message.
+    const brief = (id: string, turnId: string) =>
+      historyItem(id, turnId, `${turnId}-user`, 0, { kind: 'userMessage', senderSessionId: 'parent' })
     const app = await openRealController(engine)
     try {
       await app.source.settingsStore.load()
@@ -427,7 +438,7 @@ test('a delegated child notifies only when it waits for the user, naming the chi
         engine.emit({
           kind: 'turnChanged',
           sessionId: id,
-          turn: turnOverview(id, `${id}-t1`, 1, status, { settledAtMs: 500 })
+          turn: turnOverview(id, `${id}-t1`, 1, status, { settledAtMs: 500, userMessage: brief(id, `${id}-t1`) })
         })
         engine.emit({
           kind: 'sessionChanged',
@@ -438,7 +449,11 @@ test('a delegated child notifies only when it waits for the user, naming the chi
           })
         })
       }
-      engine.emit({ kind: 'turnChanged', sessionId: 'child', turn: turnOverview('child', 'child-t2', 2, 'working') })
+      engine.emit({
+        kind: 'turnChanged',
+        sessionId: 'child',
+        turn: turnOverview('child', 'child-t2', 2, 'working', { userMessage: brief('child', 'child-t2') })
+      })
       engine.emit({
         kind: 'sessionChanged',
         session: sessionSummary('child', { title: 'Review the diff', latestTurnStatus: 'working', delegatedBy })

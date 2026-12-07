@@ -20,6 +20,8 @@ type LatestTurn = {
   settledAtMs: number | null
   stopping: boolean
   limited: boolean
+  /** The user's own message started it; an agent's message, such as a task's brief, names its sender. */
+  userStarted: boolean
 }
 
 const settled = (status: TurnStatus) => status !== 'working' && status !== 'stopping'
@@ -159,7 +161,8 @@ export class SessionNotifications {
       status: turn.status,
       settledAtMs: turn.settledAtMs,
       stopping: turn.status === 'stopping' || stoppedUnseen || (same && current?.stopping === true),
-      limited: Boolean(turn.limit)
+      limited: Boolean(turn.limit),
+      userStarted: turn.origin === 'user' && !!turn.userMessage && !turn.userMessage.senderSessionId
     }
     return true
   }
@@ -168,8 +171,10 @@ export class SessionNotifications {
    * The Session and its latest Turn agree on how the Turn settled. A completed Turn notifies once
    * the Session is idle; a failed one notifies failure, or usage limit when a limit stopped it,
    * never completion; a stopped or interrupted one notifies nothing. Each settlement is handled
-   * once; a Turn resumed after a limit or restart settles again. A delegated child's settlement
-   * notifies nothing: its result reaches the parent, whose own Turn then notifies.
+   * once; a Turn resumed after a limit or restart settles again. A delegated child's task work
+   * notifies nothing, since its result reaches the parent, whose own Turn then notifies; a Turn the
+   * user's own message started there (its task had settled) or any Turn of a child whose parent no
+   * longer exists notifies like any Session's (GEN-69).
    */
   private settle(sessionId: string, session: Observed) {
     const turn = session.turn
@@ -178,9 +183,15 @@ export class SessionNotifications {
     if (settlement === session.handledSettlement || turn.settledAtMs <= session.baseline) return
     if (turn.status === 'completed' && !session.idleAfterCompletion) return
     session.handledSettlement = settlement
-    if (session.parentSessionId !== undefined) return
+    if (this.silentChild(session, turn)) return
     if (turn.status === 'failed') this.deliver(sessionId, session, turn.limited ? 'usageLimit' : 'failure')
     else if (turn.status === 'completed' && !turn.stopping) this.deliver(sessionId, session, 'completion')
+  }
+
+  /** A delegated child's settlement whose result reaches its parent, which still exists. */
+  private silentChild(session: Observed, turn: LatestTurn) {
+    const parent = session.parentSessionId
+    return parent !== undefined && this.sessions.has(parent) && !turn.userStarted
   }
 
   private notify(sessionId: string, session: Observed, key: string, kind: NotificationKind) {

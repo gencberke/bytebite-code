@@ -271,6 +271,56 @@ test('an archived or deleted Session never notifies and its shown notification g
   assert.deepEqual(delivered, [])
 })
 
+test("a delegated child stays silent on its task work, and notifies the user's own work there and all work once its parent is gone", () => {
+  /** A delegated child's summary, of `parent`. */
+  const child = (/** @type {string} */ id, /** @type {string} */ parent, /** @type {TurnStatus} */ status) =>
+    partialWire({ ...summary(id, status), delegatedBy: { parentSessionId: parent, taskId: `task-of-${id}` } })
+  const childChanged = (/** @type {string} */ id, /** @type {string} */ parent, /** @type {TurnStatus} */ status) =>
+    event({ kind: 'sessionChanged', session: child(id, parent, status) })
+  /**
+   * One Turn of a child started by `sender`'s agent (a task's brief or a later message), or by the
+   * user's own message when `sender` is null, then settled.
+   * @param {string} id @param {string} parent @param {string} turnId @param {number} position
+   * @param {string | null} sender @param {TurnStatus} status @param {Partial<TurnOverview>} patch
+   */
+  const childTurn = (id, parent, turnId, position, sender, status, patch = {}) => {
+    const userMessage = partialWire({ id: `${turnId}-user`, kind: 'userMessage', senderSessionId: sender ?? undefined })
+    const started = { origin: /** @type {const} */ ('user'), userMessage }
+    return [
+      turnChanged(id, turnId, position, 'working', null, started),
+      childChanged(id, parent, 'working'),
+      turnChanged(id, turnId, position, status, 1_000 + position * 1_000, { ...started, ...patch }),
+      childChanged(id, parent, status)
+    ]
+  }
+  const { send, delivered } = observe([
+    summary('parent', 'completed'),
+    summary('gone', 'completed'),
+    child('child', 'parent', 'working'),
+    child('orphan', 'gone', 'working')
+  ])
+  const kinds = () => delivered.map(({ sessionId, kind }) => `${sessionId}:${kind}`)
+
+  // Its task's work reaches the parent, whose own Turn notifies: the child is silent.
+  send(...childTurn('child', 'parent', 'c1', 1, 'parent', 'completed'))
+  send(...childTurn('child', 'parent', 'c2', 2, 'parent', 'failed'))
+  assert.deepEqual(kinds(), [])
+
+  // The user's own message there, after the task settled, is ordinary work and notifies.
+  send(...childTurn('child', 'parent', 'c3', 3, null, 'completed'))
+  assert.deepEqual(kinds(), ['child:completion'])
+  // The parent's agent messaging it again starts a new task: silent again.
+  send(...childTurn('child', 'parent', 'c4', 4, 'parent', 'completed'))
+  assert.deepEqual(kinds(), ['child:completion'])
+
+  // Once its parent is archived or deleted, nothing else leads to it: it notifies as any Session.
+  send(event({ kind: 'sessionArchived', sessionId: 'parent' }), event({ kind: 'sessionRemoved', sessionId: 'gone' }))
+  send(...childTurn('child', 'parent', 'c5', 5, 'parent', 'failed', { limit: { resetsAtMs: 99_000 } }))
+  send(...childTurn('orphan', 'gone', 'o1', 1, 'gone', 'failed'))
+  send(...childTurn('orphan', 'gone', 'o2', 2, 'gone', 'completed'))
+  assert.deepEqual(kinds(), ['child:completion', 'child:usageLimit', 'orphan:failure', 'orphan:completion'])
+})
+
 test('an event while the app is in front is consumed, not replayed in the background', () => {
   let front = true
   const { send, delivered } = observe([summary('a', 'completed')], {

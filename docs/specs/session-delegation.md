@@ -94,7 +94,9 @@ Built:
   eight running tasks per tree ([limits](#limits)); the archive blocker for
   running tasks and its two actions ([as built](#stop-quit-restart-archive-and-delete));
   no notification for a child's end and one, opening the parent, for its
-  Request ([notifications](notifications.md)); a child cut by an unexpected
+  Request ([notifications](notifications.md)), except where no parent hears
+  of the result: a child whose parent was archived or deleted, and a Turn
+  the user's own message started in a child; a child cut by an unexpected
   restart settling interrupted, as after Quit.
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
@@ -1340,6 +1342,12 @@ Code or covered a case it has no answer for. The owner answered them on
    or fails (the parent's delivery Turn comes anyway); a notification when
    a child waits for my approval or answer, which opens the parent." Built
    in the desktop's notification rules ([notifications](notifications.md)).
+   Where no parent's delivery Turn comes, the lead decided on 2026-12-07
+   (the owner informed): a child whose parent was archived or deleted, and
+   a Turn the user's own message started in a child after its task
+   settled, notify their completion, failure and usage limit like any
+   Session. A task's brief, and the parent's agent's later message, carry
+   the parent as their sender, which tells them from the user's own.
 6. **A child interrupted by an unexpected restart.** "We see it inside the
    Session": it settles interrupted and shows in the parent as today, with
    no extra alert. The built recovery does this (a test holds the crash
