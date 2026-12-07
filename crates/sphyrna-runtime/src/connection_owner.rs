@@ -8,9 +8,12 @@
 //! and theirs, at most [`DESCENDANT_DEPTH`] levels and
 //! [`PROCESSES_INSPECTED`] processes. Each costs two calls to size and read
 //! its descriptor list plus one call per socket until the connection is
-//! found, newest first, and every process below the root one more to list
-//! its children and read its identity. These are blocking system calls:
-//! callers on an async runtime run a lookup on a blocking thread.
+//! found, newest first. A process is listed for its children (one kernel
+//! scan of the process table) only while the budget has room, for no more
+//! children than that room, and each child listed costs one identity read,
+//! so a refusal that walks the whole budget makes at most 64 descriptor
+//! reads, 63 listings and 63 identity reads. These are blocking system
+//! calls: callers on an async runtime run a lookup on a blocking thread.
 use sphyrna_provider::RootProcess;
 use std::net::SocketAddr;
 
@@ -42,9 +45,45 @@ pub fn holds_connection(root: RootProcess, client: SocketAddr, server: SocketAdd
     }
 }
 
+/// Breadth first from `root`: whether `holds` is true for it or a process
+/// below it, at most [`DESCENDANT_DEPTH`] levels and [`PROCESSES_INSPECTED`]
+/// processes in all. A process listed counts against that budget as soon as
+/// it is listed, so a listing asks for no more children than the budget has
+/// room for, and once it is spent nothing more is listed. `children` returns
+/// at most the number of processes it is given.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn walk(
+    root: RootProcess,
+    mut holds: impl FnMut(RootProcess) -> bool,
+    mut children: impl FnMut(RootProcess, usize) -> Vec<RootProcess>,
+) -> bool {
+    let mut level = vec![root];
+    // Processes inspected or listed for inspection.
+    let mut counted = 1;
+    for depth in 0..=DESCENDANT_DEPTH {
+        let mut below = Vec::new();
+        for process in level {
+            if holds(process) {
+                return true;
+            }
+            let room = PROCESSES_INSPECTED - counted;
+            if depth < DESCENDANT_DEPTH && room > 0 {
+                let listed = children(process, room);
+                counted += listed.len().min(room);
+                below.extend(listed.into_iter().take(room));
+            }
+        }
+        if below.is_empty() {
+            return false;
+        }
+        level = below;
+    }
+    false
+}
+
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::{DESCENDANT_DEPTH, PROCESSES_INSPECTED, RootProcess};
+    use super::RootProcess;
     use std::mem::size_of;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -264,29 +303,11 @@ mod imp {
         client: SocketAddrV4,
         server: SocketAddrV4,
     ) -> bool {
-        // Breadth first: the root, then each level below it.
-        let mut level = vec![root];
-        let mut inspected = 0;
-        for depth in 0..=DESCENDANT_DEPTH {
-            let mut below = Vec::new();
-            for process in level {
-                if inspected == PROCESSES_INSPECTED {
-                    return false;
-                }
-                inspected += 1;
-                if holds_itself(process, client, server) {
-                    return true;
-                }
-                if depth < DESCENDANT_DEPTH {
-                    below.extend(children(process, PROCESSES_INSPECTED - inspected));
-                }
-            }
-            if below.is_empty() {
-                return false;
-            }
-            level = below;
-        }
-        false
+        super::walk(
+            root,
+            |process| holds_itself(process, client, server),
+            children,
+        )
     }
 }
 
@@ -371,6 +392,53 @@ mod tests {
         end(outsider);
         let _ = accepted.read(&mut [0; 1]);
         assert!(!holds_connection(other, from_outsider, server));
+    }
+
+    /// The budget bounds what a refusal lists, not only what it inspects: a
+    /// root with 20 children of 10 children each, none holding the
+    /// connection, has 63 of its processes listed and nothing more (GEN-300,
+    /// second outside review item 9).
+    #[test]
+    fn a_wide_tree_is_listed_no_further_than_the_budget() {
+        let process = |pid: u32| RootProcess {
+            pid,
+            unique_id: u64::from(pid),
+        };
+        // Children of 1 are 100..120; children of 100 + n are 1000 + 10n...
+        let tree = |parent: RootProcess, limit: usize| -> Vec<RootProcess> {
+            let all: Vec<_> = match parent.pid {
+                1 => (100..120).map(process).collect(),
+                100..120 => {
+                    let first = 1000 + 10 * (parent.pid - 100);
+                    (first..first + 10).map(process).collect()
+                }
+                _ => vec![],
+            };
+            all.into_iter().take(limit).collect()
+        };
+        let (mut inspected, mut listings, mut listed) = (0, 0, 0);
+        let found = walk(
+            process(1),
+            |_| {
+                inspected += 1;
+                false
+            },
+            |parent, limit| {
+                listings += 1;
+                let children = tree(parent, limit);
+                listed += children.len();
+                children
+            },
+        );
+        assert!(!found);
+        assert_eq!(inspected, PROCESSES_INSPECTED);
+        assert_eq!(listed, PROCESSES_INSPECTED - 1);
+        // The root and the first five of its children have room to list.
+        assert_eq!(listings, 6);
+
+        // A process within the budget is still found, breadth first.
+        let holder = process(1004);
+        assert!(walk(process(1), |candidate| candidate == holder, tree));
     }
 
     /// A provider started through a wrapper that does not `exec` it, such as
