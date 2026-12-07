@@ -1,0 +1,360 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test, { type TestContext } from 'node:test'
+import { JSDOM } from 'jsdom'
+import React from 'react'
+import type { SessionController } from '../src/app/session-controller'
+import type {
+  ApprovalRequest,
+  EngineUpdate,
+  HistoryItem,
+  HistoryTextValue,
+  SessionControl,
+  SessionSummary,
+  Snapshot,
+  Subagent,
+  TurnOverview
+} from '../src/generated/contracts'
+
+/**
+ * A delegated child through the real app on the scripted connection (GEN-69): its line in the
+ * parent's Turn carries its own provider's mark and follows it, its approval is answered from the
+ * parent as the child's own Request, the Subagents tab reads its own Session's history, its result
+ * opens one delivery Turn, Open Session goes to it, and the sidebar never lists it (D-77).
+ */
+
+const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+type CallArgs = { sessionId?: string; turnId?: string; window?: unknown }
+type Engine = {
+  snapshot: Snapshot
+  addSession(
+    id: string,
+    options: { summary: Partial<SessionSummary>; turns?: number; status?: TurnOverview['status'] }
+  ): SessionSummary
+  latestTurn(id: string): TurnOverview | null
+  changeTurn(turn: TurnOverview): void
+  emit(update: EngineUpdate): void
+  items: Map<string, HistoryItem[]>
+  controls: Map<string, Partial<Pick<SessionControl, 'pendingRequests' | 'runtimePresent'>>>
+  calls: { name: string; args: CallArgs }[]
+  dispatched: { kind: string; sessionId?: string; requestId?: string; optionId?: string }[]
+}
+type Harness = {
+  ScriptedEngine: new (snapshot: Partial<Snapshot>) => Engine
+  openRealController(engine: Engine): Promise<{ controller: SessionController; close(): void }>
+  settle(): Promise<void>
+  historyItem(id: string, turnId: string, itemId: string, position: number, patch: Partial<HistoryItem>): HistoryItem
+  textValue(id: string, preview: string): HistoryTextValue
+  turnOverview(
+    sessionId: string,
+    id: string,
+    position: number,
+    status: TurnOverview['status'],
+    patch: Partial<TurnOverview>
+  ): TurnOverview
+}
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+async function renderApp(t: TestContext) {
+  const { window } = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  window.HTMLElement.prototype.scrollTo = () => {}
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+  window.matchMedia = (media) => ({
+    matches: false,
+    media,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => true
+  })
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    HTMLInputElement: window.HTMLInputElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement,
+    KeyboardEvent: window.KeyboardEvent,
+    Element: window.Element,
+    Node: window.Node,
+    NodeFilter: window.NodeFilter,
+    DOMRect: window.DOMRect,
+    customElements: window.customElements,
+    MutationObserver: window.MutationObserver,
+    CustomEvent: window.CustomEvent,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    CSS: { escape: (value: string) => value.replaceAll('"', '\\"') },
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of Object.entries(globals)) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    window.close()
+    for (const [name, original] of previous) {
+      if (original) Object.defineProperty(globalThis, name, original)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  })
+  return {
+    document: window.document,
+    container,
+    act,
+    render: (body: React.ReactNode) => act(async () => root.render(<TooltipProvider>{body}</TooltipProvider>))
+  }
+}
+
+test('a delegated child is followed, answered and opened from its parent, never listed on its own', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { SidebarPane } = await import('../src/screens/session-list-panes')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue, turnOverview } = (await import(
+    harnessUrl
+  )) as Harness
+  const engine = new ScriptedEngine({})
+  let parent = engine.addSession('parent', {
+    status: 'working',
+    summary: { title: 'Queue work', workspace: '/projects/queue', provider: 'Codex' }
+  })
+  const title = 'Review the queue change'
+  let child = engine.addSession('child', {
+    status: 'working',
+    summary: {
+      title,
+      workspace: '/projects/queue',
+      provider: 'Claude',
+      providerInstance: 'claude',
+      createdBySessionId: parent.id,
+      delegatedBy: { parentSessionId: parent.id, taskId: 'task-1' }
+    }
+  })
+  const parentTurn = engine.latestTurn(parent.id)!
+  const childTurn = engine.latestTurn(child.id)!
+  const startedAtMs = Date.now() - 135_000
+  const delegated: Subagent = {
+    origin: 'delegated',
+    taskId: 'task-1',
+    childSessionId: child.id,
+    providerInstance: 'claude',
+    provider: 'Claude',
+    state: 'running',
+    title,
+    role: 'review',
+    brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
+    model: 'claude-haiku-5-5',
+    background: false,
+    startedAtMs,
+    unreported: []
+  }
+  let entry = historyItem(parent.id, parentTurn.id, 'entry', 1, {
+    kind: 'subagent',
+    completed: false,
+    subagent: delegated
+  })
+  engine.items.set(parentTurn.id, [entry])
+  engine.items.set(childTurn.id, [
+    historyItem(child.id, childTurn.id, 'child-read', 1, {
+      kind: 'tool',
+      completed: true,
+      work: {
+        title: textValue('child-read:title', 'Read crates/sphyrna-queue/src/lib.rs'),
+        status: 'succeeded',
+        output: textValue('child-read:output', ''),
+        outputDroppedBytes: 0,
+        changeCount: 0
+      }
+    })
+  ])
+
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(
+    <>
+      <SidebarPane
+        controller={app.controller}
+        onRenameDone={() => undefined}
+        onSelect={(id) => void app.controller.select(id)}
+        onNew={() => undefined}
+        onAddProject={() => undefined}
+        sessionActions={() => ({
+          onRename() {},
+          onTogglePin() {},
+          onToggleUnread() {},
+          onDelete() {}
+        })}
+      />
+      <SessionScreen controller={app.controller} />
+    </>
+  )
+  await ui.act(async () => {
+    await app.controller.select(parent.id)
+    await settle()
+  })
+  const act = (change: () => void) =>
+    ui.act(async () => {
+      change()
+      await settle()
+    })
+  const click = (target: Element) => act(() => (target as HTMLElement).click())
+  const changeEntry = (patch: Partial<Subagent>, completed = false) => {
+    entry = { ...entry, completed, subagent: { ...entry.subagent!, ...patch } }
+    engine.items.set(parentTurn.id, [entry])
+    engine.emit({ kind: 'itemChanged', sessionId: parent.id, item: entry })
+  }
+  const changeSession = (summary: SessionSummary) => {
+    engine.snapshot = {
+      ...engine.snapshot,
+      sessions: engine.snapshot.sessions.map((row) => (row.id === summary.id ? summary : row))
+    }
+    engine.emit({ kind: 'sessionChanged', session: summary })
+  }
+  const turnElement = (id: string) => ui.container.querySelector(`[data-turn-id="${id}"]`)!
+  const line = () => turnElement(parentTurn.id).querySelector('[data-slot="child-work-row"][data-child-id="entry"]')!
+  const sidebarRow = (id: string) => ui.container.querySelector(`[data-session-row-id="${id}"]`)
+
+  // The child shows only inside its parent (D-77).
+  assert.ok(sidebarRow(parent.id), 'the parent is listed')
+  assert.equal(sidebarRow(child.id), null, 'its delegated child is not')
+
+  // One line in the parent's Turn, with the child's own provider's mark.
+  assert.match(line().textContent!, /Task/)
+  assert.match(line().textContent!, new RegExp(title))
+  assert.match(line().textContent!, /running/)
+  assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
+  assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
+
+  // Its progress follows the child Session's latest work.
+  await act(() => changeEntry({ progress: 'Reading crates/sphyrna-queue/src/pause.rs' }))
+  assert.match(line().textContent!, /pause\.rs/, 'the line updates with the live progress')
+
+  // The child waits on an approval: its parent waits, and shows the child's own Request.
+  const approval: ApprovalRequest = {
+    question: null,
+    id: 'child-approval',
+    turnId: childTurn.id,
+    providerReference: 'request-1',
+    itemId: null,
+    title: 'Run this command?',
+    subject: 'cargo test',
+    isCommand: true,
+    reason: '',
+    scope: '',
+    details: '',
+    options: [{ id: 'allow', label: 'Allow', detail: '' }],
+    status: 'pending',
+    selectedOption: null,
+    responseSubmitted: false,
+    uncertain: false
+  }
+  await act(() => {
+    engine.controls.set(child.id, { pendingRequests: [approval] })
+    changeSession((child = { ...child, pendingRequests: 1 }))
+    changeSession(
+      (parent = {
+        ...parent,
+        childRequests: [{ sessionId: child.id, itemId: 'entry', requests: 1, questions: 0 }]
+      })
+    )
+  })
+  assert.match(line().textContent!, /awaiting approval/)
+  assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'needs-approval', 'the parent waits')
+  const card = () => ui.container.querySelector('[data-request-id="child-approval"]')
+  assert.ok(card(), "the child's approval shows in the parent's dock")
+  assert.equal(card()!.getAttribute('data-request-session-id'), child.id)
+  assert.match(card()!.textContent!, new RegExp(`${title}: Run this command\\?`), 'naming the child')
+  const allow = [...card()!.querySelectorAll('button')].find((button) => /Allow/.test(button.textContent!))!
+  await click(allow)
+  const answers = engine.dispatched.filter((command) => command.kind === 'answerRequest')
+  assert.deepEqual(
+    answers.map(({ sessionId, requestId, optionId }) => ({ sessionId, requestId, optionId })),
+    [{ sessionId: child.id, requestId: 'child-approval', optionId: 'allow' }],
+    "one answer, to the child's own Request"
+  )
+  await act(() => {
+    engine.controls.set(child.id, { pendingRequests: [] })
+    changeSession((child = { ...child, pendingRequests: 0 }))
+    changeSession((parent = { ...parent, childRequests: undefined }))
+  })
+  assert.equal(card(), null, 'the answered Request leaves the parent')
+  assert.match(line().textContent!, /running/)
+
+  // The line opens the child in the Subagents tab, which reads the child Session's own history.
+  await click(line().querySelector('button')!)
+  const panel = () => ui.container.querySelector('[data-slot="child-work-panel"][data-child-id="entry"]')!
+  assert.ok(panel(), "the line opens the child's detail")
+  const childReads = (name: string) =>
+    engine.calls.filter((call) => call.name === name && call.args.sessionId === child.id)
+  assert.ok(childReads('read_session_history').length > 0, "the child's Turns are read from its own Session")
+  assert.ok(childReads('read_turn_items').length > 0, 'and its work, Turn by Turn')
+  assert.equal(
+    engine.calls.filter((call) => call.name === 'read_subagent_activity').length,
+    0,
+    'never as a provider child of the parent'
+  )
+  assert.match(panel().textContent!, /Activity\s*Used 1 tool/, "the child's own work shows as its activity")
+  assert.ok(panel().querySelector('[data-slot="provider-mark"][title="Claude"]'))
+
+  // The parent's Turn ends while the child runs: it stays in view and lights Session details.
+  await act(() => engine.changeTurn({ ...engine.latestTurn(parent.id)!, status: 'completed', settledAtMs: Date.now() }))
+  assert.ok(
+    ui.container.querySelector('button[aria-label="Session details, 1 subagent running"]'),
+    'a child running after its Turn lights Session details'
+  )
+
+  // The child settles and its result is delivered once, by a Turn that names it.
+  await act(() => {
+    changeEntry(
+      { state: 'completed', progress: undefined, result: 'No missed restart cases.', endedAtMs: Date.now() },
+      true
+    )
+    engine.changeTurn(
+      turnOverview(parent.id, 'parent-delivery', 2, 'working', {
+        origin: 'provider',
+        userMessage: null,
+        openingNotice: historyItem(parent.id, 'parent-delivery', 'delivery-notice', 2, {
+          kind: 'notice',
+          text: textValue('delivery-notice:text', `Delegated task ended: ${title}`)
+        }),
+        delegatedTaskIds: ['task-1']
+      })
+    )
+  })
+  const delivery = turnElement('parent-delivery')
+  const endLines = delivery.querySelectorAll('[data-slot="child-work-end-line"]')
+  assert.equal(endLines.length, 1, 'the delivery names its child once')
+  assert.match(endLines[0]!.textContent!, new RegExp(`Task ${title} finished`))
+  assert.doesNotMatch(delivery.textContent!, /Delegated task ended/, 'not as a bare notice')
+  assert.equal(ui.container.querySelectorAll('[data-slot="child-work-end-line"]').length, 1)
+  assert.match(panel().textContent!, /No missed restart cases\./, 'the detail shows the result')
+
+  // Open Session goes to the child, which still is no sidebar row.
+  const open = [...panel().querySelectorAll('button')].find((button) => /Open Session/.test(button.textContent!))!
+  assert.ok(open, 'the detail offers Open Session')
+  await click(open)
+  assert.equal(app.controller.read().selected, child.id, 'Open Session opens the child')
+  assert.equal(sidebarRow(child.id), null, 'and the child stays off the sidebar')
+})
