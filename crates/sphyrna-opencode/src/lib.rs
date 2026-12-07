@@ -1,28 +1,37 @@
 //! The OpenCode adapter: the user's installed `opencode` CLI as a provider,
 //! driven through its Agent Client Protocol server (`opencode acp`).
 //!
-//! This slice holds the checks, the descriptor and the work-mode catalog
-//! (GEN-302 slice 2). Turns over `opencode acp` come with slice 4; until then
-//! `open_runtime` refuses before starting anything.
+//! Checks, the descriptor and the work-mode catalog came with GEN-302 slice
+//! 2; Turns (launch per mode, settings, approvals, questions, Stop and
+//! resume) with slice 4.
 
 mod catalog;
 mod compatibility;
+mod launch_rules;
+mod permission_mode;
+mod request;
+mod turn;
 
 use async_trait::async_trait;
+use permission_mode::{Launch, Mode};
+use sphyrna_acp::{CallFailure, ConfigOption, Connection};
 use sphyrna_contracts::{
-    InteractionMode, ModelInfo, PermissionLevel, ProviderAvailability, ProviderCapabilities,
-    ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
+    InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
+    ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
 };
 use sphyrna_provider::{
-    Provider, ProviderDescriptor, ProviderRuntime, RuntimeLaunch, RuntimeRegistry,
-    protocol::ProviderEvent,
+    AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
+    ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
+    execution::{FollowupSettings, PromptGuard, RuntimeReuseKey},
+    protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
+    time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time};
 
 pub use sphyrna_runtime::ExecutableSearch;
 
@@ -51,6 +60,7 @@ struct Selection {
 pub struct OpenCodeProvider {
     selected: Arc<Mutex<Selection>>,
     search: Option<ExecutableSearch>,
+    prepared: Arc<Mutex<Option<Result<String, String>>>>,
 }
 
 impl OpenCodeProvider {
@@ -59,6 +69,7 @@ impl OpenCodeProvider {
         Self {
             selected: Arc::new(Mutex::new(Selection::default())),
             search: Some(search),
+            prepared: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -70,11 +81,27 @@ impl OpenCodeProvider {
                 path: Some(executable),
             })),
             search: None,
+            prepared: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    async fn resolve_executable(&self) -> Result<PathBuf, String> {
+        let path = self.selected.lock().unwrap().path.clone();
+        match path {
+            Some(path) if path.is_file() => Ok(path),
+            Some(path) if self.search.is_none() => Err(missing_at(&path)),
+            _ => {
+                self.search
+                    .as_ref()
+                    .ok_or("OpenCode executable is unavailable")?
+                    .resolve(&EXECUTABLE)
+                    .await
+            }
         }
     }
 }
 
-fn probe_failure(failure: ProbeFailure) -> String {
+pub(crate) fn probe_failure(failure: ProbeFailure) -> String {
     match failure {
         ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
             error
@@ -140,10 +167,48 @@ async fn models(
 
 #[async_trait]
 impl Provider for OpenCodeProvider {
+    /// Model, effort and mode change on a live runtime; the launch rules do
+    /// not, so Full access and the other modes never share a runtime.
+    fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
+        let mode = Mode::selected(launch.work_modes.as_ref(), Mode::default()).ok()?;
+        Some(RuntimeReuseKey {
+            executable: self.selected.lock().unwrap().path.clone(),
+            workspace: Some(launch.workspace.clone()),
+            config_home: None,
+            tool_restrictions: Some(mode.launch().reuse_name()),
+        })
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut provider = self.clone();
         provider.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
+        provider.prepared = Arc::new(Mutex::new(None));
         Arc::new(provider)
+    }
+
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        let result = match self.resolve_executable().await {
+            Ok(path) => {
+                self.selected.lock().unwrap().path = Some(path.clone());
+                version(&path, &workspace, registry).await
+            }
+            Err(error) => Err(error),
+        };
+        *self.prepared.lock().unwrap() = Some(result.clone());
+        result.map(|version| {
+            Some(ProviderVersion {
+                compatibility: compatibility::classify(&version),
+                version,
+            })
+        })
+    }
+
+    fn caps_quiet_runtimes(&self) -> bool {
+        true
     }
 
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
@@ -159,7 +224,7 @@ impl Provider for OpenCodeProvider {
     }
 
     /// The modes Antigravity offers, mapped onto OpenCode's permission rules
-    /// when Turns are built (spec, Runtime modes).
+    /// (spec, Runtime modes).
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         Some(WorkModeCatalog {
             default_modes: WorkModes {
@@ -262,9 +327,339 @@ impl Provider for OpenCodeProvider {
 
     async fn open_runtime(
         &self,
-        _: RuntimeLaunch,
-        _: &mpsc::UnboundedSender<ProviderEvent>,
+        launch: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
-        Err("OpenCode Turns are not available in this build yet".into())
+        let mode = Mode::selected(launch.work_modes.as_ref(), Mode::default())?;
+        let prepared = self.prepared.lock().unwrap().clone();
+        let path = self.resolve_executable().await?;
+        let version = match prepared {
+            Some(version) => version?,
+            None => version(&path, &launch.workspace, launch.runtime_registry.clone()).await?,
+        };
+        events
+            .send(ProviderEvent::VersionDetected {
+                version: version.clone(),
+            })
+            .map_err(|_| "Engine unavailable")?;
+        if let Some(message) = compatibility::classify(&version).refusal() {
+            return Err(message.into());
+        }
+        let started = match mode.launch() {
+            Launch::AskRules => {
+                let rules =
+                    launch_rules::read(&path, &launch.workspace, launch.runtime_registry.clone())
+                        .await?;
+                Connection::spawn_with_environment(
+                    AGENT,
+                    &path,
+                    &launch.workspace,
+                    &["acp"],
+                    launch.runtime_registry.clone(),
+                    &[(launch_rules::VARIABLE, &rules)],
+                )
+                .await
+            }
+            // Full access: OpenCode's own policy and the user's rules apply.
+            Launch::Plain => {
+                Connection::spawn(
+                    AGENT,
+                    &path,
+                    &launch.workspace,
+                    &["acp"],
+                    launch.runtime_registry.clone(),
+                    None,
+                )
+                .await
+            }
+        };
+        let connection = started?;
+        // The app's agent endpoint reaches OpenCode with GEN-302 slice 7; until
+        // then no conversation receives it, and its credential is accepted from
+        // no process.
+        if let Some(grant) = &launch.agent_endpoint {
+            grant.origin.withdraw();
+        }
+        Ok(Box::new(AttachedRuntime {
+            connection,
+            launch,
+            version,
+            started: mode.launch(),
+            session: None,
+            fresh: false,
+            options: vec![],
+            applied: None,
+            prompt_guard: None,
+        }))
+    }
+}
+
+/// The model, effort and mode a Turn runs with.
+#[derive(Clone, Debug, PartialEq)]
+struct Settings {
+    model: String,
+    effort: Option<String>,
+    mode: Mode,
+}
+
+struct AttachedRuntime {
+    connection: Connection,
+    launch: RuntimeLaunch,
+    version: String,
+    /// The rules this process was launched with.
+    started: Launch,
+    /// The conversation this runtime serves, once opened.
+    session: Option<String>,
+    /// Whether the conversation is new and no prompt has been accepted yet.
+    fresh: bool,
+    /// The agent's settings as it last reported them.
+    options: Vec<ConfigOption>,
+    /// The settings the agent last acknowledged in full.
+    applied: Option<Settings>,
+    prompt_guard: Option<PromptGuard>,
+}
+
+/// OpenCode's effort setting, which exists only once a model offering it is
+/// set (observed).
+const EFFORT: &str = "effort";
+const EFFORT_CATEGORY: &str = "thought_level";
+
+impl AttachedRuntime {
+    fn settings_for(
+        &self,
+        selection: &ModelSelection,
+        modes: Option<&WorkModes>,
+    ) -> Result<Settings, String> {
+        Ok(Settings {
+            model: selection.model.clone(),
+            effort: selection.effort.clone(),
+            mode: Mode::selected(modes, Mode::default())?,
+        })
+    }
+
+    /// Initialize, open the conversation and apply the launch settings.
+    async fn open(&mut self) -> Result<(), String> {
+        let agent = self
+            .connection
+            .initialize(
+                "bytebite-code",
+                "ByteBite Code",
+                env!("CARGO_PKG_VERSION"),
+                true,
+            )
+            .await
+            .map_err(|failure| format!("OpenCode {}: {}", self.version, failure.into_message()))?;
+        if !agent.loads_sessions() {
+            return Err(format!(
+                "OpenCode {} cannot reopen saved conversations",
+                self.version
+            ));
+        }
+        match self.launch.conversation_reference.clone() {
+            Some(reference) => {
+                // A failed load never falls back to a new conversation. The
+                // history it replays before its reply is dropped by the client.
+                self.options = self
+                    .connection
+                    .load_session(&reference, &self.launch.workspace, &[])
+                    .await
+                    .map_err(|failure| match failure {
+                        CallFailure::Refused(message) => {
+                            format!("OpenCode could not reopen this conversation: {message}")
+                        }
+                        CallFailure::Broken(message) => message,
+                    })?;
+                self.session = Some(reference);
+            }
+            None => {
+                let session = self
+                    .connection
+                    .new_session(&self.launch.workspace, &[])
+                    .await
+                    .map_err(|failure| match failure {
+                        CallFailure::Refused(message) => {
+                            format!("OpenCode could not start a conversation: {message}")
+                        }
+                        CallFailure::Broken(message) => message,
+                    })?;
+                self.options = session.config_options;
+                self.session = Some(session.id);
+                self.fresh = true;
+            }
+        }
+        let settings = self.settings_for(
+            &self.launch.model_selection,
+            self.launch.work_modes.as_ref(),
+        )?;
+        self.apply(&settings)
+            .await
+            .map_err(CallFailure::into_message)
+    }
+
+    /// Bring the agent to `settings`, one acknowledged setting at a time: the
+    /// model first, because the effort it offers appears only after it.
+    async fn apply(&mut self, settings: &Settings) -> Result<(), CallFailure> {
+        self.applied = None;
+        if settings.mode.launch() != self.started {
+            return Err(CallFailure::Refused(format!(
+                "OpenCode needs a new runtime for {}",
+                settings.mode.native()
+            )));
+        }
+        self.set("model", "model", &settings.model).await?;
+        let offered = self
+            .option(EFFORT)
+            .map(|option| option.values.iter().any(|choice| choice.value == "default"));
+        match (&settings.effort, offered) {
+            (Some(effort), Some(_)) => self.set(EFFORT, "effort", effort).await?,
+            (Some(_), None) => {
+                return Err(CallFailure::Refused(format!(
+                    "OpenCode model '{}' offers no effort levels. Choose it without an effort.",
+                    settings.model
+                )));
+            }
+            // A Turn without an effort runs at the model's default, so an
+            // effort restored by `session/load` never carries over unasked.
+            (None, Some(true)) => self.set(EFFORT, "effort", "default").await?,
+            (None, Some(false) | None) => {}
+        }
+        self.set("mode", "mode", settings.mode.native()).await?;
+        self.applied = Some(settings.clone());
+        Ok(())
+    }
+
+    fn option(&self, id: &str) -> Option<&ConfigOption> {
+        self.options
+            .iter()
+            .find(|option| option.id == id)
+            .or_else(|| {
+                (id == EFFORT)
+                    .then(|| {
+                        self.options
+                            .iter()
+                            .find(|option| option.category.as_deref() == Some(EFFORT_CATEGORY))
+                    })
+                    .flatten()
+            })
+    }
+
+    async fn set(&mut self, id: &str, what: &str, value: &str) -> Result<(), CallFailure> {
+        let known = self.option(id);
+        match known {
+            Some(option) if option.current == value => return Ok(()),
+            Some(option)
+                if !option.values.is_empty()
+                    && !option.values.iter().any(|choice| choice.value == value) =>
+            {
+                return Err(CallFailure::Refused(format!(
+                    "OpenCode {what} '{value}' is unavailable. Choose another {what}."
+                )));
+            }
+            _ => {}
+        }
+        let config_id = known.map_or(id, |option| option.id.as_str()).to_owned();
+        let session = self
+            .session
+            .clone()
+            .ok_or_else(|| CallFailure::Broken("OpenCode has no open conversation".into()))?;
+        // OpenCode may report a new value only in the update after its reply.
+        self.options = self
+            .connection
+            .set_config_option_with_update(&session, &config_id, value)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Resolves when the Turn is stopped or its controls end.
+async fn stopped(controls: &mut mpsc::UnboundedReceiver<ProviderControl>) -> bool {
+    loop {
+        match controls.recv().await {
+            Some(ProviderControl::Interrupt) => return true,
+            Some(ProviderControl::Shutdown) | None => return false,
+            Some(_) => {}
+        }
+    }
+}
+
+#[async_trait]
+impl ProviderRuntime for AttachedRuntime {
+    fn set_prompt_guard(&mut self, guard: PromptGuard) {
+        self.prompt_guard = Some(guard);
+    }
+
+    async fn attach(
+        &mut self,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<AttachmentStatus, String> {
+        tokio::select! {
+            result = self.open() => result?,
+            interrupted = stopped(controls) => {
+                let terminal = interrupted.then(|| Outcome::Interrupted.into());
+                return Ok(AttachmentStatus::Ended(terminal));
+            }
+        }
+        self.connection.enter_idle().await;
+        Ok(AttachmentStatus::Ready)
+    }
+
+    async fn apply_followup_settings(
+        &mut self,
+        request: &TurnRequest,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<FollowupSettings, String> {
+        let settings = self.settings_for(&request.model_selection, request.work_modes.as_ref())?;
+        if self.applied.as_ref() == Some(&settings) {
+            return Ok(FollowupSettings::Ready);
+        }
+        self.connection.leave_idle().await?;
+        let applied = tokio::select! {
+            biased;
+            _ = stopped(controls) => None,
+            result = self.apply(&settings) => Some(result),
+        };
+        let outcome = match applied {
+            Some(Ok(())) => Ok(FollowupSettings::Ready),
+            Some(Err(CallFailure::Refused(message))) => Ok(FollowupSettings::Rejected(message)),
+            Some(Err(CallFailure::Broken(message))) => Err(message),
+            None => {
+                // A reply may still be on its way, so nothing reported is trusted.
+                self.applied = None;
+                self.options.clear();
+                Ok(FollowupSettings::Interrupted)
+            }
+        };
+        self.connection.enter_idle().await;
+        outcome
+    }
+
+    async fn send_turn(
+        &mut self,
+        request: TurnRequest,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        let result = turn::run_turn(self, &request, controls, events).await;
+        self.connection.enter_idle().await;
+        result
+    }
+
+    async fn wait_for_exit(&mut self) -> String {
+        self.connection.wait_for_exit().await
+    }
+
+    async fn failure_detail(&mut self) -> Option<String> {
+        self.connection.failure_detail().await
+    }
+
+    async fn close(mut self: Box<Self>) -> Result<(), String> {
+        self.connection.close();
+        let _ = time::timeout(Duration::from_millis(700), self.connection.drain()).await;
+        self.connection
+            .cleanup()
+            .await
+            .map_err(|error| format!("OpenCode cleanup failed: {error}"))
     }
 }

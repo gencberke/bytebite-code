@@ -1,0 +1,880 @@
+#![cfg(target_os = "macos")]
+//! An OpenCode Session through the engine: the runtime it keeps between
+//! Turns, the conversation it reopens after a restart or a change of launch,
+//! and Requests that end with a denial or a Stop.
+
+use sphyrna_contracts::{Command, InteractionMode, ItemKind, RequestStatus, TurnStatus, WorkModes};
+use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_opencode::OpenCodeProvider;
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tempfile::TempDir;
+use tokio::time::{Duration, sleep, timeout};
+
+const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
+
+fn quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+struct Fixture {
+    root: TempDir,
+    workspace: PathBuf,
+    control: PathBuf,
+    executable: PathBuf,
+}
+
+impl Fixture {
+    fn new(scenario: &str) -> Self {
+        let root = TempDir::new().unwrap();
+        let workspace = root.path().join("workspace");
+        let control = root.path().join("control");
+        for path in [&workspace, &control] {
+            fs::create_dir(path).unwrap();
+        }
+        let current = std::env::current_exe().unwrap();
+        let parent = current.parent().unwrap();
+        let peer = std::env::var("SPHYRNA_TEST_OPENCODE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| {
+                [
+                    parent.join("sphyrna-scripted-opencode"),
+                    parent.join("../sphyrna-scripted-opencode"),
+                ]
+                .into_iter()
+                .find(|path| path.is_file())
+                .expect("build the scripted OpenCode peer first")
+                .canonicalize()
+                .unwrap()
+            });
+        let executable = control.join("opencode");
+        let script = format!(
+            "#!/bin/sh\nexport SPHYRNA_OPENCODE_SCENARIO={scenario}\nexport SPHYRNA_OPENCODE_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+            quote(&control),
+            quote(&control.join("launches")),
+            quote(&peer)
+        );
+        fs::write(&executable, script).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        Self {
+            root,
+            workspace,
+            control,
+            executable,
+        }
+    }
+
+    fn open(&self) -> Engine {
+        let registry = ProviderRegistry::new(
+            "opencode",
+            Arc::new(OpenCodeProvider::new(self.executable.clone())),
+        )
+        .unwrap();
+        Engine::open_with_registry(
+            self.workspace.clone(),
+            registry,
+            self.root.path().join("store"),
+        )
+    }
+
+    /// The frames the peer received from the app, in order.
+    fn received(&self) -> Vec<serde_json::Value> {
+        fs::read_to_string(self.control.join("received"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// Each `acp` launch's `OPENCODE_CONFIG_CONTENT`, if it had one.
+    fn acp_launches(&self) -> Vec<Option<String>> {
+        fs::read_to_string(self.control.join("launches.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| {
+                let launch: serde_json::Value = serde_json::from_str(line).unwrap();
+                launch["config_content"].as_str().map(str::to_owned)
+            })
+            .collect()
+    }
+
+    fn methods(&self) -> Vec<String> {
+        self.received()
+            .iter()
+            .filter_map(|frame| frame["method"].as_str().map(str::to_owned))
+            .collect()
+    }
+}
+
+async fn wait(mut condition: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(25), async {
+        while !condition() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("engine fixture deadline");
+}
+
+async fn wait_turn(engine: &Engine, session: &str, count: usize) {
+    wait(|| {
+        engine.detail(session).is_ok_and(|detail| {
+            detail.session.turns.len() == count
+                && !detail.session.turns[count - 1].status.is_active()
+        })
+    })
+    .await;
+}
+
+/// Check the provider and choose the free model, which offers no effort
+/// until a Session reports one (GEN-302 slice 5).
+async fn configured(engine: &Engine, workspace: &Path) {
+    engine.start_provider_checks();
+    wait(|| engine.snapshot().draft.is_some_and(|setup| !setup.checking)).await;
+    let setup = engine.snapshot().draft.unwrap();
+    assert!(setup.selection.is_some(), "setup failed: {setup:?}");
+    let configured = engine.dispatch(Command::Configure {
+        command_id: "select-model".into(),
+        workspace: workspace.to_string_lossy().into_owned(),
+        model: Some(FREE_MODEL.into()),
+        effort: None,
+        project_id: None,
+    });
+    assert!(configured.accepted, "{configured:?}");
+}
+
+fn start(engine: &Engine) -> String {
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first message".into(),
+        expected_draft_revision: None,
+    });
+    assert!(started.accepted, "{started:?}");
+    started.session_id.unwrap()
+}
+
+fn follow(engine: &Engine, session: &str, id: &str) {
+    let receipt = engine.dispatch(Command::SendMessage {
+        command_id: id.into(),
+        session_id: session.into(),
+        text: "follow-up message".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+}
+
+fn items(engine: &Engine, session: &str, kind: ItemKind) -> Vec<String> {
+    engine
+        .detail(session)
+        .unwrap()
+        .session
+        .items
+        .into_iter()
+        .filter(|item| item.kind == kind)
+        .map(|item| item.text)
+        .collect()
+}
+
+fn assert_completed(engine: &Engine, session: &str, position: usize) {
+    let saved = engine.detail(session).unwrap().session;
+    assert_eq!(
+        saved.turns[position].status,
+        TurnStatus::Completed,
+        "{:?}",
+        saved.turns[position].error
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation() {
+    let fixture = Fixture::new("text");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+    let first = engine.detail(&session).unwrap().session;
+    assert_eq!(first.turns[0].resolved_model.as_deref(), Some(FREE_MODEL));
+    assert_eq!(
+        first.provider_conversation_reference.as_deref(),
+        Some("ses_scripted1")
+    );
+
+    // A follow-up runs on the same process with nothing to change.
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    assert_eq!(
+        items(&engine, &session, ItemKind::AssistantMessage),
+        ["Hello, Turn 1.", "Hello, Turn 2."]
+    );
+    assert_eq!(fixture.acp_launches().len(), 1);
+    engine.shutdown().await;
+    drop(engine);
+
+    // After a restart the saved conversation is loaded, not replaced or
+    // replayed, and the effort it restored is set back to `default`.
+    let engine = fixture.open();
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    follow(&engine, &session, "third");
+    wait_turn(&engine, &session, 3).await;
+    assert_completed(&engine, &session, 2);
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        restored.provider_conversation_reference.as_deref(),
+        Some("ses_scripted1")
+    );
+    assert_eq!(
+        items(&engine, &session, ItemKind::AssistantMessage),
+        ["Hello, Turn 1.", "Hello, Turn 2.", "Resumed. Turn 1."]
+    );
+    assert!(
+        restored
+            .items
+            .iter()
+            .all(|item| !item.text.contains("REPLAYED")),
+        "replayed history was written as new history"
+    );
+    assert_eq!(fixture.acp_launches().len(), 2);
+    let methods = fixture.methods();
+    assert_eq!(
+        methods
+            .iter()
+            .filter(|method| *method == "session/new")
+            .count(),
+        1
+    );
+    let load = fixture
+        .received()
+        .into_iter()
+        .find(|frame| frame["method"] == "session/load")
+        .expect("the restarted runtime loads the conversation");
+    assert_eq!(load["params"]["sessionId"], "ses_scripted1");
+    let settings: Vec<_> = fixture
+        .received()
+        .iter()
+        .filter(|frame| frame["method"] == "session/set_config_option")
+        .map(|frame| {
+            format!(
+                "{}={}",
+                frame["params"]["configId"].as_str().unwrap(),
+                frame["params"]["value"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        settings,
+        [format!("model={FREE_MODEL}"), "effort=default".into()]
+    );
+    engine.shutdown().await;
+}
+
+/// Full access launches without the app's rules, so changing to it starts a
+/// new runtime that reopens the conversation; Accept edits does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_access_starts_its_own_runtime_and_reopens_the_conversation() {
+    let fixture = Fixture::new("text");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let change = |id: &str, runtime_mode: &str| {
+        let receipt = engine.dispatch(Command::ConfigureWorkModes {
+            command_id: id.into(),
+            expected_provider_instance: "opencode".into(),
+            expected_draft_revision: None,
+            session_id: Some(session.clone()),
+            modes: WorkModes {
+                runtime_mode: runtime_mode.into(),
+                interaction_mode: InteractionMode::Default,
+            },
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    };
+    change("accept-edits", "accept-edits");
+    follow(&engine, &session, "second");
+    wait_turn(&engine, &session, 2).await;
+    assert_completed(&engine, &session, 1);
+    assert_eq!(fixture.acp_launches().len(), 1);
+
+    change("full-access", "full-access");
+    follow(&engine, &session, "third");
+    wait_turn(&engine, &session, 3).await;
+    assert_completed(&engine, &session, 2);
+    let launches = fixture.acp_launches();
+    assert_eq!(launches.len(), 2);
+    assert!(
+        launches[0].is_some(),
+        "the first launch carries the ask rules"
+    );
+    assert_eq!(launches[1], None, "Full access carries no rules");
+    assert!(fixture.methods().contains(&"session/load".to_owned()));
+    assert_eq!(
+        items(&engine, &session, ItemKind::AssistantMessage),
+        ["Hello, Turn 1.", "Hello, Turn 2.", "Resumed. Turn 1."]
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_denied_approval_settles_the_turn_interrupted_with_its_notice() {
+    let fixture = Fixture::new("approval");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let control = || engine.read_session_control(&session).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let request = control().pending_requests[0].clone();
+    let denied = engine.dispatch(Command::AnswerRequest {
+        command_id: "deny".into(),
+        session_id: session.clone(),
+        request_id: request.id.clone(),
+        option_id: "deny".into(),
+    });
+    assert!(denied.accepted, "{denied:?}");
+    wait_turn(&engine, &session, 1).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
+    assert_eq!(
+        items(&engine, &session, ItemKind::Notice),
+        ["OpenCode ended this Turn because you denied a step."]
+    );
+    assert_eq!(saved.requests[0].status, RequestStatus::Resolved);
+    assert!(!fixture.workspace.join("hello.txt").exists());
+    engine.shutdown().await;
+}
+
+/// Stop during an approval: the Request closes as cancelled, OpenCode
+/// withdraws it, and nothing answers it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_during_an_approval_cancels_its_request_without_an_answer() {
+    let fixture = Fixture::new("stop-approval");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let control = || engine.read_session_control(&session).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let turn = engine.detail(&session).unwrap().session.turns[0].id.clone();
+    let stopped = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(stopped.accepted, "{stopped:?}");
+    wait_turn(&engine, &session, 1).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
+    assert_eq!(saved.requests[0].status, RequestStatus::Cancelled);
+    assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+    assert!(
+        fixture
+            .received()
+            .iter()
+            .all(|frame| frame.get("method").is_some()),
+        "a response was written"
+    );
+    assert!(!fixture.control.join("violation").exists());
+    engine.shutdown().await;
+}
+
+/// Live acceptance (GEN-302 slice 4, OL1-OL5), run explicitly from staged
+/// binaries against the installed OpenCode on the only model and effort the
+/// owner allows: `opencode/deepseek-v4.1-flash-free` at `low` (2026-12-06).
+mod live {
+    use super::*;
+    use async_trait::async_trait;
+    use sphyrna_contracts::{
+        ProviderAvailability, ProviderCompatibility, QuestionAnswer, WorkModeCatalog,
+    };
+    use sphyrna_opencode::ExecutableSearch;
+    use sphyrna_provider::{
+        Provider, ProviderDescriptor, ProviderRuntime, ProviderVersion, RuntimeLaunch,
+        RuntimeRegistry, execution::RuntimeReuseKey, protocol::ProviderEvent,
+    };
+    use tokio::sync::mpsc;
+
+    const EFFORT: &str = "low";
+    const TURN_LIMIT: Duration = Duration::from_secs(240);
+
+    /// Slice 5 learns a model's efforts from a Session. Until then the engine
+    /// would refuse `low` for a model with none listed, so the live cases list
+    /// the efforts OpenCode reported for the free model (GEN-288). Everything
+    /// else is the real adapter.
+    struct LearnedEffort(Arc<dyn Provider>);
+
+    #[async_trait]
+    impl Provider for LearnedEffort {
+        fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+            self.0.work_mode_catalog()
+        }
+        fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
+            self.0.runtime_reuse_key(launch)
+        }
+        fn caps_quiet_runtimes(&self) -> bool {
+            self.0.caps_quiet_runtimes()
+        }
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(LearnedEffort(self.0.for_turn()))
+        }
+        async fn prepare_version_owned(
+            self: Arc<Self>,
+            workspace: PathBuf,
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<Option<ProviderVersion>, String> {
+            self.0
+                .clone()
+                .prepare_version_owned(workspace, registry)
+                .await
+        }
+        fn descriptor(&self) -> ProviderDescriptor {
+            self.0.descriptor()
+        }
+        async fn inspect(
+            &self,
+            workspace: PathBuf,
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<ProviderAvailability, String> {
+            let mut availability = self.0.inspect(workspace, registry).await?;
+            for model in &mut availability.models {
+                if model.id == FREE_MODEL {
+                    model.efforts = vec!["low".into(), "high".into(), "max".into()];
+                    model.default_effort = EFFORT.into();
+                }
+            }
+            Ok(availability)
+        }
+        fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
+            self.0.classify_update_target(version)
+        }
+        fn refresh_installation(&self) {
+            self.0.refresh_installation()
+        }
+        fn reap_runtime(&self, token: &str) -> Result<(), String> {
+            self.0.reap_runtime(token)
+        }
+        async fn open_runtime(
+            &self,
+            launch: RuntimeLaunch,
+            events: &mpsc::UnboundedSender<ProviderEvent>,
+        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+            self.0.open_runtime(launch, events).await
+        }
+    }
+
+    struct Live {
+        root: TempDir,
+        workspace: PathBuf,
+        engine: Engine,
+    }
+
+    impl Live {
+        async fn new() -> Self {
+            let root = TempDir::new().unwrap();
+            let workspace = root.path().join("workspace");
+            fs::create_dir(&workspace).unwrap();
+            let engine = Self::engine(&root, &workspace);
+            let live = Self {
+                root,
+                workspace,
+                engine,
+            };
+            live.engine.start_provider_checks();
+            let ready = timeout(Duration::from_secs(60), async {
+                while !live
+                    .engine
+                    .snapshot()
+                    .draft
+                    .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+                {
+                    sleep(Duration::from_millis(200)).await;
+                }
+            })
+            .await;
+            let checks = live.engine.subscribe().snapshot.provider_checks;
+            assert!(ready.is_ok(), "OpenCode setup did not finish: {checks:?}");
+            let configured = live.engine.dispatch(Command::Configure {
+                command_id: "select-model".into(),
+                workspace: live.workspace.to_string_lossy().into_owned(),
+                model: Some(FREE_MODEL.into()),
+                effort: Some(EFFORT.into()),
+                project_id: None,
+            });
+            assert!(configured.accepted, "{configured:?}");
+            live
+        }
+
+        fn engine(root: &TempDir, workspace: &Path) -> Engine {
+            let provider = LearnedEffort(Arc::new(OpenCodeProvider::installed(
+                ExecutableSearch::environment(),
+            )));
+            let registry = ProviderRegistry::new("opencode", Arc::new(provider)).unwrap();
+            Engine::open_with_registry(workspace.into(), registry, root.path().join("store"))
+        }
+
+        /// Quit and relaunch: the old engine lets go of the store first.
+        async fn reopen(self) -> Self {
+            let Self {
+                root,
+                workspace,
+                engine,
+            } = self;
+            engine.shutdown().await;
+            drop(engine);
+            let engine = Self::engine(&root, &workspace);
+            wait_long(Duration::from_secs(30), || {
+                engine.subscribe().snapshot.runtime_recovery_error.is_none()
+            })
+            .await;
+            Self {
+                root,
+                workspace,
+                engine,
+            }
+        }
+
+        fn modes(&self, runtime_mode: &str) {
+            let setup = self.engine.subscribe().snapshot.draft.unwrap();
+            let changed = self.engine.dispatch(Command::ConfigureWorkModes {
+                command_id: format!("mode-{runtime_mode}"),
+                session_id: None,
+                expected_provider_instance: setup.provider_instance,
+                expected_draft_revision: Some(setup.work_mode_revision),
+                modes: WorkModes {
+                    runtime_mode: runtime_mode.into(),
+                    interaction_mode: InteractionMode::Default,
+                },
+            });
+            assert!(changed.accepted, "{changed:?}");
+        }
+
+        fn start(&self, text: &str) -> String {
+            let started = self.engine.dispatch(Command::StartSession {
+                command_id: format!("start-{text}"),
+                text: text.into(),
+                expected_draft_revision: None,
+            });
+            assert!(started.accepted, "{started:?}");
+            started.session_id.unwrap()
+        }
+
+        fn follow(&self, session: &str, text: &str) {
+            let receipt = self.engine.dispatch(Command::SendMessage {
+                command_id: format!("follow-{text}"),
+                session_id: session.into(),
+                text: text.into(),
+            });
+            assert!(receipt.accepted, "{receipt:?}");
+        }
+
+        /// Wait until the Turn settles or, with `or_request`, asks.
+        async fn settled_or_asking(&self, session: &str, turns: usize, or_request: bool) {
+            wait_long(TURN_LIMIT, || {
+                self.engine.detail(session).is_ok_and(|detail| {
+                    let saved = detail.session;
+                    let settled =
+                        saved.turns.len() == turns && !saved.turns[turns - 1].status.is_active();
+                    let asking = saved
+                        .requests
+                        .iter()
+                        .any(|request| request.status == RequestStatus::Pending);
+                    settled || (or_request && asking)
+                })
+            })
+            .await;
+        }
+
+        fn pending(&self, session: &str) -> sphyrna_contracts::ApprovalRequest {
+            self.engine
+                .detail(session)
+                .unwrap()
+                .session
+                .requests
+                .into_iter()
+                .find(|request| request.status == RequestStatus::Pending)
+                .expect("a pending request")
+        }
+
+        /// What engine state shows for the Session, as the live record.
+        fn record(&self, case: &str, session: &str) {
+            let saved = self.engine.detail(session).unwrap().session;
+            let turns: Vec<_> = saved
+                .turns
+                .iter()
+                .map(|turn| {
+                    format!(
+                        "{:?} model={:?} resolved={:?} mode={:?} error={:?}",
+                        turn.status,
+                        turn.model_selection,
+                        turn.resolved_model,
+                        turn.runtime_mode,
+                        turn.error
+                    )
+                })
+                .collect();
+            let items: Vec<_> = saved
+                .items
+                .iter()
+                .map(|item| {
+                    let text: String = item.text.chars().take(160).collect();
+                    match &item.work {
+                        Some(work) => format!(
+                            "{:?} {:?} {:?} changes={}",
+                            item.kind,
+                            work.title.chars().take(120).collect::<String>(),
+                            work.status,
+                            work.changes.len()
+                        ),
+                        None => format!("{:?} {text:?}", item.kind),
+                    }
+                })
+                .collect();
+            let requests: Vec<_> = saved
+                .requests
+                .iter()
+                .map(|request| {
+                    format!(
+                        "{} {:?} subject={:?} question={} selected={:?}",
+                        request.title,
+                        request.status,
+                        request.subject,
+                        request.question.is_some(),
+                        request.selected_option
+                    )
+                })
+                .collect();
+            println!(
+                "LIVE {case}: conversation={:?}\n  turns={turns:#?}\n  items={items:#?}\n  requests={requests:#?}",
+                saved.provider_conversation_reference
+            );
+        }
+
+        /// Remove the conversations the case opened from OpenCode's own list,
+        /// through `session/delete` in a process this test owns, so nothing
+        /// starts OpenCode's background service.
+        async fn finish(self, sessions: &[&str]) {
+            let references: Vec<String> = sessions
+                .iter()
+                .filter_map(|session| {
+                    self.engine
+                        .detail(session)
+                        .ok()
+                        .and_then(|detail| detail.session.provider_conversation_reference)
+                })
+                .collect();
+            self.engine.shutdown().await;
+            let executable = ExecutableSearch::environment()
+                .resolve(&sphyrna_runtime_executable())
+                .await
+                .unwrap();
+            let mut connection = sphyrna_acp::Connection::spawn(
+                "OpenCode",
+                &executable,
+                &self.workspace,
+                &["acp"],
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+            connection
+                .initialize("bytebite-code", "ByteBite Code", "live", false)
+                .await
+                .unwrap();
+            for reference in references {
+                let deleted = connection
+                    .call(
+                        "session/delete",
+                        serde_json::json!({"sessionId": reference}),
+                        Duration::from_secs(15),
+                    )
+                    .await;
+                println!("LIVE cleanup: session/delete {reference} -> {deleted:?}");
+            }
+            connection.close();
+            connection.cleanup().await.unwrap();
+        }
+    }
+
+    fn sphyrna_runtime_executable() -> sphyrna_runtime::ProviderExecutable {
+        sphyrna_runtime::ProviderExecutable {
+            binary: "opencode",
+            product: "OpenCode",
+            home_folders: &[".opencode/bin"],
+            names_searched_folders: true,
+        }
+    }
+
+    async fn wait_long(limit: Duration, mut condition: impl FnMut() -> bool) {
+        timeout(limit, async {
+            while !condition() {
+                sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("live deadline");
+    }
+
+    fn status(live: &Live, session: &str, position: usize) -> TurnStatus {
+        live.engine.detail(session).unwrap().session.turns[position].status
+    }
+
+    /// OL1 and OL2: a first message and a follow-up on one runtime, then a
+    /// restart, `session/load` and a follow-up after it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live: runs real OpenCode Turns"]
+    async fn live_first_message_follow_up_restart_and_resume() {
+        let live = Live::new().await;
+        let session = live.start("Reply with only the word one.");
+        live.settled_or_asking(&session, 1, false).await;
+        live.follow(&session, "Reply with only the word two.");
+        live.settled_or_asking(&session, 2, false).await;
+        live.record("OL1", &session);
+        let live = live.reopen().await;
+        live.follow(&session, "Reply with only the word three.");
+        live.settled_or_asking(&session, 3, false).await;
+        live.record("OL2", &session);
+        let statuses: Vec<_> = (0..3).map(|turn| status(&live, &session, turn)).collect();
+        live.finish(&[&session]).await;
+        assert_eq!(statuses, [TurnStatus::Completed; 3]);
+    }
+
+    /// OL3: one approval allowed once and one denied, in Manual.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live: runs real OpenCode Turns"]
+    async fn live_approval_allowed_once_and_denied() {
+        let live = Live::new().await;
+        let session = live.start(
+            "Use your write tool to create a file named allowed.txt containing the word yes. Do nothing else.",
+        );
+        live.settled_or_asking(&session, 1, true).await;
+        let request = live.pending(&session);
+        let allowed = live.engine.dispatch(Command::AnswerRequest {
+            command_id: "allow".into(),
+            session_id: session.clone(),
+            request_id: request.id,
+            option_id: "allow".into(),
+        });
+        assert!(allowed.accepted, "{allowed:?}");
+        live.settled_or_asking(&session, 1, false).await;
+        live.follow(
+            &session,
+            "Use your write tool to create a file named denied.txt containing the word no. Do nothing else.",
+        );
+        live.settled_or_asking(&session, 2, true).await;
+        let request = live.pending(&session);
+        let denied = live.engine.dispatch(Command::AnswerRequest {
+            command_id: "deny".into(),
+            session_id: session.clone(),
+            request_id: request.id,
+            option_id: "deny".into(),
+        });
+        assert!(denied.accepted, "{denied:?}");
+        live.settled_or_asking(&session, 2, false).await;
+        live.record("OL3", &session);
+        let files = (
+            live.workspace.join("allowed.txt").exists(),
+            live.workspace.join("denied.txt").exists(),
+        );
+        let statuses = (status(&live, &session, 0), status(&live, &session, 1));
+        live.finish(&[&session]).await;
+        assert_eq!(files, (true, false));
+        assert_eq!(statuses, (TurnStatus::Completed, TurnStatus::Interrupted));
+    }
+
+    /// OL4: Stop during a command, in Full access, and the command's process
+    /// is gone afterwards.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live: runs real OpenCode Turns"]
+    async fn live_stop_during_a_command_ends_its_process() {
+        let live = Live::new().await;
+        live.modes("full-access");
+        let session = live.start(
+            "Run the shell command `sleep 47` with your shell tool and wait for it to finish. Then reply done.",
+        );
+        let running = || {
+            live.engine.detail(&session).is_ok_and(|detail| {
+                detail.session.items.iter().any(|item| {
+                    item.kind == ItemKind::CommandExecution
+                        && item
+                            .work
+                            .as_ref()
+                            .is_some_and(|work| work.title.contains("sleep 47"))
+                })
+            })
+        };
+        wait_long(TURN_LIMIT, running).await;
+        sleep(Duration::from_secs(2)).await;
+        let sleeping_before = sleeping("sleep 47");
+        let turn = live.engine.detail(&session).unwrap().session.turns[0]
+            .id
+            .clone();
+        let stopped = live.engine.dispatch(Command::Interrupt {
+            command_id: "stop".into(),
+            session_id: session.clone(),
+            turn_id: turn,
+        });
+        assert!(stopped.accepted, "{stopped:?}");
+        live.settled_or_asking(&session, 1, false).await;
+        sleep(Duration::from_secs(2)).await;
+        let sleeping_after = sleeping("sleep 47");
+        println!(
+            "LIVE OL4: `sleep 47` processes before Stop {sleeping_before}, after {sleeping_after}"
+        );
+        live.record("OL4", &session);
+        let turn_status = status(&live, &session, 0);
+        live.finish(&[&session]).await;
+        assert_eq!(turn_status, TurnStatus::Interrupted);
+        assert_eq!(sleeping_after, 0);
+    }
+
+    fn sleeping(pattern: &str) -> usize {
+        let output = std::process::Command::new("/usr/bin/pgrep")
+            .args(["-f", pattern])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).lines().count()
+    }
+
+    /// OL5: one question answered on its card.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live: runs real OpenCode Turns"]
+    async fn live_question_answered_on_its_card() {
+        let live = Live::new().await;
+        let session = live.start(
+            "Use your question tool to ask me whether I prefer Red or Blue, offering exactly those two options. After I answer, reply with only my choice.",
+        );
+        live.settled_or_asking(&session, 1, true).await;
+        let request = live.pending(&session);
+        let question = request.question.clone().expect("a question card");
+        let first = &question.questions[0];
+        let blue = first
+            .options
+            .iter()
+            .find(|option| option.label.contains("Blue"))
+            .expect("a Blue option");
+        let answered = live.engine.dispatch(Command::AnswerQuestion {
+            command_id: "answer".into(),
+            session_id: session.clone(),
+            request_id: request.id.clone(),
+            answers: vec![QuestionAnswer {
+                question_id: first.id.clone(),
+                option_ids: vec![blue.id.clone()],
+                text: String::new(),
+            }],
+        });
+        assert!(answered.accepted, "{answered:?}");
+        live.settled_or_asking(&session, 1, false).await;
+        live.record("OL5", &session);
+        let turn_status = status(&live, &session, 0);
+        let replies = items(&live.engine, &session, ItemKind::AssistantMessage);
+        live.finish(&[&session]).await;
+        assert_eq!(turn_status, TurnStatus::Completed);
+        assert!(
+            replies.iter().any(|reply| reply.contains("Blue")),
+            "{replies:?}"
+        );
+    }
+}

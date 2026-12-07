@@ -1,0 +1,600 @@
+use crate::{
+    AGENT, AttachedRuntime,
+    permission_mode::Mode,
+    request::{self, Normalized, Pending},
+};
+use serde_json::{Value, json};
+use sphyrna_acp::{
+    Connection, Incoming, PromptWrite, SessionUpdate, Streams, ToolCalls, elicitation_cancelled,
+    elicitation_declined, form_elicitation, permission_cancelled, permission_request,
+    permission_selected, prompt_blocks, session_update, tool_item, withdrawn_request,
+};
+use sphyrna_contracts::{ItemKind, TaskStatus, TurnContextUsage, TurnTask, TurnTasks};
+use sphyrna_provider::{
+    ProviderControl, TurnEnd, TurnRequest,
+    execution::PromptReadiness,
+    protocol::{Outcome, ProviderEvent, SteerResult},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc,
+    time::{self, Instant},
+};
+
+/// How long a stopped prompt may take to report `cancelled`.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+/// Frames already written still drain for this long after the process exits.
+const EXIT_DRAIN: Duration = Duration::from_secs(1);
+/// The tool OpenCode asks its questions with (observed with 2.4.2).
+const QUESTION_TOOL: &str = "question";
+/// OpenCode ends the prompt `cancelled` after a denial although no Stop was
+/// asked (observed); the Turn says why it ended.
+const DENIAL_NOTICE: &str = "OpenCode ended this Turn because you denied a step.";
+
+pub(crate) async fn run_turn(
+    attached: &mut AttachedRuntime,
+    request: &TurnRequest,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Option<TurnEnd>, String> {
+    let settings = attached.settings_for(&request.model_selection, request.work_modes.as_ref())?;
+    if attached.applied.as_ref() != Some(&settings) {
+        return Err("OpenCode settings were not acknowledged before this Turn".into());
+    }
+    let session = attached
+        .session
+        .clone()
+        .ok_or("OpenCode has no open conversation")?;
+    attached.connection.leave_idle().await?;
+    let blocks = prompt_blocks(&request.text, &request.attachments);
+    let prompt = match attached
+        .connection
+        .prompt(&session, blocks, attached.prompt_guard.as_ref())
+        .await?
+    {
+        PromptWrite::Sent(id) => id,
+        PromptWrite::Held(PromptReadiness::Stopped) => {
+            return Ok(Some(Outcome::Interrupted.into()));
+        }
+        // A stale attachment can still own pinned work. The engine closes it
+        // when quiet and excludes it from admission for future prompts.
+        PromptWrite::Held(_) => {
+            return Ok(Some(
+                Outcome::Failed {
+                    message:
+                        "The provider changed before this Turn could start. Send the message again."
+                            .into(),
+                    detail: None,
+                    limit: None,
+                }
+                .into(),
+            ));
+        }
+    };
+    let _ = events.send(ProviderEvent::ModelResolved {
+        model: settings.model.clone(),
+    });
+    if std::mem::take(&mut attached.fresh) {
+        let _ = events.send(ProviderEvent::ConversationConfirmed {
+            reference: session.clone(),
+        });
+    }
+    let mut turn = Turn {
+        session: &session,
+        workspace: &attached.launch.workspace,
+        mode: settings.mode,
+        events,
+        streams: Streams::default(),
+        tools: ToolCalls::default(),
+        diffs: HashMap::new(),
+        pending: HashMap::new(),
+        seen: HashSet::new(),
+        submitted: HashMap::new(),
+        denied: HashSet::new(),
+        question_tools: HashSet::new(),
+        last_tasks: None,
+        produced: false,
+    };
+    turn.read(&mut attached.connection, prompt, controls).await
+}
+
+/// The state of one running prompt.
+struct Turn<'a> {
+    session: &'a str,
+    workspace: &'a Path,
+    mode: Mode,
+    events: &'a mpsc::UnboundedSender<ProviderEvent>,
+    streams: Streams,
+    tools: ToolCalls,
+    /// An edit's diff blocks from its permission request, by tool call. The
+    /// call's later updates carry none (observed).
+    diffs: HashMap<String, Vec<Value>>,
+    /// Requests shown to the user and not yet answered, by app reference.
+    pending: HashMap<String, Pending>,
+    seen: HashSet<String>,
+    /// Answered requests the agent has not yet acted on, with their tool call.
+    submitted: HashMap<String, String>,
+    /// Tool calls the user denied.
+    denied: HashSet<String>,
+    /// Tool calls that asked a question and must not appear as tool work.
+    question_tools: HashSet<String>,
+    last_tasks: Option<TurnTasks>,
+    /// Whether the agent replied or worked at all.
+    produced: bool,
+}
+
+enum Event {
+    Control(Option<ProviderControl>),
+    Frame(Result<Incoming, String>),
+    StopDeadline,
+    Monitor,
+    ExitDeadline,
+}
+
+async fn at(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn protocol(problem: &str) -> String {
+    format!("{AGENT} protocol: {problem}")
+}
+
+impl Turn<'_> {
+    async fn read(
+        &mut self,
+        connection: &mut Connection,
+        prompt: u64,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    ) -> Result<Option<TurnEnd>, String> {
+        let mut stopping = false;
+        let mut stop_deadline = None;
+        // A descendant can keep the agent's output open after the agent exits,
+        // so end of output alone may never arrive. Watch the process too.
+        let mut monitor = time::interval(Duration::from_millis(200));
+        let mut exit_deadline = None;
+        loop {
+            let event = tokio::select! {
+                biased;
+                control = controls.recv(), if !stopping => Event::Control(control),
+                _ = at(stop_deadline), if stopping => Event::StopDeadline,
+                frame = connection.read() => Event::Frame(frame),
+                _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
+                _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
+            };
+            match event {
+                Event::Monitor => {
+                    if connection.root_exited() {
+                        exit_deadline = Some(Instant::now() + EXIT_DRAIN);
+                    }
+                }
+                Event::ExitDeadline if stopping => {
+                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                }
+                Event::ExitDeadline => return Err("OpenCode ended without a result".into()),
+                // The agent did not confirm the stop; its process tree is ended.
+                Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
+                Event::Control(control) => match control {
+                    // OpenCode withdraws its open requests itself after the
+                    // cancel (`$/cancel_request`), so none is answered here;
+                    // the engine already closed them as cancelled.
+                    Some(ProviderControl::Interrupt) => {
+                        stopping = true;
+                        stop_deadline = Some(Instant::now() + STOP_LIMIT);
+                        if connection.cancel(self.session).await.is_err() {
+                            return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                        }
+                    }
+                    Some(ProviderControl::Shutdown) | None => return Ok(None),
+                    Some(ProviderControl::Steer { command_id, .. }) => {
+                        let _ = self.events.send(ProviderEvent::SteerResult {
+                            command_id,
+                            result: SteerResult::Rejected {
+                                reason: "OpenCode cannot take input during a running Turn".into(),
+                            },
+                        });
+                    }
+                    Some(ProviderControl::Answer {
+                        reference,
+                        option_id,
+                        permit,
+                    }) => {
+                        if permit.is_live()
+                            && let Some(request) = self.pending.get(&reference)
+                        {
+                            let option = request.approval(&option_id)?.to_owned();
+                            // Claim where the write begins; a Stop recorded first
+                            // keeps the request pending and nothing is written.
+                            if permit.try_submit() {
+                                connection
+                                    .respond(&request.native_id, permission_selected(&option))
+                                    .await?;
+                                self.answered(reference, option_id == "deny");
+                            }
+                        }
+                    }
+                    Some(ProviderControl::AnswerQuestion {
+                        reference,
+                        answers,
+                        permit,
+                    }) => {
+                        if permit.is_live()
+                            && let Some(request) = self.pending.get(&reference)
+                        {
+                            let response = request.answer(&answers)?;
+                            if permit.try_submit() {
+                                connection.respond(&request.native_id, response).await?;
+                                self.answered(reference, false);
+                            }
+                        }
+                    }
+                },
+                Event::Frame(Err(_)) if stopping => {
+                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                }
+                Event::Frame(Err(error)) => return Err(error),
+                Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
+                    // A request still open when the prompt ends, neither answered
+                    // nor withdrawn, has no one left to answer it: it is
+                    // cancelled, never allowed.
+                    for (_, request) in self.pending.drain() {
+                        let _ = connection
+                            .respond(&request.native_id, request.cancelled())
+                            .await;
+                    }
+                    return self.finish(result, stopping).map(Some);
+                }
+                // A reply to an earlier exchange; nothing waits for it.
+                Event::Frame(Ok(Incoming::Response { .. })) => {}
+                Event::Frame(Ok(Incoming::Notification { method, params })) => {
+                    match method.as_str() {
+                        "$/cancel_request" => self.withdrawn(&params)?,
+                        "session/update" if !stopping => self.update(&params)?,
+                        _ => {}
+                    }
+                }
+                Event::Frame(Ok(Incoming::Request { id, method, params })) => {
+                    let refused = match method.as_str() {
+                        "session/request_permission" if stopping => {
+                            connection.respond(&id, permission_cancelled()).await
+                        }
+                        "session/request_permission" => {
+                            self.permission(connection, &id, &params).await?;
+                            Ok(())
+                        }
+                        "elicitation/create" if stopping => {
+                            connection.respond(&id, elicitation_cancelled()).await
+                        }
+                        "elicitation/create" => {
+                            self.form(connection, &id, &params).await?;
+                            Ok(())
+                        }
+                        _ => connection.reject_method(&id).await,
+                    };
+                    match refused {
+                        Err(_) if stopping => {
+                            return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                        }
+                        result => result?,
+                    }
+                }
+            }
+        }
+    }
+
+    fn answered(&mut self, reference: String, denied: bool) {
+        if let Some(request) = self.pending.remove(&reference) {
+            if denied {
+                self.denied.insert(request.tool_call_id.clone());
+            }
+            self.submitted
+                .insert(reference.clone(), request.tool_call_id);
+        }
+        let _ = self
+            .events
+            .send(ProviderEvent::ResponseSubmitted { reference });
+    }
+
+    /// OpenCode withdrew one of its requests. It gets no response; its
+    /// Request closes as cancelled, with or without a Stop.
+    fn withdrawn(&mut self, params: &Value) -> Result<(), String> {
+        let id = withdrawn_request(params).map_err(protocol)?;
+        let reference = request::reference(&id);
+        if self.pending.remove(&reference).is_some() || self.submitted.remove(&reference).is_some()
+        {
+            let _ = self
+                .events
+                .send(ProviderEvent::RequestCancelled { reference });
+        }
+        Ok(())
+    }
+
+    fn update(&mut self, params: &Value) -> Result<(), String> {
+        let (session, update) = session_update(params).map_err(protocol)?;
+        if session != self.session {
+            return Ok(());
+        }
+        match update {
+            SessionUpdate::MessageChunk { text, message_id } => {
+                self.produced |= !text.is_empty();
+                self.streams
+                    .chunk(ItemKind::AssistantMessage, message_id, text, self.events);
+            }
+            SessionUpdate::ThoughtChunk { text, message_id } => {
+                self.streams
+                    .chunk(ItemKind::Reasoning, message_id, text, self.events);
+            }
+            SessionUpdate::ToolCall { id, fields } => {
+                // The agent moving a call on shows it received the answer.
+                self.submitted.retain(|reference, tool_call_id| {
+                    if tool_call_id.as_str() != id {
+                        return true;
+                    }
+                    let _ = self.events.send(ProviderEvent::RequestResolved {
+                        reference: reference.clone(),
+                    });
+                    false
+                });
+                // A question is a Request, not work. Keep its id so later partial
+                // updates that omit `name` stay hidden too.
+                if fields["name"] == QUESTION_TOOL {
+                    self.question_tools.insert(id.into());
+                }
+                if !self.question_tools.contains(id) {
+                    self.tool_call(id, fields);
+                }
+            }
+            SessionUpdate::Plan(entries) => {
+                let steps = entries
+                    .iter()
+                    .filter(|entry| !entry.content.trim().is_empty())
+                    .take(TurnTasks::MAX_STEPS)
+                    .enumerate()
+                    .map(|(index, entry)| TurnTask {
+                        id: format!("step-{index}"),
+                        text: entry.content[..entry.content.floor_char_boundary(512)].into(),
+                        status: match entry.status {
+                            "completed" => TaskStatus::Completed,
+                            "in_progress" => TaskStatus::InProgress,
+                            _ => TaskStatus::Pending,
+                        },
+                    })
+                    .collect();
+                let tasks = TurnTasks {
+                    explanation: None,
+                    steps,
+                };
+                if tasks.is_valid() && self.last_tasks.as_ref() != Some(&tasks) {
+                    self.last_tasks = Some(tasks.clone());
+                    let _ = self.events.send(ProviderEvent::TasksUpdated { tasks });
+                }
+            }
+            // The cost OpenCode adds is not shown.
+            SessionUpdate::Usage { used, size } => {
+                let tokens = |count: u64| count.min(u32::MAX as u64) as u32;
+                let _ = self.events.send(ProviderEvent::UsageUpdated {
+                    usage: None,
+                    context: Some(TurnContextUsage {
+                        used_tokens: tokens(used),
+                        max_tokens: Some(tokens(size)),
+                    }),
+                });
+            }
+            // The slash menu's list is read on its own (GEN-302 slice 6).
+            SessionUpdate::AvailableCommands(_) | SessionUpdate::Other(_) => {}
+        }
+        Ok(())
+    }
+
+    fn tool_call(&mut self, id: &str, fields: &Value) {
+        self.streams.finish(self.events);
+        self.produced = true;
+        let unchanged = self.tools.get(id).is_some_and(|known| {
+            fields.as_object().is_some_and(|incoming| {
+                incoming
+                    .iter()
+                    .filter(|(_, value)| !value.is_null())
+                    .all(|(name, value)| known.field(name) == value)
+            })
+        });
+        if unchanged {
+            return;
+        }
+        let call = self.tools.merge(id, fields);
+        let shown = with_diff(call.fields(), self.diffs.get(id));
+        let (item_kind, text, work) =
+            tool_item::item(&shown, self.workspace, self.denied.contains(id));
+        let completed = call.ended();
+        let _ = self.events.send(ProviderEvent::ItemUpdated {
+            completed,
+            reference: id.into(),
+            item_kind,
+            text,
+            work: Some(work),
+        });
+        if completed {
+            self.tools.remove(id);
+            self.diffs.remove(id);
+        }
+    }
+
+    async fn permission(
+        &mut self,
+        connection: &mut Connection,
+        id: &Value,
+        params: &Value,
+    ) -> Result<(), String> {
+        let request = permission_request(params).map_err(protocol)?;
+        let reference = request::reference(id);
+        if !self.seen.insert(reference.clone()) {
+            return Err("Duplicate OpenCode request id".into());
+        }
+        if request.session != self.session {
+            return connection.refuse(id).await;
+        }
+        let diffs: Vec<Value> = request.tool_call["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["type"] == "diff")
+            .cloned()
+            .collect();
+        if !diffs.is_empty() {
+            self.diffs.insert(request.tool_call_id.clone(), diffs);
+        }
+        match request::normalize(id, &request, self.mode)? {
+            Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
+            Normalized::Ask(pending, event) => {
+                // The approval points at its tool call, so that item comes first.
+                self.tool_call(&request.tool_call_id, &request.tool_call);
+                self.pending.insert(reference, pending);
+                let _ = self.events.send(*event);
+                Ok(())
+            }
+        }
+    }
+
+    /// A form the agent asks the user to fill: OpenCode's questions.
+    async fn form(
+        &mut self,
+        connection: &mut Connection,
+        id: &Value,
+        params: &Value,
+    ) -> Result<(), String> {
+        let reference = request::reference(id);
+        if !self.seen.insert(reference.clone()) {
+            return Err("Duplicate OpenCode request id".into());
+        }
+        // A form this app cannot show is declined; the agent asks in the chat.
+        let Ok(form) = form_elicitation(params) else {
+            return connection.respond(id, elicitation_declined()).await;
+        };
+        if form.session.as_deref() != Some(self.session) {
+            return connection.refuse(id).await;
+        }
+        match request::form(id, &form) {
+            Some((pending, event)) => {
+                if let Some(tool) = &form.tool_call_id {
+                    self.question_tools.insert(tool.clone());
+                }
+                self.streams.finish(self.events);
+                self.produced = true;
+                self.pending.insert(reference, pending);
+                let _ = self.events.send(event);
+                Ok(())
+            }
+            None => connection.respond(id, elicitation_declined()).await,
+        }
+    }
+
+    fn finish(
+        &mut self,
+        result: Result<Value, sphyrna_acp::RpcError>,
+        stopping: bool,
+    ) -> Result<TurnEnd, String> {
+        let result = match result {
+            Ok(result) => result,
+            Err(_) if stopping => return Ok(Outcome::Interrupted.into()),
+            // OpenCode fails a prompt whose provider failed with -32603 and the
+            // provider's message (read from the 2.4.2 source). No failure is
+            // read as a usage limit, so Resume is never offered (decision 9).
+            Err(error) => {
+                let message = match error.message.trim() {
+                    "" => format!("OpenCode failed this Turn (code {})", error.code),
+                    message => message.to_owned(),
+                };
+                return Ok(Outcome::Failed {
+                    message,
+                    detail: None,
+                    limit: None,
+                }
+                .into());
+            }
+        };
+        let reason = result["stopReason"]
+            .as_str()
+            .ok_or_else(|| protocol("prompt result has no stop reason"))?;
+        if reason == "cancelled" {
+            if !stopping && !self.denied.is_empty() {
+                self.streams.finish(self.events);
+                self.notice(DENIAL_NOTICE);
+                self.settle_answers();
+            }
+            return Ok(Outcome::Interrupted.into());
+        }
+        self.streams.finish(self.events);
+        let notice = match reason {
+            "end_turn" if self.produced => None,
+            "end_turn" => Some("OpenCode completed without a reply.".to_owned()),
+            "max_tokens" => Some("OpenCode stopped at the model's output limit.".to_owned()),
+            "max_turn_requests" => {
+                Some("OpenCode stopped at its limit of model requests for one Turn.".to_owned())
+            }
+            "refusal" => Some("OpenCode's model refused to continue.".to_owned()),
+            other => Some(format!("OpenCode stopped: {other}")),
+        };
+        if let Some(text) = notice {
+            self.notice(&text);
+        }
+        self.settle_answers();
+        // Turn usage waits for its own usage source in the contracts; the
+        // context use above is reported.
+        Ok(TurnEnd {
+            cessation_confirmed: true,
+            outcome: Outcome::Completed,
+            usage: None,
+            retain_runtime: true,
+        })
+    }
+
+    fn notice(&self, text: &str) {
+        let _ = self.events.send(ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: "opencode-result".into(),
+            item_kind: ItemKind::Notice,
+            text: text.into(),
+            work: None,
+        });
+    }
+
+    /// An answer the agent never referred to again is settled by its result.
+    fn settle_answers(&mut self) {
+        for (reference, _) in self.submitted.drain() {
+            let _ = self
+                .events
+                .send(ProviderEvent::RequestResolved { reference });
+        }
+    }
+}
+
+/// An edit as shown: its diff from the permission request or, when no
+/// request was made, from `rawInput {path, content}`, the whole new text
+/// (observed with a `write`). Other calls are shown as reported.
+fn with_diff(fields: &Value, requested: Option<&Vec<Value>>) -> Value {
+    let mut shown = fields.clone();
+    if fields["kind"] != "edit"
+        || fields["content"]
+            .as_array()
+            .is_some_and(|content| content.iter().any(|entry| entry["type"] == "diff"))
+    {
+        return shown;
+    }
+    let input = &fields["rawInput"];
+    let diffs = match (requested, input["path"].as_str(), input["content"].as_str()) {
+        (Some(requested), _, _) => requested.clone(),
+        (None, Some(path), Some(content)) if !path.is_empty() => {
+            vec![json!({"type": "diff", "path": path, "oldText": null, "newText": content})]
+        }
+        _ => return shown,
+    };
+    let mut content = diffs;
+    content.extend(fields["content"].as_array().into_iter().flatten().cloned());
+    shown["content"] = Value::Array(content);
+    shown
+}

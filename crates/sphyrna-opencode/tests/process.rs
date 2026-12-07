@@ -1,14 +1,30 @@
 #![cfg(target_os = "macos")]
-//! The OpenCode adapter's checks against the scripted peer, through real
-//! owned processes.
-use sphyrna_contracts::ProviderCompatibility;
+//! The OpenCode adapter against the scripted peer, through real owned
+//! processes: its checks, and Turns over the production ACP client.
+use serde_json::{Value, json};
+use sphyrna_contracts::{
+    InteractionMode, ItemKind, ModelSelection, ProviderCompatibility, QuestionAnswer,
+    ToolActionKind, WorkModes, WorkStatus,
+};
 use sphyrna_opencode::{ExecutableSearch, OpenCodeProvider};
-use sphyrna_provider::Provider;
-use std::{os::unix::fs::PermissionsExt, path::PathBuf};
+use sphyrna_provider::{
+    Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    execution::run_single_turn,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+
+const SESSION: &str = "ses_scripted1";
+const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
+
+type Controls = mpsc::UnboundedSender<ProviderControl>;
+type Events = mpsc::UnboundedReceiver<ProviderEvent>;
+type Task = tokio::task::JoinHandle<Result<(), String>>;
 
 struct Fixture {
     root: tempfile::TempDir,
-    provider: OpenCodeProvider,
+    provider: Arc<OpenCodeProvider>,
 }
 
 impl Fixture {
@@ -35,16 +51,18 @@ impl Fixture {
         let script = format!(
             "#!/bin/sh\n\
              export SPHYRNA_OPENCODE_SCENARIO={}\n\
+             export SPHYRNA_OPENCODE_CONTROL_DIR={}\n\
              printf '%s\\n' \"$*\" >> {}\n\
              exec {} \"$@\"\n",
             quote(scenario),
+            quote(root.path().to_str().unwrap()),
             quote(root.path().join("launches").to_str().unwrap()),
             quote(&peer)
         );
         std::fs::write(&executable, script).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
-            provider: OpenCodeProvider::new(executable),
+            provider: Arc::new(OpenCodeProvider::new(executable)),
             root,
         }
     }
@@ -55,12 +73,891 @@ impl Fixture {
 
     /// The arguments of every launch, in order.
     fn launches(&self) -> Vec<String> {
-        std::fs::read_to_string(self.root.path().join("launches"))
+        self.lines("launches")
+    }
+
+    fn lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.root.path().join(name))
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
             .collect()
     }
+
+    /// The `OPENCODE_CONFIG_CONTENT` each `acp` process received.
+    fn launch_values(&self) -> Vec<Value> {
+        self.lines("launches.jsonl")
+            .iter()
+            .map(|line| {
+                let launch: Value = serde_json::from_str(line).unwrap();
+                match launch["config_content"].as_str() {
+                    Some(value) => serde_json::from_str(value).unwrap(),
+                    None => Value::Null,
+                }
+            })
+            .collect()
+    }
+
+    /// The settings the agent held at each prompt.
+    fn prompted(&self) -> Vec<Value> {
+        self.lines("prompts.jsonl")
+            .iter()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// The frames the peer received from the app, in order.
+    fn received(&self) -> Vec<Value> {
+        self.lines("received")
+            .iter()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn methods(&self) -> Vec<String> {
+        self.received()
+            .iter()
+            .filter_map(|frame| frame["method"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The responses the app wrote to the agent's requests.
+    fn responses(&self) -> Vec<Value> {
+        self.received()
+            .into_iter()
+            .filter(|frame| frame.get("method").is_none())
+            .collect()
+    }
+
+    fn settings(&self) -> Vec<String> {
+        self.received()
+            .iter()
+            .filter(|frame| frame["method"] == "session/set_config_option")
+            .map(|frame| {
+                format!(
+                    "{}={}",
+                    frame["params"]["configId"].as_str().unwrap(),
+                    frame["params"]["value"].as_str().unwrap()
+                )
+            })
+            .collect()
+    }
+
+    fn violation(&self) -> Option<String> {
+        std::fs::read_to_string(self.root.path().join("violation")).ok()
+    }
+
+    fn start(&self) -> (Controls, Events, Task) {
+        self.start_turn(None, None, None)
+    }
+
+    fn start_in(
+        &self,
+        runtime_mode: &str,
+        interaction_mode: InteractionMode,
+    ) -> (Controls, Events, Task) {
+        self.start_turn(Some(modes(runtime_mode, interaction_mode)), None, None)
+    }
+
+    fn start_turn(
+        &self,
+        work_modes: Option<WorkModes>,
+        conversation_reference: Option<String>,
+        selection: Option<ModelSelection>,
+    ) -> (Controls, Events, Task) {
+        let (controls, control_receiver) = mpsc::unbounded_channel();
+        let (event_sender, events) = mpsc::unbounded_channel();
+        let model_selection = selection.unwrap_or(ModelSelection {
+            provider: "opencode".into(),
+            model: FREE_MODEL.into(),
+            effort: None,
+        });
+        let launch = RuntimeLaunch {
+            provider_instance: "opencode".into(),
+            generation: RuntimeGeneration::next(),
+            model_selection: model_selection.clone(),
+            work_modes: work_modes.clone(),
+            workspace: self.workspace(),
+            conversation_reference,
+            runtime_registry: None,
+            agent_endpoint: None,
+        };
+        let request = TurnRequest {
+            skills: Vec::new(),
+            model_selection,
+            work_modes,
+            attachments: vec![],
+            text: "Hello".into(),
+        };
+        let provider = self.provider.clone();
+        let task = tokio::spawn(async move {
+            run_single_turn(
+                provider.as_ref(),
+                launch,
+                request,
+                control_receiver,
+                event_sender,
+            )
+            .await
+            .1
+        });
+        (controls, events, task)
+    }
+}
+
+fn modes(runtime_mode: &str, interaction_mode: InteractionMode) -> WorkModes {
+    WorkModes {
+        runtime_mode: runtime_mode.into(),
+        interaction_mode,
+    }
+}
+
+/// The launch value of Manual, Accept edits and Plan for the scripted
+/// user's files: the app's asks, then the user's global and project denials
+/// (their agent rules and allows are not repeated), then Plan's own policy.
+fn ask_rules() -> Value {
+    json!({
+        "permissions": [
+            {"action":"edit","resource":"*","effect":"ask"},
+            {"action":"shell","resource":"*","effect":"ask"},
+            {"action":"shell","resource":"rm *","effect":"deny"},
+            {"action":"edit","resource":"secret/*","effect":"deny"}
+        ],
+        "agents": {"plan": {"permissions": [
+            {"action":"edit","resource":"*","effect":"deny"},
+            {"action":"edit","resource":"~/.opencode/plan/*","effect":"allow"}
+        ]}}
+    })
+}
+
+async fn next(events: &mut Events) -> ProviderEvent {
+    timeout(Duration::from_secs(10), events.recv())
+        .await
+        .expect("the provider went quiet")
+        .expect("the provider stopped before the event")
+}
+
+/// Read events until one matches, returning it with those before it.
+async fn until(
+    events: &mut Events,
+    wanted: impl Fn(&ProviderEvent) -> bool,
+) -> (Vec<ProviderEvent>, ProviderEvent) {
+    let mut earlier = vec![];
+    loop {
+        let event = next(events).await;
+        if wanted(&event) {
+            return (earlier, event);
+        }
+        earlier.push(event);
+    }
+}
+
+/// Wait for the Turn to end and return every remaining event.
+async fn finish(mut events: Events, task: Task) -> (Vec<ProviderEvent>, Result<(), String>) {
+    let mut all = vec![];
+    while let Some(event) = timeout(Duration::from_secs(15), events.recv())
+        .await
+        .expect("the Turn did not end")
+    {
+        all.push(event);
+    }
+    (all, task.await.unwrap())
+}
+
+fn outcome(events: &[ProviderEvent]) -> Option<&Outcome> {
+    events.iter().find_map(|event| match event {
+        ProviderEvent::Terminal { outcome } => Some(outcome),
+        _ => None,
+    })
+}
+
+/// The completed assistant messages, in order.
+fn replies(events: &[ProviderEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn notices(events: &[ProviderEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                item_kind: ItemKind::Notice,
+                text,
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn work<'a>(
+    events: &'a [ProviderEvent],
+    reference: &str,
+) -> Vec<(&'a ItemKind, &'a sphyrna_contracts::WorkItem)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                reference: item,
+                item_kind,
+                work: Some(work),
+                ..
+            } if item == reference => Some((item_kind, work)),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn approval(events: &mut Events) -> (Vec<ProviderEvent>, String) {
+    let (earlier, approval) = until(events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval { reference, .. } = approval else {
+        unreachable!()
+    };
+    (earlier, reference)
+}
+
+fn answer(controls: &Controls, reference: &str, option_id: &str) {
+    controls
+        .send(ProviderControl::Answer {
+            reference: reference.into(),
+            option_id: option_id.into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_first_turn_launches_with_the_ask_rules_and_streams_one_reply() {
+    let fixture = Fixture::new("text");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Hello, Turn 1."]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::VersionDetected { version } if version == "2.4.2"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ModelResolved { model } if model == FREE_MODEL
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ConversationConfirmed { reference } if reference == SESSION
+    )));
+    // Turn usage waits for its own usage source.
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::UsageFinalized { .. }))
+    );
+
+    // The user's rules are read before the launch, which carries them after
+    // the app's asks; no OpenCode file is written.
+    assert_eq!(
+        fixture.launches(),
+        ["--version", "--standalone debug config", "acp"]
+    );
+    assert_eq!(fixture.launch_values(), [ask_rules()]);
+    assert_eq!(
+        std::fs::read_dir(fixture.workspace()).unwrap().count(),
+        0,
+        "the workspace holds no OpenCode configuration"
+    );
+    // Nothing is prompted before the protocol, the session and the model are
+    // settled; a new session already runs `build` at the model's `default`.
+    let received = fixture.received();
+    assert_eq!(
+        fixture.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/prompt"
+        ]
+    );
+    let initialize = &received[0]["params"];
+    assert_eq!(initialize["protocolVersion"], 1);
+    assert_eq!(
+        initialize["clientCapabilities"],
+        json!({"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,
+               "elicitation":{"form":{}}})
+    );
+    assert_eq!(initialize["clientInfo"]["title"], "ByteBite Code");
+    assert_eq!(received[1]["params"]["mcpServers"], json!([]));
+    assert_eq!(fixture.settings(), [format!("model={FREE_MODEL}")]);
+    assert_eq!(received[3]["params"]["prompt"][0]["text"], "Hello");
+    assert_eq!(
+        fixture.prompted(),
+        [json!({"model": FREE_MODEL, "effort": "default", "mode": "build"})]
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn each_mode_launches_with_its_own_rules() {
+    for (runtime_mode, interaction_mode, native) in [
+        ("accept-edits", InteractionMode::Default, "build"),
+        ("manual", InteractionMode::Plan, "plan"),
+        ("full-access", InteractionMode::Plan, "plan"),
+    ] {
+        let fixture = Fixture::new("text");
+        let (_controls, events, task) = fixture.start_in(runtime_mode, interaction_mode);
+        let (events, result) = finish(events, task).await;
+        assert_eq!(result, Ok(()), "{runtime_mode}");
+        assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+        assert_eq!(fixture.launch_values(), [ask_rules()], "{runtime_mode}");
+        assert_eq!(fixture.prompted()[0]["mode"], native, "{runtime_mode}");
+    }
+    // Full access launches without the app's rules and reads none.
+    let fixture = Fixture::new("text");
+    let (_controls, events, task) = fixture.start_in("full-access", InteractionMode::Default);
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(fixture.launches(), ["--version", "acp"]);
+    assert_eq!(fixture.launch_values(), [Value::Null]);
+    assert_eq!(fixture.prompted()[0]["mode"], "build");
+
+    // The two launches never share a runtime.
+    let key = |runtime_mode: &str, interaction_mode| {
+        fixture.provider.runtime_reuse_key(&RuntimeLaunch {
+            provider_instance: "opencode".into(),
+            generation: RuntimeGeneration::next(),
+            model_selection: ModelSelection {
+                provider: "opencode".into(),
+                model: FREE_MODEL.into(),
+                effort: None,
+            },
+            work_modes: Some(modes(runtime_mode, interaction_mode)),
+            workspace: fixture.workspace(),
+            conversation_reference: None,
+            runtime_registry: None,
+            agent_endpoint: None,
+        })
+    };
+    let manual = key("manual", InteractionMode::Default);
+    assert!(manual.is_some());
+    assert_eq!(manual, key("accept-edits", InteractionMode::Default));
+    assert_eq!(manual, key("full-access", InteractionMode::Plan));
+    assert_ne!(manual, key("full-access", InteractionMode::Default));
+}
+
+#[tokio::test]
+async fn lines_split_across_writes_and_sharing_a_write_read_whole() {
+    let fixture = Fixture::new("fragmented");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Hello, world."]);
+}
+
+#[tokio::test]
+async fn progress_becomes_reasoning_tool_work_and_context_use() {
+    let fixture = Fixture::new("progress");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ItemUpdated { completed: true, item_kind: ItemKind::Reasoning, text, .. }
+            if text == "Thinking it over."
+    )));
+    let (kind, read) = *work(&events, "call_read").last().expect("the read");
+    assert_eq!(*kind, ItemKind::Tool);
+    assert_eq!(read.output, "# Notes");
+    assert_eq!(read.status, WorkStatus::Succeeded);
+    let action = read.action.as_ref().unwrap();
+    assert_eq!(action.kind, ToolActionKind::Read);
+    assert_eq!(action.path.as_deref(), Some("notes.md"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::UsageUpdated { context: Some(context), .. }
+            if context.used_tokens == 1200 && context.max_tokens == Some(163_840)
+    )));
+    assert_eq!(replies(&events), ["Done."]);
+}
+
+#[tokio::test]
+async fn an_allowed_approval_writes_the_file_with_its_diff_and_echoes_the_number_id() {
+    let fixture = Fixture::new("approval");
+    let (controls, mut events, task) = fixture.start();
+    let (earlier, approval) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval {
+        reference,
+        item_reference,
+        subject,
+        options,
+        is_command,
+        ..
+    } = approval
+    else {
+        unreachable!()
+    };
+    assert_eq!(reference, "permission:0");
+    assert_eq!(item_reference, "call_tool_1");
+    assert!(!is_command);
+    assert!(subject.ends_with("/hello.txt"), "{subject}");
+    // OpenCode's `always` is never shown.
+    assert_eq!(
+        options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["allow", "deny"]
+    );
+    // The edit is on screen before its approval, with the diff the request
+    // carried.
+    let (kind, pending) = *work(&earlier, "call_tool_1").last().expect("the edit");
+    assert_eq!(*kind, ItemKind::FileChange);
+    assert_eq!(pending.status, WorkStatus::Running);
+    assert_eq!(pending.changes[0].diff, "hi\n");
+    assert!(!fixture.workspace().join("hello.txt").exists());
+
+    answer(&controls, &reference, "allow");
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::RequestResolved { reference: resolved } if *resolved == reference
+    )));
+    // The completed update carries no diff; the request's diff stays.
+    let (_, done) = *work(&events, "call_tool_1").last().unwrap();
+    assert_eq!(done.status, WorkStatus::Succeeded);
+    assert_eq!(done.changes[0].change, "add");
+    assert_eq!(done.changes[0].diff, "hi\n");
+    assert_eq!(
+        done.action.as_ref().unwrap().path.as_deref(),
+        Some("hello.txt")
+    );
+    assert!(fixture.workspace().join("hello.txt").exists());
+    assert_eq!(replies(&events), ["Wrote hello.txt."]);
+    assert_eq!(
+        fixture.responses(),
+        [
+            json!({"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"once"}}})
+        ]
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+/// OpenCode ends the prompt `cancelled` after a denial although no Stop was
+/// asked; the Turn settles Interrupted and says the denied step ended it.
+#[tokio::test]
+async fn a_denied_approval_ends_the_turn_interrupted_with_its_notice() {
+    let fixture = Fixture::new("approval");
+    let (controls, mut events, task) = fixture.start();
+    let (_, reference) = approval(&mut events).await;
+    answer(&controls, &reference, "deny");
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert_eq!(
+        notices(&events),
+        ["OpenCode ended this Turn because you denied a step."]
+    );
+    let (_, declined) = *work(&events, "call_tool_1").last().unwrap();
+    assert_eq!(declined.status, WorkStatus::Declined);
+    assert!(!fixture.workspace().join("hello.txt").exists());
+    assert_eq!(
+        fixture.responses()[0]["result"],
+        json!({"outcome":{"outcome":"selected","optionId":"reject"}})
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn accept_edits_answers_the_edit_and_shows_the_command() {
+    let fixture = Fixture::new("edit-and-command");
+    let (controls, mut events, task) = fixture.start_in("accept-edits", InteractionMode::Default);
+    let (earlier, approval) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval {
+        reference,
+        subject,
+        is_command,
+        ..
+    } = approval
+    else {
+        unreachable!()
+    };
+    assert!(is_command);
+    assert_eq!(subject, "echo hi");
+    assert_eq!(reference, "permission:1");
+    assert!(
+        !earlier
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Approval { .. })),
+        "the edit was not shown"
+    );
+    let (_, edit) = *work(&earlier, "call_tool_1").last().expect("the edit");
+    assert_eq!(edit.changes[0].diff, "hi\n");
+    answer(&controls, &reference, "allow");
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let (kind, command) = *work(&events, "call_shell_1").last().unwrap();
+    assert_eq!(*kind, ItemKind::CommandExecution);
+    assert_eq!(command.title, "echo hi");
+    assert_eq!(command.output, "hi\n");
+    assert_eq!(
+        fixture
+            .responses()
+            .iter()
+            .map(|response| (
+                response["id"].clone(),
+                response["result"]["outcome"]["optionId"].clone()
+            ))
+            .collect::<Vec<_>>(),
+        [(json!(0), json!("once")), (json!(1), json!("once"))]
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn full_access_answers_every_approval_once_without_asking() {
+    let fixture = Fixture::new("edit-and-command");
+    let (_controls, events, task) = fixture.start_in("full-access", InteractionMode::Default);
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Approval { .. }))
+    );
+    assert!(fixture.workspace().join("hello.txt").exists());
+    assert_eq!(fixture.responses().len(), 2);
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn a_question_form_is_one_card_answered_under_its_native_keys() {
+    let fixture = Fixture::new("question");
+    // Full access never answers a question for the user.
+    let (controls, mut events, task) = fixture.start_in("full-access", InteractionMode::Default);
+    let (_, question) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Question { .. })
+    })
+    .await;
+    let ProviderEvent::Question {
+        reference,
+        title,
+        questions,
+    } = question
+    else {
+        unreachable!()
+    };
+    assert_eq!(title, "OpenCode question");
+    assert_eq!(
+        questions
+            .iter()
+            .map(|question| (
+                question.id.as_str(),
+                question.prompt.as_str(),
+                question.allow_free_text,
+                question
+                    .options
+                    .iter()
+                    .map(|option| option.label.as_str())
+                    .collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>(),
+        [("q0", "Which color?", true, vec!["Red", "Blue"])]
+    );
+    controls
+        .send(ProviderControl::AnswerQuestion {
+            reference: reference.clone(),
+            answers: vec![QuestionAnswer {
+                question_id: "q0".into(),
+                option_ids: vec!["option-1".into()],
+                text: "navy, really".into(),
+            }],
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        replies(&events),
+        [r#"Answers: {"q0":"Blue","q0_custom":"navy, really"}"#]
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::RequestResolved { reference: resolved } if *resolved == reference
+    )));
+    // The `question` tool is a Request, not work.
+    assert!(work(&events, "call_question_1").is_empty());
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn a_request_the_agent_withdraws_closes_without_an_answer() {
+    let fixture = Fixture::new("withdrawn");
+    let (_controls, mut events, task) = fixture.start();
+    let (_, reference) = approval(&mut events).await;
+    let (_, withdrawn) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::RequestCancelled { .. })
+    })
+    .await;
+    assert!(matches!(
+        withdrawn,
+        ProviderEvent::RequestCancelled { reference: cancelled } if cancelled == reference
+    ));
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["I no longer need that."]);
+    assert!(fixture.responses().is_empty(), "{:?}", fixture.responses());
+    assert_eq!(fixture.violation(), None);
+}
+
+/// Stop sends `session/cancel`; OpenCode withdraws its open request, which
+/// gets no answer, and ends the prompt `cancelled`.
+#[tokio::test]
+async fn stop_during_an_approval_or_a_question_writes_no_answer() {
+    for scenario in ["stop-approval", "stop-question"] {
+        let fixture = Fixture::new(scenario);
+        let (controls, mut events, task) = fixture.start();
+        let (_, asked) = until(&mut events, |event| {
+            matches!(
+                event,
+                ProviderEvent::Approval { .. } | ProviderEvent::Question { .. }
+            )
+        })
+        .await;
+        let reference = match asked {
+            ProviderEvent::Approval { reference, .. }
+            | ProviderEvent::Question { reference, .. } => reference,
+            _ => unreachable!(),
+        };
+        controls.send(ProviderControl::Interrupt).unwrap();
+        let (events, result) = finish(events, task).await;
+        assert_eq!(result, Ok(()), "{scenario}");
+        assert!(
+            matches!(outcome(&events), Some(Outcome::Interrupted)),
+            "{scenario}"
+        );
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                ProviderEvent::RequestCancelled { reference: cancelled } if *cancelled == reference
+            )),
+            "{scenario}"
+        );
+        assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+        assert!(
+            fixture.responses().is_empty(),
+            "{scenario}: {:?}",
+            fixture.responses()
+        );
+        assert!(!fixture.workspace().join("hello.txt").exists());
+        assert_eq!(fixture.violation(), None, "{scenario}");
+    }
+}
+
+#[tokio::test]
+async fn stop_during_a_running_command_settles_interrupted() {
+    let fixture = Fixture::new("stop-command");
+    let (controls, mut events, task) = fixture.start();
+    let (_, running) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1")
+    })
+    .await;
+    assert!(matches!(
+        running,
+        ProviderEvent::ItemUpdated { completed: false, item_kind: ItemKind::CommandExecution, work: Some(work), .. }
+            if work.title == "sleep 90" && work.status == WorkStatus::Running
+    ));
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+}
+
+/// `session/load` replays history before its reply and keeps the effort the
+/// session last used; a Turn without an effort sets `default` again.
+#[tokio::test]
+async fn a_saved_conversation_loads_without_its_history_or_its_old_effort() {
+    let fixture = Fixture::new("text");
+    let (_controls, events, task) = fixture.start_turn(None, Some(SESSION.into()), None);
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Resumed. Turn 1."]);
+    assert!(
+        !format!("{events:?}").contains("REPLAYED"),
+        "replayed history reached the Turn"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::ConversationConfirmed { .. }))
+    );
+    let methods = fixture.methods();
+    assert!(methods.contains(&"session/load".to_owned()));
+    assert!(!methods.contains(&"session/new".to_owned()));
+    assert_eq!(fixture.settings(), ["effort=default"]);
+    assert_eq!(fixture.prompted()[0]["effort"], "default");
+}
+
+#[tokio::test]
+async fn a_missing_conversation_fails_without_opening_a_new_one() {
+    let fixture = Fixture::new("missing-conversation");
+    let (_controls, events, task) = fixture.start_turn(None, Some("gone".into()), None);
+    let (events, result) = finish(events, task).await;
+    assert_eq!(
+        result,
+        Err(
+            "OpenCode could not reopen this conversation: Invalid params: session not found: gone"
+                .into()
+        )
+    );
+    assert!(outcome(&events).is_none());
+    let methods = fixture.methods();
+    assert!(!methods.contains(&"session/new".to_owned()));
+    assert!(!methods.contains(&"session/prompt".to_owned()));
+}
+
+/// OpenCode once reported a new effort only in the `config_option_update`
+/// after its reply (GEN-288); every setting here is acknowledged that way.
+#[tokio::test]
+async fn settings_acknowledged_only_by_the_following_update_are_applied() {
+    let fixture = Fixture::new("late-acknowledgement");
+    let (_controls, events, task) = fixture.start_turn(
+        Some(modes("manual", InteractionMode::Plan)),
+        None,
+        Some(ModelSelection {
+            provider: "opencode".into(),
+            model: FREE_MODEL.into(),
+            effort: Some("low".into()),
+        }),
+    );
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        fixture.settings(),
+        [
+            format!("model={FREE_MODEL}"),
+            "effort=low".into(),
+            "mode=plan".into()
+        ]
+    );
+    assert_eq!(
+        fixture.prompted(),
+        [json!({"model": FREE_MODEL, "effort": "low", "mode": "plan"})]
+    );
+}
+
+#[tokio::test]
+async fn a_launch_the_agent_cannot_serve_writes_no_prompt() {
+    let big_pickle = ModelSelection {
+        provider: "opencode".into(),
+        model: "opencode/big-pickle".into(),
+        effort: Some("low".into()),
+    };
+    for (scenario, selection, problem) in [
+        (
+            "refused-setting",
+            None,
+            "did not apply model: requested opencode/deepseek-v4.1-flash-free",
+        ),
+        (
+            "text",
+            Some(big_pickle),
+            "OpenCode model 'opencode/big-pickle' offers no effort levels",
+        ),
+        (
+            "unreadable-rules",
+            None,
+            "Your OpenCode permission rules are needed before a Turn can start.",
+        ),
+    ] {
+        let fixture = Fixture::new(scenario);
+        let (_controls, events, task) = fixture.start_turn(None, None, selection);
+        let (_, result) = finish(events, task).await;
+        let error = result.expect_err(scenario);
+        assert!(error.contains(problem), "{scenario}: {error}");
+        assert!(
+            !fixture.methods().contains(&"session/prompt".to_owned()),
+            "{scenario} wrote a prompt"
+        );
+        if scenario == "unreadable-rules" {
+            assert_eq!(
+                fixture.launches(),
+                ["--version", "--standalone debug config"]
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_process_that_exits_without_a_result_fails_the_turn() {
+    let fixture = Fixture::new("exit-without-result");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let Some(Outcome::Failed {
+        message, detail, ..
+    }) = outcome(&events)
+    else {
+        panic!("expected a failed Turn, got {:?}", outcome(&events));
+    };
+    assert_eq!(message, "OpenCode ended without a result");
+    assert!(detail.as_deref().unwrap().contains("fatal upstream error"));
+}
+
+#[tokio::test]
+async fn a_malformed_frame_fails_the_turn() {
+    let fixture = Fixture::new("malformed");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    let error = result.expect_err("malformed");
+    assert!(
+        error.starts_with("OpenCode protocol: invalid JSON"),
+        "{error}"
+    );
+    assert!(outcome(&events).is_none());
+}
+
+/// A provider failure fails the Turn with its message and is never read as a
+/// usage limit, so no Resume is offered (decision 9).
+#[tokio::test]
+async fn a_provider_failure_fails_the_turn_without_a_usage_limit() {
+    let fixture = Fixture::new("prompt-error");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(
+        outcome(&events),
+        Some(Outcome::Failed { message, limit: None, .. })
+            if message == "Rate limit exceeded. Try again later."
+    ));
 }
 
 #[tokio::test]

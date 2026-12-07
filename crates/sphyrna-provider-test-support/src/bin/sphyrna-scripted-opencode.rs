@@ -1,14 +1,51 @@
 //! Deterministic external peer for the OpenCode adapter; not an OpenCode implementation.
 //!
-//! It answers the checks the adapter runs: `--version` and `--standalone
-//! models`, with output shaped as OpenCode 2.4.2 prints it (OpenCode protocol
-//! findings). `opencode acp` is not scripted yet (GEN-302 slice 4).
+//! It answers the ways the adapter runs `opencode`: `--version`, `--standalone
+//! models`, `--standalone debug config` and `acp` (Agent Client Protocol,
+//! JSON-RPC 2.0 lines on stdio). Message shapes follow OpenCode 2.4.2 as the
+//! OpenCode protocol findings record it: number request ids, the options
+//! `once`, `always` and `reject`, questions as a form with `q0` and
+//! `q0_custom`, open requests withdrawn with `$/cancel_request` after a
+//! cancel, and an effort setting that exists only for a model offering it.
+//! The scripted order and every failure are fixtures.
 //!
-//! Set `SPHYRNA_OPENCODE_SCENARIO` to `old-version` for a release below the
-//! floor, or `no-models` for a listing that fails. Plain `models` without
-//! `--standalone` would start OpenCode's background service and is refused.
+//! Set `SPHYRNA_OPENCODE_SCENARIO` to what a prompt does: `text`,
+//! `fragmented`, `progress`, `approval` (a new file; `reject` ends the prompt
+//! `cancelled`, as OpenCode does after a denial), `command`,
+//! `edit-and-command`, `question`, `withdrawn` (a request withdrawn without a
+//! Stop), `stop-approval`, `stop-question`, `stop-command`,
+//! `exit-without-result`, `malformed` or `prompt-error`. Launch scenarios:
+//! `old-version`, `no-models`, `unreadable-rules` (`debug config` fails),
+//! `missing-conversation`, `late-acknowledgement` (each setting's reply
+//! still reports the old value and the `config_option_update` after it the
+//! new one) and `refused-setting`; their prompts answer like `text`. Plain
+//! `models` without `--standalone` would start OpenCode's background service
+//! and is refused.
+//!
+//! `SPHYRNA_OPENCODE_CONTROL_DIR` names an existing disposable directory.
+//! Every received line is appended to `received` there; an answer to a
+//! withdrawn request, an always-allow answer or an unexpected frame creates
+//! `violation`; an allowed write creates its file in the session's
+//! workspace; and `launches.jsonl` records each `acp` launch's
+//! `OPENCODE_CONFIG_CONTENT`.
 
-use std::{env, process::exit};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    fs::OpenOptions,
+    io::{self, Write},
+    path::PathBuf,
+    process::exit,
+    thread,
+    time::Duration,
+};
+
+const SESSION: &str = "ses_scripted1";
+const TOOL: &str = "call_tool_1";
+const QUESTION_TOOL: &str = "call_question_1";
+const REPLAYED: &str = "REPLAYED HISTORY";
+const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
+const PLAIN_MODEL: &str = "opencode/big-pickle";
 
 fn main() {
     let scenario = env::var("SPHYRNA_OPENCODE_SCENARIO").unwrap_or_else(|_| "text".into());
@@ -28,19 +65,613 @@ fn main() {
                 eprintln!("Error: failed to load the model list");
                 exit(1);
             }
-            print!(
-                "opencode/deepseek-v4.1-flash-free\n\
-                 opencode/big-pickle\n\
-                 opencode-go/kimi-k3\n"
-            );
+            print!("{FREE_MODEL}\n{PLAIN_MODEL}\nopencode-go/kimi-k3\n");
         }
         ["models", ..] => {
             eprintln!("scripted peer: plain `models` would start the background service");
             exit(3);
         }
+        ["--standalone", "debug", "config"] => {
+            if scenario == "unreadable-rules" {
+                eprintln!("Error: invalid configuration");
+                exit(1);
+            }
+            // The sources a user with a global and a project file has, in the
+            // shape 2.4.5 prints them (observed).
+            let cwd = env::current_dir().unwrap();
+            println!(
+                "{}",
+                json!([
+                    {"type":"document","path":"/home/user/.config/opencode/opencode.json","info":{
+                        "permissions":[
+                            {"action":"shell","resource":"rm *","effect":"deny"},
+                            {"action":"webfetch","resource":"*","effect":"allow"}],
+                        "agents":{"build":{"permissions":[
+                            {"action":"websearch","resource":"*","effect":"deny"}]}}}},
+                    {"type":"directory","path":"/home/user/.config/opencode"},
+                    {"type":"document","path":cwd.join("opencode.json"),"info":{
+                        "permissions":[{"action":"edit","resource":"secret/*","effect":"deny"}]}}
+                ])
+            );
+        }
+        ["acp"] => {
+            journal(
+                "launches.jsonl",
+                &json!({"pid": std::process::id(),
+                        "config_content": env::var("OPENCODE_CONFIG_CONTENT").ok()}),
+            );
+            Peer {
+                scenario,
+                control: env::var_os("SPHYRNA_OPENCODE_CONTROL_DIR").map(PathBuf::from),
+                cwd: env::current_dir().unwrap(),
+                model: PLAIN_MODEL.into(),
+                effort: None,
+                mode: "build".into(),
+                loaded: false,
+                prompts: 0,
+                withdrawn: vec![],
+                input: io::stdin().lines(),
+            }
+            .serve()
+        }
         _ => {
-            eprintln!("usage: sphyrna-scripted-opencode --version | --standalone models");
+            eprintln!(
+                "usage: sphyrna-scripted-opencode --version | --standalone models | --standalone debug config | acp"
+            );
             exit(2);
         }
     }
+}
+
+/// Append one row to a journal in the control directory, if there is one.
+fn journal(name: &str, row: &Value) {
+    if let Some(control) = env::var_os("SPHYRNA_OPENCODE_CONTROL_DIR") {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(PathBuf::from(control).join(name))
+            .unwrap();
+        writeln!(file, "{row}").unwrap();
+    }
+}
+
+fn send(frame: Value) {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{frame}").unwrap();
+    out.flush().unwrap();
+}
+
+fn notify(update: Value) {
+    send(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}}),
+    );
+}
+
+fn reply(id: &Value, result: Value) {
+    send(json!({"jsonrpc":"2.0","id":id,"result":result}));
+}
+
+fn refuse(id: &Value, code: i64, message: &str, data: Value) {
+    send(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message,"data":data}}));
+}
+
+fn text(kind: &str, text: &str) -> Value {
+    json!({"sessionUpdate":kind,"content":{"type":"text","text":text},"messageId":"msg_1"})
+}
+
+fn text_content(text: &str) -> Value {
+    json!([{"type":"content","content":{"type":"text","text":text}}])
+}
+
+/// What became of a request the peer asked.
+enum Answer {
+    Selected(String),
+    Form(Value),
+    /// The client stopped the prompt and the peer withdrew the request.
+    Withdrawn,
+}
+
+struct Peer {
+    scenario: String,
+    control: Option<PathBuf>,
+    cwd: PathBuf,
+    model: String,
+    effort: Option<String>,
+    mode: String,
+    loaded: bool,
+    prompts: u32,
+    /// Requests withdrawn with `$/cancel_request`; none may be answered.
+    withdrawn: Vec<Value>,
+    input: io::Lines<io::StdinLock<'static>>,
+}
+
+impl Peer {
+    /// The next frame from the app, or `None` at end of input.
+    fn receive(&mut self) -> Option<Value> {
+        let line = self.input.next()?.unwrap();
+        if let Some(control) = &self.control {
+            let mut log = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(control.join("received"))
+                .unwrap();
+            writeln!(log, "{line}").unwrap();
+        }
+        let frame: Value = serde_json::from_str(&line).expect("the app sends JSON lines");
+        if frame.get("method").is_none() && self.withdrawn.contains(&frame["id"]) {
+            self.violation(&format!("answered a withdrawn request: {frame}"));
+        }
+        if frame["result"]["outcome"]["optionId"] == "always" {
+            self.violation("chose always-allow");
+        }
+        Some(frame)
+    }
+
+    fn violation(&self, what: &str) -> ! {
+        if let Some(control) = &self.control {
+            fs::write(control.join("violation"), what).unwrap();
+        }
+        eprintln!("scripted OpenCode: {what}");
+        exit(3);
+    }
+
+    fn config_options(&self) -> Value {
+        let mut options = vec![
+            json!({"id":"model","name":"Model","category":"model","type":"select",
+                   "currentValue":self.model,"options":[
+                       {"value":FREE_MODEL,"name":"opencode/DeepSeek V4.1 Flash Free"},
+                       {"value":PLAIN_MODEL,"name":"opencode/Big Pickle"}]}),
+        ];
+        if let Some(effort) = &self.effort {
+            options.push(
+                json!({"id":"effort","name":"Effort","category":"thought_level","type":"select",
+                       "currentValue":effort,"options":[
+                           {"value":"low","name":"Low"},{"value":"high","name":"High"},
+                           {"value":"max","name":"Max"},{"value":"default","name":"Default"}]}),
+            );
+        }
+        options.push(
+            json!({"id":"mode","name":"Mode","category":"mode","type":"select",
+            "currentValue":self.mode,"options":[
+                {"value":"build","name":"build","description":"The default agent."},
+                {"value":"plan","name":"plan","description":"Read-only agent."}]}),
+        );
+        Value::Array(options)
+    }
+
+    fn serve(mut self) {
+        while let Some(frame) = self.receive() {
+            let id = frame["id"].clone();
+            let params = &frame["params"];
+            match frame["method"].as_str() {
+                Some("initialize") => reply(
+                    &id,
+                    json!({
+                        "protocolVersion": 1,
+                        "agentCapabilities": {
+                            "loadSession": true,
+                            "promptCapabilities": {"image":true,"embeddedContext":true},
+                            "mcpCapabilities": {"http":true,"sse":false},
+                            "sessionCapabilities": {"close":{},"delete":{},"list":{},"resume":{}},
+                            "_meta": {"opencode/child-session-updates": true}
+                        },
+                        "agentInfo": {"name":"OpenCode","version":"2.4.2"},
+                        "authMethods": [{"id":"opencode-login","name":"Login",
+                            "description":"Run `opencode auth login` in the terminal"}],
+                        "_meta": {"steering": {"supported": true}}
+                    }),
+                ),
+                Some("session/new") => {
+                    self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    if params["mcpServers"] != json!([]) {
+                        self.violation(&format!("unexpected servers {}", params["mcpServers"]));
+                    }
+                    reply(
+                        &id,
+                        json!({"sessionId":SESSION,"configOptions":self.config_options()}),
+                    );
+                    // OpenCode talks after it answers; none of it belongs to a Turn.
+                    notify(
+                        json!({"sessionUpdate":"available_commands_update","availableCommands":[
+                        {"name":"init","description":"create/update AGENTS.md"},
+                        {"name":"review","description":"review changes"}]}),
+                    );
+                    notify(json!({"sessionUpdate":"config_option_update",
+                                  "configOptions":self.config_options()}));
+                }
+                Some("session/load") => {
+                    let session = params["sessionId"].as_str().unwrap();
+                    if self.scenario == "missing-conversation" || session != SESSION {
+                        refuse(
+                            &id,
+                            -32602,
+                            &format!("Invalid params: session not found: {session}"),
+                            json!({"sessionId": session}),
+                        );
+                        continue;
+                    }
+                    self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    self.loaded = true;
+                    // The saved history is replayed before the reply, and the
+                    // model and effort the session last used are kept.
+                    self.model = FREE_MODEL.into();
+                    self.effort = Some("low".into());
+                    notify(text("user_message_chunk", "Hello"));
+                    notify(json!({"sessionUpdate":"tool_call","toolCallId":"call_old",
+                                  "title":REPLAYED,"kind":"other","status":"completed"}));
+                    notify(text("agent_message_chunk", REPLAYED));
+                    reply(&id, json!({"configOptions":self.config_options()}));
+                }
+                Some("session/set_config_option") => self.setting(&id, params),
+                Some("session/prompt") => self.prompt(&id),
+                // A cancel with no running prompt has nothing to stop.
+                Some("session/cancel") => {}
+                other => self.violation(&format!("unexpected frame {other:?}: {frame}")),
+            }
+        }
+    }
+
+    fn setting(&mut self, id: &Value, params: &Value) {
+        let value = params["value"].as_str().unwrap().to_owned();
+        let before = self.config_options();
+        if self.scenario != "refused-setting" {
+            match params["configId"].as_str() {
+                Some("model") if [FREE_MODEL, PLAIN_MODEL].contains(&value.as_str()) => {
+                    // Only the free model offers an effort, and it starts at `default`.
+                    self.effort = (value == FREE_MODEL).then(|| "default".into());
+                    self.model = value;
+                }
+                Some("effort")
+                    if self.effort.is_some()
+                        && ["low", "high", "max", "default"].contains(&value.as_str()) =>
+                {
+                    self.effort = Some(value);
+                }
+                Some("mode") if ["build", "plan"].contains(&value.as_str()) => self.mode = value,
+                _ => {
+                    return refuse(id, -32602, "Invalid params", Value::Null);
+                }
+            }
+        }
+        let reported = if self.scenario == "late-acknowledgement" {
+            before
+        } else {
+            self.config_options()
+        };
+        reply(id, json!({"configOptions":reported}));
+        notify(json!({"sessionUpdate":"config_option_update",
+                      "configOptions":self.config_options()}));
+    }
+
+    fn end(&self, id: &Value, stop_reason: &str) {
+        reply(
+            id,
+            json!({"stopReason":stop_reason,"usage":{
+                "inputTokens":100,"outputTokens":20,"totalTokens":620,
+                "cachedReadTokens":450,"thoughtTokens":50},"_meta":{}}),
+        );
+    }
+
+    fn prompt(&mut self, id: &Value) {
+        self.prompts += 1;
+        journal(
+            "prompts.jsonl",
+            &json!({"model": self.model, "effort": self.effort, "mode": self.mode}),
+        );
+        match self.scenario.as_str() {
+            "fragmented" => {
+                // One frame across several writes, then two frames in one write.
+                let first = format!(
+                    "{}\n",
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId":SESSION,"update":text("agent_message_chunk","Hello, ")}})
+                );
+                let mut out = io::stdout().lock();
+                for piece in first.as_bytes().chunks(7) {
+                    out.write_all(piece).unwrap();
+                    out.flush().unwrap();
+                    thread::sleep(Duration::from_millis(2));
+                }
+                let rest = format!(
+                    "{}\n\n{}\n",
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId":SESSION,"update":text("agent_message_chunk","world.")}}),
+                    json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}})
+                );
+                out.write_all(rest.as_bytes()).unwrap();
+                out.flush().unwrap();
+            }
+            "progress" => {
+                notify(text("agent_thought_chunk", "Thinking it over."));
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"call_read","name":"read",
+                              "title":"notes.md","kind":"read","status":"completed",
+                              "locations":[{"path":self.cwd.join("notes.md")}],
+                              "rawInput":{"filePath":self.cwd.join("notes.md")},
+                              "content":text_content("# Notes")}),
+                );
+                notify(
+                    json!({"sessionUpdate":"usage_update","used":1200,"size":163840,
+                              "cost":{"amount":0,"currency":"USD"}}),
+                );
+                notify(text("agent_message_chunk", "Done."));
+                self.end(id, "end_turn");
+            }
+            "approval" => self.approval(id),
+            "command" => {
+                match self.command(json!(0)) {
+                    Answer::Selected(option) if option == "once" => {}
+                    _ => self.violation("the command was not allowed"),
+                }
+                notify(text("agent_message_chunk", "The command printed hi."));
+                self.end(id, "end_turn");
+            }
+            // Accept edits and Full access answer the edit; Full access also
+            // the command. Each answer is in the received log.
+            "edit-and-command" => {
+                let path = self.cwd.join("hello.txt");
+                self.announce_write(&path);
+                match self.ask(json!(0), self.write_call(&path, "pending")) {
+                    Answer::Selected(option) if option == "once" => {}
+                    _ => self.violation("the edit was not allowed"),
+                }
+                fs::write(&path, "hi\n").unwrap();
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"completed",
+                              "content":text_content("Created file successfully")}));
+                match self.command(json!(1)) {
+                    Answer::Selected(option) if option == "once" => {}
+                    _ => self.violation("the command was not allowed"),
+                }
+                notify(text(
+                    "agent_message_chunk",
+                    "Wrote the file and ran the command.",
+                ));
+                self.end(id, "end_turn");
+            }
+            "question" => self.question(id),
+            // OpenCode withdraws a request it no longer needs; the Turn goes on.
+            "withdrawn" => {
+                let path = self.cwd.join("hello.txt");
+                self.announce_write(&path);
+                send(
+                    json!({"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{
+                    "sessionId":SESSION,"toolCall":self.write_call(&path, "pending"),
+                    "options":options()}}),
+                );
+                self.withdraw(json!(0));
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed","content":text_content("Tool call cancelled")}));
+                notify(text("agent_message_chunk", "I no longer need that."));
+                self.end(id, "end_turn");
+            }
+            "stop-approval" => {
+                let path = self.cwd.join("hello.txt");
+                self.announce_write(&path);
+                match self.ask(json!(0), self.write_call(&path, "pending")) {
+                    Answer::Withdrawn => {
+                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                      "status":"failed",
+                                      "content":text_content("The user declined this tool call")}));
+                        self.end(id, "cancelled");
+                    }
+                    _ => self.violation("the stopped request was answered"),
+                }
+            }
+            "stop-question" => {
+                notify(self.question_call("tool_call", "pending"));
+                match self.ask_form(json!(0)) {
+                    Answer::Withdrawn => {
+                        notify(
+                            json!({"sessionUpdate":"tool_call_update","toolCallId":QUESTION_TOOL,
+                                      "status":"failed",
+                                      "content":text_content("The user dismissed this question")}),
+                        );
+                        self.end(id, "cancelled");
+                    }
+                    _ => self.violation("the stopped form was answered"),
+                }
+            }
+            "stop-command" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                              "title":"sleep 90","kind":"execute","status":"in_progress",
+                              "rawInput":{"command":"sleep 90","timeout":120000,"cwd":self.cwd}}),
+                );
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        break;
+                    }
+                }
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed",
+                              "content":text_content("Command interrupted by the user")}));
+                self.end(id, "cancelled");
+            }
+            "exit-without-result" => {
+                notify(text("agent_message_chunk", "Partial"));
+                eprintln!("scripted OpenCode: fatal upstream error");
+                exit(1);
+            }
+            "malformed" => {
+                println!("this line is not JSON");
+                io::stdout().flush().unwrap();
+            }
+            // A provider failure as the 2.4.2 source sends it (read, not observed).
+            "prompt-error" => refuse(
+                id,
+                -32603,
+                "Rate limit exceeded. Try again later.",
+                json!({"service":"opencode","errorName":"APIError","status":429,
+                       "retryAfterMs":30000}),
+            ),
+            _ => {
+                notify(text(
+                    "agent_message_chunk",
+                    if self.loaded { "Resumed. " } else { "Hello, " },
+                ));
+                notify(text(
+                    "agent_message_chunk",
+                    &format!("Turn {}.", self.prompts),
+                ));
+                self.end(id, "end_turn");
+            }
+        }
+    }
+
+    /// A `write` as OpenCode announces it: pending with an empty input, then
+    /// in progress with its path and content.
+    fn announce_write(&self, path: &PathBuf) {
+        notify(
+            json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"write",
+                      "title":"write","kind":"edit","status":"pending","rawInput":{}}),
+        );
+        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                      "status":"in_progress","title":"hello.txt",
+                      "locations":[{"path":path}],
+                      "rawInput":{"path":path,"content":"hi\n"}}));
+    }
+
+    fn write_call(&self, path: &PathBuf, status: &str) -> Value {
+        json!({"toolCallId":TOOL,"name":"write","title":"hello.txt","kind":"edit",
+               "status":status,"locations":[{"path":path}],
+               "rawInput":{"path":path,"content":"hi\n"},
+               "content":[{"type":"diff","path":path,"oldText":null,"newText":"hi\n"}]})
+    }
+
+    fn approval(&mut self, id: &Value) {
+        let path = self.cwd.join("hello.txt");
+        self.announce_write(&path);
+        match self.ask(json!(0), self.write_call(&path, "pending")) {
+            Answer::Selected(option) if option == "once" => {
+                fs::write(&path, "hi\n").unwrap();
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"completed",
+                              "content":text_content(&format!("Created file successfully: {}", path.display()))}));
+                notify(text("agent_message_chunk", "Wrote hello.txt."));
+                self.end(id, "end_turn");
+            }
+            // A rejected approval ends the prompt; the model gets no further step.
+            Answer::Selected(option) if option == "reject" => {
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed",
+                              "content":text_content("The user declined this tool call")}));
+                self.end(id, "cancelled");
+            }
+            _ => self.violation("unexpected approval answer"),
+        }
+    }
+
+    fn command(&mut self, request_id: Value) -> Answer {
+        let call = json!({"toolCallId":"call_shell_1","name":"shell","title":"echo hi",
+                          "kind":"execute","status":"pending",
+                          "rawInput":{"command":"echo hi","timeout":120000,"cwd":self.cwd}});
+        let mut announced = call.clone();
+        announced["sessionUpdate"] = json!("tool_call");
+        notify(announced);
+        let answer = self.ask(request_id, call);
+        if matches!(&answer, Answer::Selected(option) if option == "once") {
+            notify(
+                json!({"sessionUpdate":"tool_call_update","toolCallId":"call_shell_1",
+                          "status":"completed","content":text_content("hi\n")}),
+            );
+        }
+        answer
+    }
+
+    fn question_call(&self, kind: &str, status: &str) -> Value {
+        json!({"sessionUpdate":kind,"toolCallId":QUESTION_TOOL,"name":"question",
+               "title":"question","kind":"other","status":status,
+               "rawInput":{"questions":[{"question":"Which color?","header":"Color",
+                   "options":[{"label":"Red","description":"Warm"},
+                              {"label":"Blue","description":"Cool"}]}]}})
+    }
+
+    fn question(&mut self, id: &Value) {
+        notify(self.question_call("tool_call", "pending"));
+        match self.ask_form(json!(0)) {
+            Answer::Form(response) if response["action"] == "accept" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":QUESTION_TOOL,
+                              "status":"completed"}),
+                );
+                notify(text(
+                    "agent_message_chunk",
+                    &format!("Answers: {}", response["content"]),
+                ));
+                self.end(id, "end_turn");
+            }
+            Answer::Form(response) if response["action"] == "decline" => {
+                notify(text("agent_message_chunk", "Which color?"));
+                self.end(id, "end_turn");
+            }
+            _ => self.violation("unexpected form answer"),
+        }
+    }
+
+    fn withdraw(&mut self, request_id: Value) {
+        send(
+            json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":request_id}}),
+        );
+        self.withdrawn.push(request_id);
+    }
+
+    fn ask(&mut self, request_id: Value, call: Value) -> Answer {
+        send(
+            json!({"jsonrpc":"2.0","id":request_id,"method":"session/request_permission","params":{
+            "sessionId":SESSION,"toolCall":call,"options":options()}}),
+        );
+        match self.wait(&request_id) {
+            Some(response) => {
+                let outcome = &response["outcome"];
+                match outcome["outcome"].as_str() {
+                    Some("selected") => {
+                        Answer::Selected(outcome["optionId"].as_str().unwrap().into())
+                    }
+                    _ => self.violation(&format!("invalid permission response: {response}")),
+                }
+            }
+            None => Answer::Withdrawn,
+        }
+    }
+
+    /// Ask the question form OpenCode 2.4.2 sent (observed).
+    fn ask_form(&mut self, request_id: Value) -> Answer {
+        send(
+            json!({"jsonrpc":"2.0","id":request_id,"method":"elicitation/create","params":{
+            "sessionId":SESSION,"toolCallId":QUESTION_TOOL,"mode":"form","message":"Questions",
+            "requestedSchema":{"type":"object","properties":{
+                "q0":{"type":"string","title":"Which color?","oneOf":[
+                    {"const":"Red","title":"Red","description":"Warm"},
+                    {"const":"Blue","title":"Blue","description":"Cool"}]},
+                "q0_custom":{"type":"string","title":"Type your own answer"}}}}}),
+        );
+        match self.wait(&request_id) {
+            Some(response) => Answer::Form(response),
+            None => Answer::Withdrawn,
+        }
+    }
+
+    /// The response to `request_id`, or `None` when a cancel came first: as
+    /// OpenCode does, the request is then withdrawn and never answered.
+    fn wait(&mut self, request_id: &Value) -> Option<Value> {
+        let Some(frame) = self.receive() else { exit(0) };
+        if frame["method"] == "session/cancel" {
+            self.withdraw(request_id.clone());
+            return None;
+        }
+        if frame.get("method").is_some() || frame["id"] != *request_id {
+            self.violation(&format!("expected the response to {request_id}: {frame}"));
+        }
+        Some(frame["result"].clone())
+    }
+}
+
+fn options() -> Value {
+    json!([
+        {"optionId":"once","name":"Allow once","kind":"allow_once"},
+        {"optionId":"always","name":"Always allow","kind":"allow_always"},
+        {"optionId":"reject","name":"Reject","kind":"reject_once"}
+    ])
 }

@@ -530,12 +530,16 @@ export const DOMAINS = [
     title: 'OpenCode Provider Adapter',
     spec: 'docs/specs/opencode.md',
     description:
-      'OpenCode checks (version, models without a conversation, executable search); Turns over ACP follow (GEN-302).',
+      'OpenCode checks (version, models without a conversation, executable search) and Turns over ACP: launch rules per mode, approvals, questions, withdrawn requests, Stop and resume (GEN-302).',
     tags: ['providers', 'opencode'],
     appTests: [],
     componentTests: [],
     toolingTests: [],
-    engineSuites: ['sphyrna-opencode::sphyrna_opencode', 'sphyrna-opencode::process'],
+    engineSuites: [
+      'sphyrna-opencode::sphyrna_opencode',
+      'sphyrna-opencode::process',
+      'sphyrna-opencode::engine_sessions'
+    ],
     nativeCases: [],
     measureCases: [],
     enabled: true

@@ -3836,7 +3836,10 @@ name = "sphyrna-opencode"
 version = "0.1.16"
 dependencies = [
  "async-trait",
+ "serde_json",
+ "sphyrna-acp",
  "sphyrna-contracts",
+ "sphyrna-engine",
  "sphyrna-provider",
  "sphyrna-runtime",
  "tempfile",
