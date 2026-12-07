@@ -82,6 +82,17 @@ impl Fixture {
     }
 }
 
+/// End the app without Quit, as a crash does. A crashed process is gone
+/// with its lock on the history before the next launch opens it, while a
+/// dropped engine's work on other threads (the queue kick and the changes
+/// capture its parent's ended Turn started) holds it a moment longer; under
+/// load the next launch then found the history locked and never became
+/// ready (sixth outside review).
+async fn crash(fixture: Fixture, store: &std::path::Path) {
+    drop(fixture);
+    until(|| crate::history_store::HistoryStore::open(store).is_ok()).await;
+}
+
 /// Quit, then launch again on the same history.
 async fn relaunch(
     fixture: Fixture,
@@ -1171,7 +1182,7 @@ async fn a_child_cut_by_an_unexpected_restart_settles_interrupted_and_waits_held
     fixture.script.release("hold:parent");
     fixture.settled(&parent, 0).await;
     // No shutdown: the child's Turn is still saved working.
-    drop(fixture);
+    crash(fixture, store.path()).await;
 
     let fixture = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
     fixture.checked().await;
