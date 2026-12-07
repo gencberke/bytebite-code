@@ -119,6 +119,9 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Compaction | Proposed. The provider replacing its context for a conversation with a summary of it; the saved history is unchanged. Started by `/compact`, or by the app when a Session goes idle. [Compaction](specs/idle-compaction.md). |
 | Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |
 | Child      | A subagent as its parent Session records it: title, state, progress, result and its own activity, under the Turn that launched it, shown there as one compact line that opens its detail in the side panel's Subagents tab. Provider-native or delegated ([provider subagents](specs/provider-subagents.md); T3 Code: subagent node). |
+| Delegated task | Proposed. Work an agent hands to a child Session through the app's `delegate` tool: a brief, a child Session on a chosen provider and model, and an outcome owed once to the parent's agent. [Session delegation](specs/session-delegation.md); T3 Code: app-owned subagent task. |
+| Result delivery | Proposed. The single transfer of a settled delegated task's outcome to its parent's agent: steered, queued as a delivery Turn, acknowledged by a read, or disposed. [Session delegation](specs/session-delegation.md#result-delivery). |
+| Agent message | Proposed. A message one Session's agent sends to another Session through `send_message`; the recipient shows its sender. [Session delegation](specs/session-delegation.md#messages-between-sessions). T3 Code: thread send. |
 
 ## Journey development
 

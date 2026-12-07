@@ -2,57 +2,515 @@
 
 Status: draft
 
-Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/orchestration-v2/orchestrator-mcp-server.md`, `apps/server/src/orchestration-v2/{DelegatedCompletionDelivery.test,DelegatedTaskQuestionReactor,ThreadLaunchService}.ts`.
+Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` (the checkout was at the pin on 2026-12-07), `docs/orchestration-v2/orchestrator-mcp-server.md`,
+`apps/server/src/mcp/{OrchestratorMcpService,delegatedTaskModes,McpHttpServer}.ts`,
+`apps/server/src/mcp/toolkits/{orchestrator,thread}/tools.ts`,
+`packages/contracts/src/{orchestratorMcp,orchestrationV2}.ts`,
+`apps/server/src/orchestration-v2/{Orchestrator,ThreadManagementService,ThreadDeletion,DelegatedTaskQuestionReactor,DelegatedCompletionDelivery.test,ThreadStop.test,ThreadLaunchService}.ts`,
+`packages/provider-acp/src/server/adapter.ts`, `apps/server/src/telemetry/ProviderDimensions.ts`.
 For the [agent endpoint](#agent-endpoint): `apps/server/src/mcp/{McpSessionRegistry,McpHttpServer,OrchestratorMcpService}.ts`,
 `apps/server/src/orchestration-v2/{ProviderSessionManager,Adapters/CodexAdapterV2,Adapters/ClaudeAdapterV2}.ts`,
 `packages/provider-acp/src/server/{adapter,clientPolicy}.ts`; probes in the
 [agent interface findings](../reference/m2-agent-interface-findings.md).
+Child presentation: [provider subagents](provider-subagents.md) and its
+[findings](../reference/m2-provider-subagents-findings.md).
 
 ## Purpose
 
-GEN-70 (R1, X1) gives a running agent a way to start an independent Session, address it later and exchange messages. GEN-69 (O14) adds a task with an owning parent, an explicitly selected child provider/model and a result owed to that parent.
+Three packages share this spec and the one endpoint every provider uses (D-72):
+
+- [GEN-300](https://linear.app/gencberke/issue/GEN-300) (built): the
+  [agent endpoint](#agent-endpoint), its credential and five tools.
+- [GEN-69](https://linear.app/gencberke/issue/GEN-69) (O14): an agent hands a
+  brief to a child Session on any provider and model, the user follows that
+  child in the parent's conversation, and the result comes back to the
+  parent's agent once. D-71 sets the bar: only the brief leaves the parent's
+  context and only the result enters it; several children run at once; a
+  child's approval shows in the parent's chat; no result is lost or delivered
+  twice across a restart; Stop reaches the children.
+- [GEN-301](https://linear.app/gencberke/issue/GEN-301) (R1): an agent starts
+  an independent top-level Session (built as `start_session`), addresses any
+  Session later and exchanges messages with it. There is no parent task and no
+  result owed to anyone.
+
+Not covered: a provider's own subagents ([provider subagents](provider-subagents.md),
+GEN-68), whose child entry this spec reuses; fork ([session fork](session-fork.md));
+agents started outside the app (X1 later); other machines (A6 cut); scheduled
+tasks (X6 later).
+
+## Sources and how they are marked
+
+- **T3 Code** rules were read from source at the pin, never run. Where nothing
+  else decides a behavior, T3 Code's is written here as the behavior (D-50),
+  naming the file it comes from. Appearance never comes from T3 Code.
+- **Built** describes the tree at `d8f1201f`, read for this revision, not run.
+- **Observed** lines come from the live probes in the findings.
+- **Inferred** marks a conclusion drawn from reading that no source states.
+- A rule that departs from T3 Code, or where T3 Code has no answer, is not
+  settled here: the text points to its [open question](#open-questions), and
+  the plan holds the slices that depend on it.
+
+## What is built and what is missing
+
+Built:
+
+- The [agent endpoint](#agent-endpoint): one loopback MCP listener, a
+  credential per attachment, the caller taken from the credential only, and
+  `capabilities`, `start_session`, `read_session`, `wait`, `stop_session`.
+  Calls to the app's own tools never create a Request; the endpoint holds each
+  caller to its permission ceiling instead.
+- Store schema 15: the table `agent_requests` (calling Session, `request_id`,
+  input digest, first receipt), written in the transaction that creates the
+  started Session and deleted with the calling Session; and
+  `SessionSummary.created_by_session_id`, generated into TypeScript.
+- Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
+  launched it; its own activity Items carry `child_item_id`; a child's Request
+  carries `child_item_id` and `child_title`; the reads
+  `read_session_subagents` and `read_subagent_activity`. A child running after
+  its Turn lights the Session popover and refuses archive (GEN-309).
+- A precedent for delivering an outcome to an agent: a background task's end
+  becomes a queued entry carrying `background_task_id`, a short notice as its
+  visible text, and a provider prompt built at dispatch from the durable task
+  record; a Stop or failure holds it with the rest of the queue (D-51).
+- Steering: only Codex declares the `steering` capability. A steer has a
+  durable receipt: submitting, applied, rejected or uncertain
+  ([steer](session-continuation.md#steer-an-active-turn)).
+- UI: the child-work composite already has delegated samples
+  (`delegatedReview`, `delegatedLongNarrow`: the same entry with the child's
+  provider mark) and its panel an "Open Session" action (`onOpenSession`).
+  Today every child line takes the parent Session's provider mark
+  (`screens/subagent-lines.tsx`), the sidebar mapping sets `childCount: 0`
+  (`screens/session-list-mapping.ts`) and no screen reads
+  `createdBySessionId`.
+
+Missing: the relation from a child Session to its parent's task; a durable
+task record with its outcome and delivery state; the `delegated` origin, task,
+child Session and child provider on the child entry; the result delivery; a
+sender on an agent's message and on a queued entry; the tools `delegate` and
+`send_message` and their receipts; the parent's Stop reaching delegated
+children; limits on depth and count ([question 2](#open-questions)); and the
+presentation of a message's sender, of a child Session's parent, and of
+delegated children in the sidebar.
+
+## What the agent and the user can do
+
+The agent:
+
+- **Delegates** a brief to a child on any available provider instance and
+  model, as often as it needs and several at once. Each call returns at once
+  with the task and the child Session. The agent can end its Turn or go on;
+  the result reaches it once, as a message when the task ends or through a
+  read it makes itself ([result delivery](#result-delivery)).
+- **Follows** a child with `read_session` and `wait` and **stops** it with
+  `stop_session`, the tools that already work on any Session.
+- **Sends a message** to any Session (D-71): it starts work there, steers the
+  working Turn or waits in its queue. A reply is another message, sent back by
+  the recipient's agent.
+- **Starts an independent Session** with `start_session` (built).
+
+The user:
+
+- Sees each delegated child as one line in the parent's Turn, with the child's
+  provider mark, title and state, and opens its detail in the side panel's
+  Subagents tab, with Open Session to go to the child Session itself.
+- Answers a child's approval or question in the parent's chat, or in the child
+  Session; it is one Request.
+- Stops the parent and thereby every child it delegated; uses a child Session
+  like any other (send, queue, Stop).
+- Sees, in any Session, which Session sent each message an agent sent there.
 
 ## Entities
 
-| Entity | Identity and ownership |
+| Entity | Identity, owner and fields |
 | --- | --- |
-| Caller | The app binds a local invocation to Session, provider instance, runtime generation and current Turn. A provider-supplied Session ID cannot establish the sender's identity. |
-| Independent Session | User-owned top-level Session with an address stable across rename, navigation and restart. Record creator attribution. Its lifetime, Stop and outcome are independent of its creator. |
-| Message | Stable request ID scoped to sender, destination Session ID, literal body, dispatch mode, committed destination sequence and disposition. The sender can inspect its receipt. A reply is another addressed message. |
-| Delegated task | Task ID, owning parent Session and originating Turn, child Session ID and initial Turn, brief, selected provider settings, workspace, status, outstanding request IDs and immutable final outcome. |
-| Result delivery | A single logical transfer per task. Track publication, receiving parent Turn/message, acknowledgement or disposal separately from child execution. |
+| Caller | Built: the credential's Session, provider instance and attachment generation. A mutation needs the caller's working Turn at entry and at commit. |
+| Independent Session | A top-level Session an agent started, or any Session an agent messages. The user owns it: its Stop, outcome and archive do not depend on any agent. `created_by_session_id` names the Session that started it. |
+| Delegated task | Task ID; owning parent Session; originating Turn (the caller's working Turn at commit); the child entry Item in that Turn; child Session and its first Turn; the parent task when the parent Session is itself a child (which gives the depth); the brief as sent; role; title; effective provider instance, model, effort, runtime mode and interaction mode; workspace (shared or a new worktree); state; result or failure; start and settle times; delivery state. Durable from its commit. Its outcome never changes once settled (T3 `task_status`: the published result stays stable across later follow-ups). |
+| Child Session | An ordinary Session whose summary names its task and parent Session (`delegated_by`). It has its own history, composer, queue, Requests, Stop and credential; its first user message is the brief. T3 Code: lineage `subagent` (`OrchestrationV2AppThreadLineage`). |
+| Child entry | The parent's `subagent` Item for a delegated task: the [provider subagents](provider-subagents.md) entity with origin `delegated`, plus the task ID, the child Session ID and the child's provider instance and name. |
+| Agent message | One `send_message`: message ID, sender Session, target Session, literal text, mode and disposition (`started`, `steered`, `queued`), and for a steer its receipt status. In the target's history it is a user message carrying `sender_session_id`; while queued, a queued entry carrying it. |
+| Result delivery | The single transfer of a settled task's outcome to the parent's agent. It ends exactly once: `delivered` (a delivery Turn started or a steer was applied), `acknowledged` (the parent's agent read the result itself first) or `disposed` (the parent was stopped, deleted or archived). Until then it is `pending` or rides in one queued entry. |
 
-## States and transitions
+Task states:
+
+| State | Meaning |
+| --- | --- |
+| running | The child Session has an active Turn, or owes work: a delegated task of its own not settled, or a result delivery of one queued and not held. T3 `workState`: `working`, `waiting_for_children`. |
+| waiting | Running with a pending Request in the child Session or in any of its descendants (T3 `hasPendingQuestion`, `pendingApproval`). |
+| completed | The child's last Turn completed. The result is that Turn's final reply (T3: the latest assistant content of the final work Turn). |
+| failed | The child's last Turn failed. The failure is its error, shown before any progress text (T3). |
+| interrupted | The child's last Turn was interrupted by the user's Stop in the child Session, by Quit or by a lost runtime. |
+| cancelled | A Stop reached it through its parent: the parent's own Stop, or the parent's agent calling `stop_session` on it. Its result is kept but not delivered (T3 `cancelledAppOwnedTask`, `task_cancel`). |
+
+Completed, failed, interrupted and cancelled are terminal. The child entry
+shows running and waiting as running (waiting when a Request is open),
+completed, failed, and interrupted or cancelled as stopped, in the four visible
+states the provider subagents design already has.
+
+## State the store holds
+
+Kept as built: `agent_requests`, `created_by_session_id`, `subagent` Items and
+child Requests. Added in one schema step (16), which an older reader must not
+open, as each earlier step does:
+
+- **Delegated tasks**, one row per task with the fields above, indexed by
+  parent Session and by child Session, with the delivery state and the ID of
+  the queued entry a delivery rides in.
+- **The child Session's lineage**: `delegated_by {parent_session_id, task_id}`
+  on its summary.
+- **The child entry**: `origin` (`provider` or `delegated`), `task_id`,
+  `child_session_id`, `provider_instance` and `provider` on the `subagent`
+  Item. A provider child keeps reading as today.
+- **The sender**: `sender_session_id` on a user message Item and on a queued
+  entry; `delegated_task_ids` on a queued entry that carries result
+  deliveries, as `background_task_id` carries a background task's end.
+- **Receipts** for `delegate` and `send_message` in `agent_requests`, whose
+  digest covers the tool name and every argument but `request_id`.
+
+What commits together: a task, its child Session, the child's first Turn and
+message, the child entry and the receipt, in one transaction; a task's
+settlement and its delivery entry, in one transaction; an acknowledgement or
+disposal with the change that causes it.
+
+## Tools for delegation and messages
+
+The tool surface waits for [question 1](#open-questions). This section
+describes the recommended surface: two new tools, and the existing reads and
+Stop extended to delegated children. Inputs and outputs follow the built
+conventions: structured results within 16 KiB, text cut at 4,000 characters
+with `truncated`, errors as tool results with `isError`.
+
+### `delegate`
+
+| Input | Rule |
+| --- | --- |
+| `brief` | Required, literal, 1 to 120,000 characters (T3 `OrchestratorMcpPrompt`). |
+| `provider_instance`, `model`, `effort`, `permission_level` | Optional; resolved exactly as `start_session` resolves them (built; T3 `delegatedTaskModes.ts`). |
+| `title` | Optional, at most 512 characters (T3 `OrchestratorMcpTitle`); kept, and no title is generated for it. |
+| `role` | Optional: `implementation`, `research`, `review`, `design`, `test` or `general` (T3 `OrchestratorMcpTaskRole`). |
+| `isolation` | Optional: `shared` (default) or `worktree` (T3). |
+| `request_id` | Optional, 1 to 256 bytes, as for `start_session`. |
+
+Output: `task_id`, `session_id` (the child), `turn_id`, the effective provider
+instance, provider, model, effort, permission level and interaction mode,
+`replayed`, and `next`: "Its result comes to you as a message when it ends.
+End your Turn or go on; do not poll it." (T3
+`ORCHESTRATOR_MCP_RUNNING_TASK_NEXT`).
+
+Rules:
+
+- The caller's working Turn is required at entry and at commit
+  (`caller_not_active`; T3 `parent_not_active`).
+- The child receives only the brief, preceded by "Act as the `<role>`
+  sub-agent for this task." and a blank line for a role other than `general`
+  (T3 `taskPrompt`). Nothing of the parent's history is copied (D-71, T3).
+- With `shared`, the child works in the parent's folder, or shares the
+  parent's ready linked worktree recorded as reused, as `start_session` does.
+  With `worktree`, the child gets a new linked worktree made from the parent
+  checkout's current commit, so uncommitted edits stay out (T3 resolves the
+  parent's `HEAD`); a parent without Git, or a project repository that lacks
+  that commit, is `invalid_request` (T3).
+- The child Session is not selected, names the parent in
+  `created_by_session_id` and `delegated_by`, and starts its first Turn with
+  the brief. The child entry goes under the originating Turn, at the position
+  of the `delegate` call, after its siblings.
+- Depth and count limits: [question 2](#open-questions).
+- It returns once everything is committed, not when the provider starts.
+
+### `send_message`
+
+| Input | Rule |
+| --- | --- |
+| `session_id` | Required: any Session (D-71), the caller's own included (T3 checks the caller's live Turn only for another thread). |
+| `message` | Required, literal, 1 to 120,000 characters. |
+| `mode` | Optional: `auto` (default), `queue` or `steer` (T3 `t3_thread_send`). |
+| `request_id` | Optional, as for `start_session`. |
+
+Output: `session_id`, `message_id`, `delivery` (`started`, `steered` or
+`queued`), `turn_id` when it started or steered a Turn, `steer` (the steer
+receipt's status) when steered, `held` with its reason when it waits in a held
+queue, `task_id` when it started a new delegated task, and `replayed`.
+
+Rules:
+
+- An archived target is `session_archived` (T3 `ThreadManagementThreadArchivedError`;
+  the user's own Send is refused the same way). A deleted or unknown one is
+  `session_not_found`.
+- Another Session needs the caller's working Turn at entry and at commit
+  (T3 `assertLiveCallerForOtherThread`).
+- The target's permission level and interaction mode may not be wider than the
+  caller's, a caller in Plan counting as the narrowest level, or
+  `permission_escalation_denied` (T3 `sendToThread` checks both modes; the
+  level comparison is the built one of `stop_session`).
+- `auto` steers the target's working Turn when that Turn accepts guidance;
+  starts a Turn when the target is idle and its queue is empty and not held;
+  otherwise appends to the queue. `queue` always appends. `steer` needs a Turn
+  that accepts guidance, or `not_steerable` (T3
+  `ThreadManagementNoSteerableRunError`). A started Turn runs with the
+  target's own next model selection and work modes, through the admission the
+  user's Send uses; its obstacles are `not_admitted` with a `reason`, and
+  nothing is committed.
+- An agent's message never releases a held queue: it waits behind it until the
+  user resumes (T3 `ThreadStop.test`: "a message the user sends after Stop
+  releases the held queue; an agent's does not").
+- Messages to one Session are ordered by their commit under the engine lock.
+  Two senders racing get two positions in one order, and each message appears
+  once.
+- A steer returns its receipt's status once the provider answers, within the
+  call's 50 s bound, otherwise `submitting`. `rejected` carries the provider's
+  reason and is not queued in its place; `uncertain` is never sent again by
+  the app. Both stay in the target's history, as a user's steer does.
+- The recipient's provider receives the literal text only; the sender is the
+  app's record, shown to the user (T3: `senderThreadId` is message metadata,
+  and the ACP adapter sends `text`). Inferred: the recipient's agent knows who
+  wrote only if the text says so.
+- A message from the owning parent's agent to its own delegated child whose
+  task has settled starts a new delegated task on the same child Session: a new
+  child entry under the sender's working Turn and a delivery of its own; the
+  earlier task's result does not change (T3 `t3_thread_send`: "A send to a
+  finished child thread starts a fresh task"). While the task runs, such a
+  message is ordinary input and the task stays the same. A message from anyone
+  else, or the user typing in the child, is ordinary work in the child Session.
+
+### The built tools on delegated children
+
+- **`capabilities`** adds the caller's depth and the limits, once
+  [question 2](#open-questions) is answered.
+- **`read_session`** adds `delegated_by {session_id, task_id}` for a child
+  Session and, on each message an agent sent, `sender_session_id`. When the
+  caller owns the Session's task it adds `task`: `task_id`, status, result or
+  failure (cut as message text) and delivery state. Returning a settled task's
+  result to its owner acknowledges the delivery (T3 `task_status`: "Reading it
+  marks it delivered").
+- **`wait`** on the caller's own child returns the same `task` once the
+  pinned Turn settles, which acknowledges a settled task's delivery. A Request
+  opening still does not end a wait (built).
+- **`stop_session`** stays the user's Stop, so it also reaches the target's
+  delegated descendants. On the caller's own child it ends the task cancelled
+  and disposes its delivery (T3 `task_cancel`); a settled task answers
+  `already_settled` and keeps its result.
+
+New error codes: `session_archived`, `not_steerable`, and `limit_reached` if
+[question 2](#open-questions) sets limits.
+
+## Delegated task lifecycle
 
 | State | Trigger | Result |
 | --- | --- | --- |
-| Independent creation requested | Local agent supplies initial message and launch settings | Validate caller and target, allocate top-level Session, persist address and start its own Turn. Parent history stays in the parent. |
-| Message submitted | Destination exists and caller has access | Atomically order at destination and record receipt. Auto starts an idle Session, steers an eligible running Turn or queues a follow-up. Explicit queue preserves FIFO. An explicit steer unsupported by provider/state fails visibly. |
-| Message accepted | Target stops, disappears or rejects dispatch | Show held, undeliverable, rejected or uncertain as appropriate. Accepted records survive restart. Only provider acknowledgement establishes delivery to a running Turn. |
-| Task requested | Parent agent delegates | Atomically record task, lineage, child and initial brief. Default to parent settings and shared checkout. Validate requested instance/model before dispatch. Different provider with omitted model uses its first advertised model. A child may inherit or narrow the parent's permission level. |
-| Queued/running | Child asks a question | Surface question with child/request identity. Blocking question changes task to waiting and releases a waiting caller. Nonblocking question leaves it running. A live answer resumes the child. An approval remains a user action in the child. |
-| Running | Child's Turn ends | Await outstanding descendant tasks and associated follow-ups. Once settled, persist success and final reply or the actual failure/interruption. Later independent messages to the child cannot rewrite this result. |
-| Published | Parent is waiting, working or idle | Return result through active wait when possible. Otherwise steer only where delivery is supported without interrupting tools, or enqueue a labeled parent follow-up. Wait timeout returns status and leaves child running. |
-| Active task | Cancel | Record cancel intent, stop active child work and delegated descendants, hold queues, dispose automatic delivery. Report cancellation only when confirmed. Previously settled tasks retain their result. |
-| Pending or delivered | App restarts | Restore task/receipt before enabling sends. Reconcile child and parent Turns independently. Resume outstanding delivery from durable state. |
+| (none) | `delegate` admitted | The task, child Session, first Turn and message, child entry and receipt commit together; the child's Turn starts; the parent's Turn goes on. |
+| running | The child's Turn ends and it owes nothing | Settle from that Turn (completed, failed or interrupted) and hand the outcome to [result delivery](#result-delivery) in the same commit. |
+| running | The child's Turn ends while tasks it delegated run | Stays running (T3 `waiting_for_children`). Their results reach the child as its own deliveries; the end of the Turn that has nothing left owed settles it. |
+| running | A Request opens in the child or a descendant | Waiting. It shows in the parent's chat and in the child Session; answering either answers the one Request and returns the task to running. |
+| running or waiting | The parent's Stop | The Stop reaches every running task of the parent Session and their descendants: each active Turn is interrupted and each queue held, as the user's Stop does, and each task ends cancelled with no delivery (T3 `stopDelegatedTasks`, `cancelledAppOwnedTask`). Settled tasks keep their results. |
+| running or waiting | The parent's agent calls `stop_session` on the child | The same, for that task and its descendants. |
+| running or waiting | The user's Stop in the child Session | The child's Turn is interrupted and its own descendants stopped; the task ends interrupted and its outcome is delivered. Inferred from T3 `delegatedTaskTerminalStatus` mapping an interrupted run to an interrupted task; T3's handling of a Stop issued inside the child thread was not traced further. |
+| settled | The owning parent's agent messages the child | A new task on the same child Session (see `send_message`). |
+| settled | Anyone else messages the child, or the user types there | Ordinary work in the child Session; the task's result is unchanged. |
+| running | Quit | Shutdown interrupts the child's Turn as any Turn. At the next launch, recovery settles the task interrupted and queues its delivery in the parent's queue, held as Quit holds every queue. |
+| running | Unexpected restart | Recovery interrupts the child's Turn. When the task settles: [question 6](#open-questions). |
+| running | The child's runtime is lost | The Turn ends interrupted through the existing lifecycle; the task settles interrupted and its outcome is delivered. |
+| any | The parent is deleted | Deliveries still owed are disposed (T3 `ThreadDeletion`). The child stays an ordinary Session whose `delegated_by` names a parent that no longer exists; a running child goes on. |
+| settled | The child is deleted | Allowed when no Turn is active (built rule). The child entry keeps its brief and result; Open Session says the Session was deleted. Inferred; T3 Code was not traced for this case. |
 
-## Commands and events
+## Result delivery
 
-The transport-independent operations are create independent Session, send message, read status, delegate, read task, wait, cancel and answer an outstanding child question. Creation returns Session and initial Turn IDs. Send returns message ID and disposition. Delegate takes a request ID, literal brief, optional provider instance/model and workspace choice and returns task and child IDs. Child receives only the brief and selected settings. Task reads and cancellation require the owning parent or user. A wait pins one task. Its response distinguishes deadline, blocking question, pending approval and terminal result.
+When a task settles, its outcome goes to the parent's agent once:
 
-Report Session creation, recipient sequence, send disposition, task changes, open/closed requests and result delivery with stable IDs. The user can navigate between the parent task entry and child Session, inspect settings/workspace and pending requests, and see whether a result reached its parent. An independent recipient displays the sender without acquiring a parent task.
+1. **Already read.** If the parent's agent has read the settled result through
+   `read_session` or `wait`, the delivery is acknowledged and nothing else
+   happens.
+2. **Steered.** If the parent's Turn is working on a provider that steers
+   without interrupting tools (Codex), and the parent's agent has no `wait`
+   open on that child's Turn, the outcome is steered into that Turn (T3
+   `Orchestrator.ts` steers a delivery when `supportsActiveSteering` and not
+   `activeSteeringInterruptsTools`). An applied steer delivers it; a rejected
+   or uncertain one falls back to the queue below. The open-`wait` condition
+   keeps one result from arriving twice in one Turn; T3 Code reaches the same
+   end with its `settled_only` wake policy for a blocking delegation.
+3. **Queued.** Otherwise the outcome joins one queued entry at the end of the
+   parent's queue, as a background task's end does. Results of several tasks
+   that settle before that entry starts ride in the same entry (T3
+   "acceptance batches pending siblings"). The entry starts a delivery Turn in
+   order, with the parent's latest model selection and work modes, and its
+   start delivers each task in it.
 
-## Invariants
+The delivery Turn's provider input names each task and its outcome, in this
+form (T3 `delegatedCompletionWakeDetail`):
+`Delegated task <task id> (<title>) [<state>]:` and the result on the next
+line, the tasks together within 16,000 bytes; a result that does not fit is
+replaced by "Use read_session with session_id `<child>` to read the result."
+The visible line that opens the delivery Turn names the child, as the line for
+a Turn a provider child's end woke does (GEN-308).
 
-- Concurrent sends to one recipient acquire a single committed order. Repeating an identical sender request yields its first receipt. Reusing its ID with changed input fails. No content crosses to a third Session.
-- Stopping an independent creator never cancels its peers. Only delegated descendants participate in task cancellation.
-- A live child approval cannot be granted by the parent agent. A question answer must match the current request. An answered question suppresses any pending notice.
-- A result observed by wait and replayed after restart produces one logical delivery. One Turn at a time per Session still applies on a shared checkout.
-- An expired runtime credential, wrong parent or disallowed destination cannot mutate or disclose a task. Redact credentials from transcripts, logs and persistence.
+- **Acknowledged first.** A task acknowledged before its entry starts leaves
+  the entry; an entry left empty is removed (T3: "a late unobserved read wakes
+  a pending result without restarting"; a question answered before its queued
+  notice starts cancels that notice).
+- **Held queue.** A held queue holds the delivery entry with the rest (D-51).
+  The user's Resume starts it.
+- **Disposed.** The parent's Stop disposes every delivery owed to the parent
+  that has not started, including one already queued (T3: interrupting a
+  delivery Turn "disposes both cohorts without reviving them on late
+  results"). Deleting the parent disposes them too. Archiving the parent:
+  [question 4](#open-questions). A disposed result stays on its child entry and
+  readable through `read_session`.
+- **Restart.** Settlement and its delivery entry commit together, and an entry
+  records which tasks it carries, so a restart neither loses nor repeats one.
+  Recovery, before any work is admitted, settles a task whose child has no
+  active Turn and owes nothing, and queues any delivery still pending.
+
+## How a child appears in the parent chat
+
+The child entry is the provider subagents entry
+([presentation](provider-subagents.md#presentation)) with these differences:
+
+- **Provider mark.** The child's own provider mark, not the parent's.
+- **Facts.** Brief, model, outcome and result are always known, so nothing is
+  listed as unreported. Progress is the child Session's latest live work, read
+  live and never written, as provider progress is.
+- **Activity.** The child's work lives in the child Session's history and is
+  not copied into the parent's (T3: a delegated child is a thread of its own).
+  The detail in the Subagents tab reads the child Session's history page by
+  page; Open Session goes to the child Session.
+- **After the parent's Turn.** A child still running when the parent's Turn
+  settles stays in view under the folded Turn and lights the Session
+  popover's trigger, as a provider child running after its Turn does. Unlike a
+  provider child it pins no runtime of the parent's.
+- **Requests.** A pending Request in the child Session, or in any of its
+  descendants, shows in the parent's chat with the shared card naming the
+  child, and the parent counts as waiting for the user, as a provider child's
+  Request does. T3 Code shows it above the parent's composer as "Approval
+  needed from" the child (`ChildThreadApprovals.tsx`, from the findings). The
+  answer goes to the child's provider request. The parent's agent sees open
+  Requests through `read_session` and `wait` and can grant none (T3
+  `pendingApproval`: "Grants no approval rights"). Whether the parent's agent
+  may answer a child's question: [question 1](#open-questions).
+- **Several children.** Children delegated in one Turn are siblings in launch
+  order; children delegated together may share one group header as provider
+  children do.
+- **Where a child Session is listed:** [question 3](#open-questions).
+
+## Messages between Sessions
+
+GEN-301's rules are those of `send_message` above. In addition:
+
+- **Address.** A Session's ID is its address: stable across rename,
+  navigation, restart and archive (built). A deleted Session's ID is
+  `session_not_found` from then on.
+- **Receipts.** With a `request_id`, a repeat with the same input returns the
+  first receipt with `replayed: true`, across runtime replacement and restart;
+  changed input is `request_conflict`. Without one, every call is a new
+  message. A message's receipt commits with the message.
+- **What the sender learns later.** `read_session` on the target shows the
+  message once it is in the target's history, with its Turn; a queued message
+  appears there when its Turn starts. A held queue, a rejected or uncertain
+  steer and a refused start are in the call's own result.
+- **What the recipient shows.** Each agent message names its sender Session in
+  the target's history and in its queue; the user can go to that Session. An
+  independent recipient gains no parent task and no lineage from a message.
+- **Replies.** A reply is the recipient's agent calling `send_message` back;
+  nothing links it to the message it answers.
+
+## Permissions and ceilings
+
+- **The app's own tools never ask** (built, decided on 2026-12-07). The new
+  tool names join the endpoint's tool list, so the adapters that match names
+  (Antigravity, Claude Code in Plan, OpenCode once connected) do not ask for
+  them; Codex's server approval mode and Claude Code's allowed-tools rule
+  already cover every tool of the server.
+- **A child is never wider than its parent.** `delegate` resolves permission
+  level, interaction mode and effort as `start_session` does: an explicit
+  wider level is `permission_escalation_denied`; an inherited level the target
+  lacks steps down to its broadest narrower one; Plan is inherited and never
+  widens; a caller in Plan has the narrowest level (decided on 2026-12-07).
+- **Mutating another Session is capped by the caller's level.** `send_message`
+  and `stop_session` refuse a target wider than the caller.
+- **Approvals stay the user's.** A child's approval is answered only by the
+  user, in the parent's chat or the child Session.
+
+## Limits
+
+- **Depth and count:** T3 Code has none: it only reports a delegation depth,
+  capped at 5, to analytics (`McpHttpServer.ts`,
+  `ProviderDimensions.ts` `MAX_REPORTED_DEPTH`). See
+  [question 2](#open-questions).
+- **Sizes:** brief and message at most 120,000 characters, title 512
+  characters (T3), within the endpoint's 1 MiB body; results within 16 KiB;
+  delivery text within 16,000 bytes (T3 `DELEGATED_RESULT_INLINE_BYTES`).
+- **Calls:** `wait` stays capped at 50 s (D-72); `delegate` never waits for
+  the child, so no call nears Claude Code's 60 s or Antigravity's three-minute
+  tool limit. T3 Code's `delegate_task` with `mode: "wait"` (up to ten
+  minutes by default) has no counterpart here.
+
+## Stop, Quit, restart, archive and delete
+
+| Event | Delegated tasks | Agent messages |
+| --- | --- | --- |
+| The parent's Stop | Running tasks and their descendants stop, end cancelled, no delivery; owed deliveries disposed. | — |
+| A Stop in the child Session | The child's descendants stop; the task ends interrupted and is delivered. | — |
+| A Stop in a target Session | — | A message already steered stays in the Turn; queued messages hold with the queue (D-51). |
+| The sender stops | Its running tasks stop (it is the parent). | Messages already committed stand: the recipient is independent of its sender. |
+| Quit | Running children are interrupted; their deliveries are queued at the next launch, held. | Queued messages hold with every queue; credentials end (built). |
+| Unexpected restart | [Question 6](#open-questions). | Committed messages and receipts survive; a steer whose acknowledgement was lost is uncertain. |
+| Archive of the parent | [Question 4](#open-questions). | — |
+| Archive of a child | Allowed only when the child is not working (built rule); its task is then settled. | An archived Session refuses messages (`session_archived`). |
+| Delete of the parent | Deliveries disposed; children stay ordinary Sessions. | Receipts of its calls go with it (built). |
+| Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
+
+## What each provider can and cannot do
+
+| Capability | Codex | Claude Code | Antigravity | OpenCode |
+| --- | --- | --- | --- | --- |
+| Caller (has the endpoint) | Yes | Yes | Yes | Not yet: the adapter withdraws the credential until GEN-302 slice 7 (`crates/sphyrna-opencode/src/lib.rs`) |
+| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Yes once offered; a model offers effort only after a Session reported it (D-74) |
+| A caller in Plan can start a child there | Yes | Yes | Yes | Where its catalog offers Plan |
+| Result steered into a working parent Turn | Yes (`steering`) | No: queued | No: queued | No: queued |
+| `send_message` with `steer` | Codex Default Turns that accept guidance | `not_steerable` | `not_steerable` | `not_steerable` |
+| Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
+| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | By name, with GEN-302 slice 7 |
+| Longest tool call | Long (observed 100 s) | 60 s | 3 min | Not measured |
+
+A child's own provider subagents show inside the child Session as GEN-68
+shows them; they are not delegated tasks and never reach the parent.
 
 ## Failure modes
 
-Persist request and destination mutation together before acknowledging. Replay unfinished commands by ID after a lost response. On provider death recover the affected Turn through the existing lifecycle, marking interrupted when continuation cannot establish completion. If the provider might have consumed an input, expose uncertain delivery and reconcile first. No automatic second dispatch on ambiguous acknowledgement. Preserve a child result for inspection when its parent is unavailable. A transport outage returns a retryable tool error without ending ordinary chat. An unavailable provider/model, wider permission level, stale grant or missing destination returns an explicit rejection.
+| Failure | Behavior |
+| --- | --- |
+| Target provider unavailable, model unknown, wider level | `provider_unavailable`, `model_unavailable` or `permission_escalation_denied` before anything is committed. |
+| Admission obstacle for a child or a started message | `not_admitted` with its `reason`; nothing committed. |
+| The caller's Turn settles during the call | `caller_not_active` at commit; nothing committed. A task already committed stands and is stopped only by a Stop that reaches it. |
+| Lost response after `delegate` or `send_message` | A retry with the same `request_id` returns the first receipt; without one the agent can find the child or message with `read_session`. |
+| Child's provider fails to start | The child's first Turn fails as any Turn; the task settles failed and is delivered. |
+| Child's runtime dies | Turn interrupted per the lifecycle; task interrupted and delivered. |
+| Steer of a delivery or message rejected | A delivery falls back to the queue; a message reports `rejected`. |
+| Steer acknowledgement lost | `uncertain`: a message is not sent again; a delivery falls back to the queue, so the parent may see an uncertain result twice. Inferred risk; T3 Code was not traced for it. |
+| Parent unavailable when the task settles | Disposed (deleted parent) or queued held (stopped or quit parent); the result stays on the entry and in the child. |
+| Storage write fails | As any engine write: the change is not reported, and the call answers `endpoint_error`. |
+| Endpoint unreachable | Tool error from the provider; the chat goes on (built). |
+
+## Invariants
+
+- One `delegate` with one `request_id` creates at most one task and child
+  Session; one `send_message` with one `request_id` creates at most one
+  message.
+- A child never runs with a wider permission level or interaction mode than
+  its parent's Turn at the call, nor with an effort its model does not offer.
+- The child's first message is the brief exactly as sent (with the role line
+  when given); no other text of the parent reaches the child's provider.
+- Each settled task ends its delivery exactly once: delivered, acknowledged or
+  disposed, also across Quit and restart, and also when several tasks settle
+  together.
+- A settled task's result and state never change.
+- The parent's Stop leaves no delegated descendant with an active Turn and
+  delivers none of their results.
+- Concurrent messages to one Session commit in one order and each appears once
+  in its history.
+- An agent's message never releases a held queue.
+- No call mutates an archived Session or a Session wider than its caller.
+- A child's approval is never answered by an agent.
+- The parent's history holds the child entry and delivery Turns, never the
+  child's own activity.
 
 ## Agent endpoint
 
@@ -416,9 +874,37 @@ Checkable invariants:
   offer, never changes the user's selection, and with one `request_id`
   creates at most one Session.
 
-## Existing foundation and differences from the reference
+## Differences from the reference
 
-Session creation, permission requests, queues, instance selection, durable history and background-origin Turns already exist in the engine. Add caller binding, a local agent interface in both adapters, receipts, lineage, delivery recovery and real Session navigation. Every provider receives the [agent endpoint](#agent-endpoint) as written there; Sphyrna's shared Codex process keeps per-Session isolation through per-thread configuration. Claude uses its native CLI in place of T3's SDK. A native subagent capability is unnecessary. Verify one cross-provider round trip and verify that a second Session cannot borrow its credential. Remote targets and outside-agent access are deferred.
+For delegation and messages, against T3 Code:
+
+- Same: a child gets only the brief and optional role line; settings inherit
+  and never widen; a different provider without a model takes its first
+  advertised model; a child's result returns to the parent once, steered into
+  a working Turn where the provider steers without interrupting tools and
+  queued otherwise, results batched; reading the result acknowledges it; the
+  parent's Stop stops its delegated tasks and withholds their results;
+  deleting the parent disposes deliveries; a finished task's result never
+  changes and a parent's message to a finished child starts a fresh task; an
+  agent's message never releases a held queue; an archived thread refuses
+  messages; any Session is a target (D-71).
+- Waits: no blocking delegation. T3 Code's `delegate_task` can wait up to an
+  hour; here `delegate` always returns at once and `wait` keeps its 50 s cap
+  (D-72).
+- Interaction mode: `delegate`, like the built `start_session`, inherits the
+  caller's interaction mode and offers no explicit narrowing to Plan; T3
+  Code's `interactionMode` input can narrow from default to Plan.
+- `stop_session` compares permission levels only (built, lead decision of
+  2026-12-07); T3 Code's interrupt also refuses a target in a broader
+  interaction mode. `send_message` follows T3 Code and checks both.
+- Not carried over: T3 Code's `create_threads` batch, `t3_thread_list`, the
+  `activity` read view, `t3_thread_update`, `restart` and `freshContext` send
+  modes, `t3_workflow_stop`, `t3_background_wait`, `request_secret`, thread
+  links (`t3-thread://`), scheduled tasks, linked environments and remote
+  delegation. The tool surface and task fields are [question 1](#open-questions).
+- Sphyrna-specific: the endpoint's credential, origin check and stdin-only
+  handover (below); results and messages are plain engine records with no
+  context-transfer objects.
 
 For the [agent endpoint](#agent-endpoint), against T3 Code:
 
@@ -450,9 +936,83 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
 - Five tools for GEN-300. T3 Code's thread list, metadata update, batch
   creation, `activity` read view and workspace strategies, its preview, worktree
   and pull request tools, scheduled tasks and outside-agent OAuth are not
-  part of this issue; delegation and send arrive with GEN-69 and GEN-301.
+  part of that issue.
+
+## What could not be established
+
+- Whether T3 Code notifies the user when a delegated child completes or asks:
+  its notification code (`apps/web/src/threadNotifications.ts`) shows no
+  lineage filter, and the deciding code was not found ([question 5](#open-questions)).
+- Whether T3 Code's Codex and Claude adapters add the sender to the provider's
+  prompt; the ACP adapter does not.
+- How T3 Code delivers a task whose child thread the user stopped from inside
+  the child (inferred above as delivered interrupted).
+- Whether GEN-74's worktree creation (`WorkspaceChoice::NewWorktree { base }`)
+  accepts a commit as its base, which `isolation: worktree` needs; the plan
+  probes it.
+- What a Codex steer does when it arrives while the parent's own endpoint call
+  is in flight; the steered delivery avoids that case only for an open `wait`.
 
 ## Open questions
+
+Questions 1 to 6 are for the owner, for
+[GEN-69](https://linear.app/gencberke/issue/GEN-69) and
+[GEN-301](https://linear.app/gencberke/issue/GEN-301). Each departs from T3
+Code or covers a case it has no answer for; nothing in the text above settles
+them.
+
+1. **Tool surface.** T3 Code has `delegate_task`, `task_status`,
+   `task_cancel`, `t3_thread_send` and `t3_pending_request` (which lets the
+   parent's agent answer a child's question, never an approval), and reports
+   later results of a child after its task (`hasPendingChildRuns`,
+   `latestTerminal*`). The measured cost of the five built tools is about 725
+   tokens on any provider, and the spec caps them there. Recommendation: add
+   only `delegate` and `send_message`; read and stop a task through
+   `read_session`, `wait` and `stop_session` on the child Session, which
+   already do the same on any Session; leave out `t3_pending_request` and the
+   later-results fields; re-measure and replace the cap with the measured cost
+   of seven tools. Reason: every definition costs context in every Session on
+   every Turn, which the owner weighed when choosing MCP (D-72); a child's
+   question already shows in the parent's chat for the user to answer; the
+   agent can still see that a child waits.
+2. **Depth and count limits.** T3 Code limits neither: a child can delegate
+   again without end and a parent can run any number of children. Each child
+   is a provider process (about 150 MiB for a Codex runtime and 275 MiB for
+   each Claude Code runtime, measured for D-64) spending the user's plan
+   allowance. Recommendation: refuse with `limit_reached` beyond three levels
+   of delegated children below a Session the user started, and beyond eight
+   delegated tasks running at once in one such tree; report both in
+   `capabilities`. Reason: a loop of agents delegating to agents is easy to
+   cause and costly to stop, while D-71's "several children at once" stays
+   comfortably possible.
+3. **Where a child Session is listed.** T3 Code lists no delegated child in
+   its thread lists; it is reached through its parent
+   (`isListedThreadLineage`). The design's retained choice says child Sessions
+   expand under their parent in the sidebar, and the row already has a child
+   count. Recommendation: list a child only nested under its parent, folded by
+   default with the count, never at the top level; Activity view shows it only
+   while it waits for the user. Reason: the user can reopen a child after the
+   parent's Turn has scrolled away, without children crowding the list.
+4. **Archive of a parent with a running child.** T3 Code archives it and
+   disposes the child's delivery. Recommendation: refuse, as for a provider
+   subagent still running (GEN-309): "This Session has a delegated task
+   running. Wait for it to finish, then archive." Reason: archive never
+   interrupts work (owner, 2026-12-07), and a result dropped that way breaks
+   D-71's no-lost-result.
+5. **Notifications for a child.** T3 Code's behavior could not be
+   established. Recommendation: a child Session's completion or failure shows
+   no notification, since the parent's delivery Turn follows; a child's
+   pending Request notifies, naming the child, and opens the parent. Reason:
+   one alert per thing the user must act on, at the place the user follows the
+   child.
+6. **A child interrupted by an unexpected restart.** T3 Code holds such a task
+   open for its automatic continuation and takes that continuation's result.
+   Here continuation is an offer the user takes, off by default.
+   Recommendation: recovery settles the task interrupted and delivers it,
+   unless the child has an armed automatic continuation; then the task waits
+   for that continuation's result, or settles interrupted when the
+   continuation is cancelled or refused. Reason: an offer nobody takes would
+   otherwise hold the parent's result forever.
 
 None for the agent endpoint.
 
@@ -488,7 +1048,7 @@ existing rules and informs the owner afterwards), for
 
 - Decided on 2026-12-06 (D-72): one local MCP endpoint on the loopback interface serves every provider, with a credential bound to one Session and runtime and revoked on release, as T3 Code does. The owner had disliked MCP as an inefficient kind of tool, and chose it after the measurements. The [measurements](../reference/m2-agent-interface-findings.md) of 2026-12-06: five tools cost at most 725 tokens against a baseline of about 18,000 to 23,000; Claude Code accepts them over the stdio channel the adapter already holds and Codex as dynamic tools on its existing channel, both without a server, a port or a credential; Antigravity launches a stdio server passed at session start; a command-line tool cannot reach the app from Codex's sandbox. A call that waits must return within about a minute and be asked again, because Claude Code stops a call at 60 seconds by default and Antigravity at three minutes ([GEN-300](https://linear.app/gencberke/issue/GEN-300)).
 
-Decided on 2026-12-06 (D-71), to be worked into the sections above when [GEN-69](https://linear.app/gencberke/issue/GEN-69) and [GEN-301](https://linear.app/gencberke/issue/GEN-301) start:
+Decided on 2026-12-06 (D-71), worked into the sections above for [GEN-69](https://linear.app/gencberke/issue/GEN-69) and [GEN-301](https://linear.app/gencberke/issue/GEN-301) on 2026-12-07:
 
 - An agent may address any Session, as in T3 Code. A Session it starts cannot have a wider permission level than its own (D-50).
 - A delegated child on another provider shows in the parent's conversation and is at least as efficient and reliable as the provider's own subagents. Antigravity is a caller and a target like Codex and Claude Code.
