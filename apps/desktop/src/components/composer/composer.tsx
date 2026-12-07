@@ -56,6 +56,13 @@ type ComposerProps = {
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
   /**
+   * Pending (GEN-67, GEN-73): what opens the draft's column, above attachments and Skills, such as
+   * a fork brought back for the next message or the choice to compact first.
+   */
+  draftLead?: ReactNode
+  /** Pending (GEN-73): Send's name and tooltip when it does more than send, such as "Compact and send". */
+  sendLabel?: { name: string; hint: string }
+  /**
    * The controls on one track in the foot row, after Attach and before Send: the work mode and
    * the model (`CardComposer` arranges them). The draft spans the bar's full width above the row.
    */
@@ -105,6 +112,8 @@ export function Composer({
   onChooseSlashItem,
   skills = [],
   onRemoveSkill,
+  draftLead,
+  sendLabel,
   locationControls,
   placeholder,
   onSend,
@@ -338,6 +347,7 @@ export function Composer({
           </Button>
         </div>
       ) : null}
+      {draftLead}
       <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
       {attachmentFeedback}
       {/* Present while empty, so assistive technology announces the reason when it appears. */}
@@ -403,6 +413,7 @@ export function Composer({
       modifierHeld={modifierHeld}
       disabledReason={disabledReason}
       pending={pending}
+      sendLabel={sendLabel}
       onSend={onSend}
       onStop={onStop}
     />

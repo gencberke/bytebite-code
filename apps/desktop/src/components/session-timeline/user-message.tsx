@@ -9,7 +9,16 @@ import type { UserMessageView } from './timeline-view'
  * The user's message: a right-aligned bubble. Long messages fold to a fixed height. Skills it ran
  * open the bubble as a faint mono `/name` line before the text (GEN-75); Copy copies both.
  */
-export function UserMessage({ message, attachments }: { message: UserMessageView; attachments?: ReactNode }) {
+export function UserMessage({
+  message,
+  attachments,
+  lead
+}: {
+  message: UserMessageView
+  attachments?: ReactNode
+  /** Pending (GEN-67): a faint line that opens the bubble, before its Skills, such as the fork it carried. */
+  lead?: ReactNode
+}) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const [overflows, setOverflows] = useState(false)
   const [unfolded, setUnfolded] = useState(false)
@@ -26,8 +35,9 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
   return (
     <div data-slot="user-message" className="group/user flex flex-col items-end gap-1">
       {attachments}
-      {message.text || skillLine || !attachments ? (
+      {message.text || skillLine || lead || !attachments ? (
         <div className="max-w-4/5 rounded-xl bg-chat-user-surface px-3 py-2 text-reading text-chat-foreground-strong">
+          {lead}
           {skillLine ? (
             <p data-slot="user-message-skills" className="font-mono text-chat-code break-words text-chat-foreground-faint">
               {skillLine}

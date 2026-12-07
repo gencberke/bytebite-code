@@ -39,8 +39,14 @@ export type ComposerDemoProps = {
   open?: 'modes' | 'models' | 'effort'
   /** The `/` menu's rows and state, when not the samples. */
   slashMenu?: SlashMenuView
-  /** Pending (GEN-74, variant C): the workspace picker in the foot. */
+  /** Pending (GEN-74, variant C): the workspace picker in the foot. Pending (GEN-73): the compaction chip. */
   place?: ReactNode
+  /** Pending (GEN-73): Send's name and tooltip (`Composer`'s `sendLabel`). */
+  sendLabel?: { name: string; hint: string }
+  /** Pending (GEN-67, GEN-73): what opens the draft's column (`Composer`'s `draftLead`). */
+  draftLead?: ReactNode
+  /** Pending (GEN-67): a tray on top of the card, above the queue's place. */
+  tray?: ReactNode
 }
 
 export function ComposerDemo(props: ComposerDemoProps) {
@@ -69,6 +75,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
 
   return (
     <div className="flex flex-col gap-2">
+      {props.tray}
       <QueuedMessages
         messages={queued}
         canSteer={props.canSteer ?? false}
@@ -95,6 +102,8 @@ export function ComposerDemo(props: ComposerDemoProps) {
         }}
         skills={skills}
         onRemoveSkill={(id) => setSkills((current) => current.filter((skill) => skill.id !== id))}
+        draftLead={props.draftLead}
+        sendLabel={props.sendLabel}
         onSend={(mode) => {
           if (mode === 'queue') setQueued((current) => [...current, { id: crypto.randomUUID(), text: draft }])
           if (mode === 'send') setTurn('working')

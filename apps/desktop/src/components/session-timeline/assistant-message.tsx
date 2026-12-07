@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChatMarkdown } from './chat-markdown'
 import { CopyButton } from './copy-button'
 import type { AssistantMessageView } from './timeline-view'
@@ -9,13 +10,18 @@ type AssistantMessageProps = {
   showControls?: boolean
   /** The reply is still arriving: reveal it at a steady pace. */
   streaming?: boolean
+  /**
+   * Pending (GEN-67): further actions after Copy and the time, such as Fork from this response.
+   * They may reveal themselves on hover and focus through the `group/reply` the reply carries.
+   */
+  actions?: ReactNode
 }
 
 /** The agent's reply: unboxed prose across the column. */
-export function AssistantMessage({ message, showControls, streaming = false }: AssistantMessageProps) {
+export function AssistantMessage({ message, showControls, streaming = false, actions }: AssistantMessageProps) {
   const { text, coveredSource } = usePacedText(message.text, streaming)
   return (
-    <div data-slot="assistant-message" className="flex flex-col gap-1">
+    <div data-slot="assistant-message" className="group/reply flex flex-col gap-1">
       <ChatMarkdown
         text={text}
         workspaceImages
@@ -27,6 +33,7 @@ export function AssistantMessage({ message, showControls, streaming = false }: A
         <div className="-ml-1 flex items-center gap-1 text-xs text-chat-foreground-faint">
           <CopyButton text={message.text} label="Copy reply" />
           <span className="tabular-nums">{message.timeLabel}</span>
+          {actions}
         </div>
       )}
     </div>
