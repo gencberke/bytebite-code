@@ -266,7 +266,7 @@ where the rules above leave a detail open:
 
 | Input | Rule |
 | --- | --- |
-| `session_id` | Required: any Session (D-71), the caller's own included (T3 checks the caller's live Turn only for another thread). |
+| `session_id` | Required: any Session (D-71), the caller's own included. |
 | `message` | Required, literal, 1 to 120,000 characters. |
 | `mode` | Optional: `auto` (default), `queue` or `steer` (T3 `t3_thread_send`). |
 | `request_id` | Optional, as for `start_session`. |
@@ -281,15 +281,19 @@ Rules:
 - An archived target is `session_archived` (T3 `ThreadManagementThreadArchivedError`;
   the user's own Send is refused the same way). A deleted or unknown one is
   `session_not_found`.
-- Another Session needs the caller's working Turn at entry and at commit
-  (T3 `assertLiveCallerForOtherThread`).
+- Every message needs the caller's working Turn at entry and at commit, one
+  to the caller's own Session included (decided by the lead on 2026-12-07,
+  below; T3 `assertLiveCallerForOtherThread` checks it only for another
+  thread).
 - The target's permission level and interaction mode may not be wider than the
   caller's, a caller in Plan counting as the narrowest level, or
   `permission_escalation_denied` (T3 `sendToThread` checks both modes; the
   level comparison is the built one of `stop_session`).
 - `auto` steers the target's working Turn when that Turn accepts guidance;
   starts a Turn when the target is idle and its queue is empty and not held;
-  otherwise appends to the queue. `queue` always appends. `steer` needs a Turn
+  otherwise appends to the queue. `queue` always appends, except on an idle
+  target that could not start a Turn, which is refused as `auto` would be
+  (see the as-built notes). `steer` needs a Turn
   that accepts guidance, or `not_steerable` (T3
   `ThreadManagementNoSteerableRunError`). A started Turn runs with the
   target's own next model selection and work modes, through the admission the
@@ -302,7 +306,9 @@ Rules:
   Two senders racing get two positions in one order, and each message appears
   once.
 - A steer returns its receipt's status once the provider answers, within the
-  call's 50 s bound, otherwise `submitting`. `rejected` carries the provider's
+  call's 50 s bound, otherwise `submitting`; a steer into the caller's own
+  Turn returns `submitting` at once, since its provider may take it only
+  after the call returns. `rejected` carries the provider's
   reason and is not queued in its place; `uncertain` is never sent again by
   the app. Both stay in the target's history, as a user's steer does.
 - The recipient's provider receives the literal text only; the sender is the
@@ -341,18 +347,30 @@ where the rules above leave a detail open:
   `workspace_unavailable` for a Session whose new worktree was not created:
   the user's next message makes it again (GEN-74), an agent's does not. A
   target whose runtime is kept by an older runtime's background tasks takes
-  the message into its queue, held for them, as the user's Send does.
+  the message into its queue, held for them, as the user's Send does, and
+  `held` says so.
+- **`queue` on an idle target** meets the same refusals a started Turn
+  would: recovery pending, a worktree not created or still being cleaned
+  up, a provider conversation never confirmed. Nothing would ever start
+  the entry, so nothing is queued (fourth outside review, 2026-12-07).
 - **Restart offers.** A started or queued message ends an offer to continue
   the target's interrupted Turn, as the user's message does; a steer does
   not.
-- **The caller's own Session** takes a message without a working Turn; any
-  other needs it at entry and at commit.
+- **The caller's own Session** needs the caller's working Turn too, at
+  entry and at commit. During that Turn a message to itself steers or
+  queues; it never starts a Turn.
+- **The steer's answer.** The call waits for the target's latest steer to
+  name this one settled, deciding from each event's summary without the
+  engine lock. A Session keeps only its latest steer, and a later one is
+  accepted only once this one settled, so a steer a later one replaced
+  reports the outcome its notice in the history records, without a
+  refusal's reason. Quit ends the wait at once with `submitting`.
 - **Receipts.** The digest is taken over the call with its tool name and
   its mode as resolved, so an omitted `mode` and `auto` are the same input;
   `start_session` keeps the digest schema 15 saved, its arguments alone,
   so its earlier receipts replay as before, and a `request_id` reused for
   another tool is a `request_conflict`. A replayed steer reports the steer's
-  status as it stands at the replay.
+  status as it stands at the replay, without waiting.
 - **Not built yet:** `task_id`, a message from the owning parent to its
   settled child starting a new delegated task, which needs the delegated
   task records of slices 3 and 4.
@@ -1024,6 +1042,9 @@ For delegation and messages, against T3 Code:
 - Interaction mode: `delegate`, like the built `start_session`, inherits the
   caller's interaction mode and offers no explicit narrowing to Plan; T3
   Code's `interactionMode` input can narrow from default to Plan.
+- `send_message` needs the caller's working Turn also for the caller's own
+  Session (lead decision of 2026-12-07, below); T3 Code checks it only for
+  another thread.
 - `stop_session` compares permission levels only (built, lead decision of
   2026-12-07); T3 Code's interrupt also refuses a target in a broader
   interaction mode. `send_message` follows T3 Code and checks both.
@@ -1175,6 +1196,16 @@ existing rules and informs the owner afterwards), for
   Plan's ask and is overridden in Plan; this is a known departure from never
   overriding such a rule, accepted because the endpoint enforces the caller's
   permission ceiling. Decided by the lead session; the owner is informed.
+
+Decided on 2026-12-07 by the lead session after the fourth outside review,
+for [GEN-301](https://linear.app/gencberke/issue/GEN-301), the owner
+informed:
+
+- **A message to one's own Session needs a working Turn.** `send_message`
+  requires the caller's working Turn for every target, departing from T3
+  Code. A provider runtime and its credential stay alive up to 30 minutes
+  after a Turn ends or is stopped, so a leftover process of an idle Session
+  could otherwise start a new Turn on a Session the user just stopped.
 
 - Decided on 2026-12-06 (D-72): one local MCP endpoint on the loopback interface serves every provider, with a credential bound to one Session and runtime and revoked on release, as T3 Code does. The owner had disliked MCP as an inefficient kind of tool, and chose it after the measurements. The [measurements](../reference/m2-agent-interface-findings.md) of 2026-12-06: five tools cost at most 725 tokens against a baseline of about 18,000 to 23,000; Claude Code accepts them over the stdio channel the adapter already holds and Codex as dynamic tools on its existing channel, both without a server, a port or a credential; Antigravity launches a stdio server passed at session start; a command-line tool cannot reach the app from Codex's sandbox. A call that waits must return within about a minute and be asked again, because Claude Code stops a call at 60 seconds by default and Antigravity at three minutes ([GEN-300](https://linear.app/gencberke/issue/GEN-300)).
 
