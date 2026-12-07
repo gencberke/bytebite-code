@@ -158,6 +158,14 @@ model output, including on a reused process. Verification is therefore split:
 The check path (install, version, sign-in, catalog) always uses safe mode, no
 tools and no session persistence; Turns load the user's normal setup.
 
+Every Claude process the app starts, the sign-in included, gets the app's
+environment without `CLAUDECODE` and `CLAUDE_CODE_*`. A Claude Code session
+sets those for the shells and tools it runs, so an app started from an agent's
+shell would otherwise start each `claude` as part of that session; an app
+started from the Dock has none of them. A named profile's `CLAUDE_CONFIG_DIR`
+is set after this filter, and an inherited `CLAUDE_CONFIG_DIR` is kept
+([GEN-298](https://linear.app/gencberke/issue/GEN-298)).
+
 Because every launch passes an effort, the catalog lists only models that
 report effort levels. A model without them (Claude Code 2.1.311 lists Haiku 4.5
 so) is left out rather than failing the check; T3 Code lists such a model with

@@ -387,7 +387,7 @@ impl Provider for ClaudeProvider {
             &arguments,
             request.registry,
             self.home_environment(),
-            sphyrna_runtime::ProcessPolicy::default(),
+            process_policy::SIGN_IN_POLICY,
             sphyrna_runtime::SIGN_IN_LIMIT,
             request.cancel,
             |_| {},

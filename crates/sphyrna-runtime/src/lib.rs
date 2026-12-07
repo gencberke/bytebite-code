@@ -737,7 +737,13 @@ mod mac {
             job.record()?;
             job.stderr = stderr.map(StderrCapture::start);
             // Send the child environment through the existing private socket, not the job plist.
-            let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
+            let mut environment: BTreeMap<_, _> = std::env::vars_os()
+                .filter(|(name, _)| {
+                    !policy
+                        .withheld_environment
+                        .is_some_and(|withheld| withheld(name))
+                })
+                .collect();
             if let Some(path) = path_environment {
                 environment.insert("PATH".into(), path);
             }

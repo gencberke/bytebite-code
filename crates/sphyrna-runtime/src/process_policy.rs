@@ -1,11 +1,15 @@
 //! What a provider asks of the owned processes it starts beyond the launch
 //! itself (GEN-298).
-use std::time::Duration;
+use std::{ffi::OsStr, time::Duration};
 
-/// The default policy ends a job with the kill sweep at once, as every
-/// provider did before GEN-298.
+/// The default policy passes the app's whole environment and ends a job with
+/// the kill sweep at once, as every provider did before GEN-298.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ProcessPolicy {
+    /// An inherited variable this names is left out of the child's
+    /// environment. Values the launch sets on purpose, such as a profile's
+    /// configuration directory, are added after it and kept.
+    pub withheld_environment: Option<fn(&OsStr) -> bool>,
     /// How long `cleanup_async` lets the process end by itself.
     pub exit_grace: Option<ExitGrace>,
 }
