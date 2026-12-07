@@ -7,6 +7,7 @@ import {
   agentsChecking,
   agentsIncompatible,
   agentsNone,
+  agentsOpenCodeOld,
   agentsPartly,
   agentsReady,
   defaultBasics
@@ -68,6 +69,11 @@ export const agentsNoneReady = defineFixture({
 export const agentsNeedsUpdate = defineFixture({
   width: 1100,
   render: () => <OnboardingFixture step="agents" agents={agentsIncompatible} />
+})
+/** GEN-302: OpenCode older than the supported range. Pending owner review. */
+export const agentsOpenCodeOldVersion = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="agents" agents={agentsOpenCodeOld} />
 })
 export const basics = defineFixture({ width: 1100, render: () => <OnboardingFixture step="basics" /> })
 

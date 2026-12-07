@@ -79,7 +79,14 @@ export const agentsIncompatible: OnboardingAgentView[] = [
   },
   { ...claude, status: 'ready', version: '2.1.4' },
   antigravityReady,
-  // An older OpenCode still works, with the version's warning; there is no update command to show.
+  opencodeReady
+]
+
+// GEN-302: an older OpenCode beside ready agents; there is no update command to show.
+export const agentsOpenCodeOld: OnboardingAgentView[] = [
+  { ...codex, status: 'ready', version: '0.167.0' },
+  { ...claude, status: 'ready', version: '2.1.4' },
+  antigravityReady,
   {
     ...opencode,
     status: 'unsupported',

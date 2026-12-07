@@ -139,8 +139,11 @@ the owner on [GEN-302](https://linear.app/gencberke/issue/GEN-302) at
 `agentsAllReady`, `agentsOneMissing`, `agentsNoneReady` and
 `agentsNeedsUpdate`, and in the harness strip of
 `new-session/new-session:providerPickerOpen`; and the pending states
-`settings/provider-management:openCodeMissing` and `openCodeOldVersion` and
-`new-session/new-session:providerPickerOpenCode`. The app does not register
+`settings/provider-management:openCodeMissing` and `openCodeOldVersion`,
+`onboarding/onboarding:agentsOpenCodeOldVersion` and
+`new-session/new-session:providerPickerOpenCode`. The first run labels an
+older OpenCode "Ready" with a warning where Settings says "Unsupported
+version"; the owner decides whether that stays. The app does not register
 OpenCode yet, so there is no native pair.
 
 **Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
