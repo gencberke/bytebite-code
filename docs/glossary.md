@@ -112,6 +112,9 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Restart continuation | A new Turn offered after an unexpected restart to check and continue eligible interrupted work. |
 | Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
 | Fork       | A new session that starts from a point in another session.                                      |
+| Fork point | Proposed. A settled Turn a fork starts after, inclusive: the fork's provider conversation holds the source's history through it and nothing later. [Session fork](specs/session-fork.md). |
+| Unsent fork | Proposed. A fork before its first message: it shows the source's history through the fork point but has no provider conversation or Turn of its own yet. |
+| Bring back | Proposed. Stage a fork's work since its fork point as context for the source's next message. T3 Code: merge back. [Session fork](specs/session-fork.md). |
 | Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |
 | Child      | A subagent as its parent Session records it: title, state, progress, result and its own activity, under the Turn that launched it, shown there as one compact line that opens its detail in the side panel's Subagents tab. Provider-native or delegated ([provider subagents](specs/provider-subagents.md); T3 Code: subagent node). |
 
