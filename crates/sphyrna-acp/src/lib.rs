@@ -19,7 +19,7 @@ pub use permission::{
     PermissionOption, PermissionRequest, permission_cancelled, permission_request,
     permission_selected,
 };
-pub use session::{Agent, ConfigOption, ConfigValue, PromptWrite, Session};
+pub use session::{Agent, ConfigOption, ConfigValue, HttpMcpServer, PromptWrite, Session};
 pub use session_update::{
     AvailableCommand, PlanEntry, SessionUpdate, ToolCall, ToolCalls, session_update,
 };

@@ -553,8 +553,8 @@ its public entry and the modules listed after it.
 
 | Module | Owns |
 | --- | --- |
-| `connection` | `Connection`: the owned agent process, JSON-RPC requests, replies, notifications and agent requests with their ids kept as sent, idle output and process exit |
-| `session` | `initialize`, opening and loading a session, acknowledged settings, the prompt and its cancel |
+| `connection` | `Connection`: the owned agent process and its root process, JSON-RPC requests, replies, notifications and agent requests with their ids kept as sent, agent endpoint credentials scrubbed from every frame read, idle output and process exit |
+| `session` | `initialize`, opening and loading a session with its HTTP MCP servers (`HttpMcpServer`), acknowledged settings, the prompt and its cancel |
 | `session_update` | Reading `session/update` notifications and keeping each tool call whole across partial changes |
 | `permission` | Reading `session/request_permission` and building its responses |
 | `elicitation` | Reading a form `elicitation/create` request into its fields and building its responses |

@@ -3700,6 +3700,7 @@ dependencies = [
  "base64 0.22.1",
  "serde_json",
  "sphyrna-acp",
+ "sphyrna-agent-endpoint",
  "sphyrna-contracts",
  "sphyrna-engine",
  "sphyrna-provider",

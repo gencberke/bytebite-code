@@ -4,7 +4,7 @@ use sphyrna_acp::{
     permission_cancelled, permission_selected,
 };
 use sphyrna_contracts::{ApprovalOption, Question, QuestionAnswer, QuestionOption};
-use sphyrna_provider::protocol::ProviderEvent;
+use sphyrna_provider::{is_agent_tool, protocol::ProviderEvent};
 
 /// Antigravity 1.5.20 asks its questions as a form (`ask_question`, observed).
 /// A choice field `q1` may come with a text field `q1_other` for an answer of
@@ -151,10 +151,13 @@ pub(crate) fn form(native_id: &Value, form: &FormElicitation) -> Option<(Pending
     ))
 }
 
+/// `agent_tools` says the conversation has the app's agent endpoint, whose
+/// own tools are allowed once without a Request in every mode (GEN-300).
 pub(crate) fn normalize(
     native_id: &Value,
     request: &PermissionRequest,
     full_access: bool,
+    agent_tools: bool,
 ) -> Result<Normalized, String> {
     let reference = reference(native_id);
     let native_id = native_id.clone();
@@ -217,7 +220,13 @@ pub(crate) fn normalize(
             .map(|option| option.id.clone())
     };
     let (allow, deny) = (option("allow_once"), option("reject_once"));
-    if full_access && let Some(allow) = allow {
+    let own_tool = agent_tools
+        && tool["name"]
+            .as_str()
+            .is_some_and(|name| is_agent_tool(name, "mcp_", "_"));
+    if (full_access || own_tool)
+        && let Some(allow) = allow
+    {
         return Ok(Normalized::Allow(allow));
     }
     let mut options = vec![];
@@ -410,7 +419,7 @@ mod tests {
     #[test]
     fn an_approval_offers_only_single_use_answers() {
         let Normalized::Ask(pending, event) =
-            normalize(&json!("1"), &write_request(), false).unwrap()
+            normalize(&json!("1"), &write_request(), false, false).unwrap()
         else {
             panic!("manual mode asks the user");
         };
@@ -444,7 +453,7 @@ mod tests {
     #[test]
     fn full_access_allows_once_and_never_always() {
         assert!(matches!(
-            normalize(&json!(2), &write_request(), true).unwrap(),
+            normalize(&json!(2), &write_request(), true, false).unwrap(),
             Normalized::Allow(option) if option == "allow"
         ));
         let always_only = request(
@@ -452,7 +461,8 @@ mod tests {
             json!([{"optionId":"always","name":"Always","kind":"allow_always"},
                    {"optionId":"deny","name":"Deny","kind":"reject_once"}]),
         );
-        let Normalized::Ask(pending, _) = normalize(&json!(3), &always_only, true).unwrap() else {
+        let Normalized::Ask(pending, _) = normalize(&json!(3), &always_only, true, false).unwrap()
+        else {
             panic!("without an allow-once option the user is asked");
         };
         assert!(pending.approval("allow").is_err());
@@ -467,7 +477,8 @@ mod tests {
                    {"optionId":"c-blue","name":"","kind":"allow_once"}]),
         );
         // Full access never answers a question.
-        let Normalized::Ask(pending, event) = normalize(&json!("q"), &question, true).unwrap()
+        let Normalized::Ask(pending, event) =
+            normalize(&json!("q"), &question, true, false).unwrap()
         else {
             panic!("a question waits for the user");
         };

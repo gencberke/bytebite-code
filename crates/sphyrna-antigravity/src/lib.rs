@@ -13,13 +13,13 @@ mod tool_item;
 mod turn;
 
 use async_trait::async_trait;
-use sphyrna_acp::{CallFailure, ConfigOption, Connection};
+use sphyrna_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer};
 use sphyrna_contracts::{
     InteractionMode, ModelSelection, PermissionLevel, ProviderAvailability, ProviderCapabilities,
     ProviderCompatibility, WorkModeCatalog, WorkModeInfo, WorkModes,
 };
 use sphyrna_provider::{
-    AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
+    AGENT_SERVER, AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
     execution::{FollowupSettings, PromptGuard, RuntimeReuseKey},
     protocol::{Outcome, ProviderEvent},
@@ -381,6 +381,9 @@ impl Provider for AntigravityProvider {
             None,
         )
         .await?;
+        if let Some(grant) = &launch.agent_endpoint {
+            grant.origin.bind(connection.root_process());
+        }
         Ok(Box::new(AttachedRuntime {
             connection,
             launch,
@@ -435,6 +438,21 @@ impl AttachedRuntime {
         })
     }
 
+    /// The app's agent endpoint as this runtime's one MCP server (GEN-300).
+    /// Each runtime opens its conversation once, so a reused runtime never
+    /// receives it again.
+    fn agent_servers(&self) -> Vec<HttpMcpServer> {
+        self.launch
+            .agent_endpoint
+            .iter()
+            .map(|grant| HttpMcpServer {
+                name: AGENT_SERVER.into(),
+                url: grant.url.clone(),
+                headers: vec![("Authorization".into(), grant.authorization.clone())],
+            })
+            .collect()
+    }
+
     /// Initialize, open the conversation and apply the launch settings.
     async fn open(&mut self) -> Result<(), String> {
         let agent = self
@@ -455,12 +473,13 @@ impl AttachedRuntime {
                 self.version
             ));
         }
+        let servers = self.agent_servers();
         match self.launch.conversation_reference.clone() {
             Some(reference) => {
                 // A failed load never falls back to a new conversation.
                 self.options = self
                     .connection
-                    .load_session(&reference, &self.launch.workspace)
+                    .load_session(&reference, &self.launch.workspace, &servers)
                     .await
                     .map_err(|failure| match failure {
                         CallFailure::Refused(message) => {
@@ -473,7 +492,7 @@ impl AttachedRuntime {
             None => {
                 let session = self
                     .connection
-                    .new_session(&self.launch.workspace)
+                    .new_session(&self.launch.workspace, &servers)
                     .await
                     .map_err(|failure| match failure {
                         CallFailure::Refused(message) => {

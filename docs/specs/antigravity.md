@@ -55,14 +55,20 @@ workspace. Every launch:
    client capabilities, the form elicitation capability, and the app's name
    and version as `clientInfo`;
 2. verifies protocol version 1 and `loadSession: true` in the reply;
-3. opens the conversation with `session/new {cwd, mcpServers: []}` for a
-   first Turn, or `session/load {sessionId, cwd, mcpServers: []}` for a
-   replacement runtime;
+3. opens the conversation with `session/new {cwd, mcpServers}` for a
+   first Turn, or `session/load {sessionId, cwd, mcpServers}` for a
+   replacement runtime; `mcpServers` holds the app's
+   [agent endpoint](session-delegation.md#agent-endpoint) as an HTTP server
+   with the attachment's credential header when the endpoint is running, and
+   is empty otherwise;
 4. applies the Turn's model, thinking level and mode with
    `session/set_config_option`, and waits for each reply to report the
    requested value before the prompt is written.
 
 The user's normal Antigravity setup (skills, MCP servers, settings) is loaded.
+A permission request for one of the endpoint's own tools
+(`mcp_bytebite-code_<tool>`) is allowed once without a Request in every mode,
+and the adapter scrubs the credential from everything the agent prints.
 The adapter passes no `--dangerously-skip-permissions` flag.
 
 A ready runtime serves compatible Turns of the same Session under the

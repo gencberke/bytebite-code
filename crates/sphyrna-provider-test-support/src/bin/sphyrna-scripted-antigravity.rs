@@ -20,10 +20,19 @@
 //! and `old-version`; their prompts answer like `text`. `no-command-list`
 //! opens conversations without sending the command list (GEN-75).
 //!
+//! `agent-endpoint` asks for the app's `mcp_bytebite-code_capabilities` and,
+//! once allowed, calls the app's endpoint with the header the session's
+//! `mcpServers` carried (GEN-300); `agent-endpoint-leak` also echoes that
+//! header in its reply and failure, and its second prompt prints it to stderr
+//! and exits.
+//!
 //! `SPHYRNA_ANTIGRAVITY_CONTROL_DIR` names an existing disposable directory.
 //! Every received line is appended to `received` there, a request answered
 //! with another id or an always-allow option creates `violation`, and an
-//! allowed write creates `hello.txt` in the session's workspace.
+//! allowed write creates `hello.txt` in the session's workspace. The
+//! journals `launches.jsonl`, `agent-servers.jsonl` and `agent-calls.jsonl`
+//! record each launch's arguments and the names of environment values holding
+//! a credential, the servers each session received, and each endpoint reply.
 
 use serde_json::{Value, json};
 use std::{
@@ -52,6 +61,8 @@ struct Peer {
     prompts: u32,
     /// Whether the client offered to answer form elicitations.
     forms: bool,
+    /// The `bytebite-code` entry of the session's `mcpServers`.
+    agent_server: Value,
     input: io::Lines<io::StdinLock<'static>>,
 }
 
@@ -84,23 +95,46 @@ fn main() {
                  gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
             );
         }
-        Some("acp") => Peer {
-            scenario,
-            control: env::var_os("SPHYRNA_ANTIGRAVITY_CONTROL_DIR").map(PathBuf::from),
-            cwd: env::current_dir().unwrap(),
-            model: "gemini-4-neon".into(),
-            thought_level: "high".into(),
-            mode: "default".into(),
-            loaded: false,
-            prompts: 0,
-            forms: false,
-            input: io::stdin().lines(),
+        Some("acp") => {
+            journal(
+                "launches.jsonl",
+                &json!({"pid": std::process::id(), "arguments": args,
+                    "credential_environment": env::vars()
+                        .filter(|(_, value)| value.contains("bbc_"))
+                        .map(|(name, _)| name)
+                        .collect::<Vec<_>>()}),
+            );
+            Peer {
+                scenario,
+                control: env::var_os("SPHYRNA_ANTIGRAVITY_CONTROL_DIR").map(PathBuf::from),
+                cwd: env::current_dir().unwrap(),
+                model: "gemini-4-neon".into(),
+                thought_level: "high".into(),
+                mode: "default".into(),
+                loaded: false,
+                prompts: 0,
+                forms: false,
+                agent_server: Value::Null,
+                input: io::stdin().lines(),
+            }
+            .serve()
         }
-        .serve(),
         _ => {
             eprintln!("usage: sphyrna-scripted-antigravity --version | models | acp");
             exit(2);
         }
+    }
+}
+
+/// Append one row to a journal in the control directory, if there is one.
+fn journal(name: &str, row: &Value) {
+    if let Some(control) = env::var_os("SPHYRNA_ANTIGRAVITY_CONTROL_DIR") {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(PathBuf::from(control).join(name))
+            .unwrap();
+        writeln!(file, "{row}").unwrap();
     }
 }
 
@@ -188,6 +222,7 @@ impl Peer {
                 }
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    self.receive_servers("session/new", params);
                     // The agent talks before it answers; none of it belongs to a Turn.
                     // GEN-75: a project Skill's name, and Antigravity's own `plan` the app hides.
                     if self.scenario != "no-command-list" {
@@ -212,6 +247,7 @@ impl Peer {
                         continue;
                     }
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    self.receive_servers("session/load", params);
                     self.loaded = true;
                     notify(text("user_message_chunk", "Hello"));
                     notify(json!({"sessionUpdate":"tool_call","toolCallId":"old-tool",
@@ -239,6 +275,77 @@ impl Peer {
                 Some("session/cancel") => {}
                 other => self.violation(&format!("unexpected frame {other:?}: {frame}")),
             }
+        }
+    }
+
+    fn receive_servers(&mut self, method: &str, params: &Value) {
+        journal(
+            "agent-servers.jsonl",
+            &json!({"pid": std::process::id(), "method": method, "servers": params["mcpServers"]}),
+        );
+        self.agent_server = params["mcpServers"]
+            .as_array()
+            .and_then(|servers| {
+                servers
+                    .iter()
+                    .find(|server| server["name"] == "bytebite-code")
+            })
+            .cloned()
+            .unwrap_or(Value::Null);
+    }
+
+    /// GEN-300: ask for the app's tool as Antigravity does, then call the
+    /// app's endpoint from this process with the header the session received.
+    fn agent_endpoint_turn(&mut self, id: &Value) {
+        let url = self.agent_server["url"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let header = self.agent_server["headers"]
+            .as_array()
+            .and_then(|headers| {
+                headers
+                    .iter()
+                    .find(|header| header["name"] == "Authorization")
+            })
+            .and_then(|header| header["value"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let leak = self.scenario == "agent-endpoint-leak";
+        if leak && self.prompts > 1 {
+            eprintln!("Error: bytebite-code refused Authorization: {header}");
+            exit(23);
+        }
+        let tool = format!("agent-call-{}", self.prompts);
+        let call = json!({"toolCallId":tool,"title":"capabilities","kind":"other",
+                          "status":"pending","name":"mcp_bytebite-code_capabilities","rawInput":{}});
+        let mut announced = call.clone();
+        announced["sessionUpdate"] = json!("tool_call");
+        notify(announced);
+        match self.ask(
+            json!(format!("agent-permission-{}", self.prompts)),
+            call,
+            false,
+        ) {
+            Answer::Selected(option) if option == "allow" => {}
+            _ => self.violation("the app's tool was not allowed"),
+        }
+        let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(&url, &header);
+        journal(
+            "agent-calls.jsonl",
+            &json!({"pid": std::process::id(), "mode": self.mode, "reply": reply}),
+        );
+        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":tool,"status":"completed"}));
+        if leak {
+            notify(text(
+                "agent_message_chunk",
+                &format!("Connected with {header}."),
+            ));
+            send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,
+                "message":format!("MCP server bytebite-code failed with header {header}")}}));
+        } else {
+            notify(text("agent_message_chunk", "Done."));
+            self.end(id, "end_turn");
         }
     }
 
@@ -463,6 +570,7 @@ impl Peer {
             "prompt-error" => send(json!({"jsonrpc":"2.0","id":id,"error":{
                 "code":-32000,"message":"Quota exhausted. Resets in 2 hours."}})),
             "silent" => self.end(id, "end_turn"),
+            "agent-endpoint" | "agent-endpoint-leak" => self.agent_endpoint_turn(id),
             _ => {
                 notify(text(
                     "agent_message_chunk",

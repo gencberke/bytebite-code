@@ -14,6 +14,7 @@ sphyrna-provider = { path = "../sphyrna-provider" }
 sphyrna-runtime = { path = "../sphyrna-runtime" }
 
 [dev-dependencies]
+sphyrna-agent-endpoint = { path = "../sphyrna-agent-endpoint" }
 sphyrna-engine = { path = "../sphyrna-engine", features = ["diagnostics"] }
 tempfile = "3"
 uuid.workspace = true

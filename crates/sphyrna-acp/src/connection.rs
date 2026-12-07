@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 use sphyrna_provider::{
-    RuntimeRegistry,
+    RootProcess, RuntimeRegistry,
     execution::{PromptGuard, PromptReadiness},
+    redact_agent_credential_bytes,
 };
 use sphyrna_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
@@ -308,6 +309,12 @@ impl Connection {
         format!("{} runtime exited", self.agent)
     }
 
+    /// The agent's root process, which an agent endpoint grant names as the
+    /// one process allowed to present its credential (GEN-300).
+    pub fn root_process(&self) -> RootProcess {
+        self.job.root.root_process()
+    }
+
     pub fn root_exited(&self) -> bool {
         self.job.root_exited()
     }
@@ -387,11 +394,14 @@ impl Connection {
     }
 }
 
-/// Classify one line. A blank line carries nothing.
+/// Classify one line. A blank line carries nothing. An agent endpoint
+/// credential the agent echoes is scrubbed first, so none reaches history,
+/// failure detail or a log (GEN-300).
 fn decode(agent: &str, bytes: &[u8]) -> Result<Option<Incoming>, String> {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
+    let bytes = &*redact_agent_credential_bytes(bytes);
     let protocol = |problem: &str| format!("{agent} protocol: {problem}");
     let frame: Value = serde_json::from_slice(bytes)
         .map_err(|error| protocol(&format!("invalid JSON: {error}")))?;

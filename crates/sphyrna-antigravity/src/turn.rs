@@ -94,6 +94,7 @@ pub(crate) async fn run_turn(
         session: &session,
         workspace: &attached.launch.workspace,
         full_access: settings.mode.answers_approvals(),
+        agent_tools: attached.launch.agent_endpoint.is_some(),
         events,
         streams: Streams::default(),
         tools: ToolCalls::default(),
@@ -122,6 +123,9 @@ struct Turn<'a> {
     session: &'a str,
     workspace: &'a Path,
     full_access: bool,
+    /// Whether this runtime's conversation has the app's agent endpoint,
+    /// whose own tools never ask (GEN-300).
+    agent_tools: bool,
     events: &'a mpsc::UnboundedSender<ProviderEvent>,
     streams: Streams,
     tools: ToolCalls,
@@ -508,7 +512,7 @@ impl Turn<'_> {
         if request.session != self.session {
             return connection.refuse(id).await;
         }
-        match request::normalize(id, &request, self.full_access)? {
+        match request::normalize(id, &request, self.full_access, self.agent_tools)? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
             Normalized::Ask(pending, event) => {
                 // The approval points at its tool call, so that item comes first.
@@ -838,6 +842,7 @@ mod tests {
             session: "sess-1",
             workspace,
             full_access: false,
+            agent_tools: false,
             events: &events,
             streams: Streams::default(),
             tools: ToolCalls::default(),

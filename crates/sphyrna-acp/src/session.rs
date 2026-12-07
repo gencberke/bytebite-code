@@ -26,6 +26,43 @@ impl Agent {
     }
 }
 
+/// An MCP server the agent reaches over Streamable HTTP, sending `headers`
+/// on every request. A header value may be a credential, so `Debug` names
+/// the headers without their values.
+#[derive(Clone)]
+pub struct HttpMcpServer {
+    pub name: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
+impl HttpMcpServer {
+    fn wire(&self) -> Value {
+        let headers: Vec<Value> = self
+            .headers
+            .iter()
+            .map(|(name, value)| json!({"name": name, "value": value}))
+            .collect();
+        json!({"type": "http", "name": self.name, "url": self.url, "headers": headers})
+    }
+}
+
+impl std::fmt::Debug for HttpMcpServer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let headers: Vec<&str> = self.headers.iter().map(|(name, _)| name.as_str()).collect();
+        formatter
+            .debug_struct("HttpMcpServer")
+            .field("name", &self.name)
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .finish()
+    }
+}
+
+fn wire_servers(servers: &[HttpMcpServer]) -> Value {
+    servers.iter().map(HttpMcpServer::wire).collect()
+}
+
 /// A session opened by `session/new`.
 pub struct Session {
     pub id: String,
@@ -97,11 +134,16 @@ impl Connection {
         })
     }
 
-    pub async fn new_session(&mut self, cwd: &Path) -> Result<Session, CallFailure> {
+    /// Open a new session with `servers` as its MCP servers.
+    pub async fn new_session(
+        &mut self,
+        cwd: &Path,
+        servers: &[HttpMcpServer],
+    ) -> Result<Session, CallFailure> {
         let reply = self
             .call(
                 "session/new",
-                json!({"cwd": cwd.to_string_lossy(), "mcpServers": []}),
+                json!({"cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)}),
                 SESSION_LIMIT,
             )
             .await?;
@@ -117,17 +159,19 @@ impl Connection {
         })
     }
 
-    /// Reopen a saved session. The agent replays its history as updates before
-    /// it replies; they are dropped here and never become new history.
+    /// Reopen a saved session with `servers` as its MCP servers. The agent
+    /// replays its history as updates before it replies; they are dropped here
+    /// and never become new history.
     pub async fn load_session(
         &mut self,
         session: &str,
         cwd: &Path,
+        servers: &[HttpMcpServer],
     ) -> Result<Vec<ConfigOption>, CallFailure> {
         let reply = self
             .call(
                 "session/load",
-                json!({"sessionId": session, "cwd": cwd.to_string_lossy(), "mcpServers": []}),
+                json!({"sessionId": session, "cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)}),
                 SESSION_LIMIT,
             )
             .await?;
