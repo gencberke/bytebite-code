@@ -180,7 +180,11 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     following = useRef(first === 'latest'),
     // Cursors already read without reader input: a read that adds nothing or fails is not repeated
     // until the reader scrolls (the GEN-159 edge rule, applied to nested edges and gaps).
-    readInView = useRef(new Set<string>())
+    readInView = useRef(new Set<string>()),
+    // Looks at the rows in view again. A read that settles after its rows were drawn found the
+    // look its new shape prompted still reading, and nothing else may prompt another where no
+    // layout observes the rows, such as a delegated child's Turns (sixth outside review).
+    inspectAgain = useRef<() => void>(undefined)
   const load = useCallback(
     async (window: HistoryWindow, silent?: 'gap' | 'live') => {
       if (running.current) return
@@ -205,6 +209,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         if (current === generation.current) {
           running.current = false
           setPending(undefined)
+          inspectAgain.current?.()
         }
       }
     },
@@ -337,8 +342,10 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     root.addEventListener('scroll', scroll, { passive: true })
     root.addEventListener('wheel', wheel, { passive: true })
     const unobserve = layout?.observe(() => inspect(0, true))
+    inspectAgain.current = () => inspect(0, true)
     inspect(0, true)
     return () => {
+      inspectAgain.current = undefined
       root.removeEventListener('scroll', scroll)
       root.removeEventListener('wheel', wheel)
       unobserve?.()

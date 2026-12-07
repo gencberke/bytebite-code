@@ -228,6 +228,12 @@ export class SessionController {
     return this.retainedHistoryBudget
   }
   readonly historyReads = new HistoryReadPool()
+  /**
+   * What the delegated children's histories retain, apart from the open Session's: a child read in
+   * the Subagents tab never pushes the parent's timeline past its limit, and the parent's history
+   * opening again never leaves a child counted against a budget it replaced (sixth outside review).
+   */
+  private readonly childHistoryBudget = new HistoryCacheBudget()
   /** The delegated children's own histories, read in the Subagents tab (GEN-69). */
   readonly childHistories = new DelegatedChildHistories((sessionId, failed) => {
     const epoch = this.state.snapshot?.epoch
@@ -236,7 +242,7 @@ export class SessionController {
       this.source.historyReader,
       epoch,
       sessionId,
-      this.historyBudget,
+      this.childHistoryBudget,
       this.historyReads,
       () => {},
       () => {},

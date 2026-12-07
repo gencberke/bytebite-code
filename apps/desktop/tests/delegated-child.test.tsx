@@ -378,3 +378,77 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.equal(app.controller.read().selected, child.id, 'Open Session opens the child')
   assert.equal(sidebarRow(child.id), null, 'and the child stays off the sidebar')
 })
+
+test("a delegated child's later Turns load in the Subagents tab, on a budget apart from its parent's", async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const parent = engine.addSession('parent', {
+    status: 'working',
+    summary: { title: 'Queue work', workspace: '/projects/queue', provider: 'Codex', runningDelegatedTasks: 1 }
+  })
+  // Five settled Turns: more than one window of the child's history, and short enough to fit
+  // the panel without scrolling.
+  const child = engine.addSession('child', {
+    turns: 5,
+    summary: {
+      title: 'Review',
+      workspace: '/projects/queue',
+      provider: 'Claude',
+      providerInstance: 'claude',
+      createdBySessionId: parent.id,
+      delegatedBy: { parentSessionId: parent.id, taskId: 'task-1' }
+    }
+  })
+  const parentTurn = engine.latestTurn(parent.id)!
+  engine.items.set(parentTurn.id, [
+    historyItem(parent.id, parentTurn.id, 'entry', 1, {
+      kind: 'subagent',
+      completed: false,
+      subagent: {
+        origin: 'delegated',
+        taskId: 'task-1',
+        childSessionId: child.id,
+        providerInstance: 'claude',
+        provider: 'Claude',
+        state: 'running',
+        title: 'Review',
+        background: false,
+        startedAtMs: Date.now(),
+        unreported: []
+      }
+    })
+  ])
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(parent.id)
+    await settle()
+  })
+  const parentRetained = app.controller.historyBudget.usage()
+  const line = ui.container.querySelector('[data-slot="child-work-row"][data-child-id="entry"]')!
+  await ui.act(async () => {
+    line.querySelector('button')!.click()
+    await settle()
+  })
+  await ui.act(async () => {
+    for (let step = 0; step < 4; step++) await settle()
+  })
+  const read = new Set(
+    engine.calls
+      .filter((call) => call.name === 'read_turn_items' && call.args.sessionId === child.id)
+      .map((call) => call.args.turnId)
+  )
+  assert.deepEqual(
+    [...read].sort(),
+    ['child-t1', 'child-t2', 'child-t3', 'child-t4', 'child-t5'],
+    "every Turn of the child's is read once its earlier ones show"
+  )
+  assert.deepEqual(
+    app.controller.historyBudget.usage(),
+    parentRetained,
+    "the child's history counts against a budget of its own, never the parent timeline's"
+  )
+})

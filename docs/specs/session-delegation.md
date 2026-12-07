@@ -745,7 +745,10 @@ open:
   counts the child's own Requests only; at depth 1 there is nothing below.
 - **The panel.** The Subagents tab reads the child Session's own Turns page
   by page and each Turn's work as that Turn reads it, never the parent's
-  subagent activity. Open Session selects the child while it exists.
+  subagent activity. It reads later Turns as the last one shown comes
+  into reach and releases those far out of view, and what it keeps counts
+  against a history budget of its own, never the parent timeline's (sixth
+  outside review). Open Session selects the child while it exists.
 - **The line** has the child's provider mark and the task's title alone,
   with no kind and no role before it (owner, 2026-12-07: "No need to write
   Task"); so has the end line that opens a delivery Turn, which truncates a
