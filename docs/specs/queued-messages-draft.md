@@ -67,7 +67,8 @@ Queue dispatch atomically removes the head and creates its Turn and opening
 Item before starting the provider. A user entry opens with its message. A
 Codex task continuation opens with a task notice. The engine appends that
 entry with the confirmed task exit, captures the latest Turn's model, effort
-and work modes, and reads the bounded task output when it dispatches. The entry
+and work modes (a mode the provider no longer offers becomes its default, as
+in a stored queue), and reads the bounded task output when it dispatches. The entry
 honors queue holds and can be removed before dispatch. It starts as a whole
 Turn and is unavailable for steering. A crash after dispatch leaves an
 interrupted Turn and pauses any remaining entries. The dispatched entry is

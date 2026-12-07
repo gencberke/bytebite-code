@@ -1,6 +1,7 @@
 use super::{ProviderRegistry, State, id};
 use sphyrna_contracts::{
-    DraftState, EntityUpdate, InteractionMode, PermissionLevel, SessionSummary, Setting, WorkModes,
+    DraftState, EntityUpdate, InteractionMode, PermissionLevel, QueuedMessage, SessionSummary,
+    Setting, WorkModeCatalog, WorkModes,
 };
 use std::collections::BTreeMap;
 
@@ -58,30 +59,50 @@ pub(super) fn offered(providers: &ProviderRegistry, summary: &mut SessionSummary
     else {
         return;
     };
-    let offers = |modes: &WorkModes| {
-        catalog
-            .runtime_modes
-            .iter()
-            .any(|mode| mode.id == modes.runtime_mode)
-            && (modes.interaction_mode != InteractionMode::Plan || catalog.supports_plan)
-    };
     if summary
         .next_work_modes
         .as_ref()
-        .is_some_and(|modes| !offers(modes))
+        .is_some_and(|modes| !offers(&catalog, modes))
     {
         summary.next_work_modes = Some(catalog.default_modes.clone());
     }
     for entry in &mut summary.queue.entries {
-        if entry
-            .work_modes
-            .as_ref()
-            .is_some_and(|modes| !offers(modes))
-        {
-            entry.work_modes = Some(catalog.default_modes.clone());
-            if let Some(label) = catalog.label(&catalog.default_modes) {
-                entry.runtime_mode = label;
-            }
+        offered_by(&catalog, entry);
+    }
+}
+
+/// A queued entry the engine adds itself, read against what its provider offers now as
+/// `offered` reads a stored queue, so the queue never holds it as a mode no longer supported.
+pub(super) fn offered_entry(
+    providers: &ProviderRegistry,
+    instance: &str,
+    entry: &mut QueuedMessage,
+) {
+    if let Some(catalog) = providers
+        .adapter(instance)
+        .and_then(|provider| provider.work_mode_catalog())
+    {
+        offered_by(&catalog, entry);
+    }
+}
+
+fn offers(catalog: &WorkModeCatalog, modes: &WorkModes) -> bool {
+    catalog
+        .runtime_modes
+        .iter()
+        .any(|mode| mode.id == modes.runtime_mode)
+        && (modes.interaction_mode != InteractionMode::Plan || catalog.supports_plan)
+}
+
+fn offered_by(catalog: &WorkModeCatalog, entry: &mut QueuedMessage) {
+    if entry
+        .work_modes
+        .as_ref()
+        .is_some_and(|modes| !offers(catalog, modes))
+    {
+        entry.work_modes = Some(catalog.default_modes.clone());
+        if let Some(label) = catalog.label(&catalog.default_modes) {
+            entry.runtime_mode = label;
         }
     }
 }

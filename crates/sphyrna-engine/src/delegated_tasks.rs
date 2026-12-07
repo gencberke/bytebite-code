@@ -16,7 +16,7 @@
 //! the result leaves its entry, and an entry left empty leaves the queue.
 use super::history_store::AgentRecords;
 use super::provider_continuation::hold_reason;
-use super::{Engine, State, history_canonical, id, now};
+use super::{Engine, State, default_runtime_mode, history_canonical, id, now};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::agent_calls::{AgentIsolation, AgentTaskRole};
@@ -714,8 +714,25 @@ impl Engine {
                 entry.text = notice(&titles);
                 entry.id.clone()
             }
+            // The parent's next model selection and work modes, as the
+            // user's next message takes them, in modes its provider offers.
             None => {
-                let entry = QueuedMessage {
+                let instance = &summary.provider_instance;
+                let catalog = state
+                    .providers
+                    .adapter(instance)
+                    .and_then(|provider| provider.work_mode_catalog());
+                let work_modes = summary.next_work_modes.clone().or_else(|| {
+                    catalog
+                        .as_ref()
+                        .map(|catalog| catalog.default_modes.clone())
+                });
+                let runtime_mode = work_modes
+                    .as_ref()
+                    .zip(catalog.as_ref())
+                    .and_then(|(modes, catalog)| catalog.label(modes))
+                    .unwrap_or_else(|| latest.runtime_mode.clone());
+                let mut entry = QueuedMessage {
                     skills: None,
                     id: id(),
                     background_task_id: None,
@@ -723,10 +740,14 @@ impl Engine {
                     delegated_task_ids: Some(vec![task.id.clone()]),
                     text: notice(std::slice::from_ref(&task.title)),
                     attachments: None,
-                    work_modes: latest.work_modes.clone(),
-                    model_selection: latest.model_selection.clone(),
-                    runtime_mode: latest.runtime_mode.clone(),
+                    work_modes,
+                    model_selection: summary
+                        .next_model_selection
+                        .clone()
+                        .unwrap_or_else(|| latest.model_selection.clone()),
+                    runtime_mode,
                 };
+                default_runtime_mode::offered_entry(&state.providers, instance, &mut entry);
                 let entry_id = entry.id.clone();
                 summary.queue.entries.push(entry);
                 entry_id

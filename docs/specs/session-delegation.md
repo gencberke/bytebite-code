@@ -557,8 +557,11 @@ where the rules above leave a detail open:
   show as stopped), result, failure and end time and is completed.
 - **The delivery entry.** A result joins the parent's first delivery entry
   that has not started, wherever it stands in the queue, or a new one at the
-  end, which takes the parent's latest Turn's model selection and work
-  modes. Its visible text, and the opening notice of the Turn it starts,
+  end, which takes the parent's next model selection and work modes as the
+  user's next message takes them (those chosen for its next Turn, else the
+  latest Turn's model and the provider's default modes), in modes its
+  provider still offers, so a mode the provider dropped never holds it
+  (fifth outside review). Its visible text, and the opening notice of the Turn it starts,
   is "Delegated task ended: `<title>`" or "Delegated tasks ended:
   `<title>`, `<title>`". The delivery Turn is a provider-origin Turn like a
   background task's; the Turn records no task IDs (the tasks record their

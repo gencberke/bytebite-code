@@ -420,6 +420,146 @@ async fn a_failed_childs_error_leads_and_a_long_result_points_to_its_session() {
     assert!(prompts[0].len() < 1_000);
 }
 
+/// A delivery Turn runs with the parent's latest model selection and work
+/// modes, those the user chose for its next Turn while the child worked,
+/// not those of the Turn that delegated (fifth outside review).
+#[tokio::test]
+async fn a_delivery_takes_the_parents_next_model_and_modes() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:child", "Child")])
+        .await;
+    fixture.configure(&parent, modes("full"));
+    let revision = {
+        let state = fixture.engine.0.lock_state().unwrap();
+        provider_checks::session_catalog(&state, &state.sessions[&parent].summary)
+            .unwrap()
+            .1
+            .to_string()
+    };
+    fixture.accept(Command::ConfigureSessionModel {
+        command_id: id(),
+        session_id: parent.clone(),
+        expected_provider_instance: "default".into(),
+        expected_catalog_revision: revision,
+        model_selection: ModelSelection {
+            provider: "Peer".into(),
+            model: "model-b".into(),
+            effort: None,
+        },
+    });
+    fixture.script.release("hold:child");
+    fixture
+        .until_delivery(&parent, &tasks[0].task_id, DeliveryState::Delivered)
+        .await;
+    fixture.settled(&parent, 1).await;
+    let state = fixture.engine.0.lock_state().unwrap();
+    let delivery = state.sessions[&parent].detail.turns.last().unwrap();
+    assert_eq!(delivery.work_modes, Some(modes("full")));
+    assert_eq!(delivery.runtime_mode, "full");
+    assert_eq!(delivery.model_selection.model, "model-b");
+}
+
+/// A parent whose Turn ran in a mode its provider no longer offers after a
+/// restart (OpenCode keeping only Full access, D-76) gets its delivery in
+/// the mode it continues in, so Resume delivers the result instead of
+/// holding it as a mode no longer supported (fifth outside review).
+#[tokio::test]
+async fn a_delivery_queued_after_its_parents_mode_was_dropped_still_starts() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (parent, token) = fixture.session_in("edits", "hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 1).await;
+    fixture.engine.shutdown().await;
+    drop(fixture);
+
+    let fixture = fixture_offering(
+        workspace.path(),
+        Some(store.path()),
+        &RELAUNCHED,
+        Some("edits"),
+    );
+    fixture.checked().await;
+    let queue = fixture.queue_of(&parent);
+    assert_eq!(queue.entries.len(), 1);
+    assert_eq!(queue.entries[0].work_modes, Some(modes("safe")));
+    assert_eq!(queue.entries[0].runtime_mode, "safe");
+    fixture.resume(&parent);
+    fixture
+        .until_delivery(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+    fixture.settled(&parent, 2).await;
+    assert_eq!(fixture.delivery_prompts().len(), 1);
+}
+
+/// A background task's continuation repeats the latest Turn's settings, as
+/// the queued messages spec says, but never a mode the provider no longer
+/// offers, so the queue cannot hold it as unsupported.
+#[tokio::test]
+async fn a_background_continuation_never_carries_a_dropped_mode() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (session, _) = fixture.session_in("edits", "quick").await;
+    fixture.settled(&session, 1).await;
+    fixture.engine.shutdown().await;
+    drop(fixture);
+
+    let fixture = fixture_offering(
+        workspace.path(),
+        Some(store.path()),
+        &RELAUNCHED,
+        Some("edits"),
+    );
+    fixture.checked().await;
+    let mut state = fixture.engine.0.lock_state().unwrap();
+    fixture
+        .engine
+        .load_latest_turn(&mut state, &session)
+        .unwrap();
+    let record = BackgroundTaskRecord {
+        generation: "generation".into(),
+        provider_id: "task".into(),
+        task: BackgroundTask {
+            id: "task".into(),
+            turn_id: None,
+            item_id: None,
+            kind: BackgroundTaskKind::Command,
+            label: "build".into(),
+            started_at_ms: 0,
+            state: BackgroundTaskState::Ended {
+                reason: BackgroundTaskEnd::Exited,
+                exit_code: Some(0),
+                at_ms: 0,
+            },
+            output_revision: "0".into(),
+            output_while_running: false,
+        },
+        output: BackgroundTaskOutput {
+            tail: String::new(),
+            revision: "0".into(),
+            dropped_bytes: "0".into(),
+        },
+    };
+    let Some(EntityUpdate::SessionChanged { session: summary }) =
+        crate::provider_continuation::enqueue(&state, &session, &record)
+    else {
+        panic!("no continuation queued");
+    };
+    let entry = summary.queue.entries.last().unwrap();
+    assert_eq!(entry.work_modes, Some(modes("safe")));
+    assert_eq!(entry.runtime_mode, "safe");
+}
+
 /// A parent, its child and the child's child, each with a Turn held
 /// working: the tasks, root first. Past the owner's depth 1, for the paths
 /// a deeper tree takes.

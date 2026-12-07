@@ -35,7 +35,10 @@ pub(super) fn enqueue(
     let latest = session.detail.turns.last()?;
     let mut summary = session.summary.clone();
     summary.queue = sphyrna_queue::without_stale_pause(&summary.queue);
-    summary.queue.entries.push(QueuedMessage {
+    // The latest Turn's settings (queued messages spec), in modes its
+    // provider still offers, so the queue never holds the entry for a mode
+    // no longer supported.
+    let mut entry = QueuedMessage {
         skills: None,
         id: id(),
         background_task_id: Some(record.task.id.clone()),
@@ -46,7 +49,13 @@ pub(super) fn enqueue(
         work_modes: latest.work_modes.clone(),
         model_selection: latest.model_selection.clone(),
         runtime_mode: latest.runtime_mode.clone(),
-    });
+    };
+    super::default_runtime_mode::offered_entry(
+        &state.providers,
+        &summary.provider_instance,
+        &mut entry,
+    );
+    summary.queue.entries.push(entry);
     if matches!(
         latest.status,
         TurnStatus::Stopping | TurnStatus::Interrupted | TurnStatus::Failed

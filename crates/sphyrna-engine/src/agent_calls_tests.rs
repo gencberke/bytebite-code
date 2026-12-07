@@ -46,6 +46,9 @@ struct Script {
     titles: Mutex<Vec<String>>,
     /// The text of every steer a steerable Turn applied.
     steers: Mutex<Vec<String>>,
+    /// A runtime mode the first instance no longer offers, as OpenCode
+    /// dropped all but Full access (D-76).
+    dropped_mode: Option<&'static str>,
 }
 
 impl Script {
@@ -117,6 +120,7 @@ impl Provider for Peer {
             runtime_modes: levels
                 .iter()
                 .copied()
+                .filter(|(id, _)| self.0.dropped_mode != Some(*id))
                 .map(|(id, level)| WorkModeInfo {
                     id: id.into(),
                     label: id.into(),
@@ -342,8 +346,19 @@ fn fixture_on(
     store: Option<&std::path::Path>,
     endpoint: &'static TestEndpoint,
 ) -> Fixture {
+    fixture_offering(workspace, store, endpoint, None)
+}
+
+/// As `fixture_on`, with the first instance no longer offering `dropped_mode`.
+fn fixture_offering(
+    workspace: &std::path::Path,
+    store: Option<&std::path::Path>,
+    endpoint: &'static TestEndpoint,
+    dropped_mode: Option<&'static str>,
+) -> Fixture {
     let script = Arc::new(Script {
         checked: store.is_some(),
+        dropped_mode,
         ..Script::default()
     });
     let mut providers =
