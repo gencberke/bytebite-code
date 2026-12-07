@@ -13,6 +13,8 @@ sphyrna-queue = { path = "../sphyrna-queue" }
 sphyrna-checkpoint = { path = "../sphyrna-checkpoint" }
 sphyrna-contracts = { path = "../sphyrna-contracts" }
 sphyrna-provider = { path = "../sphyrna-provider" }
+# The agent endpoint's origin check: which process holds a connection (GEN-300).
+sphyrna-runtime = { path = "../sphyrna-runtime" }
 tokio.workspace = true
 uuid.workspace = true
 libc = "0.2"

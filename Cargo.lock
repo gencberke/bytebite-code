@@ -3818,6 +3818,7 @@ dependencies = [
  "sphyrna-provider",
  "sphyrna-provider-test-support",
  "sphyrna-queue",
+ "sphyrna-runtime",
  "tempfile",
  "tokio",
  "uuid",

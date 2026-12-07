@@ -350,7 +350,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
 | `sphyrna-provider`  | The adapter trait, capabilities and adapter event vocabulary. | contracts |
 | `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
-| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, queue, provider, checkpoint |
+| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup only) |
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
@@ -391,7 +391,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
 | `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
-| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
+| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, the origin check against the runtime's root process, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
 | `agent_calls` | `Engine::agent_call`, the one place a credential is accepted (with the attachment-generation check) and a call answered, on a blocking thread | sessions, runtimes, provider checks, closing | nothing |
 | `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
@@ -470,7 +470,8 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
-| `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close; the agent endpoint grant a launch carries |
+| `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close |
+| `agent_endpoint` | The agent endpoint grant a launch carries, the root process its credential is accepted from, and the credential scrubbing every adapter applies to provider text |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `background_task` | Background task controls (Stop, output reads), their channel and the events adapters report |
 | `sign_in` | Running a provider's own sign-in in an instance's configuration directory |
@@ -489,7 +490,8 @@ its public entry and the modules listed after it.
 | `shell_path` | Background discovery of the login shell's PATH |
 | `probe` | Running an owned, bounded noninteractive probe |
 | `jsonl_transport` | Reading and writing bounded JSON lines, including stdout draining for live runtimes with no Turn |
-| `stderr_tail` | A bounded tail of a process's stderr |
+| `stderr_tail` | A bounded tail of a process's stderr, with agent endpoint credentials removed |
+| `connection_owner` | Whether a named process holds a loopback TCP connection, for the agent endpoint's origin check |
 | `provider_installation` | Which installer owns a provider's executable |
 | `sign_in` | Running a sign-in command as an owned job until it exits, is canceled or times out |
 | `bin/bytebite-code-launcher` | The launcher binary for owned jobs |

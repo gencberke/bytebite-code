@@ -1,6 +1,9 @@
 //! The agent endpoint credential's lifecycle against the real engine: issued
 //! when an attachment opens, accepted for its own Session only, and gone on
-//! every path that ends the attachment (GEN-300).
+//! every path that ends the attachment (GEN-300). The scripted peers name
+//! this test process as their runtime's root process, and calls arrive on
+//! connections it holds.
+use super::agent_credentials::{TestEndpoint, this_process};
 use super::*;
 use async_trait::async_trait;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
@@ -15,7 +18,7 @@ use std::sync::Mutex;
 use tokio::sync::Notify;
 use tokio::time::{Duration, advance};
 
-const ENDPOINT: &str = "http://127.0.0.1:4100/mcp";
+static ENDPOINT: std::sync::LazyLock<TestEndpoint> = std::sync::LazyLock::new(TestEndpoint::bind);
 
 #[derive(Default)]
 struct Script {
@@ -81,6 +84,9 @@ impl Script {
             events
                 .send(ProviderEvent::ConversationConfirmed { reference: id() })
                 .unwrap();
+        }
+        if let Some(grant) = &launch.agent_endpoint {
+            grant.origin.bind(this_process());
         }
         let exit = Arc::new(Notify::new());
         self.exits
@@ -221,7 +227,7 @@ impl ProviderRuntime for Connection {
 fn engine_with(workspace: &Path, provider: Arc<dyn Provider>, endpoint: bool) -> Engine {
     let engine = Engine::new(workspace.to_path_buf(), provider);
     if endpoint {
-        engine.set_agent_endpoint(ENDPOINT.into());
+        engine.set_agent_endpoint(ENDPOINT.url.clone());
     }
     engine
 }
@@ -271,7 +277,7 @@ fn token(grant: &Option<AgentEndpointGrant>) -> String {
     let grant = grant
         .as_ref()
         .expect("the attachment received a credential");
-    assert_eq!(grant.url, ENDPOINT);
+    assert_eq!(grant.url, ENDPOINT.url);
     grant
         .authorization
         .strip_prefix("Bearer ")
@@ -280,7 +286,7 @@ fn token(grant: &Option<AgentEndpointGrant>) -> String {
 }
 
 fn client() -> SocketAddr {
-    "127.0.0.1:50000".parse().unwrap()
+    ENDPOINT.connect()
 }
 
 /// The Session the endpoint would act for with this token, or `None` when it
@@ -415,7 +421,7 @@ async fn quit_revokes_every_credential_and_issues_no_more() {
         assert!(refused(&engine, credential).await);
     }
     assert!(shutdown.await);
-    engine.set_agent_endpoint(ENDPOINT.into());
+    engine.set_agent_endpoint(ENDPOINT.url.clone());
     assert!(
         engine
             .0
@@ -505,6 +511,8 @@ async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_no
     };
     let (stale, _stale_registration) = issue(RuntimeGeneration::next());
     let (current, _current_registration) = issue(generation);
+    stale.origin.bind(this_process());
+    current.origin.bind(this_process());
     assert!(refused(&engine, &token(&Some(stale))).await);
     let current = token(&Some(current));
     assert_eq!(
@@ -518,5 +526,38 @@ async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_no
     until(|| script.closing(generation)).await;
     assert!(refused(&engine, &current).await);
     script.hold_close(false);
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
+    // Its own listener, so no other test's connection is accepted in between.
+    let endpoint = TestEndpoint::bind();
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = engine_with(workspace.path(), Arc::new(Peer(script.clone())), false);
+    engine.set_agent_endpoint(endpoint.url.clone());
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let grant = script.launch("first").1.unwrap();
+    let credential = grant.authorization.strip_prefix("Bearer ").unwrap();
+
+    // The runtime's root process (this one) is admitted at the gate and answered.
+    let own = endpoint.connect();
+    assert!(engine.admits_agent_credential(credential, own));
+    assert!(matches!(
+        engine.agent_call(credential, own, Some(AgentCall::Capabilities)).await,
+        Ok(Some(AgentReply::Capabilities(reply))) if reply.caller.session_id == session
+    ));
+
+    // Another process presenting the same live credential gets a plain 401.
+    let (foreign, _other) = endpoint.connect_from_another_process();
+    assert!(!engine.admits_agent_credential(credential, foreign));
+    for call in [None, Some(AgentCall::Capabilities)] {
+        assert!(matches!(
+            engine.agent_call(credential, foreign, call).await,
+            Err(AgentCallFailure::InvalidCredential)
+        ));
+    }
     engine.shutdown().await;
 }

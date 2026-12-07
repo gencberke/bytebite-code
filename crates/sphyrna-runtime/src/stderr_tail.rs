@@ -72,7 +72,8 @@ impl Tail {
             .skip_while(|byte| byte & 0xc0 == 0x80)
             .collect();
         let text = String::from_utf8_lossy(&bytes);
-        terminal_text(&text)
+        // A provider can print the agent endpoint credential it was given.
+        sphyrna_provider::redact_agent_credentials(&terminal_text(&text)).into_owned()
     }
 
     fn excerpt(&self) -> Option<String> {
@@ -166,6 +167,19 @@ mod tests {
             tail.excerpt().as_deref(),
             Some("TypeError [ERR_TEST]: fix the folder")
         );
+    }
+
+    #[test]
+    fn an_agent_endpoint_credential_never_leaves_the_tail() {
+        let token = format!("bbc_{}", "x".repeat(43));
+        let mut tail = Tail(VecDeque::new());
+        tail.append(format!("Error: sent Authorization: Bearer {token}\n").as_bytes());
+        assert_eq!(
+            tail.excerpt().as_deref(),
+            Some("Error: sent Authorization: Bearer bbc_[redacted]")
+        );
+        tail.append(format!("note {token}").as_bytes());
+        assert!(!tail.lines().contains(&token));
     }
 
     #[test]

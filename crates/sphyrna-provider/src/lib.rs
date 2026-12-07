@@ -1,3 +1,4 @@
+pub mod agent_endpoint;
 pub mod attached_input;
 pub mod background_task;
 pub mod catalog_cancel;
@@ -24,9 +25,12 @@ use std::{
 use tokio::sync::mpsc;
 
 pub mod execution;
+pub use agent_endpoint::{
+    AGENT_SERVER, AGENT_TOKEN_PREFIX, AGENT_TOOLS, AgentEndpointGrant, CredentialOrigin,
+    RootProcess, is_agent_tool, redact_agent_credential_bytes, redact_agent_credentials,
+};
 pub use execution::{
-    AGENT_TOKEN_PREFIX, AgentEndpointGrant, AttachmentStatus, ProviderRuntime, RuntimeGeneration,
-    RuntimeLaunch, TurnEnd, TurnRequest,
+    AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnEnd, TurnRequest,
 };
 
 /// Durable store-owned records fence runtime launch and recovery.

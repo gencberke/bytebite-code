@@ -1,5 +1,6 @@
 use crate::{
     Provider, ProviderControl, RuntimeRegistry,
+    agent_endpoint::AgentEndpointGrant,
     attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
@@ -26,30 +27,6 @@ impl RuntimeGeneration {
             NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .expect("provider runtime generations exhausted"),
         )
-    }
-}
-
-/// Every agent endpoint credential starts with this, so adapters can scrub
-/// one from provider text and checks can search for one by pattern.
-pub const AGENT_TOKEN_PREFIX: &str = "bbc_";
-
-/// The agent endpoint's address and one attachment's credential, handed to the
-/// provider when the attachment opens (GEN-300). The credential is the whole
-/// identity of its Session, so it never appears in debug output.
-#[derive(Clone, PartialEq, Eq)]
-pub struct AgentEndpointGrant {
-    pub url: String,
-    /// The `Authorization` header value: `Bearer <token>`.
-    pub authorization: String,
-}
-
-impl std::fmt::Debug for AgentEndpointGrant {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("AgentEndpointGrant")
-            .field("url", &self.url)
-            .field("authorization", &"[redacted]")
-            .finish()
     }
 }
 

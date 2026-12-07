@@ -24,26 +24,29 @@ impl Engine {
     }
 
     /// The endpoint's cheap first gate, before it reads a request's body:
-    /// whether the token is a live credential. It takes no engine lock;
-    /// `agent_call` repeats the lookup with the attachment check.
-    pub fn admits_agent_credential(&self, token: &str, _client: SocketAddr) -> bool {
-        self.0.agent_credentials.resolve(token).is_some()
+    /// whether the token is a live credential presented by its runtime's root
+    /// process. It takes no engine lock; `agent_call` repeats the lookup with
+    /// the attachment check, so a connection the gate let through is still
+    /// checked by the one acceptance.
+    pub fn admits_agent_credential(&self, token: &str, client: SocketAddr) -> bool {
+        self.0.agent_credentials.resolve(token, client).is_some()
     }
 
     /// Accept a request's credential and answer its call. `None` asks only
     /// whether the credential is accepted, for the protocol's own requests.
-    /// `client` is the connection's peer address, for a later check of which
-    /// process owns the connection; acceptance stays in this one place.
+    /// `client` is the connection's peer address: the token is accepted only
+    /// when its runtime's root process holds that connection, and a refused
+    /// origin is the same `401` as any other bad credential.
     pub async fn agent_call(
         &self,
         token: &str,
-        _client: SocketAddr,
+        client: SocketAddr,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         let scope = self
             .0
             .agent_credentials
-            .resolve(token)
+            .resolve(token, client)
             .ok_or(AgentCallFailure::InvalidCredential)?;
         let engine = self.clone();
         tokio::task::spawn_blocking(move || engine.answer_agent(&scope, call))

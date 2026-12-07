@@ -1,6 +1,7 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+mod connection_owner;
 mod executable_search;
 mod jsonl_transport;
 mod probe;
@@ -9,6 +10,7 @@ mod shell_path;
 mod sign_in;
 #[cfg(target_os = "macos")]
 mod stderr_tail;
+pub use connection_owner::{holds_connection, running_process};
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
 pub use jsonl_transport::{
     JsonlReadFailure, JsonlReader, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
@@ -58,6 +60,16 @@ pub struct Identity {
     pub unique_id: u64,
     pub pid_version: u32,
     pub coalition: u64,
+}
+
+impl Identity {
+    /// The process as the agent endpoint's origin check names it.
+    pub fn root_process(&self) -> sphyrna_provider::RootProcess {
+        sphyrna_provider::RootProcess {
+            pid: self.pid,
+            unique_id: self.unique_id,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignalOutcome {

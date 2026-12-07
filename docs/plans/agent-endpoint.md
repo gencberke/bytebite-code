@@ -20,12 +20,13 @@ afterwards.
   child-work presentation (GEN-68/GEN-69), OpenCode injection (GEN-302, which
   reuses the Antigravity path), outside-agent access, worktree choice for a
   started Session, fork (no adapter sends one).
-- **Dependencies:** the owner's answers to the spec's two open questions. The
-  approvals answer gates only the approval part of slice 2. The connection
-  origin check waits for the owner's answer and was left out of slice 1; it
-  goes in `Engine::agent_call`, in front of the token lookup, using the
-  client address the listener already passes (lookup code in
-  `sphyrna-runtime`).
+- **Dependencies:** none open. The spec's two questions were decided on
+  2026-12-07 by the lead session under the owner's standing instruction: the
+  app's own tools never ask, and the connection origin check is built. The
+  check is in `agent_credentials`, behind both the endpoint's gate and
+  `Engine::agent_call`, using the client address the listener already passes;
+  the lookup code is `sphyrna-runtime`'s `connection_owner`, which gives the
+  engine its one new dependency edge.
 - **Completion owner:** the implementer named on GEN-300 in Linear. One writer
   per path below; GEN-69 starts only after slice 3 lands, since it adds tools
   to the same modules.
@@ -57,7 +58,7 @@ an address and a token. No new edge crosses the existing boundaries.
 | `sphyrna-engine`, `history_store` | A migration adding the creator attribution to the Session row and a durable agent request receipt table keyed by calling Session and `request_id`, holding the input digest and the first receipt. | — |
 | `sphyrna-provider` | `AgentEndpointGrant { url, authorization }` with a redacting `Debug`, as `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant>`, filled only when the launch opens an attachment. | unchanged |
 | `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity`, `sphyrna-acp` | Injection and own-tool approval per the spec; ACP gains the HTTP `McpServer` form; Claude the `mcp_set_servers` control request. Each adapter removes text matching the token pattern from provider output, failure detail and the stderr tail before it leaves the adapter. | unchanged |
-| `sphyrna-runtime` | If the owner accepts the origin check: a lookup from a loopback client port to the owning process (`proc_pidfdinfo`, as `lsof` does) for the runtime's root process. | unchanged |
+| `sphyrna-runtime` | The origin check's lookup, `connection_owner`: whether the runtime's root process holds the connection from a loopback client address to the endpoint (`proc_pidinfo` and `proc_pidfdinfo`, as `lsof` does); the stderr tail removes credentials. | unchanged; the engine now depends on it for this lookup |
 | `sphyrna-provider-test-support`, `sphyrna-codex/bin/scripted_codex` | Scripted peers report the server configuration they received and their own arguments and environment, and make a real HTTP MCP call with the header they were given (plain `std::net::TcpStream`, no new dependency). | unchanged |
 | `apps/desktop/src-tauri/src/agent_endpoint.rs` | Binding the listener at startup, giving the engine its address, implementing `AgentCallHandler` over `Engine::agent_call`, and closing it when Quit begins. | everything |
 

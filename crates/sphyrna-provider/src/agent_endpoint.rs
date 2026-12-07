@@ -1,0 +1,210 @@
+//! What an adapter carries for the agent endpoint (GEN-300): the address, one
+//! attachment's credential, the process allowed to present it, and the
+//! scrubbing every adapter applies to provider text so the credential never
+//! leaves the adapter.
+use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
+
+/// Every agent endpoint credential starts with this, so adapters can scrub
+/// one from provider text and checks can search for one by pattern.
+pub const AGENT_TOKEN_PREFIX: &str = "bbc_";
+
+/// A credential's body: 32 random bytes in unpadded base64url.
+pub const AGENT_TOKEN_BODY_LEN: usize = 43;
+
+/// The name every adapter gives the endpoint in a provider's server
+/// configuration; providers name its tools after it.
+pub const AGENT_SERVER: &str = "bytebite-code";
+
+/// The endpoint's tools, as its `tools/list` names them. An adapter lets a
+/// call to exactly these run without a Request in every mode (GEN-300,
+/// decision 1). A tool the endpoint adds without a name here still asks,
+/// which fails safe.
+pub const AGENT_TOOLS: &[&str] = &["capabilities"];
+
+/// Whether `name` is one of the endpoint's tools as a provider spells a
+/// server's tool: `prefix`, the server, `separator`, the tool.
+pub fn is_agent_tool(name: &str, prefix: &str, separator: &str) -> bool {
+    name.strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix(AGENT_SERVER))
+        .and_then(|rest| rest.strip_prefix(separator))
+        .is_some_and(|tool| AGENT_TOOLS.contains(&tool))
+}
+
+/// What replaces a credential in provider text.
+const REDACTED: &[u8] = b"bbc_[redacted]";
+
+/// A running process, named by its PID and the kernel's unique ID for it,
+/// which a later process reusing the PID does not share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RootProcess {
+    pub pid: u32,
+    pub unique_id: u64,
+}
+
+/// Where the endpoint accepts a credential from: the runtime's root process,
+/// once the adapter names it. Every copy shares the one value, so the engine
+/// keeps a copy with the credential's hash while the adapter holds the grant.
+#[derive(Clone, Debug, Default)]
+pub struct CredentialOrigin(Arc<OnceLock<RootProcess>>);
+
+impl CredentialOrigin {
+    /// Name the process that will connect with the credential. Only the
+    /// first call counts: an attachment's root process does not change.
+    pub fn bind(&self, process: RootProcess) {
+        let _ = self.0.set(process);
+    }
+
+    pub fn root_process(&self) -> Option<RootProcess> {
+        self.0.get().copied()
+    }
+}
+
+/// The agent endpoint's address and one attachment's credential, handed to the
+/// provider when the attachment opens. The credential is the whole identity
+/// of its Session, so it never appears in debug output.
+///
+/// The endpoint accepts the credential only on a connection held by the
+/// runtime's root process. The adapter names that process through `origin`
+/// before the credential reaches the provider; until then every request
+/// presenting it is refused.
+#[derive(Clone)]
+pub struct AgentEndpointGrant {
+    pub url: String,
+    /// The `Authorization` header value: `Bearer <token>`.
+    pub authorization: String,
+    pub origin: CredentialOrigin,
+}
+
+impl std::fmt::Debug for AgentEndpointGrant {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AgentEndpointGrant")
+            .field("url", &self.url)
+            .field("authorization", &"[redacted]")
+            .field("origin", &self.origin)
+            .finish()
+    }
+}
+
+/// `text` with every agent endpoint credential replaced by `bbc_[redacted]`.
+/// A credential is the prefix followed by at least a full body of base64url
+/// characters, so ordinary words that start with the prefix stay.
+pub fn redact_agent_credentials(text: &str) -> Cow<'_, str> {
+    match redact_agent_credential_bytes(text.as_bytes()) {
+        Cow::Borrowed(_) => Cow::Borrowed(text),
+        // Only ASCII runs were replaced with ASCII, so the text stays UTF-8.
+        Cow::Owned(bytes) => Cow::Owned(String::from_utf8(bytes).expect("redaction keeps UTF-8")),
+    }
+}
+
+/// [`redact_agent_credentials`] for raw provider output, such as a protocol
+/// line before it is parsed.
+pub fn redact_agent_credential_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
+    let prefix = AGENT_TOKEN_PREFIX.as_bytes();
+    let mut redacted: Option<Vec<u8>> = None;
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(found) = find(&bytes[search..], prefix) {
+        let start = search + found;
+        let body = start + prefix.len();
+        let length = bytes[body..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-' || **byte == b'_')
+            .count();
+        if length >= AGENT_TOKEN_BODY_LEN {
+            let output = redacted.get_or_insert_with(|| Vec::with_capacity(bytes.len()));
+            output.extend_from_slice(&bytes[copied..start]);
+            output.extend_from_slice(REDACTED);
+            copied = body + length;
+            search = copied;
+        } else {
+            search = body;
+        }
+    }
+    match redacted {
+        Some(mut output) => {
+            output.extend_from_slice(&bytes[copied..]);
+            Cow::Owned(output)
+        }
+        None => Cow::Borrowed(bytes),
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_endpoints_own_tools_count_as_its_tools() {
+        assert!(is_agent_tool(
+            "mcp__bytebite-code__capabilities",
+            "mcp__",
+            "__"
+        ));
+        for other in [
+            "mcp__bytebite-code-extra__capabilities",
+            "mcp__other__capabilities",
+            "mcp__bytebite-code__delete_everything",
+            "mcp__bytebite-code__capabilities__",
+            "capabilities",
+        ] {
+            assert!(!is_agent_tool(other, "mcp__", "__"), "{other}");
+        }
+    }
+
+    fn token() -> String {
+        format!(
+            "{AGENT_TOKEN_PREFIX}{}-_0",
+            "A".repeat(AGENT_TOKEN_BODY_LEN - 3)
+        )
+    }
+
+    #[test]
+    fn credentials_are_redacted_and_other_text_is_kept() {
+        let token = token();
+        let text = format!("Authorization: Bearer {token}\n{{\"h\":\"{token}\"}} bbc_news ü");
+        assert_eq!(
+            redact_agent_credentials(&text),
+            "Authorization: Bearer bbc_[redacted]\n{\"h\":\"bbc_[redacted]\"} bbc_news ü"
+        );
+        assert!(matches!(
+            redact_agent_credentials("bbc_short and bbc_"),
+            Cow::Borrowed(_)
+        ));
+        // One short of a full body is not a credential.
+        assert!(matches!(
+            redact_agent_credentials(&token[..token.len() - 1]),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn every_copy_of_a_grant_sees_its_root_process_and_debug_hides_the_credential() {
+        let token = token();
+        let grant = AgentEndpointGrant {
+            url: "http://127.0.0.1:1/mcp".into(),
+            authorization: format!("Bearer {token}"),
+            origin: CredentialOrigin::default(),
+        };
+        let copy = grant.clone();
+        assert_eq!(copy.origin.root_process(), None);
+        let root = RootProcess {
+            pid: 7,
+            unique_id: 9,
+        };
+        grant.origin.bind(root);
+        grant.origin.bind(RootProcess {
+            pid: 8,
+            unique_id: 10,
+        });
+        assert_eq!(copy.origin.root_process(), Some(root));
+        assert!(!format!("{copy:?}").contains(&token));
+    }
+}

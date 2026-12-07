@@ -4,17 +4,24 @@
 //! attachment. Only the token's SHA-256 is kept, in an index with its own
 //! lock so a call never waits on the engine lock to learn who is calling.
 //!
+//! A credential is accepted only on a connection held by its runtime's root
+//! process, which the adapter names on the grant before the credential
+//! reaches the provider. The check reads that one process's sockets with no
+//! lock held, on every request: a connection's client address can be reused
+//! by another process once it closes, so a verdict is never cached by it.
+//!
 //! Lock order: the engine lock may be held while the index lock is taken
 //! (issuing, and dropping a registration with its attachment), never the
 //! reverse.
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
-use sphyrna_provider::{AGENT_TOKEN_PREFIX as TOKEN_PREFIX, AgentEndpointGrant, RuntimeGeneration};
+use sphyrna_provider::{
+    AGENT_TOKEN_PREFIX as TOKEN_PREFIX, AgentEndpointGrant, CredentialOrigin, RuntimeGeneration,
+    agent_endpoint::AGENT_TOKEN_BODY_LEN as TOKEN_BODY_LEN,
+};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
-
-/// 32 random bytes in unpadded base64url.
-const TOKEN_BODY_LEN: usize = 43;
 
 type TokenHash = [u8; 32];
 
@@ -26,13 +33,24 @@ pub(super) struct CallerScope {
     pub(super) generation: RuntimeGeneration,
 }
 
+struct Entry {
+    scope: CallerScope,
+    origin: CredentialOrigin,
+}
+
+/// Where the bound endpoint listens.
+struct Endpoint {
+    url: String,
+    /// The remote end of every connection a provider opens to it.
+    address: SocketAddr,
+}
+
 #[derive(Default)]
 struct Index {
-    /// The endpoint's address once the host has bound it.
-    url: Option<String>,
+    endpoint: Option<Endpoint>,
     /// Set when Quit begins; nothing is issued or accepted afterwards.
     closed: bool,
-    entries: HashMap<TokenHash, CallerScope>,
+    entries: HashMap<TokenHash, Entry>,
 }
 
 #[derive(Default)]
@@ -46,10 +64,15 @@ impl CredentialIndex {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// `url` is the endpoint's `http://127.0.0.1:<port>/mcp`; an address
+    /// that does not parse leaves the endpoint unset, so nothing is issued.
     pub(super) fn set_endpoint(&self, url: String) {
+        let Some(address) = listening_address(&url) else {
+            return;
+        };
         let mut index = self.lock();
         if !index.closed {
-            index.url = Some(url);
+            index.endpoint = Some(Endpoint { url, address });
         }
     }
 
@@ -65,13 +88,21 @@ impl CredentialIndex {
         if index.closed {
             return None;
         }
-        let url = index.url.clone()?;
-        index.entries.insert(hash, scope);
+        let url = index.endpoint.as_ref()?.url.clone();
+        let origin = CredentialOrigin::default();
+        index.entries.insert(
+            hash,
+            Entry {
+                scope,
+                origin: origin.clone(),
+            },
+        );
         drop(index);
         Some((
             AgentEndpointGrant {
                 url,
                 authorization: format!("Bearer {token}"),
+                origin,
             },
             CredentialRegistration {
                 index: Arc::downgrade(self),
@@ -80,20 +111,30 @@ impl CredentialIndex {
         ))
     }
 
-    /// The scope a presented token speaks for, if it is live.
-    pub(super) fn resolve(&self, token: &str) -> Option<CallerScope> {
+    /// The scope a token presented on the connection from `client` speaks
+    /// for: it is live, and its runtime's root process holds that connection.
+    pub(super) fn resolve(&self, token: &str, client: SocketAddr) -> Option<CallerScope> {
         if !well_formed(token) {
             return None;
         }
         let hash = hash(token);
-        self.lock().entries.get(&hash).cloned()
+        let (scope, origin, server) = {
+            let index = self.lock();
+            let entry = index.entries.get(&hash)?;
+            (
+                entry.scope.clone(),
+                entry.origin.root_process()?,
+                index.endpoint.as_ref()?.address,
+            )
+        };
+        sphyrna_runtime::holds_connection(origin, client, server).then_some(scope)
     }
 
     /// Quit: revoke every credential and issue no more.
     pub(super) fn close(&self) {
         let mut index = self.lock();
         index.closed = true;
-        index.url = None;
+        index.endpoint = None;
         index.entries.clear();
     }
 
@@ -132,6 +173,10 @@ fn new_token() -> Option<String> {
     ))
 }
 
+fn listening_address(url: &str) -> Option<SocketAddr> {
+    url.strip_prefix("http://")?.split_once('/')?.0.parse().ok()
+}
+
 fn well_formed(token: &str) -> bool {
     token.strip_prefix(TOKEN_PREFIX).is_some_and(|body| {
         body.len() == TOKEN_BODY_LEN
@@ -143,6 +188,83 @@ fn well_formed(token: &str) -> bool {
 
 fn hash(token: &str) -> TokenHash {
     Sha256::digest(token.as_bytes()).into()
+}
+
+/// A stand-in for the endpoint's listener in tests: connections to it come
+/// from this test process, which plays the runtime's root process.
+#[cfg(test)]
+pub(super) struct TestEndpoint {
+    listener: std::net::TcpListener,
+    pub(super) url: String,
+    open: Mutex<Vec<(std::net::TcpStream, std::net::TcpStream)>>,
+}
+
+#[cfg(test)]
+impl TestEndpoint {
+    pub(super) fn bind() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        Self {
+            listener,
+            url,
+            open: Mutex::default(),
+        }
+    }
+
+    /// The client address of a new connection this process holds open.
+    pub(super) fn connect(&self) -> SocketAddr {
+        let stream = std::net::TcpStream::connect(self.listener.local_addr().unwrap()).unwrap();
+        let (accepted, client) = self.listener.accept().unwrap();
+        self.open.lock().unwrap().push((stream, accepted));
+        client
+    }
+
+    /// The client address of a connection another process holds open, and
+    /// that process, which ends when the returned guard drops.
+    pub(super) fn connect_from_another_process(&self) -> (SocketAddr, OtherProcess) {
+        let port = self.listener.local_addr().unwrap().port().to_string();
+        let child = std::process::Command::new("/usr/bin/nc")
+            .args(["127.0.0.1", &port])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let (accepted, client) = self.listener.accept().unwrap();
+        (
+            client,
+            OtherProcess {
+                child,
+                _connection: accepted,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+pub(super) struct OtherProcess {
+    child: std::process::Child,
+    /// The accepted end, held open until the process ends.
+    _connection: std::net::TcpStream,
+}
+
+#[cfg(test)]
+impl OtherProcess {
+    pub(super) fn process(&self) -> sphyrna_provider::RootProcess {
+        sphyrna_runtime::running_process(self.child.id()).unwrap()
+    }
+}
+
+#[cfg(test)]
+impl Drop for OtherProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+pub(super) fn this_process() -> sphyrna_provider::RootProcess {
+    sphyrna_runtime::running_process(std::process::id()).unwrap()
 }
 
 #[cfg(test)]
@@ -161,41 +283,95 @@ mod tests {
         grant.authorization.strip_prefix("Bearer ").unwrap()
     }
 
+    fn issued(
+        index: &Arc<CredentialIndex>,
+        session: &str,
+    ) -> (AgentEndpointGrant, CredentialRegistration) {
+        let (grant, registration) = index.issue(scope(session)).unwrap();
+        grant.origin.bind(this_process());
+        (grant, registration)
+    }
+
     #[test]
     fn nothing_is_issued_before_the_endpoint_runs_or_after_quit() {
+        let endpoint = TestEndpoint::bind();
         let index = Arc::new(CredentialIndex::default());
         assert!(index.issue(scope("a")).is_none());
-        index.set_endpoint("http://127.0.0.1:1/mcp".into());
-        let (grant, _registration) = index.issue(scope("a")).unwrap();
+        index.set_endpoint("not an address".into());
+        assert!(index.issue(scope("a")).is_none());
+        index.set_endpoint(endpoint.url.clone());
+        let (grant, _registration) = issued(&index, "a");
+        assert!(index.resolve(token(&grant), endpoint.connect()).is_some());
         index.close();
-        assert!(index.resolve(token(&grant)).is_none());
+        assert!(index.resolve(token(&grant), endpoint.connect()).is_none());
         assert!(index.issue(scope("b")).is_none());
-        index.set_endpoint("http://127.0.0.1:2/mcp".into());
+        index.set_endpoint(endpoint.url.clone());
         assert!(index.issue(scope("b")).is_none());
     }
 
     #[test]
     fn a_token_resolves_to_its_own_scope_until_its_registration_drops() {
+        let endpoint = TestEndpoint::bind();
+        let client = endpoint.connect();
         let index = Arc::new(CredentialIndex::default());
-        index.set_endpoint("http://127.0.0.1:1/mcp".into());
-        let (first, first_registration) = index.issue(scope("a")).unwrap();
-        let (second, _second_registration) = index.issue(scope("b")).unwrap();
+        index.set_endpoint(endpoint.url.clone());
+        let (first, first_registration) = issued(&index, "a");
+        let (second, _second_registration) = issued(&index, "b");
         assert_ne!(first.authorization, second.authorization);
         assert!(token(&first).starts_with(TOKEN_PREFIX));
         assert_eq!(token(&first).len(), TOKEN_PREFIX.len() + TOKEN_BODY_LEN);
-        assert_eq!(index.resolve(token(&first)).unwrap().session_id, "a");
-        assert_eq!(index.resolve(token(&second)).unwrap().session_id, "b");
+        assert_eq!(
+            index.resolve(token(&first), client).unwrap().session_id,
+            "a"
+        );
+        assert_eq!(
+            index.resolve(token(&second), client).unwrap().session_id,
+            "b"
+        );
         drop(first_registration);
-        assert!(index.resolve(token(&first)).is_none());
-        assert_eq!(index.resolve(token(&second)).unwrap().session_id, "b");
-        assert!(index.resolve("bbc_short").is_none());
-        assert!(index.resolve("").is_none());
+        assert!(index.resolve(token(&first), client).is_none());
+        assert_eq!(
+            index.resolve(token(&second), client).unwrap().session_id,
+            "b"
+        );
+        assert!(index.resolve("bbc_short", client).is_none());
+        assert!(index.resolve("", client).is_none());
+    }
+
+    #[test]
+    fn a_token_is_accepted_only_from_its_runtime_root_process() {
+        let endpoint = TestEndpoint::bind();
+        let index = Arc::new(CredentialIndex::default());
+        index.set_endpoint(endpoint.url.clone());
+        let (grant, _registration) = index.issue(scope("a")).unwrap();
+        let own = endpoint.connect();
+        // Not yet bound to a process: refused even from the right one.
+        assert!(index.resolve(token(&grant), own).is_none());
+        grant.origin.bind(this_process());
+        assert_eq!(index.resolve(token(&grant), own).unwrap().session_id, "a");
+        // Presented on a connection another process holds: refused.
+        let (foreign, other) = endpoint.connect_from_another_process();
+        assert!(index.resolve(token(&grant), foreign).is_none());
+        // A connection nobody holds any more.
+        let (closed, gone) = endpoint.connect_from_another_process();
+        drop(gone);
+        assert!(index.resolve(token(&grant), closed).is_none());
+
+        // Bound to the other process, its connection is the accepted one.
+        let (theirs, _registration) = index.issue(scope("b")).unwrap();
+        theirs.origin.bind(other.process());
+        assert_eq!(
+            index.resolve(token(&theirs), foreign).unwrap().session_id,
+            "b"
+        );
+        assert!(index.resolve(token(&theirs), own).is_none());
     }
 
     #[test]
     fn the_grant_hides_its_credential_from_debug_output() {
+        let endpoint = TestEndpoint::bind();
         let index = Arc::new(CredentialIndex::default());
-        index.set_endpoint("http://127.0.0.1:1/mcp".into());
+        index.set_endpoint(endpoint.url.clone());
         let (grant, registration) = index.issue(scope("a")).unwrap();
         let printed = format!("{grant:?} {registration:?}");
         assert!(!printed.contains(token(&grant)), "{printed}");

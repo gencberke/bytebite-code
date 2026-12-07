@@ -78,8 +78,8 @@ the app's own data.
 | Transport | MCP over Streamable HTTP, `POST http://127.0.0.1:<port>/mcp`. Each request carries one JSON-RPC message and gets one JSON response (no server-sent stream, no `Mcp-Session-Id`). A notification gets `202` with no body. `GET` and `DELETE` get `405` before any credential check; Claude Code and Antigravity send a `GET` (Antigravity without the header) and carry on. It answers `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`; any other method, such as `server/discover`, gets JSON-RPC "method not found", and other notifications get `202`. `initialize` echoes the client's protocol version when supported, otherwise the newest supported. |
 | Name | Providers see the server as `bytebite-code`. Claude Code names its tools `mcp__bytebite-code__<tool>`, Codex `bytebite-code.<tool>`, Antigravity `mcp_bytebite-code_<tool>`. |
 | Address | IPv4 loopback only, on a port the OS chooses when the listener binds. The address changes with every app launch and is never saved. |
-| Request checks | Exactly one `Host` header, `127.0.0.1:<port>`, and no `Origin` header, or `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Then the credential, from exactly one `Authorization` header, is looked up before any of the body is read; a missing, malformed, unknown or revoked one gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. Only then is the body read: over 1 MiB, declared or as it arrives, gets `413`; one not sent within 10 s gets `408`. Every refusal closes its connection. |
-| Bounds | At most 32 open connections. When all are taken, a new connection closes the oldest one that has never presented an admitted credential, so a local client without one cannot keep agents out; while every slot holds an admitted connection, further clients wait in the listen backlog. Each connection serves one request at a time, so this also bounds calls in flight to the engine. A connection that sends no headers within 30 s, including an idle kept-alive one, is closed. A failed accept retries after 100 ms. What remains: holders of a live credential (the app's own agents) can fill every slot, and a flood of new connections can close an agent's connection before its first request arrives; agents connect over loopback and send it at once, and the `GET` that Claude Code and Antigravity send first is refused and closed anyway. No provider is wired to the endpoint yet, so nothing depends on these limits. |
+| Request checks | Exactly one `Host` header, `127.0.0.1:<port>`, and no `Origin` header, or `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Then the credential, from exactly one `Authorization` header, is looked up and its [origin](#session-credential) checked before any of the body is read; a missing, malformed, unknown or revoked one, or one presented on a connection its runtime's root process does not hold, gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. Only then is the body read: over 1 MiB, declared or as it arrives, gets `413`; one not sent within 10 s gets `408`. Every refusal closes its connection. |
+| Bounds | At most 32 open connections. When all are taken, a new connection closes the oldest one that has never presented an admitted credential, so a local client without one cannot keep agents out; while every slot holds an admitted connection, further clients wait in the listen backlog. Each connection serves one request at a time, so this also bounds calls in flight to the engine. A connection that sends no headers within 30 s, including an idle kept-alive one, is closed. A failed accept retries after 100 ms. What remains: holders of a live credential (the app's own agents) can fill every slot, and a flood of new connections can close an agent's connection before its first request arrives; agents connect over loopback and send it at once, and the `GET` that Claude Code and Antigravity send first is refused and closed anyway. Codex threads connect to it since slice 2. |
 | Start | The host binds the listener while the engine starts, before admission opens, and gives the engine its address. If binding fails, the app works without it: attachments open with no endpoint, the failure goes to the local error log, and agents have no such tools. |
 | Quit | When Quit begins, every credential is revoked, open calls are dropped and the listener closes. Shutdown already records running Turns as interrupted and takes every runtime in one step, after which no call could pass the attachment check anyway. |
 | Restart | Nothing about the endpoint survives a relaunch: owned runtimes are reaped at launch, credentials lived only in memory, and the new listener has a new port. A resumed conversation (Codex `thread/resume`, Claude `--resume`, Antigravity `session/load`) receives the new address and a new credential. |
@@ -104,10 +104,25 @@ the app's own data.
   of a 256-bit secret needs no constant-time comparison.
 - **Acceptance in one place.** Every request, the protocol's own and tool
   calls alike, is accepted by one engine entry (`Engine::agent_call`). It
-  receives the connection's client address with the token, so a check of which
-  process owns the connection can go in front of the token lookup without
-  changing the listener. It refuses a token whose Session no longer holds an
-  attachment of that generation, and everything once Quit has begun.
+  receives the connection's client address with the token. It refuses a token
+  whose Session no longer holds an attachment of that generation, one
+  presented from anywhere but its runtime's root process, and everything once
+  Quit has begun.
+- **Origin.** A token is accepted only on a connection held by the root
+  process of the token's own runtime (decided on 2026-12-07, below). The
+  adapter names that process on the grant, by PID and the kernel's unique
+  process ID, before the token reaches the provider; until then the token is
+  refused. For each request the engine reads that one process's descriptors
+  and sockets as `lsof` does (`proc_pidinfo` and `proc_pidfdinfo`, no
+  privilege needed for the user's own processes) and accepts the token only if
+  the process holds the TCP connection from the request's client address to
+  the endpoint's address, checking the unique ID before and after so a reused
+  PID cannot pass. It runs at the gate before the body is read and again in
+  `Engine::agent_call`, with no lock held; a lookup measured about 0.1 to
+  0.2 ms. It runs per request rather than per connection because a closed
+  connection's client address can be taken by another process. A refusal is
+  the same `401` with no detail as any other bad credential, also for a child
+  of the root process, such as a shell command the agent runs.
 - **Identity.** A call's caller is whatever its token's scope says. No tool
   input names the caller; any Session or Turn ID an agent passes is only a
   target. Each call checks that the Session still holds an attachment of that
@@ -127,9 +142,10 @@ the app's own data.
   arguments or environment on any provider, and in no file for Claude Code
   and Codex. **Antigravity writes it into its own conversation database**
   (`~/.gemini/antigravity-cli/conversations/<id>.db`, readable by the user), so
-  another Session's agent can read a live Antigravity token there. Revocation
-  bounds that to the attachment's life; the open question on the connection's
-  origin closes it.
+  another Session's agent can read a live Antigravity token there. The
+  origin check makes that copy useless: a process other than the Antigravity
+  runtime's root presenting it gets `401`. Revocation bounds it to the
+  attachment's life as well.
 - **End.** Revoked with the attachment. There is no separate idle or maximum
   lifetime: a quiet attachment is released after 30 minutes anyway. A Codex
   runtime shared by several Sessions holds one credential per attachment, and
@@ -206,17 +222,17 @@ models".
 
 ### Approvals of the app's own tools
 
-The endpoint enforces the caller's scope and permission ceiling itself, so a
-call to one of its tools is answered without asking the user. A request that
-still reaches the app, for example through a user's own deny or ask rule, is
-shown as a normal approval and never overridden. Whether `start_session` and
-`stop_session` should still ask in Manual and Read only is the owner's open
-question; this is built as written, with owner review pending.
+Calls to the app's own tools never create a Request, in every mode and on
+every provider; the endpoint enforces the caller's scope and permission
+ceiling instead (decided on 2026-12-07, below). A call to another server's
+tool still asks as today. A request for one of the app's tools that still
+reaches the app, for example through a user's own deny or ask rule, is shown
+as a normal approval and never overridden.
 
 | Provider | How | Probe |
 | --- | --- | --- |
-| Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Plan not tried. |
-| Codex | `default_tools_approval_mode = "approve"` on the server entry. Without it a call asks, and fails in Full access, where the approval policy is never. | In Accept edits, calls ran with no request. Read only and Full access not tried. |
+| Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request; the Plan allow was added after that run and is verified with the scripted peer only. |
+| Codex | `default_tools_approval_mode = "approve"` on the server entry. Without it a call asks, and fails in Full access, where the approval policy is never. | In Accept edits (slice 0), and live in Read only and Full access through the app (2026-12-07, GPT-6 Luna at medium), calls ran with no request. |
 | Antigravity | The adapter answers `allow_once` without creating a Request when `toolCall.name` is exactly `mcp_bytebite-code_` followed by one of the endpoint's tool names. | The request carries that name, `kind: other` and options `allow` (`allow_once`) and `deny`. |
 | OpenCode | As Antigravity, with [GEN-302](https://linear.app/gencberke/issue/GEN-302). | — |
 
@@ -302,27 +318,26 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
 
 ## Open questions
 
-Agent endpoint ([GEN-300](https://linear.app/gencberke/issue/GEN-300)), for the owner:
+None for the agent endpoint.
 
-- **Approvals of `start_session` and `stop_session`.** T3 Code asks the user
-  for the app's tools on ACP agents in its approval-required mode, and in a
-  Claude read-only sandbox pre-approves only read tools. Recommendation: never
-  ask, in every mode and on every provider, because the endpoint itself
-  enforces the caller's permission ceiling; a read-only caller can still only
-  start read-only Sessions. Built as recommended, with owner review pending; it
-  gates only the approvals work.
-- **Checking where a connection comes from.** Antigravity saves the
-  `Authorization` header in its conversation database, which any of the user's
-  processes can read, so another Session's agent could present a live
-  Antigravity token. T3 Code has the same exposure and does nothing about it.
-  Recommendation: when a connection opens, look up which process owns its
-  client socket, as `lsof` does (unprivileged for the user's own processes),
-  and accept the token only if that process is the root of the token's own
-  runtime. Probes found the connection owned by the provider's root process on
-  all three providers (the `agy acp`, `claude` and `codex app-server`
-  processes). It costs one lookup per new connection and applies to every
-  provider alike. Without it, the exposure lasts as long as the Antigravity
-  attachment.
+Decided on 2026-12-07 by the lead session under the owner's standing
+instruction for this run (the lead decides questions that follow from the
+existing rules and informs the owner afterwards), for
+[GEN-300](https://linear.app/gencberke/issue/GEN-300):
+
+- **Approvals.** Calls to the app's own tools never create a Request, in every
+  mode and on every provider; the endpoint enforces the caller's permission
+  ceiling instead. A call to another server's tool still asks as today. T3
+  Code asks for the app's tools on ACP agents in its approval-required mode
+  and, in a Claude read-only sandbox, pre-approves only read tools; a
+  read-only caller here can still only start read-only Sessions.
+- **Where a connection comes from.** Build the origin check: when a
+  connection presents a token, look up which process owns the client socket
+  (unprivileged, as `lsof` does) and admit the token only if that process is
+  the root process of the token's own runtime, for every provider alike. T3
+  Code has the same Antigravity exposure and does nothing about it. A refused
+  origin gets the same `401` with no detail as any other bad credential. Built
+  as described under [Origin](#session-credential).
 
 - Decided on 2026-12-06 (D-72): one local MCP endpoint on the loopback interface serves every provider, with a credential bound to one Session and runtime and revoked on release, as T3 Code does. The owner had disliked MCP as an inefficient kind of tool, and chose it after the measurements. The [measurements](../reference/m2-agent-interface-findings.md) of 2026-12-06: five tools cost at most 725 tokens against a baseline of about 18,000 to 23,000; Claude Code accepts them over the stdio channel the adapter already holds and Codex as dynamic tools on its existing channel, both without a server, a port or a credential; Antigravity launches a stdio server passed at session start; a command-line tool cannot reach the app from Codex's sandbox. A call that waits must return within about a minute and be asked again, because Claude Code stops a call at 60 seconds by default and Antigravity at three minutes ([GEN-300](https://linear.app/gencberke/issue/GEN-300)).
 
