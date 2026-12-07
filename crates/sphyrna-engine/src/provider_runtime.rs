@@ -613,9 +613,15 @@ impl Engine {
                                             while let Ok(event) = receiver.try_recv() {
                                                 ingest_leading_work(event);
                                             }
-                                            engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: end.outcome });
+                                            // As after a Turn: a closing runtime is marked so
+                                            // before the Turn settles, which then never counts
+                                            // it as quiet and reusable (GEN-302, sixth outside
+                                            // review).
                                             if !end.retain_runtime {
                                                 engine.mark_attachment_closing(&session_id, generation, false);
+                                            }
+                                            engine.ingest_runtime_event(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: end.outcome }, end.cessation_confirmed);
+                                            if !end.retain_runtime {
                                                 break 'turns;
                                             }
                                         }

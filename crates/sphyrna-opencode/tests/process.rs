@@ -1334,6 +1334,61 @@ async fn a_child_working_at_its_turns_end_is_carried_by_an_agent_task() {
     assert_eq!(observed[0].label, "Echo probe");
 }
 
+/// Whether any report made a child background work or a task carry it.
+fn carried(events: &[ProviderEvent]) -> bool {
+    use sphyrna_provider::background_task::BackgroundEvent;
+    events.iter().any(|event| {
+        matches!(
+            event,
+            ProviderEvent::BackgroundTask {
+                event: BackgroundEvent::Observed(_)
+            }
+        ) || matches!(event, ProviderEvent::Subagent { event } if event.background == Some(true))
+    })
+}
+
+/// A Turn that fails takes its children with its process: none is carried
+/// as background work by a task the closing runtime could never hold
+/// (GEN-302, sixth outside review).
+#[tokio::test]
+async fn a_child_of_a_failed_turn_is_not_carried_past_it() {
+    let fixture = Fixture::new("subagent-crash");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Failed { .. })));
+    assert!(!subagents(&events).is_empty(), "the child was recorded");
+    assert!(!carried(&events), "{events:?}");
+}
+
+/// Stop with no child open cancels the prompt; a child created before the
+/// cancelled result outlives the cancel, so the Stop ends it and closes the
+/// process as for a child open at Stop (D-76; GEN-302, sixth outside
+/// review).
+#[tokio::test]
+async fn a_child_created_after_the_cancel_still_ends_with_the_stop() {
+    use sphyrna_contracts::SubagentState;
+    let fixture = Fixture::new("subagent-after-cancel");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1")
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+    assert!(
+        subagents(&events)
+            .iter()
+            .any(|report| report.reference == "ses_child1"
+                && report.state == Some(SubagentState::Stopped)),
+        "the child ends stopped"
+    );
+    assert!(!carried(&events), "{events:?}");
+}
+
 /// The names of every slash menu list the Turn reported, in order.
 fn listed(events: &[ProviderEvent]) -> Vec<Vec<String>> {
     events

@@ -971,6 +971,38 @@ impl Peer {
                            "rawInput":{"command":"sleep 600","cwd":self.cwd}}),
                 );
             }
+            // A child starts while the process fails mid-Turn.
+            "subagent-crash" => {
+                self.launch_child(LAUNCH, "Run sleep 30.");
+                self.child_work("tool_call", "call_c1", "sleep 30", "in_progress", None);
+                eprintln!("scripted OpenCode: fatal upstream error");
+                exit(1);
+            }
+            // Stop finds no child, so the prompt is cancelled; a child the
+            // model had already asked for is created before the result.
+            "subagent-after-cancel" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                              "title":"sleep 90","kind":"execute","status":"in_progress",
+                              "rawInput":{"command":"sleep 90","timeout":120000,"cwd":self.cwd}}),
+                );
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        break;
+                    }
+                }
+                self.launch_child(LAUNCH, "Run sleep 30.");
+                self.end(id, "cancelled");
+                thread::sleep(Duration::from_millis(300));
+                self.child_status(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    json!({"status":"completed"}),
+                );
+            }
             "subagent-failed" => {
                 // A launch naming no agent fails without a child.
                 notify(

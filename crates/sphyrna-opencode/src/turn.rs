@@ -128,7 +128,10 @@ pub(crate) async fn run_turn(
     turn.settle_open_tools(&end);
     // Children outlive the prompt, also a stopped one (observed): each still
     // working goes on in the background, before the Turn's end is reported.
-    if !matches!(end, Ok(None)) {
+    // A Turn that fails or closes its runtime takes them with its process,
+    // so none is carried; the Turn's settling ends them unknown (GEN-302,
+    // sixth outside review).
+    if matches!(&end, Ok(Some(end)) if end.retain_runtime) {
         for event in attached.children.turn_ended() {
             let _ = events.send(event);
         }
@@ -326,7 +329,18 @@ impl Turn<'_> {
                     for (_, (id, response)) in self.withheld.drain() {
                         let _ = connection.respond(&id, response).await;
                     }
-                    return self.finish(result).map(Some);
+                    let end = self.finish(result)?;
+                    // A child created after the cancel was sent outlives it
+                    // as any child does, so this Stop closes the process
+                    // too (D-76; GEN-302, sixth outside review).
+                    if self.stopping && self.children.any_open() {
+                        let closing = stop_children(self.children, self.workspace, self.events);
+                        return Ok(Some(TurnEnd {
+                            usage: end.usage,
+                            ..closing
+                        }));
+                    }
+                    return Ok(Some(end));
                 }
                 // A reply to an earlier exchange; nothing waits for it.
                 Event::Frame(Ok(Incoming::Response { .. })) => {}

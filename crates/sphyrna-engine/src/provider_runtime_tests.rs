@@ -741,3 +741,47 @@ async fn a_stop_after_the_settings_reaches_the_runtime_before_any_prompt() {
     .await;
     engine.shutdown().await;
 }
+
+/// The runtime a Stop before the prompt closes is never counted among the
+/// quiet ones: with the cap already reached, it would otherwise evict a
+/// healthy quiet runtime as it settled (GEN-302, sixth outside review).
+#[tokio::test(start_paused = true)]
+async fn a_runtime_its_stop_closes_before_the_prompt_evicts_no_quiet_one() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (engine, script) = fixture(workspace.path());
+    let mut quiet = vec![];
+    for text in ["quiet-1", "quiet-2", "quiet-3", "quiet-4"] {
+        let session = start(&engine, text);
+        completed(&engine, &session, 0).await;
+        quiet.push(text);
+    }
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let first = script.generation("first");
+    follow(&engine, &session, "held settings");
+    script.settings_reached.notified().await;
+    // Five quiet runtimes again, the cap, while the stopped one works.
+    let fifth = start(&engine, "quiet-5");
+    completed(&engine, &fifth, 0).await;
+    quiet.push("quiet-5");
+    let turn = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn.id,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    script.release_settings.notify_one();
+    until(|| script.saw(Wire::Closed(first))).await;
+    for text in quiet {
+        assert!(
+            !script.saw(Wire::Closing(script.generation(text))),
+            "{text} was evicted"
+        );
+    }
+    engine.shutdown().await;
+}
