@@ -98,6 +98,12 @@ be a limit failure: an error the provider says it will retry is not.
   A quota error the agent ends as `end_turn` is not detected. T3 Code reads
   both from the agent's native session log; see open question 2.
 
+**OpenCode.**
+
+- No usage limit is detected on OpenCode: how a quota error arrives is not
+  observed, so the Turn fails with the provider's message and Resume is not
+  offered ([OpenCode](opencode.md), decision 9).
+
 For every provider, a reset value that does not parse, is not positive or
 lies beyond the representable range counts as none.
 
