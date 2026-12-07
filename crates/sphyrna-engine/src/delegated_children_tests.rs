@@ -175,3 +175,41 @@ async fn a_parent_counts_its_running_tasks_past_its_own_turn() {
     .await;
     until(|| running().is_none()).await;
 }
+
+/// After its task settles, a child's Requests are the user's own work
+/// there: one the user's own message opens in the child never shows in the
+/// parent, nor counts it waiting (sixth outside review).
+#[tokio::test]
+async fn a_settled_childs_requests_stay_out_of_its_parent() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, delegate_call("hold:child"))
+        .await
+        .unwrap();
+    let child = task.session_id.clone();
+    fixture.script.release("hold:child");
+    until(|| {
+        fixture
+            .tasks(&parent)
+            .iter()
+            .all(|task| task.state == TaskState::Completed)
+    })
+    .await;
+
+    fixture.follow(&child, "hold:asking the user");
+    until(|| {
+        !fixture
+            .engine
+            .read_session_control(&child)
+            .unwrap()
+            .pending_requests
+            .is_empty()
+    })
+    .await;
+    // The parent's summary follows the child's commit in the same hold of
+    // the lock, so it shows nothing now and never will for this Request.
+    assert_eq!(fixture.child_requests(&parent), None);
+    fixture.script.release("hold:parent");
+    fixture.script.release("hold:asking the user");
+}

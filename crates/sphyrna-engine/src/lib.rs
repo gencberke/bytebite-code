@@ -1369,16 +1369,30 @@ impl Engine {
                     }
                 }
                 EntityUpdate::ItemChanged { session_id, item } => {
-                    let store = state.store.as_ref().ok_or("History is unavailable")?;
-                    let projected = store
-                        .stored_item(
-                            &session_id,
-                            &item.turn_id,
-                            &item.id,
-                            item.kind,
-                            item.completed,
-                        )
-                        .map_err(|e| e.message)?;
+                    // An unsaved change leaves the saved row as the running
+                    // Item's live header was projected from, so a live-only
+                    // change (a child's progress) reads no history.
+                    let cached = state
+                        .sessions
+                        .get(&session_id)
+                        .filter(|_| !item.completed)
+                        .and_then(|session| session.live_headers.get(&item.id))
+                        .cloned();
+                    let projected = match cached {
+                        Some(header) => header,
+                        None => state
+                            .store
+                            .as_ref()
+                            .ok_or("History is unavailable")?
+                            .stored_item(
+                                &session_id,
+                                &item.turn_id,
+                                &item.id,
+                                item.kind,
+                                item.completed,
+                            )
+                            .map_err(|e| e.message)?,
+                    };
                     let projected = history_live::live_item(state, &session_id, projected)
                         .map_err(|e| e.message)?;
                     if !item.completed {

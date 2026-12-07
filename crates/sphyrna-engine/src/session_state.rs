@@ -174,7 +174,16 @@ impl SessionState {
             if item.completed && !preserve_work {
                 self.detail.items.remove(index);
             } else {
+                let previous = &self.detail.items[index];
+                // The indexes key an Item by its id, Turn, reference and
+                // kind; an Item replaced in place with the same ones keeps them.
+                let same_keys = previous.turn_id == item.turn_id
+                    && previous.provider_reference == item.provider_reference
+                    && previous.kind == item.kind;
                 self.detail.items[index] = live_copy(item);
+                if same_keys {
+                    return;
+                }
             }
         } else if !item.completed || preserve_work {
             self.detail.items.push(live_copy(item));

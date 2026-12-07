@@ -418,6 +418,14 @@ impl RunningTasks {
         u32::try_from(count).ok().filter(|count| *count > 0)
     }
 
+    /// The running tasks `session` delegated.
+    pub(super) fn delegated_by<'a>(
+        &'a self,
+        session: &'a str,
+    ) -> impl Iterator<Item = &'a RunningTask> + 'a {
+        self.0.values().filter(move |task| task.parent == session)
+    }
+
     /// The parent Sessions of the running tasks.
     pub(super) fn parents(&self) -> impl Iterator<Item = &str> {
         self.0.values().map(|task| task.parent.as_str())
