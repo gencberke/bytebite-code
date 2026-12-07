@@ -45,6 +45,17 @@ const claudeModes: RuntimeModeView[] = [
   }
 ]
 
+/** OpenCode offers one mode, Full access, and no Plan (D-76). Pending for the owner (GEN-302). */
+const openCodeModes: RuntimeModeView[] = [
+  {
+    id: 'full-access',
+    label: 'Full access',
+    description: 'Allow each action without asking; questions still wait for you.',
+    icon: 'full',
+    warning: true
+  }
+]
+
 function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?: boolean }) {
   return (
     <ChatFrame>
@@ -61,7 +72,7 @@ function WorkModeComposer({
   menuOpen = false,
   mode: initialMode
 }: {
-  provider: 'codex' | 'claude'
+  provider: 'codex' | 'claude' | 'opencode'
   /** A Session saved in Plan before the Plan control was removed (D-60). */
   planSaved?: boolean
   fullAccess?: boolean
@@ -72,9 +83,23 @@ function WorkModeComposer({
   const [draft, setDraft] = useState('')
   const [planning, setPlanning] = useState(planSaved)
   const [mode, setMode] = useState(
-    initialMode ?? (fullAccess ? 'full-access' : provider === 'codex' ? 'read-only' : 'manual')
+    initialMode ??
+      (fullAccess || provider === 'opencode' ? 'full-access' : provider === 'codex' ? 'read-only' : 'manual')
   )
-  const model = provider === 'codex' ? { id: 'gpt-6-luna', label: 'GPT-6 Luna' } : { id: 'haiku', label: 'Haiku 5.5' }
+  const model =
+    provider === 'codex'
+      ? { id: 'gpt-6-luna', label: 'GPT-6 Luna' }
+      : provider === 'opencode'
+        ? { id: 'opencode/deepseek-v4.1-flash-free', label: 'opencode/deepseek-v4.1-flash-free' }
+        : { id: 'haiku', label: 'Haiku 5.5' }
+  const effort = provider === 'opencode' ? { id: 'low', label: 'Low' } : { id: 'medium', label: 'Medium' }
+  const modes = provider === 'codex' ? codexModes : provider === 'opencode' ? openCodeModes : claudeModes
+  const mark =
+    provider === 'codex'
+      ? { name: 'Codex', mark: 'codex' as const }
+      : provider === 'opencode'
+        ? { name: 'OpenCode', mark: 'opencode' as const }
+        : { name: 'Claude', mark: 'claude' as const }
 
   return (
     <ComposerFrame menuRoom={menuOpen}>
@@ -87,7 +112,7 @@ function WorkModeComposer({
         onStop={() => {}}
         workMode={
           <RuntimeModePicker
-            modes={provider === 'codex' ? codexModes : claudeModes}
+            modes={modes}
             modeId={mode}
             effectiveLabel={planning ? 'Plan' : undefined}
             onModeChange={(next) => {
@@ -100,10 +125,10 @@ function WorkModeComposer({
         }
         model={
           <ModelOptionsPicker
-            provider={provider === 'codex' ? { name: 'Codex', mark: 'codex' } : { name: 'Claude', mark: 'claude' }}
-            models={[{ ...model, effortLevels: [{ id: 'medium', label: 'Medium' }] }]}
+            provider={mark}
+            models={[{ ...model, effortLevels: [effort] }]}
             modelId={model.id}
-            effort={{ valueId: 'medium', defaultId: 'medium' }}
+            effort={{ valueId: effort.id, defaultId: effort.id }}
             options={[]}
             onModelChange={() => {}}
             onEffortChange={() => {}}
@@ -128,3 +153,8 @@ export const claudeFullAccess = defineFixture({ render: () => <WorkModeComposer 
 
 /** An idle Codex Session in the mode a new one starts in, beside the real app's idle composer. */
 export const codexIdle = defineFixture({ render: () => <WorkModeComposer provider="codex" mode="workspace-write" /> })
+
+/** OpenCode's one mode: its menu describes Full access and offers no choice (pending, GEN-302). */
+export const openCodeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="opencode" menuOpen /> })
+/** An idle OpenCode Session: the permission control shows Full access, with no Plan control. */
+export const openCodeIdle = defineFixture({ render: () => <WorkModeComposer provider="opencode" /> })

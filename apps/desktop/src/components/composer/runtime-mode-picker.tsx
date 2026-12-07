@@ -36,7 +36,11 @@ type RuntimeModePickerProps = {
   defaultOpen?: boolean
 }
 
-/** The permission policy for the next accepted message; active and queued work retain their choices. */
+/**
+ * The permission policy for the next accepted message; active and queued work retain their choices.
+ * A provider with one mode (OpenCode, D-76) shows it the same way, and its menu describes that mode
+ * without offering a choice.
+ */
 export function RuntimeModePicker({
   modes,
   modeId,
@@ -50,6 +54,7 @@ export function RuntimeModePicker({
   if (!current) return null
   const CurrentIcon = modeIcon[effectiveLabel ? 'ask' : current.icon]
   const label = effectiveLabel ?? current.label
+  const only = modes.length === 1 && !effectiveLabel
   const note = effectiveLabel
     ? `Plan is active. ${current.label} is saved for execution after Plan.`
     : 'Applies to the next message. Active and queued messages keep their permissions.'
@@ -94,22 +99,35 @@ export function RuntimeModePicker({
             Plan is active. {current.label} is saved for execution. Choose a permission mode to leave Plan.
           </DropdownMenuLabel>
         )}
-        <DropdownMenuRadioGroup value={current.id} onValueChange={onModeChange}>
-          {modes.map((mode) => {
-            const Icon = modeIcon[mode.icon]
-            return (
+        {only ? (
+          // Nothing to choose: the one mode as its row reads, with no check and no action.
+          <div className="menu-item items-start py-1.5">
+            <ModeRow mode={current} />
+          </div>
+        ) : (
+          <DropdownMenuRadioGroup value={current.id} onValueChange={onModeChange}>
+            {modes.map((mode) => (
               <DropdownMenuRadioItem key={mode.id} value={mode.id} className="items-start py-1.5">
-                <Icon className={cn('mt-0.5', mode.warning && 'text-status-warning')} />
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className={cn(mode.warning && 'text-status-warning')}>{mode.label}</span>
-                  <span className="text-xs text-muted-foreground">{mode.description}</span>
-                </span>
+                <ModeRow mode={mode} />
               </DropdownMenuRadioItem>
-            )
-          })}
-        </DropdownMenuRadioGroup>
+            ))}
+          </DropdownMenuRadioGroup>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+function ModeRow({ mode }: { mode: RuntimeModeView }) {
+  const Icon = modeIcon[mode.icon]
+  return (
+    <>
+      <Icon className={cn('mt-0.5', mode.warning && 'text-status-warning')} />
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span className={cn(mode.warning && 'text-status-warning')}>{mode.label}</span>
+        <span className="text-xs text-muted-foreground">{mode.description}</span>
+      </span>
+    </>
   )
 }
 
