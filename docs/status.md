@@ -117,6 +117,12 @@ Use the affected revision and its issue when comparing a changed surface.
   native. The next steps are GEN-300 slices 4 to 6. The other M2 specs are
   still drafts in the [spec index](specs/README.md), revised when their
   issue starts.
+- Claude Code sign-outs ([GEN-298](https://linear.app/gencberke/issue/GEN-298)):
+  on `main` since 2026-12-07, the app lets each Claude process end by itself
+  before killing it ([Claude spec](specs/claude-code.md#ending-a-claude-process)),
+  keeps an agent session's `CLAUDECODE` and `CLAUDE_CODE_*` variables from the
+  processes it starts, and logs a signed-out check as `provider.signed_out`.
+  Checked on scripted Claude only; whether it ends the sign-outs is unverified.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.
