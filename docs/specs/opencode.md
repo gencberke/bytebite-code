@@ -111,7 +111,7 @@ mapping (D-74):
 | Manual (default) | Native mode `build`. The launch adds rules that ask before every edit and every shell command, then repeats the user's own global and project rules and each agent's rules they configured, with their edit and shell allows asking instead (decision 8). Each request is shown. |
 | Accept edits | The same launch. The adapter answers edit requests with `allow_once` itself; command requests are shown. |
 | Full access | Native mode `build`, launched **without** the app's rules (owner, 2026-12-06): OpenCode's own policy and the user's rules apply. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
-| Plan (engine interaction mode only) | Native mode `plan`, on Manual's launch. The app offers no Plan control (D-60). The launch value also carries `agents.plan.permissions` repeating Plan's own read-only policy (`edit *` deny, `edit ~/.opencode/plan/*` allow), because the app's `edit *` ask would otherwise come after Plan's denial and turn it into asking (P1, observed 2026-12-06 in the resolved rules; correction from the GEN-302 plan), then the user's own `agents.plan` rules, changed as in Manual (decision 8). |
+| Plan (engine interaction mode only) | Native mode `plan`, on Manual's launch. The app offers no Plan control (D-60). The launch value also carries `agents.plan.permissions` repeating Plan's own read-only policy (`edit *` deny, `edit ~/.opencode/plan/*` allow), because the app's `edit *` ask would otherwise come after Plan's denial and turn it into asking (P1, observed 2026-12-06 in the resolved rules; correction from the GEN-302 plan), then each of the user's global and project denials that covers `edit`, as an `edit` denial, so the policy's allow of Plan's folder never overrides it, then the user's own `agents.plan` rules, changed as in Manual (decision 8). |
 
 The rules are passed in the `OPENCODE_CONFIG_CONTENT` environment variable of
 the launched process (observed to work). No file of the user's is written.
@@ -159,7 +159,20 @@ the launch value's repeat of them as asks came after both). An agent defined
 in a Markdown file (`agents/*.md`) is not listed by `debug config`, so its
 own rules are not repeated: an allow there still runs without asking
 (observed: such an agent's `bash: allow` resolved to `shell * allow` after the
-asks). See the [plan](../plans/opencode-adapter.md#owner-answers-and-decisions).
+asks). Because the launch value's `agents.plan` rules rank after every
+global rule, the policy's allow of `~/.opencode/plan/*` would also override a
+user's global denial covering it (`edit *`, `* *` or the folder itself);
+each global or project denial whose action covers `edit` is therefore
+repeated, narrowed to `edit`, between the policy and the user's own
+`agents.plan` rules (lead, 2026-12-07, outside review 4; observed with 2.4.5
+in temp configuration: with a global `edit *` deny the policy's allow came
+last for the plan folder, and with the repeat the denial came last). Allows
+and asks are not repeated there, since they would loosen Plan's read-only
+policy, and the action is narrowed because a repeated `* *` deny would come
+after the user's own later allows, such as `read *`, and stop Plan reading
+(observed in the same probe). A user who denies every edit and then allows
+edits again (`* *` deny, then `edit *` allow) therefore cannot write Plan's
+folder in Plan. See the [plan](../plans/opencode-adapter.md#owner-answers-and-decisions).
 A launch that cannot read them is refused with the
 reason; it never starts with the asks alone. Stop or Quit during the read
 ends the launch at once, without starting `opencode acp` (the engine races
@@ -174,6 +187,7 @@ and Plan launch with is:
  "agents": {"plan": {"permissions": [
    {"action": "edit", "resource": "*", "effect": "deny"},
    {"action": "edit", "resource": "~/.opencode/plan/*", "effect": "allow"},
+   …each source's denials covering edit, in order, as edit denials…,
    …each source's agents.plan permissions, in order, changed the same way…]},
    "<agent>": {"permissions": [
    …each source's permissions for every other agent the user configured, in
@@ -412,7 +426,9 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   command; Full access answers what still asks. The scripted agent evaluates
   the launch's rules as OpenCode does (last match wins): a user's allow after
   their own denial, allows after a wildcard denial and a user's allow for
-  their `build` agent ask in Manual; a user's own Plan denial holds in Plan.
+  their `build` agent ask in Manual; a user's own Plan denial holds in Plan,
+  as does a global denial of every edit, of every action or of Plan's
+  folder.
 - A question form is one card answered under `q0`/`q0_custom`, and the
   `question` tool is not work; a withdrawn request closes as cancelled
   without an answer; Stop during an approval, a question or a command sends
@@ -525,8 +541,14 @@ existing rules and informs the owner):
    in full after its ask rules, with an allow covering `edit` or `shell`
    asking instead, so Manual still asks (see [Runtime modes](#runtime-modes)).
    Plan shares that launch and also repeats the user's own `agents.plan`
-   rules after its read-only policy. (Decided by the lead on 2026-12-07 after
-   the third outside review, which showed that repeating only the denials
+   rules after its read-only policy, preceded by every global and project
+   denial of theirs that covers `edit`, narrowed to `edit`, so a user's
+   denial always holds in Plan (decided by the lead on 2026-12-07 after the
+   fourth outside review, which showed the policy's allow of Plan's folder
+   overriding a global `edit *` or `* *` deny; allows and asks are not
+   repeated there, as they would loosen Plan's read-only policy). (Decided
+   by the lead on 2026-12-07 after the third outside review, which showed
+   that repeating only the denials
    overrode a user's allow written after a broader denial and that the app's
    Plan policy overrode a user's own Plan denial; it replaces the earlier
    "denials only" wording.) Every other agent's rules the user configured are

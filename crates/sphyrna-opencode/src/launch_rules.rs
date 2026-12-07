@@ -13,7 +13,11 @@
 //!    agent rules after the user's (observed with 2.4.5), so a user's allow
 //!    for `build` or for a subagent would otherwise run without asking;
 //! 4. for `plan`, Plan's read-only policy first, because the app's `edit` ask
-//!    would otherwise come after Plan's own denial.
+//!    would otherwise come after Plan's own denial; then each of the user's
+//!    global and project denials that covers `edit`, as an `edit` denial, so
+//!    the policy's allow of Plan's own folder never overrides it (agent rules
+//!    rank after every global rule, observed with 2.4.5); then the user's own
+//!    `agents.plan` rules.
 //!
 //! Nothing is written to the user's files.
 use serde_json::{Map, Value, json};
@@ -42,14 +46,28 @@ fn rule(action: &str, resource: &str, effect: &str) -> Value {
 pub(crate) fn config_content(user: &UserRules) -> String {
     let mut permissions = vec![rule("edit", "*", "ask"), rule("shell", "*", "ask")];
     permissions.extend(user.global.iter().cloned());
-    let mut agents = Map::new();
-    agents.insert(
-        "plan".into(),
-        json!({"permissions": [
-            rule("edit", "*", "deny"),
-            rule("edit", "~/.opencode/plan/*", "allow"),
-        ]}),
+    let mut plan = vec![
+        rule("edit", "*", "deny"),
+        rule("edit", "~/.opencode/plan/*", "allow"),
+    ];
+    // Only denials: a user's allow or ask repeated here would loosen Plan's
+    // read-only policy. Each is narrowed to `edit`, the one action the policy
+    // allows, so a wildcard denial followed by the user's own allows (such as
+    // `* *` deny, then `read *` allow) still lets Plan read.
+    plan.extend(
+        user.global
+            .iter()
+            .filter(|rule_value| {
+                rule_value["effect"] == "deny"
+                    && rule_value["action"]
+                        .as_str()
+                        .is_some_and(|action| wildcard_matches(action, "edit"))
+            })
+            .filter_map(|rule_value| rule_value["resource"].as_str())
+            .map(|resource| rule("edit", resource, "deny")),
     );
+    let mut agents = Map::new();
+    agents.insert("plan".into(), json!({ "permissions": plan }));
     for (agent, rules) in &user.agents {
         let entry = agents
             .entry(agent.clone())
@@ -258,13 +276,16 @@ mod tests {
             [rule("edit", "*", "ask"), rule("shell", "*", "ask")]
         );
         assert_eq!(permissions[2..], user.global);
-        // Plan's own policy comes first; every agent's rules follow, in order.
+        // Plan's own policy comes first, then the user's global denials that
+        // cover edits, as edit denials; every agent's rules follow, in order.
         assert_eq!(
             value["agents"],
             json!({
                 "plan": {"permissions": [
                     rule("edit", "*", "deny"),
                     rule("edit", "~/.opencode/plan/*", "allow"),
+                    rule("edit", "secret/*", "deny"),
+                    rule("edit", "secret/*", "deny"),
                     rule("edit", "~/.opencode/plan/*", "deny"),
                     rule("edit", "PLAN.md", "ask"),
                 ]},

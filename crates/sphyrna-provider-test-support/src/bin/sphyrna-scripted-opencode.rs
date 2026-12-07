@@ -191,6 +191,9 @@ fn journal(name: &str, row: &Value) {
 /// - `allowlist`: every command denied, then `echo` allowed;
 /// - `wildcard`: every action denied, then reads, edits and `echo` allowed;
 /// - `plan-denial`: the plan folder denied to Plan;
+/// - `global-edit-denial`, `global-denial` and `global-plan-denial`: every
+///   edit, every action (then reads allowed), or the plan folder denied in
+///   the user's global rules;
 /// - `agent-allow`: every command allowed to the `build` agent.
 fn user_sources(user: &str, cwd: &std::path::Path) -> Value {
     let rule = |action: &str, resource: &str, effect: &str| json!({"action":action,"resource":resource,"effect":effect});
@@ -219,6 +222,11 @@ fn user_sources(user: &str, cwd: &std::path::Path) -> Value {
             rule("edit", "*", "allow"), rule("shell", "echo *", "allow")]})),
         "plan-denial" => global(json!({"agents":{"plan":{"permissions":[
             rule("edit", "~/.opencode/plan/*", "deny")]}}})),
+        "global-edit-denial" => global(json!({"permissions":[rule("edit", "*", "deny")]})),
+        "global-denial" => global(json!({"permissions":[
+            rule("*", "*", "deny"), rule("read", "*", "allow")]})),
+        "global-plan-denial" => global(json!({"permissions":[
+            rule("edit", "~/.opencode/plan/*", "deny")]})),
         "agent-allow" => global(json!({"agents":{"build":{"permissions":[
             rule("shell", "*", "allow")]}}})),
         _ => panic!("unknown user rules {user}"),

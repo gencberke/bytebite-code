@@ -575,6 +575,12 @@ decisions 8 and 9:
   review: the first build repeated only the denials, which made a denial win
   over an allow the user wrote after it and let the app's Plan policy win
   over a user's own Plan denial (observed with 2.4.5 in temp configuration).
+  Decided by the lead on 2026-12-07 after the fourth outside review: Plan's
+  inline rules also repeat, after its policy and before the user's own
+  `agents.plan` rules, every global and project denial covering `edit`,
+  narrowed to `edit`, so a global `edit *` or `* *` deny is not overridden
+  by the policy's allow of Plan's folder; allows and asks are not repeated
+  there (spec, Runtime modes).
 - **B. Usage-limit resume on OpenCode.** Resume after a usage limit is not
   offered for OpenCode Sessions. The specs record it; no new screen copy.
 

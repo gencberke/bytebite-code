@@ -226,9 +226,11 @@ fn ask_rules() -> Value {
             {"action":"edit","resource":"secret/*","effect":"deny"}
         ],
         "agents": {
+            // The user's own edit denial follows Plan's policy, so it holds there.
             "plan": {"permissions": [
                 {"action":"edit","resource":"*","effect":"deny"},
-                {"action":"edit","resource":"~/.opencode/plan/*","effect":"allow"}
+                {"action":"edit","resource":"~/.opencode/plan/*","effect":"allow"},
+                {"action":"edit","resource":"secret/*","effect":"deny"}
             ]},
             "build": {"permissions": [
                 {"action":"websearch","resource":"*","effect":"deny"}
@@ -773,24 +775,37 @@ async fn a_user_wildcard_denial_followed_by_allows_asks_for_what_they_allow() {
     assert_eq!(fixture.violation(), None);
 }
 
-/// The user's own Plan rule denies Plan's folder: it still wins over the
-/// app's repeat of Plan's policy, which allows that folder.
+/// A user's denial of Plan's folder holds in Plan, whether it is their own
+/// Plan rule or a global one denying that folder, every edit or every
+/// action: each still wins over the app's repeat of Plan's policy, which
+/// allows that folder (GEN-302, outside reviews 3 and 4).
 #[tokio::test]
 async fn a_user_plan_denial_holds_in_plan() {
-    let fixture = Fixture::new("plan-denial/plan-file");
-    let (_controls, events, task) = fixture.start_in("manual", InteractionMode::Plan);
-    let (events, result) = finish(events, task).await;
-    assert_eq!(result, Ok(()));
-    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, ProviderEvent::Approval { .. }))
-    );
-    let (_, write) = *work(&events, "call_tool_1").last().unwrap();
-    assert_eq!(write.status, WorkStatus::Failed);
-    assert_eq!(fixture.prompted()[0]["mode"], "plan");
-    assert_eq!(fixture.violation(), None);
+    for user in [
+        "plan-denial",
+        "global-edit-denial",
+        "global-denial",
+        "global-plan-denial",
+    ] {
+        let fixture = Fixture::new(&format!("{user}/plan-file"));
+        let (_controls, events, task) = fixture.start_in("manual", InteractionMode::Plan);
+        let (events, result) = finish(events, task).await;
+        assert_eq!(result, Ok(()), "{user}");
+        assert!(
+            matches!(outcome(&events), Some(Outcome::Completed)),
+            "{user}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::Approval { .. })),
+            "{user}"
+        );
+        let (_, write) = *work(&events, "call_tool_1").last().unwrap();
+        assert_eq!(write.status, WorkStatus::Failed, "{user}");
+        assert_eq!(fixture.prompted()[0]["mode"], "plan");
+        assert_eq!(fixture.violation(), None, "{user}");
+    }
 }
 
 #[tokio::test]
