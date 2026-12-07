@@ -90,11 +90,12 @@ Use the affected revision and its issue when comparing a changed surface.
   design variants in the [checkpoint](design/ui-implementation-checkpoint.md).
   Delegated tasks and agent messages
   ([GEN-69](https://linear.app/gencberke/issue/GEN-69),
-  [GEN-301](https://linear.app/gencberke/issue/GEN-301)) have slices 1 to 3 of
+  [GEN-301](https://linear.app/gencberke/issue/GEN-301)) have slices 1 to 4 of
   their [plan](plans/session-delegation.md) on `main`: store schema 16, the
-  `send_message` tool, and `delegate` in the engine only, not yet on the
-  endpoint; the spec's six questions wait for the owner. The next steps are
-  GEN-300 slices 4 to 6 and GEN-69 slice 4. The other M2 specs are still drafts in the
+  `send_message` and `delegate` tools, and each task's settlement and single
+  result delivery; the UI does not show delegated children yet and the
+  spec's six questions wait for the owner. The next steps are GEN-300
+  slices 4 to 6 and GEN-69 slice 5. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.

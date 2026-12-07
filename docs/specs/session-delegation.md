@@ -66,9 +66,9 @@ Built:
   `SessionSummary.created_by_session_id`, generated into TypeScript.
 - `send_message` (GEN-301 slice 2): the tool and its receipts, with the
   sender recorded on the Item or queued entry; see the
-  [as-built notes](#sendmessage). The tool definitions now number six,
-  past the five whose cost the cap below was measured for; probe P3
-  re-measures them.
+  [as-built notes](#sendmessage). The tool definitions now number seven
+  with `delegate`, past the five whose cost the cap below was measured
+  for; probe P3 re-measures them.
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
   state, the ID of the queued entry a delivery rides in, and the rest of the
@@ -76,9 +76,14 @@ Built:
   of either leaves it; and the contract fields of the
   [store section](#state-the-store-holds), generated into TypeScript. The
   UI reads none of them yet.
-- `delegate`, commit only (GEN-69 slice 3): the task, child Session, first
+- `delegate` (GEN-69 slices 3 and 4): the task, child Session, first
   Turn, child entry and receipt in one transaction; see the
-  [as-built notes](#delegate). Not offered on the endpoint yet.
+  [as-built notes](#delegate). Listed on the endpoint and in the adapters'
+  tool names since slice 4.
+- Settlement and result delivery (GEN-69 slice 4): a task settles from its
+  child's last Turn, its child entry follows it, and its result reaches the
+  parent's agent once as a queued delivery Turn, also across Quit and
+  restart; see the [as-built notes](#result-delivery).
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -99,11 +104,12 @@ Built:
   (`screens/session-list-mapping.ts`) and no screen reads
   `createdBySessionId`.
 
-Missing: a task's settlement and outcome, and the child entry following
-its task; the result delivery; `delegate` on the endpoint; the parent's
-Stop reaching delegated children; limits on depth and count ([question 2](#open-questions)); and the
-presentation of a message's sender, of a child Session's parent, and of
-delegated children in the sidebar.
+Missing: the parent's Stop reaching delegated children; acknowledgement
+by a read and the steered delivery ([question 1](#open-questions), plan
+slice 6); the child entry's live progress, waiting state and Requests in
+the parent's chat (slice 7); limits on depth and count ([question 2](#open-questions)); and the
+presentation of a message's sender, of a child Session's parent, of a
+delivery Turn's opening line, and of delegated children in the sidebar.
 
 ## What the agent and the user can do
 
@@ -233,10 +239,10 @@ Rules:
 As built (GEN-69 slice 3, commit only; `crates/sphyrna-engine/src/agent_delegate.rs`),
 where the rules above leave a detail open:
 
-- **Not on the endpoint yet.** The engine answers `delegate`, but the
-  endpoint does not list it and `AGENT_TOOLS` does not name it until
-  settlement and result delivery (slice 4) exist, so no agent can start a
-  task whose result would never reach it.
+- **On the endpoint since slice 4,** once settlement and result delivery
+  existed, so no agent could start a task whose result would never reach
+  it. The tool's schema leaves `isolation` out until the worktree slice
+  builds it; the endpoint still parses it.
 - **The start** is `start_session`'s path: the same settings, admission,
   refusals and Turn fence at entry and at commit; the child's first message
   is the brief with its role line, and its title, when not given, is
@@ -248,8 +254,8 @@ where the rules above leave a detail open:
   by name; the task record keeps the brief exactly as sent. The entry takes
   the caller Session's next position at the commit, so calls keep their
   order. The caller's Turn ending, and a restart, leave the entry running:
-  unlike a provider's child it is not lost with the caller's runtime, and
-  its task settles it (slice 4).
+  unlike a provider's child it is not lost with the caller's runtime; its
+  task settles it (see [result delivery](#result-delivery)).
 - **The parent task** of a task delegated by a child Session is that child
   Session's own task, from its `delegated_by`.
 - **Receipts.** The digest covers the tool name and every argument but
@@ -437,6 +443,49 @@ a Turn a provider child's end woke does (GEN-308).
   records which tasks it carries, so a restart neither loses nor repeats one.
   Recovery, before any work is admitted, settles a task whose child has no
   active Turn and owes nothing, and queues any delivery still pending.
+
+As built (GEN-69 slice 4; `crates/sphyrna-engine/src/delegated_tasks.rs`),
+where the rules above leave a detail open:
+
+- **When a task settles.** After any committed change that ends a child
+  Session's Turn or changes its summary, under the same hold of the engine
+  lock, in a commit of its own: the child's running task settles when the
+  child has no active Turn, no task of its own still running, and no
+  delivery entry of its own queued and not held. A crash between the two
+  commits is covered by recovery. The state comes from the child's latest
+  Turn: completed, failed or interrupted.
+- **What it keeps.** The result is that Turn's final reply, kept up to
+  16,000 bytes with a flag when it was longer; the failure is the Turn's
+  error for any state but completed, so a restart's interruption carries
+  its notice. The child entry takes the state (interrupted and cancelled
+  show as stopped), result, failure and end time and is completed.
+- **The delivery entry.** A result joins the parent's first delivery entry
+  that has not started, wherever it stands in the queue, or a new one at the
+  end, which takes the parent's latest Turn's model selection and work
+  modes. Its visible text, and the opening notice of the Turn it starts,
+  is "Delegated task ended: `<title>`" or "Delegated tasks ended:
+  `<title>`, `<title>`". The delivery Turn is a provider-origin Turn like a
+  background task's; the Turn records no task IDs (the tasks record their
+  delivery). Its provider input is the T3 Code form above; a task with
+  neither result nor failure, like one whose result does not fit, points to
+  `read_session`.
+- **Held.** A delivery waits in a held or paused queue. Queued after a
+  parent Turn that did not complete, it is held as a background task's end
+  is; queued by startup recovery, it is held with "Application restarted
+  or closed", whatever the parent's last Turn did.
+- **Disposed.** Removing a delivery entry from the queue, the Stop of a
+  working Turn in that Session (which takes its delivery entries out of the
+  queue before holding the rest) and deleting the Session dispose the
+  deliveries in the same commit. A delivery entry cannot be edited or
+  steered, as a background task's cannot.
+- **Quit and restart.** Shutdown records the child's Turn interrupted and
+  settles nothing; the next launch's recovery settles it before any work
+  is admitted and queues the delivery held. An unexpected restart is
+  treated the same way until [question 6](#open-questions) is answered
+  (plan slice 9).
+- **Not built yet:** acknowledgement by a read and the steered delivery
+  (slice 6); a child deleted while its task still runs because it owes
+  work leaves that task running.
 
 ## How a child appears in the parent chat
 
@@ -729,7 +778,9 @@ the app's own data.
 
 Five tools, each with a short description and the parameters below; their
 definitions must stay within the measured cost of about 725 tokens on any
-provider. Results are MCP `structuredContent` with the same JSON as text. A
+provider. GEN-301 adds `send_message` and GEN-69 `delegate`
+([tools for delegation and messages](#tools-for-delegation-and-messages));
+probe P3 re-measures the seven. Results are MCP `structuredContent` with the same JSON as text. A
 result never exceeds 16 KiB: message text is cut at 4,000 characters with
 `truncated: true`, and lists are paged. Permission levels are the app's, as
 each provider offers them.
