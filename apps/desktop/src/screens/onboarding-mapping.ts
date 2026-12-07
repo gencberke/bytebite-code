@@ -21,8 +21,9 @@ const commands = {
 } as const
 
 function command(instance: ProviderInstance, manualUpdate?: string) {
-  // Antigravity's installer and sign-in commands are not confirmed, so none is suggested.
-  if (instance.provider === 'Antigravity') return undefined
+  // Antigravity's installer and sign-in commands are not confirmed, so none is suggested; nor for
+  // OpenCode, as Antigravity (GEN-302 plan, slice 3).
+  if (instance.provider === 'Antigravity' || instance.provider === 'OpenCode') return undefined
   const known = commands[instance.provider]
   if (instance.status === 'missing') return known.missing
   if (instance.status === 'signed-out') return known.signedOut

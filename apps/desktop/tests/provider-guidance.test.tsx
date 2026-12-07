@@ -347,6 +347,40 @@ test('a first run finished into Settings opens Settings even when the saved even
   assert.deepEqual(seen, ['provider-settings'], 'the app opens knowing the chosen page')
 })
 
+test('the first run names OpenCode with its mark and suggests no command for it (GEN-302)', async () => {
+  const { onboardingAgents } = await import('../src/screens/onboarding-mapping')
+  const opencode: ProviderInstance = {
+    ...claude,
+    id: 'opencode',
+    provider: 'OpenCode',
+    command: 'opencode',
+    status: 'missing',
+    version: null,
+    reason:
+      'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. Searched: /usr/local/bin, /Users/you/.opencode/bin.'
+  }
+  const state: ProviderState = { selectedId: 'claude', instances: [opencode, { ...opencode, status: 'unchecked' }] }
+  // The app neither installs OpenCode nor signs it in, so its row has the check's reason and no command.
+  assert.deepEqual(onboardingAgents(state), [
+    {
+      id: 'opencode',
+      provider: { name: 'OpenCode', mark: 'opencode' },
+      status: 'missing',
+      version: undefined,
+      reason: opencode.reason,
+      command: undefined
+    },
+    {
+      id: 'opencode',
+      provider: { name: 'OpenCode', mark: 'opencode' },
+      status: 'checking',
+      version: undefined,
+      reason: opencode.reason,
+      command: undefined
+    }
+  ])
+})
+
 test('a deferred screen keeps its state when its code arrives after it opened', async (t) => {
   await withDom(t, async () => {
     // The tests compile JSX to React.createElement.

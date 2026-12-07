@@ -1,5 +1,6 @@
 import type {
   ProfileRevision,
+  ProviderDriver,
   ProviderInput,
   ProviderInstance,
   ProviderSource,
@@ -21,10 +22,21 @@ import type {
 
 type Submit = (command: Command) => Promise<CommandReceipt>
 
-/** Named accounts exist for Codex and Claude; Antigravity runs as its one installed CLI. */
+/** Named accounts exist for Codex and Claude; Antigravity and OpenCode run as their one installed CLI. */
 type ProfileInput = ProviderInput & { provider: 'Codex' | 'Claude' }
-const hasProfiles = (input: ProviderInput): input is ProfileInput => input.provider !== 'Antigravity'
-const noProfiles = 'Antigravity accounts cannot be added yet.'
+const hasProfiles = (input: ProviderInput): input is ProfileInput =>
+  input.provider === 'Codex' || input.provider === 'Claude'
+const noProfiles = (provider: ProviderDriver) => `${provider} accounts cannot be added yet.`
+
+/** Each provider's command before a check has found its executable. */
+const fallbackCommand: Record<ProviderDriver, string> = {
+  Codex: 'codex',
+  Claude: 'claude',
+  Antigravity: 'agy',
+  OpenCode: 'opencode'
+}
+const isDriver = (provider: string | undefined): provider is ProviderDriver =>
+  provider !== undefined && Object.keys(fallbackCommand).includes(provider)
 
 function config(input: ProfileInput): ProviderProfileConfig {
   return {
@@ -44,7 +56,9 @@ function checkFailure(reason: string): ProviderStatus {
     reason.startsWith('Claude Code is not available in PATH') ||
     reason.startsWith('Claude Code is not available at ') ||
     reason.startsWith('Antigravity is not available in PATH') ||
-    reason.startsWith('Antigravity is not available at ')
+    reason.startsWith('Antigravity is not available at ') ||
+    reason.startsWith('OpenCode is not available in PATH') ||
+    reason.startsWith('OpenCode is not available at ')
   )
     return 'missing'
   return 'failed'
@@ -52,7 +66,7 @@ function checkFailure(reason: string): ProviderStatus {
 
 function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile): ProviderInstance | undefined {
   const provider = profile ? (profile.driver === 'codex' ? 'Codex' : 'Claude') : check?.provider
-  if (provider !== 'Codex' && provider !== 'Claude' && provider !== 'Antigravity') return undefined
+  if (!isDriver(provider)) return undefined
   const availability = check?.availability
   const compatibility = availability?.compatibility
   const lastCatalog = check?.lastSuccessfulCatalog
@@ -65,10 +79,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
     provider,
     canCheck: check?.checkRequired ?? false,
     name: profile?.displayName ?? 'Default',
-    command:
-      availability?.executable ??
-      profile?.executablePath ??
-      (provider === 'Antigravity' ? 'agy' : provider.toLowerCase()),
+    command: availability?.executable ?? profile?.executablePath ?? fallbackCommand[provider],
     configDirectory: profile?.configHome ?? '',
     status: check?.checking
       ? 'checking'
@@ -331,7 +342,7 @@ export class RealProviders implements ProviderSource {
   }
   async create(input: ProviderInput, commandId: string) {
     if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
-    if (!hasProfiles(input)) return this.refused(commandId, noProfiles)
+    if (!hasProfiles(input)) return this.refused(commandId, noProfiles(input.provider))
     return this.submit({ kind: 'addProviderProfile', commandId, config: config(input) })
   }
   async edit(instanceId: string, patch: Partial<ProviderInput>, commandId: string, target?: ProfileRevision) {
@@ -344,7 +355,7 @@ export class RealProviders implements ProviderSource {
       command: patch.command ?? current.profile.executablePath ?? '',
       configDirectory: patch.configDirectory ?? current.configDirectory
     }
-    if (!hasProfiles(input)) return this.refused(commandId, noProfiles)
+    if (!hasProfiles(input)) return this.refused(commandId, noProfiles(input.provider))
     return this.submit({
       kind: 'editProviderProfile',
       commandId,

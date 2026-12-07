@@ -163,6 +163,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   the comparable T3 Code choices and the wording approved in GEN-139.
 - Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/archive/mock-first-m1-run.md`; no source or document text was copied.
 
+- `apps/desktop/src/assets/provider-marks/opencode.svg` is OpenCode's mark from `apps/marketing/public/harnesses/opencode-dark.svg` at the pinned revision (GEN-302), drawn in one color as the other provider marks are: the shapes are unchanged, the frame takes the text color and the inner block, a darker tone in the source, 30% of it; the viewBox is squared and the size, mask and clip attributes were removed. The mark itself is a trademark of OpenCode's makers. It is used only to name the provider in this personal app.
+
 - Bounded provider stderr and the end-of-stream drain budget in `crates/sphyrna-runtime/src/stderr_tail.rs` follow the policy in `packages/effect-codex-app-server/src/_internal/stdio.ts`. The Rust implementation and launcher transport are independently written.
 
 ## OpenAI Codex protocol

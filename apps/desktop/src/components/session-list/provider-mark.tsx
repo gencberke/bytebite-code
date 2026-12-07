@@ -1,16 +1,18 @@
 import antigravityMark from '@/assets/provider-marks/antigravity.svg'
 import claudeMark from '@/assets/provider-marks/claude.svg'
 import openaiMark from '@/assets/provider-marks/openai.svg'
+import opencodeMark from '@/assets/provider-marks/opencode.svg'
 import { cn } from '@/lib/class-names'
 import type { ProviderMarkId, ProviderView } from './session-list-view'
 
 // The model makers' marks, not the harnesses' (orca-screens.md, answer 20), in the
-// surrounding text color: color stays for state. Every provider gets the same size and
-// treatment (D-9).
+// surrounding text color: color stays for state. OpenCode, which runs many makers' models,
+// shows its own mark (owner, 2026-12-06). Every provider gets the same size and treatment (D-9).
 const shape: Record<ProviderMarkId, string> = {
   antigravity: antigravityMark,
   claude: claudeMark,
-  codex: openaiMark
+  codex: openaiMark,
+  opencode: opencodeMark
 }
 
 export function ProviderMark({

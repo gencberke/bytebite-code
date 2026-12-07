@@ -61,7 +61,7 @@ function titleModelView(
 }
 
 const permissionChoices: DefaultPermissionView[] = ['provider', 'approval-required', 'auto-accept-edits', 'full-access']
-const providerOrder = ['Codex', 'Claude', 'Antigravity'] as const
+const providerOrder = ['Codex', 'Claude', 'Antigravity', 'OpenCode'] as const
 
 /**
  * For each default-permissions choice, the mode each provider will start in: the one its catalog

@@ -1,7 +1,7 @@
 import type { ProviderView } from '@/components/session-list/session-list-view'
 
 export type ProviderEntryInput = {
-  provider: 'Codex' | 'Claude' | 'Antigravity'
+  provider: 'Codex' | 'Claude' | 'Antigravity' | 'OpenCode'
   name: string
   command: string
   configDirectory: string

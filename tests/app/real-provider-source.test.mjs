@@ -557,3 +557,70 @@ test('Antigravity maps its agy command fallback and provider mark', () => {
   assert.equal(instance.command, 'agy')
   assert.deepEqual(providerEntry(instance, []).mark, { name: 'Antigravity', mark: 'antigravity' })
 })
+
+test('OpenCode shows as its one installed CLI with its opencode command, mark and missing checks (GEN-302)', async () => {
+  const sent = []
+  const source = new RealProviders(async (command) => {
+    sent.push(command)
+    return partialWire({ accepted: true })
+  })
+  const opencode = { ...check, provider: 'OpenCode', providerInstance: 'opencode', availability: null }
+  source.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [
+        {
+          ...opencode,
+          error:
+            'OpenCode is not available in PATH or supported install locations. Install OpenCode and retry setup. Searched: /usr/local/bin, /Users/you/.opencode/bin.'
+        },
+        {
+          ...opencode,
+          providerInstance: 'opencode-path',
+          error:
+            'OpenCode is not available at /opt/opencode/bin/opencode. Install OpenCode or correct the executable path and retry setup.'
+        }
+      ]
+    })
+  )
+  const instances = source.read().instances
+  assert.deepEqual(
+    instances.map((instance) => [instance.provider, instance.status, instance.command]),
+    [
+      ['OpenCode', 'missing', 'opencode'],
+      ['OpenCode', 'missing', 'opencode']
+    ]
+  )
+  assert.deepEqual(providerEntry(instances[0], []).mark, { name: 'OpenCode', mark: 'opencode' })
+  // Named OpenCode accounts are not in scope (opencode-adapter.md): the engine is never asked.
+  const added = await source.create({ provider: 'OpenCode', name: 'Work', command: '', configDirectory: '' }, 'add')
+  assert.equal(added.error, 'OpenCode accounts cannot be added yet.')
+  assert.equal(sent.length, 0)
+})
+
+test('default permissions name OpenCode after the other providers (GEN-302)', () => {
+  const providers = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  /** @type {(provider: string, label: string) => ProviderCheck} */
+  const manualOnly = (provider, label) => ({
+    ...check,
+    provider,
+    providerInstance: provider.toLowerCase(),
+    workModeCatalog: partialWire({
+      defaultModes: { runtimeMode: 'manual', interactionMode: 'default' },
+      runtimeModes: [partialWire({ id: 'manual', label, level: 'approval-required' })],
+      supportsPlan: true
+    })
+  })
+  providers.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [manualOnly('OpenCode', 'Manual'), manualOnly('Codex', 'Read only')]
+    })
+  )
+  /** @type {SettingsValues} */
+  const draft = partialWire({ defaultPermission: 'approval-required' })
+  const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
+  assert.equal(view.permissionModes?.['approval-required'], 'Codex: Read only · OpenCode: Manual')
+})

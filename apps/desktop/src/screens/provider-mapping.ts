@@ -3,7 +3,7 @@ import type { ProviderUpdate, ProviderUpdates, SessionSummary } from '@/generate
 import type { ProviderEntryView } from '@/components/settings/provider-management-view'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { ProviderUpdatesView } from '@/components/status-bar/status-bar-view'
-import type { ProviderView } from '@/components/session-list/session-list-view'
+import type { ProviderMarkId, ProviderView } from '@/components/session-list/session-list-view'
 import { providerCapabilitiesLabel } from '../components/settings/provider-management-wording.ts'
 import { providerInstanceName } from '../components/status-bar/provider-update-wording.ts'
 
@@ -11,11 +11,15 @@ export function providerDisplayName(provider: string) {
   return provider === 'Claude' ? 'Claude Code' : provider
 }
 
+const marks = new Map<string, ProviderMarkId>([
+  ['Codex', 'codex'],
+  ['Claude', 'claude'],
+  ['Antigravity', 'antigravity'],
+  ['OpenCode', 'opencode']
+])
+
 export function providerMark(name: string): ProviderView {
-  return {
-    name,
-    mark: name === 'Codex' ? 'codex' : name === 'Claude' ? 'claude' : name === 'Antigravity' ? 'antigravity' : undefined
-  }
+  return { name, mark: marks.get(name) }
 }
 /** Keep the reported version in provider state; strip Codex's CLI label for display only. */
 export function providerVersionLabel(provider: string, version: string | null | undefined) {

@@ -10,7 +10,7 @@ import type {
 } from '../generated/contracts'
 
 // Shared presentation seam. Instance management is present only when supported.
-export type ProviderDriver = 'Codex' | 'Claude' | 'Antigravity'
+export type ProviderDriver = 'Codex' | 'Claude' | 'Antigravity' | 'OpenCode'
 export type ProviderStatus =
   'unchecked' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'unsupported' | 'failed'
 export type ProviderCapabilities = { steer: boolean; questions: boolean; plan: boolean }
