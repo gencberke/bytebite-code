@@ -1468,18 +1468,23 @@ mod live {
         );
     }
 
-    /// OL6: one delegation to a subagent, Stop while it runs, then a
-    /// follow-up. Stop closes the process, so the child ends stopped and its
-    /// `sleep 20` with it, and the follow-up reopens the conversation (D-76).
+    /// OL6: one delegation to a subagent that works on after its Turn, the
+    /// user stops the background task carrying it, then a follow-up.
+    /// OpenCode's prompt ends while its child works (observed), so this stops
+    /// the child where it really runs: between Turns. The stop closes the
+    /// process, so the child ends stopped and its `sleep 127` with it, and
+    /// the follow-up reopens the same conversation with `session/load` in a
+    /// new process (D-76).
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "live: runs real OpenCode Turns"]
-    async fn live_stop_while_a_child_runs_ends_it_and_the_next_turn_resumes() {
-        use sphyrna_contracts::SubagentState;
+    async fn live_stopping_a_childs_task_ends_it_and_the_next_turn_resumes() {
+        use sphyrna_contracts::{BackgroundTaskState, SubagentState};
         let live = Live::new().await;
         let session = live.start(
             "Use the subagent tool exactly once: start a `general` subagent with the \
-             description `Sleep probe` and the prompt `Run the shell command: sleep 20. \
-             Then reply: slept.` After launching it, reply with the single word: launched.",
+             description `Sleep probe` and the prompt `Run the shell command: sleep 127. \
+             Then reply: slept.` After launching it, do not wait for it: reply at once \
+             with the single word: launched.",
         );
         let child = || {
             live.engine
@@ -1497,43 +1502,73 @@ mod live {
                         && item
                             .work
                             .as_ref()
-                            .is_some_and(|work| work.title.contains("sleep 20"))
+                            .is_some_and(|work| work.title.contains("sleep 127"))
                 })
             })
         };
+        live.settled_or_asking(&session, 1, false).await;
         wait_long(TURN_LIMIT, child_sleeping).await;
-        let sleeping_before = sleeping("sleep 20");
-        let turn = live.engine.detail(&session).unwrap().session.turns[0].clone();
-        let stop = live.engine.dispatch(Command::Interrupt {
-            command_id: "stop".into(),
+        let carried = || {
+            agent_tasks(&live.engine, &session)
+                .into_iter()
+                .find(|task| task.state == BackgroundTaskState::Running)
+        };
+        wait_long(Duration::from_secs(30), || carried().is_some()).await;
+        let task = carried().unwrap();
+        let reference = live
+            .engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .provider_conversation_reference;
+        sleep(Duration::from_secs(2)).await;
+        let sleeping_before = sleeping("sleep 127");
+        let stop = live.engine.dispatch(Command::StopBackgroundTask {
+            command_id: "stop-child".into(),
             session_id: session.clone(),
-            turn_id: turn.id,
+            task_id: task.id.clone(),
         });
         println!(
-            "LIVE OL6: Stop while the child runs accepted={}",
+            "LIVE OL6: stopping the child's task accepted={}",
             stop.accepted
         );
-        live.settled_or_asking(&session, 1, false).await;
+        let closed = || {
+            live.engine
+                .read_session_control(&session)
+                .is_ok_and(|control| !control.runtime_present)
+        };
+        wait_long(Duration::from_secs(30), || {
+            agent_tasks(&live.engine, &session)
+                .iter()
+                .all(|task| !task.state.is_live())
+                && closed()
+        })
+        .await;
         sleep(Duration::from_secs(2)).await;
-        let sleeping_after = sleeping("sleep 20");
+        let sleeping_after = sleeping("sleep 127");
         println!(
-            "LIVE OL6: `sleep 20` processes before Stop {sleeping_before}, after {sleeping_after}"
+            "LIVE OL6: `sleep 127` processes before the stop {sleeping_before}, after {sleeping_after}"
         );
-        live.record("OL6 after Stop", &session);
+        live.record("OL6 after the stop", &session);
         let stopped = child().unwrap().subagent.unwrap();
-        println!("LIVE OL6 child: {stopped:?}");
+        let tasks = agent_tasks(&live.engine, &session);
+        println!("LIVE OL6 child: {stopped:?}\n  tasks: {tasks:?}");
         live.follow(&session, "Reply with only the word again.");
         live.settled_or_asking(&session, 2, false).await;
         live.record("OL6 after the follow-up", &session);
         let statuses = (status(&live, &session, 0), status(&live, &session, 1));
+        let saved = live.engine.detail(&session).unwrap().session;
         // The child's state after the follow-up: it never came back.
         let after = child().unwrap().subagent.unwrap().state;
         live.finish(&[&session]).await;
-        assert!(stop.accepted);
+        assert!(stop.accepted, "{stop:?}");
         assert_eq!(stopped.state, SubagentState::Stopped);
-        assert_eq!(after, SubagentState::Stopped);
-        assert_eq!(sleeping_after, 0);
-        assert_eq!(statuses, (TurnStatus::Interrupted, TurnStatus::Completed));
         assert_eq!(stopped.role.as_deref(), Some("general"));
+        assert!(tasks.iter().all(ended_stopped), "{tasks:?}");
+        assert!(sleeping_before > 0, "the child's command was not running");
+        assert_eq!(sleeping_after, 0);
+        assert_eq!(statuses, (TurnStatus::Completed, TurnStatus::Completed));
+        assert_eq!(saved.provider_conversation_reference, reference);
+        assert_eq!(after, SubagentState::Stopped);
     }
 }
