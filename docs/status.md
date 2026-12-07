@@ -113,7 +113,9 @@ Use the affected revision and its issue when comparing a changed surface.
   parent whose tasks run offers dialog A, the owner's choice: archive when
   they end (a waiting line with Cancel, and why a wait ended), stop them
   and archive, or cancel; a child whose parent is gone, or the user's own
-  work in a child, notifies like any Session. The owner's answers of the
+  work in a child, notifies like any Session. The sixth outside review's
+  delegation, desktop and endpoint findings are answered
+  ([plan](plans/session-delegation.md#implementation-review)). The owner's answers of the
   same day are built: a child's line is its title alone, its usage shows
   its model id with its effort, and a parent whose own Turn has ended
   shows a running child as background work; how several deliveries in one

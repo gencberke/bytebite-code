@@ -364,6 +364,28 @@ the narrowest level), and GEN-309's archive rule for provider children.
   running tasks kept in memory (`80f95efd`); a failure stays in a delivery
   whose result is cut, a refused `task_cancel` write is an endpoint error,
   and the scripted Claude peer asks for all nine tools (finding 5).
+- **Sixth outside review** (2026-12-08,
+  `artifacts/night-shift/gemini-review-6.md`), its delegation, desktop and
+  endpoint findings answered: a parent mirrors only its running tasks'
+  child Requests, and a child's progress is compared before it is cloned
+  (`36c7168c`); a delegated entry's brief is cut to the subagent bound, and
+  older oversized entries are cut as history opens (`747bc54f`);
+  `task_answer` is held to the caller's ceiling and Plan, a live response
+  path, a bounded answer and its own receipt namespace (`3cc8d4f5`,
+  `d34939e7`); owed deliveries queue in one commit (`76d6c56b`); the
+  restart test waits for the history to be released (`9b4be6d6`); an
+  archive that stops its tasks is announced once (`220863a5`); an idle
+  parent whose child asks reads waiting and `task_status` counts only
+  unanswered asks (`260e7bff`); an idle kept-alive endpoint connection
+  yields its slot (`329727fd`); a child's later Turns page on their own
+  history budget (`ef1c5143`); the desktop wiring, archive choice and wait
+  count (`d1efc0f3`), a gap's stale child reads and a double publish
+  (`5902e180`), and a child Turn another agent started notifying
+  (`55949a5e`). Refuted: `acknowledge_delivery`'s stale pause and missing
+  admission cancel, and an archive wait surviving a failed continuation.
+  Left: the endpoint's connection-owner walk and the Claude and
+  Antigravity withdrawals belong to the runtime and adapters; a child's
+  generated title is not copied to its task (an owner choice).
 - **Open findings:** the tool definitions number nine since slice 6; probe
   P3 re-measures their cost. The lead decided on 2026-12-07 that a child
   whose parent is gone, and a Turn the user's own message started in a
