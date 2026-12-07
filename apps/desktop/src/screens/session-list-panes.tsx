@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import type { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
@@ -6,7 +6,7 @@ import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
-import { sessionTabs } from './session-list-mapping'
+import { listedSessions, sessionTabs } from './session-list-mapping'
 import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
 import { useSessionCheckouts } from './session-checkouts'
 
@@ -24,7 +24,13 @@ export function SidebarPane({
   onAddProject: () => void
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
-  const { sessions, projects, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const {
+    sessions: all,
+    projects,
+    readAtMs
+  } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  // Delegated children stay in the store for selection and notifications, off the list (D-77).
+  const sessions = useMemo(() => listedSessions(all), [all])
   const source = controller.source.backgroundTasks
   const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
     source?.backgroundTaskSessions()
