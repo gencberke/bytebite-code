@@ -76,6 +76,9 @@ Built:
   of either leaves it; and the contract fields of the
   [store section](#state-the-store-holds), generated into TypeScript. The
   UI reads none of them yet.
+- `delegate`, commit only (GEN-69 slice 3): the task, child Session, first
+  Turn, child entry and receipt in one transaction; see the
+  [as-built notes](#delegate). Not offered on the endpoint yet.
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -96,12 +99,9 @@ Built:
   (`screens/session-list-mapping.ts`) and no screen reads
   `createdBySessionId`.
 
-Missing: writing the relation from a child Session to its parent's task,
-the task record with its outcome and delivery state, and the child entry's
-`delegated` origin, task, child Session and child provider (the store and
-contracts hold them since slice 1); the result delivery; the tool
-`delegate` and its receipts; the parent's Stop reaching delegated
-children; limits on depth and count ([question 2](#open-questions)); and the
+Missing: a task's settlement and outcome, and the child entry following
+its task; the result delivery; `delegate` on the endpoint; the parent's
+Stop reaching delegated children; limits on depth and count ([question 2](#open-questions)); and the
 presentation of a message's sender, of a child Session's parent, and of
 delegated children in the sidebar.
 
@@ -229,6 +229,32 @@ Rules:
   of the `delegate` call, after its siblings.
 - Depth and count limits: [question 2](#open-questions).
 - It returns once everything is committed, not when the provider starts.
+
+As built (GEN-69 slice 3, commit only; `crates/sphyrna-engine/src/agent_delegate.rs`),
+where the rules above leave a detail open:
+
+- **Not on the endpoint yet.** The engine answers `delegate`, but the
+  endpoint does not list it and `AGENT_TOOLS` does not name it until
+  settlement and result delivery (slice 4) exist, so no agent can start a
+  task whose result would never reach it.
+- **The start** is `start_session`'s path: the same settings, admission,
+  refusals and Turn fence at entry and at commit; the child's first message
+  is the brief with its role line, and its title, when not given, is
+  generated as for `start_session`. A brief over 120,000 characters or a
+  title over 512 is `invalid_request`.
+- **`isolation: worktree`** is `invalid_request` until the worktree slice
+  (slice 8, after probe P1) builds it.
+- **The child entry** carries the brief without its role line and the role
+  by name; the task record keeps the brief exactly as sent. The entry takes
+  the caller Session's next position at the commit, so calls keep their
+  order. The caller's Turn ending, and a restart, leave the entry running:
+  unlike a provider's child it is not lost with the caller's runtime, and
+  its task settles it (slice 4).
+- **The parent task** of a task delegated by a child Session is that child
+  Session's own task, from its `delegated_by`.
+- **Receipts.** The digest covers the tool name and every argument but
+  `request_id`, with an omitted `isolation` read as `shared`; a
+  `request_id` reused for another tool is a `request_conflict`.
 
 ### `send_message`
 

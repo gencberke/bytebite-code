@@ -31,6 +31,7 @@ pub enum AgentCall {
     StopSession(StopSessionCall),
     StartSession(StartSessionCall),
     SendMessage(SendMessageCall),
+    Delegate(DelegateCall),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -171,6 +172,7 @@ pub enum AgentReply {
     StopSession(AgentStop),
     StartSession(AgentStart),
     SendMessage(AgentSend),
+    Delegate(AgentDelegate),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

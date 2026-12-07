@@ -8,7 +8,8 @@
 use super::session_state::SessionState;
 use super::{Engine, State, id, now};
 use sphyrna_contracts::{
-    EntityUpdate, HistoryItem, Item, ItemKind, Subagent, SubagentLoss, SubagentState,
+    EntityUpdate, HistoryItem, Item, ItemKind, Subagent, SubagentLoss, SubagentOrigin,
+    SubagentState,
 };
 use sphyrna_provider::RuntimeGeneration;
 use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
@@ -639,7 +640,11 @@ pub(super) fn settle_children(
         let Some(subagent) = item.subagent.as_ref() else {
             continue;
         };
-        if subagent.state.is_terminal() || subagent.background {
+        // A delegated child is a Session of its own: its task settles it.
+        if subagent.state.is_terminal()
+            || subagent.background
+            || subagent.origin == Some(SubagentOrigin::Delegated)
+        {
             continue;
         }
         let mut item = item.clone();

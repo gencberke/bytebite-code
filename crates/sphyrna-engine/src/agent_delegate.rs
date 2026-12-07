@@ -1,0 +1,242 @@
+//! `delegate` (GEN-69): an agent hands a brief to a child Session it owns as
+//! a delegated task. The child starts as `start_session`'s Session does
+//! (`agent_session_start`): the same settings, admission and Turn fence. Its
+//! task, the child Session, the child's first Turn, the child entry in the
+//! caller's Turn and the call's receipt commit in one transaction. The child
+//! receives only the brief, with a role line for a role other than `general`
+//! (T3 `taskPrompt`); nothing of the parent's history is copied.
+use super::agent_calls::{endpoint_error, invalid};
+use super::agent_credentials::{CallerScope, TokenHash};
+use super::agent_session_start::{Plan, REQUEST_ID_BYTES, Started};
+use super::delegated_tasks::{DelegatedTask, DeliveryState, TaskState};
+use super::{Engine, State, id};
+use sha2::{Digest, Sha256};
+use sphyrna_contracts::agent_calls::{
+    AGENT_MESSAGE_CHARACTERS, AGENT_TITLE_CHARACTERS, AgentCall, AgentCallFailure, AgentDelegate,
+    AgentIsolation, AgentStart, AgentTaskRole, DelegateCall, StartSessionCall,
+};
+use sphyrna_contracts::{
+    DelegatedBy, EntityUpdate, Item, ItemKind, Subagent, SubagentOrigin, SubagentState,
+};
+
+/// What `delegate` tells the agent to do next (spec; T3
+/// `ORCHESTRATOR_MCP_RUNNING_TASK_NEXT`).
+const NEXT: &str =
+    "Its result comes to you as a message when it ends. End your Turn or go on; do not poll it.";
+
+/// What a child Session's start carries beyond `start_session`'s input.
+pub(super) struct Delegation {
+    /// The child's first message: the brief with its role line.
+    pub(super) prompt: String,
+    brief: String,
+    role: Option<AgentTaskRole>,
+    isolation: AgentIsolation,
+}
+
+impl Engine {
+    /// Runs on a blocking thread: the version check in between holds no lock.
+    pub(super) fn agent_delegate(
+        &self,
+        scope: &CallerScope,
+        hash: &TokenHash,
+        delegate: DelegateCall,
+    ) -> Result<AgentDelegate, AgentCallFailure> {
+        if delegate.brief.trim().is_empty() {
+            return Err(invalid("Give the task a brief."));
+        }
+        if delegate.brief.chars().count() > AGENT_MESSAGE_CHARACTERS {
+            return Err(invalid(format!(
+                "A brief is at most {AGENT_MESSAGE_CHARACTERS} characters."
+            )));
+        }
+        if delegate
+            .request_id
+            .as_ref()
+            .is_some_and(|request| request.is_empty() || request.len() > REQUEST_ID_BYTES)
+        {
+            return Err(invalid(format!(
+                "`request_id` is 1 to {REQUEST_ID_BYTES} bytes."
+            )));
+        }
+        if let Some(title) = &delegate.title
+            && (title.trim().is_empty() || title.chars().count() > AGENT_TITLE_CHARACTERS)
+        {
+            return Err(invalid(format!(
+                "Leave `title` out or give it 1 to {AGENT_TITLE_CHARACTERS} characters."
+            )));
+        }
+        let isolation = delegate.isolation.unwrap_or_default();
+        if isolation == AgentIsolation::Worktree {
+            // A child in its own worktree waits for the worktree slice.
+            return Err(invalid(
+                "A task in its own worktree is not available yet; use `shared`.",
+            ));
+        }
+        // Hashed before the lock: a brief can be up to the endpoint's 1 MiB.
+        let digest = delegate.request_id.as_ref().map(|_| digest(&delegate));
+        let delegation = Delegation {
+            prompt: prompt(&delegate.brief, delegate.role),
+            brief: delegate.brief.clone(),
+            role: delegate.role,
+            isolation,
+        };
+        let start = StartSessionCall {
+            message: delegate.brief,
+            provider_instance: delegate.provider_instance,
+            model: delegate.model,
+            effort: delegate.effort,
+            permission_level: delegate.permission_level,
+            title: delegate.title,
+            request_id: delegate.request_id,
+        };
+        match self.start_agent_session(scope, hash, start, digest, Some(delegation))? {
+            Started::Delegated(reply) => Ok(reply),
+            Started::Session(_) => Err(endpoint_error()),
+        }
+    }
+}
+
+/// The child's lineage, its entry in the caller's working Turn, its task
+/// and the receipt, for the commit that starts the child Session `started`.
+pub(super) fn delegated_parts(
+    state: &State,
+    scope: &CallerScope,
+    plan: &Plan,
+    delegation: Delegation,
+    started: &AgentStart,
+    timestamp: f64,
+) -> Result<(DelegatedBy, EntityUpdate, DelegatedTask, AgentDelegate), AgentCallFailure> {
+    let parent = state
+        .sessions
+        .get(&scope.session_id)
+        .ok_or_else(endpoint_error)?;
+    // After the caller's own Items so far: two calls in one Turn keep their order.
+    let position = u32::try_from(parent.next_item).map_err(|_| endpoint_error())?;
+    let task_id = id();
+    let entry = Item {
+        attachments: None,
+        skills: None,
+        position,
+        completed: false,
+        id: id(),
+        session_id: scope.session_id.clone(),
+        turn_id: plan.caller_turn.clone(),
+        kind: ItemKind::Subagent,
+        text: String::new(),
+        created_at_ms: timestamp,
+        provider_reference: None,
+        work: None,
+        subagent: Some(Subagent {
+            origin: Some(SubagentOrigin::Delegated),
+            task_id: Some(task_id.clone()),
+            child_session_id: Some(started.session_id.clone()),
+            provider_instance: Some(started.provider_instance.clone()),
+            provider: Some(started.provider.clone()),
+            state: SubagentState::Running,
+            title: plan.title.clone(),
+            role: delegation.role.map(|role| role_name(role).to_string()),
+            brief: Some(delegation.brief),
+            model: Some(started.model.clone()),
+            progress: None,
+            result: None,
+            failure: None,
+            total_tokens: None,
+            background: false,
+            started_at_ms: timestamp,
+            ended_at_ms: None,
+            unreported: vec![],
+            lost_at: None,
+        }),
+        child_item_id: None,
+        sender_session_id: None,
+    };
+    let task = DelegatedTask {
+        id: task_id.clone(),
+        parent_session_id: scope.session_id.clone(),
+        origin_turn_id: plan.caller_turn.clone(),
+        entry_item_id: entry.id.clone(),
+        child_session_id: started.session_id.clone(),
+        child_turn_id: started.turn_id.clone(),
+        parent_task_id: parent
+            .summary
+            .delegated_by
+            .as_ref()
+            .map(|lineage| lineage.task_id.clone()),
+        brief: delegation.prompt,
+        role: delegation.role,
+        title: plan.title.clone(),
+        provider_instance: started.provider_instance.clone(),
+        provider: started.provider.clone(),
+        model: started.model.clone(),
+        effort: started.effort.clone(),
+        runtime_mode: started.runtime_mode.clone(),
+        interaction_mode: started.interaction_mode,
+        isolation: delegation.isolation,
+        state: TaskState::Running,
+        result: None,
+        failure: None,
+        started_at_ms: timestamp,
+        settled_at_ms: None,
+        delivery: DeliveryState::Pending,
+        delivery_entry_id: None,
+    };
+    let reply = AgentDelegate {
+        task_id: task_id.clone(),
+        session_id: started.session_id.clone(),
+        turn_id: started.turn_id.clone(),
+        provider_instance: started.provider_instance.clone(),
+        provider: started.provider.clone(),
+        model: started.model.clone(),
+        effort: started.effort.clone(),
+        runtime_mode: started.runtime_mode.clone(),
+        interaction_mode: started.interaction_mode,
+        replayed: false,
+        next: NEXT.into(),
+    };
+    let lineage = DelegatedBy {
+        parent_session_id: scope.session_id.clone(),
+        task_id,
+    };
+    let entry = EntityUpdate::ItemChanged {
+        session_id: scope.session_id.clone(),
+        item: entry,
+    };
+    Ok((lineage, entry, task, reply))
+}
+
+/// The child's first message (T3 `taskPrompt`).
+fn prompt(brief: &str, role: Option<AgentTaskRole>) -> String {
+    match role {
+        None | Some(AgentTaskRole::General) => brief.to_string(),
+        Some(role) => format!(
+            "Act as the {} sub-agent for this task.\n\n{brief}",
+            role_name(role)
+        ),
+    }
+}
+
+fn role_name(role: AgentTaskRole) -> &'static str {
+    match role {
+        AgentTaskRole::Implementation => "implementation",
+        AgentTaskRole::Research => "research",
+        AgentTaskRole::Review => "review",
+        AgentTaskRole::Design => "design",
+        AgentTaskRole::Test => "test",
+        AgentTaskRole::General => "general",
+    }
+}
+
+/// The digest of the tool and everything but the `request_id`, with the
+/// default isolation spelled out so leaving it out repeats `shared`.
+fn digest(delegate: &DelegateCall) -> String {
+    let call = AgentCall::Delegate(DelegateCall {
+        request_id: None,
+        isolation: Some(delegate.isolation.unwrap_or_default()),
+        ..delegate.clone()
+    });
+    let encoded = serde_json::to_vec(&call).unwrap_or_default();
+    Sha256::digest(&encoded)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

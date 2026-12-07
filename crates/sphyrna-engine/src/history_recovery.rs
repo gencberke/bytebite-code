@@ -363,7 +363,10 @@ pub(super) fn startup_with_registry(
         .ok_or("History sequence exhausted")?;
     for mut item in unfinished {
         // A subagent still running at the restart has no live runtime left to report its end.
-        if let Some(subagent) = &mut item.subagent {
+        // A delegated child is a Session of its own, which its task follows instead.
+        if let Some(subagent) = &mut item.subagent
+            && subagent.origin != Some(sphyrna_contracts::SubagentOrigin::Delegated)
+        {
             subagent.state = sphyrna_contracts::SubagentState::Unknown;
             subagent.lost_at = Some(sphyrna_contracts::SubagentLoss::Restart);
             subagent.progress = None;

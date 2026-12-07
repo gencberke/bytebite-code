@@ -1,6 +1,7 @@
 mod admission;
 mod agent_calls;
 mod agent_credentials;
+mod agent_delegate;
 mod agent_messages;
 mod agent_session_start;
 mod attachment_content;
@@ -11,6 +12,7 @@ mod branches;
 mod command_catalog;
 mod continuation;
 mod default_runtime_mode;
+mod delegated_tasks;
 mod directory_identity;
 mod draft;
 mod editor;
@@ -1487,14 +1489,15 @@ impl Engine {
         self.transition_recording(state, changes, receipt, durable, None)
     }
     /// [`Self::transition`] that also commits an agent request's first
-    /// receipt in the same transaction (GEN-300).
+    /// receipt (GEN-300) and its delegated tasks (GEN-69) in the same
+    /// transaction.
     fn transition_recording(
         &self,
         state: &mut State,
         changes: Vec<EntityUpdate>,
         receipt: Option<&CommandReceipt>,
         durable: bool,
-        agent_request: Option<&history_store::AgentRequestRecord<'_>>,
+        agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
         let queue_waiting_before: HashMap<_, _> = changes
             .iter()
@@ -1635,15 +1638,11 @@ impl Engine {
                 })
                 .collect();
             let result = match state.store.as_ref() {
-                Some(store) => store.commit_with(
-                    sequence,
-                    changes,
-                    receipt,
-                    agent_request,
-                    |store, changes| {
+                Some(store) => {
+                    store.commit_with(sequence, changes, receipt, agent, |store, changes| {
                         history_projection::prepare(state, store, changes, &overviews, continued)
-                    },
-                ),
+                    })
+                }
                 None => Err(history_store::CommitError::Write(
                     "History is unavailable".into(),
                 )),

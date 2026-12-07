@@ -236,6 +236,14 @@ pub(super) struct AgentRequestRecord<'a> {
     pub(super) payload: &'a str,
 }
 
+/// Rows an agent's call commits with the change it made: its receipt
+/// (GEN-300) and the delegated tasks it created or changed (GEN-69).
+#[derive(Default)]
+pub(super) struct AgentRecords<'a> {
+    pub(super) request: Option<AgentRequestRecord<'a>>,
+    pub(super) tasks: Vec<super::delegated_tasks::DelegatedTask>,
+}
+
 impl HistoryStore {
     pub fn memory() -> Result<Self, String> {
         let attachments_dir =
@@ -664,7 +672,7 @@ impl HistoryStore {
         sequence: u32,
         mut updates: Vec<EntityUpdate>,
         receipt: Option<&CommandReceipt>,
-        agent_request: Option<&AgentRequestRecord<'_>>,
+        agent: Option<&AgentRecords<'_>>,
         project: impl FnOnce(&Self, Vec<EntityUpdate>) -> Result<T, String>,
     ) -> Result<T, CommitError> {
         #[cfg(feature = "measure")]
@@ -732,7 +740,7 @@ impl HistoryStore {
             )
             .map_err(|e| e.to_string())?;
         }
-        if let Some(request) = agent_request {
+        if let Some(request) = agent.and_then(|agent| agent.request.as_ref()) {
             tx.execute(
                 "INSERT INTO agent_requests VALUES (?1,?2,?3,?4)",
                 params![
@@ -743,6 +751,9 @@ impl HistoryStore {
                 ],
             )
             .map_err(|e| e.to_string())?;
+        }
+        for task in agent.map_or(&[][..], |agent| &agent.tasks) {
+            super::delegated_tasks::write(&tx, task)?;
         }
         tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;
@@ -1327,11 +1338,14 @@ mod tests {
                 1,
                 vec![],
                 None,
-                Some(&AgentRequestRecord {
-                    caller_session_id: &caller,
-                    request_id: "request",
-                    input_digest: "digest",
-                    payload: "{}",
+                Some(&AgentRecords {
+                    request: Some(AgentRequestRecord {
+                        caller_session_id: &caller,
+                        request_id: "request",
+                        input_digest: "digest",
+                        payload: "{}",
+                    }),
+                    tasks: vec![],
                 }),
                 |_, _| Ok(()),
             )
@@ -1471,11 +1485,14 @@ mod tests {
                 2,
                 vec![],
                 None,
-                Some(&AgentRequestRecord {
-                    caller_session_id: "session",
-                    request_id: "request",
-                    input_digest: "digest",
-                    payload: "{}",
+                Some(&AgentRecords {
+                    request: Some(AgentRequestRecord {
+                        caller_session_id: "session",
+                        request_id: "request",
+                        input_digest: "digest",
+                        payload: "{}",
+                    }),
+                    tasks: vec![],
                 }),
                 |_, _| Ok(()),
             )

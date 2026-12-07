@@ -1601,3 +1601,6 @@ async fn an_explicit_title_starts_no_title_generation() {
 
 #[path = "agent_messages_tests.rs"]
 mod agent_messages_tests;
+
+#[path = "agent_delegate_tests.rs"]
+mod agent_delegate_tests;

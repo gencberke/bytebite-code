@@ -14,7 +14,7 @@ use super::agent_calls::{
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::agent_session_start::{REQUEST_ID_BYTES, provider_unavailable};
-use super::history_store::AgentRequestRecord;
+use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::steering::{SteerInput, SteerTarget};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, PreparedVersion, State, StoreRuntimeRegistry,
@@ -627,7 +627,11 @@ impl Engine {
                     input_digest: digest,
                     payload: &payload,
                 });
-        if !self.transition_recording(state, changes, None, true, record.as_ref()) {
+        let records = AgentRecords {
+            request: record,
+            tasks: vec![],
+        };
+        if !self.transition_recording(state, changes, None, true, Some(&records)) {
             return Err(endpoint_error());
         }
         // A new message ends any offer to continue an interrupted Turn, as

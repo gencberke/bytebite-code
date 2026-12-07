@@ -94,6 +94,15 @@ impl Engine {
                 .agent_send_message(credential, send)
                 .await
                 .map(|reply| Some(AgentReply::SendMessage(reply))),
+            // A delegated child starts as `start_session` does.
+            Some(AgentCall::Delegate(delegate)) => {
+                let (scope, hash) = (credential.scope.clone(), credential.hash);
+                let engine = self.clone();
+                tokio::task::spawn_blocking(move || engine.agent_delegate(&scope, &hash, delegate))
+                    .await
+                    .unwrap_or_else(|_| Err(endpoint_error()))
+                    .map(|reply| Some(AgentReply::Delegate(reply)))
+            }
             call => {
                 self.locked(credential, move |engine, state, scope| {
                     engine.answer_agent(state, scope, call)
@@ -195,9 +204,12 @@ impl Engine {
                 .stop_session(state, scope, stop)
                 .map(|reply| Some(AgentReply::StopSession(reply))),
             // Answered by `agent_call` itself.
-            Some(AgentCall::Wait(_) | AgentCall::StartSession(_) | AgentCall::SendMessage(_)) => {
-                Err(endpoint_error())
-            }
+            Some(
+                AgentCall::Wait(_)
+                | AgentCall::StartSession(_)
+                | AgentCall::SendMessage(_)
+                | AgentCall::Delegate(_),
+            ) => Err(endpoint_error()),
         }
     }
 

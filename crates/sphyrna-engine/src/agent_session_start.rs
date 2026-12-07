@@ -5,12 +5,15 @@
 //! settings inherit the caller's working Turn and never widen past it. The
 //! Session, its first Turn, its creator and the request's receipt commit in
 //! one transaction, and only while the caller's Turn that asked still works.
+//! `delegate` (GEN-69) starts its child Session through the same path, with
+//! the task and the child entry in that transaction (`agent_delegate`).
 use super::admission::{AdmissionPath, CheckedStart, Obstacle};
 use super::agent_calls::{
     caller_level, caller_not_active, endpoint_error, invalid, rank, wider, working_turn,
 };
 use super::agent_credentials::{CallerScope, TokenHash};
-use super::history_store::AgentRequestRecord;
+use super::agent_delegate::{Delegation, delegated_parts};
+use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{
     AdmissionFences, AdmissionResult, Engine, PreparedVersion, State, StoreRuntimeRegistry, id,
@@ -18,8 +21,8 @@ use super::{
 };
 use sha2::{Digest, Sha256};
 use sphyrna_contracts::agent_calls::{
-    AgentAdmissionReason, AgentCallError, AgentCallFailure, AgentErrorCode, AgentStart,
-    StartSessionCall,
+    AgentAdmissionReason, AgentCallError, AgentCallFailure, AgentDelegate, AgentErrorCode,
+    AgentStart, StartSessionCall,
 };
 use sphyrna_contracts::{
     EntityUpdate, InteractionMode, MessageQueue, ModelInfo, ModelSelection, SessionSummary,
@@ -32,9 +35,15 @@ use std::sync::Arc;
 /// The most bytes of a `request_id`.
 pub(super) const REQUEST_ID_BYTES: usize = 256;
 
+/// What an agent-started Session's commit answers.
+pub(super) enum Started {
+    Session(AgentStart),
+    Delegated(AgentDelegate),
+}
+
 /// What the entry decided, carried across the version check.
-struct Plan {
-    caller_turn: String,
+pub(super) struct Plan {
+    pub(super) caller_turn: String,
     provider_instance: String,
     provider: Arc<dyn Provider>,
     selection: ModelSelection,
@@ -42,7 +51,7 @@ struct Plan {
     project_id: Option<String>,
     workspace: String,
     worktree: Option<Box<SessionWorktree>>,
-    title: String,
+    pub(super) title: String,
     fences: AdmissionFences,
     /// The provider's configuration folder for the workspace, read off the lock.
     home: Option<PathBuf>,
@@ -77,11 +86,32 @@ impl Engine {
         }
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
         let digest = start.request_id.as_ref().map(|_| digest(&start));
+        match self.start_agent_session(scope, hash, start, digest, None)? {
+            Started::Session(reply) => Ok(reply),
+            Started::Delegated(_) => Err(endpoint_error()),
+        }
+    }
+
+    /// An agent-started Session: an independent one, or a delegated task's
+    /// child when `delegation` is given. `start` carries the settings and
+    /// the title; the first message is the delegation's brief if any.
+    pub(super) fn start_agent_session(
+        &self,
+        scope: &CallerScope,
+        hash: &TokenHash,
+        start: StartSessionCall,
+        digest: Option<String>,
+        delegation: Option<Delegation>,
+    ) -> Result<Started, AgentCallFailure> {
+        let delegated = delegation.is_some();
         let (mut plan, admission) = {
             let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
             self.check_caller(&state, scope, hash)?;
             let caller_turn = working_turn(&state, &scope.session_id)?;
-            if let Some(replay) = self.replay(&mut state, scope, &start, digest.as_deref())? {
+            let request_id = start.request_id.as_deref();
+            if let Some(replay) =
+                self.replay(&mut state, scope, request_id, digest.as_deref(), delegated)?
+            {
                 return Ok(replay);
             }
             let plan = plan(&state, scope, caller_turn, &start)?;
@@ -127,7 +157,7 @@ impl Engine {
             Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
             Err(error) => (None, AdmissionResult::Unavailable(error)),
         };
-        let reply = self.commit_start(scope, hash, start, digest, plan, result);
+        let reply = self.commit_start(scope, hash, start, digest, plan, result, delegation);
         // The admission's entry is removed under the lock, so only now.
         drop(guard);
         reply
@@ -139,17 +169,31 @@ impl Engine {
         &self,
         state: &mut State,
         scope: &CallerScope,
-        start: &StartSessionCall,
+        request_id: Option<&str>,
         digest: Option<&str>,
-    ) -> Result<Option<AgentStart>, AgentCallFailure> {
-        let saved: Option<AgentStart> =
-            self.saved_receipt(state, scope, start.request_id.as_deref(), digest)?;
-        Ok(saved.map(|receipt| AgentStart {
-            replayed: true,
-            ..receipt
-        }))
+        delegated: bool,
+    ) -> Result<Option<Started>, AgentCallFailure> {
+        Ok(if delegated {
+            let saved: Option<AgentDelegate> =
+                self.saved_receipt(state, scope, request_id, digest)?;
+            saved.map(|receipt| {
+                Started::Delegated(AgentDelegate {
+                    replayed: true,
+                    ..receipt
+                })
+            })
+        } else {
+            let saved: Option<AgentStart> = self.saved_receipt(state, scope, request_id, digest)?;
+            saved.map(|receipt| {
+                Started::Session(AgentStart {
+                    replayed: true,
+                    ..receipt
+                })
+            })
+        })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_start(
         &self,
         scope: &CallerScope,
@@ -158,7 +202,8 @@ impl Engine {
         digest: Option<String>,
         plan: Plan,
         result: AdmissionResult,
-    ) -> Result<AgentStart, AgentCallFailure> {
+        delegation: Option<Delegation>,
+    ) -> Result<Started, AgentCallFailure> {
         let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
         // The Turn fence: the caller's attachment and the very Turn that asked
         // must still be live and working now.
@@ -168,7 +213,14 @@ impl Engine {
         if !fenced {
             return Err(caller_not_active());
         }
-        if let Some(replay) = self.replay(&mut state, scope, &start, digest.as_deref())? {
+        let request_id = start.request_id.as_deref();
+        if let Some(replay) = self.replay(
+            &mut state,
+            scope,
+            request_id,
+            digest.as_deref(),
+            delegation.is_some(),
+        )? {
             return Ok(replay);
         }
         let instance = plan.provider_instance.clone();
@@ -212,7 +264,10 @@ impl Engine {
                 },
                 provider_instance: instance.clone(),
                 workspace: PathBuf::from(&plan.workspace),
-                text: start.message.clone(),
+                text: delegation.as_ref().map_or_else(
+                    || start.message.clone(),
+                    |delegation| delegation.prompt.clone(),
+                ),
                 attachment_summaries: None,
                 attachment_input: vec![],
                 skills: vec![],
@@ -235,7 +290,7 @@ impl Engine {
             interaction_mode: turn.work_modes.as_ref().map(|modes| modes.interaction_mode),
             replayed: false,
         };
-        let summary = SessionSummary {
+        let mut summary = SessionSummary {
             provider_config_home: plan.home.clone(),
             next_model_selection: None,
             steerable_turn_id: None,
@@ -270,7 +325,25 @@ impl Engine {
             created_by_session_id: Some(scope.session_id.clone()),
             delegated_by: None,
         };
-        let payload = serde_json::to_string(&reply).map_err(|_| endpoint_error())?;
+        let mut changes = vec![];
+        let mut tasks = vec![];
+        let (payload, reply) = match delegation {
+            None => (
+                serde_json::to_string(&reply).map_err(|_| endpoint_error())?,
+                Started::Session(reply),
+            ),
+            Some(delegation) => {
+                let (lineage, entry, task, delegated) =
+                    delegated_parts(&state, scope, &plan, delegation, &reply, timestamp)?;
+                summary.delegated_by = Some(lineage);
+                changes.push(entry);
+                tasks.push(task);
+                (
+                    serde_json::to_string(&delegated).map_err(|_| endpoint_error())?,
+                    Started::Delegated(delegated),
+                )
+            }
+        };
         let record =
             start
                 .request_id
@@ -282,18 +355,25 @@ impl Engine {
                     input_digest: digest,
                     payload: &payload,
                 });
-        let changes = vec![
-            EntityUpdate::SessionChanged { session: summary },
-            EntityUpdate::TurnChanged {
-                session_id: session_id.clone(),
-                turn,
-            },
-            EntityUpdate::ItemChanged {
-                session_id: session_id.clone(),
-                item,
-            },
-        ];
-        if !self.transition_recording(&mut state, changes, None, true, record.as_ref()) {
+        changes.splice(
+            0..0,
+            [
+                EntityUpdate::SessionChanged { session: summary },
+                EntityUpdate::TurnChanged {
+                    session_id: session_id.clone(),
+                    turn,
+                },
+                EntityUpdate::ItemChanged {
+                    session_id: session_id.clone(),
+                    item,
+                },
+            ],
+        );
+        let records = AgentRecords {
+            request: record,
+            tasks,
+        };
+        if !self.transition_recording(&mut state, changes, None, true, Some(&records)) {
             return Err(endpoint_error());
         }
         let observed = match &result {

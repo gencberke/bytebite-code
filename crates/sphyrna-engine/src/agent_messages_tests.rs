@@ -38,7 +38,7 @@ impl Fixture {
     }
 
     /// The Session's saved Items, in order.
-    fn saved_items(&self, session: &str) -> Vec<Item> {
+    pub(super) fn saved_items(&self, session: &str) -> Vec<Item> {
         let state = self.engine.0.lock_state().unwrap();
         state
             .store
