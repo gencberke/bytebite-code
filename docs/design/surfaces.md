@@ -114,6 +114,28 @@ are part of the baseline the owner accepted on 2026-11-20; no body-part navigato
 
 The Session title lives in its sidebar row and its tab, its status in both. The panel has no header: the side panel and fork icons sit at the right end of the window bar. A Session's actions are behind the "···" on its tab, shown on hover and focus, and its sidebar row's menus repeat them; Quit is ⌘Q and the app menu (D-55). Only supported actions appear. The user's message is a borderless bubble. A Turn is headed by one quiet left-aligned line without rules ("Worked for 22s · GPT-6.2 · 18k tokens", D-62); settled, it shows duration and, when supplied, model and token count, and its chevron folds the work. A Markdown table in a reply sits on the canvas with header and row rules and scrolls sideways when wider than the column; a folded tool run reads "Read 4 files, ran 2 commands"; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
+Session fork has no approved design; pending variants wait for the owner on
+[GEN-67](https://linear.app/gencberke/issue/GEN-67) ([spec](../specs/session-fork.md)),
+none built. Recommended (A): Fork from this response as a quiet icon after a
+settled reply's Copy and time, shown on hover and focus; the marker as one
+faint line, "Forked from <source>" or "Forked to <fork>" with Open inline;
+inherited Turns as ordinary Turns without reply actions; Bring back to
+<source title> as a labelled control at the window bar's end; the staged
+transfer as a pill in the source's draft with Remove; and "Brought back from
+<fork>" opening the carrying message's bubble. For comparison (B): a More
+actions menu, a boundary well, earlier inherited Turns folded behind a line,
+a Session menu item, a tray on the composer and the line above the bubble.
+Fixtures: `session-timeline/session-fork`, `composer/fork-transfer`,
+`session-view/bring-back`.
+
+Compaction beyond the completed "Context compacted" line has no approved
+design; pending variants wait for the owner on
+[GEN-73](https://linear.app/gencberke/issue/GEN-73) ([spec](../specs/idle-compaction.md)),
+none built. Every state is one faint line with the spinner while running and
+the tokens when reported; a failure is the toned notice with Details. Stop
+stays in the composer (A, recommended) or also sits on the running line (B)
+(`session-timeline/compaction-notice`).
+
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The active tab uses text tone. New tab opens the Open page, which offers Changes with its file and line counts when known and Files with the workspace folder name. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
 ## New Session and composer
@@ -209,6 +231,14 @@ returns to its chosen width when space permits.
 The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The running Turn's task list sits on the card as a slim tray: inset by the card's corner so its sides meet the straight edge, top corners rounded, the same surface, no gap. Folded, it shows progress (“2 of 5”) and the current step; open, it lists every step and scrolls when long. Its fold control announces its expanded state. It shows the model's own roadmap, Claude's TodoWrite or Codex's plan updates (D-60). Other docked items keep their card. The model-maker mark appears in the model chip and each picker model; an instance name is a group heading only when multiple instances of that provider exist. There is no Plan control (D-60). Typing `/` at the draft start opens the Session provider's own commands and Skills, and after whitespace its Skills only ([slash menu](../specs/slash-menu.md), GEN-75); a chosen command becomes plain text and a chosen Skill a pill. ByteBite Code adds no commands of its own (R8 is out of M2). See `components/new-session/` and `components/composer/` fixtures.
 
 The queue sits on the composer as a tray of the same glass, above the task tray's place (GEN-294, pending review on [GEN-294](https://linear.app/gencberke/issue/GEN-294)). A header names it, "Queued" with its count, and folds it; folded, it shows the count and the next message, and the choice holds for the app run, across new messages and Session switches. Each message is its own inset well with up to two lines of its text, its images as 32px thumbnails (files by name) and its model · effort · access on a quiet line; the list keeps its height and scrolls. A row offers Steer while a Turn works, Edit and Delete. A control that cannot act stays, disabled, with its reason in the tooltip; with Steer chosen as the follow-up, a message Enter queued instead says why on its quiet line ([GEN-292](https://linear.app/gencberke/issue/GEN-292)). Edit loads the message into the composer, which names the edit with Cancel while the row says "Editing in the composer" ([GEN-293](https://linear.app/gencberke/issue/GEN-293)). Resume spins until the queue moves; a queue that pauses again at once says it was tried just now and why. A message held for background tasks names the running task. Fixtures: `composer/work-control` (`queueOne`, `queueThree`, `queueMany`, `queueCollapsed`, `queueEditing`, `queueInsteadOfSteer`, `queueSteerNotReady`, `queueThumbnails`, `resuming`, `resumeTriedAgain`) and `composer/held-queued-messages`.
+
+On a stale Session the composer offers to compact first (pending, none
+built, [GEN-73](https://linear.app/gencberke/issue/GEN-73)): a chip on the
+foot's track, "Compact 245k" or "Keep 245k", that opens the choice (A,
+recommended), or a line opening the draft with Compact and Keep as a
+segmented control (B); with Compact chosen, Send's name and tooltip read
+"Compact and send" and "Summarize 245k tokens of history, then send"
+(`composer/compact-choice`).
 
 A lost Send or Queue reply keeps the draft in place. Enter retries the unchanged draft through the existing composer. The toolbar keeps its regular Send or Stop control.
 
@@ -380,6 +410,14 @@ expand the implementation scope above.
   memory); clicking one opens that Session. Keep
   awake's On/Agent/Off menu follows the approved concept; Agent is active only
   while a Turn runs. Both are assigned to M2 (D-39); implementation/spec gaps are tracked as [GEN-44](https://linear.app/gencberke/issue/GEN-44).
+  The popover's first sample, shared Codex runtime, partial, failed and
+  uncounted-window states and Keep awake's refused assertion are pending
+  variants for the owner, none built (`status-bar/resource-keep-awake-states`):
+  recommended A shows CPU as a dash until measured, the shared runtime as one
+  row naming its Sessions, the other states as notes under the rows, and a
+  warning dot with the reason under the menu header; B puts the states in the
+  header, groups the shared runtime's Sessions as rows that open, and tints
+  the cup with a well in the menu.
 
 ## Fixture entry points
 

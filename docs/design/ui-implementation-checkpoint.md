@@ -173,6 +173,43 @@ For comparison only: `workspaceMenuB*`, `workspaceMenuC*`, `worktreeTwoLines`,
 `deleteWorktreeB` and `deleteWorktreeC`. No independent design review has
 looked at them yet.
 
+**Session fork (2026-12-07).** Fork from this response, the fork marker,
+inherited history, Bring back, the staged transfer in the source's composer
+and the line on a message that carried a fork have no approved reference.
+They are pending composites at `217e319e`, two variants each for owner review
+on [GEN-67](https://linear.app/gencberke/issue/GEN-67), built from the reply
+actions, the faint notice line, the Skill pill, the composer tray, the window
+bar and the Session menu; nothing is wired. Recommended (A):
+`session-timeline/session-fork:replyActionA`, `markerA`, `inheritedUnsentA`,
+`inheritedBoundA` and `carriedLineA`, `composer/fork-transfer:stagedPillA`
+and `session-view/bring-back:windowBarA`. For comparison (B): `replyActionB`,
+`markerB`, `inheritedUnsentB`, `inheritedBoundB`, `carriedLineB`,
+`stagedTrayB`, `sessionMenuB`, `sessionMenuBUnavailable` and
+`sessionMenuBBusy`. They name the action "Bring back to <source title>" (the
+spec's open question 4) and show Remove on the staged transfer (open
+question 3). No independent design review has looked at them yet.
+
+**Compaction (2026-12-07).** The compaction notice beyond its completed line
+and the composer's Compact/Keep choice have no approved reference. They are
+pending composites at `eb125276`, for owner review on
+[GEN-73](https://linear.app/gencberke/issue/GEN-73); nothing is wired.
+Recommended (A): `session-timeline/compaction-notice:noticeA` (Stop only in
+the composer) and `composer/compact-choice:chipA`, `chipAOpen` and
+`chipANarrow`. For comparison (B): `noticeB` (Stop on the running line),
+`lineB` and `lineBNarrow`. No independent design review has looked at them
+yet.
+
+**Resource usage and Keep awake states (2026-12-07).** The resource
+popover's first sample, shared runtime, partial, failed and uncounted-window
+states and Keep awake's refused assertion have no approved reference; the
+measured and idle popover and the On/Agent/Off menu keep theirs. They are
+pending composites at `8cb4bb47`, for owner review on
+[GEN-44](https://linear.app/gencberke/issue/GEN-44), in
+`status-bar/resource-keep-awake-states`: recommended `resources*A` and
+`keepAwakeFailedA*`, drawn by the planned components, and for comparison
+`resources*B` and `keepAwakeFailedB*`, drawn by fixture support. No
+independent design review has looked at them yet.
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.
