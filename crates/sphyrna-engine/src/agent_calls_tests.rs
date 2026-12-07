@@ -26,6 +26,8 @@ const HOLD: &str = "hold:";
 /// A held prompt starting with this also accepts guidance, as a Codex Turn
 /// does, and applies every steer it receives.
 const STEERABLE: &str = "hold:steerable";
+/// A steerable prompt starting with this takes each steer and never answers.
+const SILENT: &str = "hold:steerable-silent";
 /// A prompt starting with this replies `partial work`, then fails.
 const FAIL: &str = "fail:";
 
@@ -265,6 +267,9 @@ impl ProviderRuntime for Connection {
                             if permit.try_submit() =>
                         {
                             self.script.steers.lock().unwrap().push(text);
+                            if request.text.starts_with(SILENT) {
+                                continue;
+                            }
                             let _ = events.send(ProviderEvent::SteerResult {
                                 command_id,
                                 result: sphyrna_provider::protocol::SteerResult::Applied,

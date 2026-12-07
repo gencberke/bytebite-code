@@ -15,10 +15,10 @@ use super::agent_calls::{
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::agent_session_start::{REQUEST_ID_BYTES, provider_unavailable};
 use super::history_store::{AgentRecords, AgentRequestRecord};
-use super::steering::{SteerInput, SteerTarget};
+use super::steering::{SteerInput, SteerTarget, notice_status};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, PreparedVersion, State, StoreRuntimeRegistry,
-    id, now,
+    history_canonical, id, now,
 };
 use sha2::{Digest, Sha256};
 use sphyrna_contracts::agent_calls::{
@@ -36,6 +36,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
+/// Why a message waits that background tasks of an older runtime hold.
+const BACKGROUND_HOLD: &str = "Waiting for the Session's background tasks to end";
+
 /// How a message goes into its target, decided under the lock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Disposition {
@@ -49,7 +52,7 @@ enum Disposition {
 
 /// What a started Turn's entry captured, carried across the version check.
 struct Admission {
-    caller_turn: Option<String>,
+    caller_turn: String,
     fences: AdmissionFences,
     provider: Arc<dyn Provider>,
     provider_instance: String,
@@ -66,19 +69,26 @@ struct Prepared {
 impl Engine {
     /// Commit the message, then, for a steer, wait within the call's bound
     /// for the provider's answer. The subscription comes first so that the
-    /// answer cannot pass unseen between the commit and the wait.
+    /// answer cannot pass unseen between the commit and the wait. A steer
+    /// into the caller's own Turn is not waited for: its provider may take
+    /// it only once this call has returned.
     pub(super) async fn agent_send_message(
         &self,
         credential: &AcceptedCredential,
         send: SendMessageCall,
     ) -> Result<AgentSend, AgentCallFailure> {
         let events = self.0.updates.subscribe();
+        let closing = self.0.agent_credentials.closing();
         let (scope, hash) = (credential.scope.clone(), credential.hash);
         let engine = self.clone();
         let reply = tokio::task::spawn_blocking(move || engine.send_now(&scope, &hash, send))
             .await
             .unwrap_or_else(|_| Err(endpoint_error()))?;
-        Ok(self.steer_answer(reply, events).await)
+        // A replay reports the steer as it stands now (its first call waited).
+        if reply.replayed || reply.session_id == credential.scope.session_id {
+            return Ok(reply);
+        }
+        Ok(self.steer_answer(reply, events, closing).await)
     }
 
     /// Runs on a blocking thread: a started Turn's version check in between
@@ -112,7 +122,7 @@ impl Engine {
         let (admission, guard, worker) = {
             let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
             self.check_caller(&state, scope, hash)?;
-            let caller_turn = fence(&state, scope, &send.session_id)?;
+            let caller_turn = fence(&state, scope)?;
             if let Some(replay) =
                 self.replay_message(&mut state, scope, &send, digest.as_deref())?
             {
@@ -190,7 +200,7 @@ impl Engine {
     ) -> Result<AgentSend, AgentCallFailure> {
         let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
         if self.check_caller(&state, scope, hash).is_err()
-            || fence(&state, scope, &send.session_id).ok() != Some(admission.caller_turn.clone())
+            || fence(&state, scope).ok().as_ref() != Some(&admission.caller_turn)
         {
             return Err(caller_not_active());
         }
@@ -219,7 +229,7 @@ impl Engine {
         Ok(saved.map(|mut receipt| {
             receipt.replayed = true;
             if receipt.delivery == AgentDelivery::Steered {
-                steer_status(state, &mut receipt);
+                let _ = steer_status(state, &mut receipt);
             }
             receipt
         }))
@@ -398,6 +408,13 @@ impl Engine {
                 &session.summary.provider,
             ));
         }
+        // On an idle Session nothing would start the entry: it is refused
+        // as a started Turn would be, rather than queued to be held.
+        if !session.summary.latest_turn_status.is_active()
+            && let Some(refusal) = self.cannot_run(state, &send.session_id)
+        {
+            return Err(refusal);
+        }
         if state.providers.is_retired(instance) {
             return Err(provider_unavailable(
                 "That Session's provider instance is gone; only the user can continue it.",
@@ -472,6 +489,40 @@ impl Engine {
         })
     }
 
+    /// Why the target could not run a new Turn now, as the user's Send
+    /// would find: recovery pending, a worktree not made or still cleaned
+    /// up, or a provider conversation never confirmed.
+    fn cannot_run(&self, state: &State, target: &str) -> Option<AgentCallFailure> {
+        let session = &state.sessions[target];
+        if let Some(error) = &state.runtime_recovery_error {
+            return Some(self.refusal(
+                Obstacle::RecoveryFailed(error.to_string()),
+                &session.summary.provider,
+            ));
+        }
+        if Self::not_created(&session.summary).is_some() {
+            return Some(not_admitted(
+                "That Session's worktree was not created; the user's next message makes it.".into(),
+                AgentAdmissionReason::WorkspaceUnavailable,
+            ));
+        }
+        if state.recovering_worktrees.contains(target) {
+            return Some(not_admitted(
+                "That Session is still cleaning up its worktree.".into(),
+                AgentAdmissionReason::WorkspaceUnavailable,
+            ));
+        }
+        if session.detail.provider_conversation_reference.is_none() {
+            return Some(not_admitted(
+                "That Session's provider conversation was never confirmed, so it cannot be \
+                 continued."
+                    .into(),
+                AgentAdmissionReason::ConversationUnavailable,
+            ));
+        }
+        None
+    }
+
     /// A Turn the message starts on the idle target, through the checks the
     /// user's Send makes. Any obstacle is `not_admitted` and commits nothing.
     fn commit_started(
@@ -485,28 +536,8 @@ impl Engine {
     ) -> Result<AgentSend, AgentCallFailure> {
         let session = &state.sessions[&send.session_id];
         let provider = session.summary.provider.clone();
-        if let Some(error) = &state.runtime_recovery_error {
-            return Err(self.refusal(Obstacle::RecoveryFailed(error.to_string()), &provider));
-        }
-        if Self::not_created(&session.summary).is_some() {
-            return Err(not_admitted(
-                "That Session's worktree was not created; the user's next message makes it.".into(),
-                AgentAdmissionReason::WorkspaceUnavailable,
-            ));
-        }
-        if state.recovering_worktrees.contains(&send.session_id) {
-            return Err(not_admitted(
-                "That Session is still cleaning up its worktree.".into(),
-                AgentAdmissionReason::WorkspaceUnavailable,
-            ));
-        }
-        if session.detail.provider_conversation_reference.is_none() {
-            return Err(not_admitted(
-                "That Session's provider conversation was never confirmed, so it cannot be \
-                 continued."
-                    .into(),
-                AgentAdmissionReason::ConversationUnavailable,
-            ));
+        if let Some(refusal) = self.cannot_run(state, &send.session_id) {
+            return Err(refusal);
         }
         let mut receipt = command_receipt(&send.session_id);
         let mut changes = vec![];
@@ -572,6 +603,10 @@ impl Engine {
         // Send: the message waits in the queue until they end.
         if self.must_wait_for_background(state, &send.session_id, launch, &prepared) {
             let mut queued = self.queued(state, scope, send)?;
+            queued.reply.held = queued
+                .reply
+                .held
+                .or_else(|| Some(BACKGROUND_HOLD.to_string()));
             queued.effect = Some(Effect::HoldQueueForTasks {
                 session_id: send.session_id.clone(),
             });
@@ -661,36 +696,54 @@ impl Engine {
     }
 
     /// A steer still submitting when the call committed: wait for the
-    /// provider's answer, within the bound every waiting call has. The
-    /// lock is taken on a blocking thread for each read.
-    async fn steer_answer(
+    /// provider's answer, within the bound every waiting call has, and no
+    /// longer than the app runs. The target's summary in each event names
+    /// its latest steer, so most events are decided without the lock; it is
+    /// taken, on a blocking thread, only when a later steer has replaced
+    /// this one, the target went away, or events were missed.
+    pub(super) async fn steer_answer(
         &self,
         mut reply: AgentSend,
         mut events: Receiver<EngineEvent>,
+        mut closing: tokio::sync::watch::Receiver<bool>,
     ) -> AgentSend {
         let deadline =
             tokio::time::Instant::now() + Duration::from_secs(u64::from(AGENT_WAIT_MAX_SECONDS));
         while reply.steer == Some(SteerStatus::Submitting) {
             tokio::select! {
                 event = events.recv() => match event {
-                    Ok(event) if !touches(&event.update, &reply.session_id) => continue,
+                    Ok(event) => match answer_in(&event.update, &reply) {
+                        Answer::Unrelated => continue,
+                        Answer::Settled(status, reason) => {
+                            reply.steer = Some(status);
+                            reply.steer_reason = reason;
+                            break;
+                        }
+                        Answer::Read => {}
+                    },
                     Err(RecvError::Closed) => break,
-                    // The target changed, or events were missed: read again.
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Lagged(_)) => {}
                 },
+                _ = closing.wait_for(|closing| *closing) => break,
                 _ = tokio::time::sleep_until(deadline) => break,
             }
             let engine = self.clone();
             let read = reply.clone();
             match tokio::task::spawn_blocking(move || {
-                let state = engine.0.lock_state().ok()?;
+                let state = engine.0.lock_state().ok().filter(|state| !state.closing)?;
                 let mut read = read;
-                steer_status(&state, &mut read).then_some(read)
+                steer_status(&state, &mut read).map(|done| (read, done))
             })
             .await
             {
-                Ok(Some(read)) => reply = read,
-                // The target is gone or the engine failed: report what was sent.
+                Ok(Some((read, done))) => {
+                    reply = read;
+                    if done {
+                        break;
+                    }
+                }
+                // The target is gone, the app is closing or the engine
+                // failed: report what is known.
                 _ => break,
             }
         }
@@ -698,18 +751,13 @@ impl Engine {
     }
 }
 
-/// Another Session needs the caller's working Turn, at entry and at commit;
-/// the caller's own Session does not (T3 Code checks the live caller only
-/// for another thread).
-fn fence(
-    state: &State,
-    scope: &CallerScope,
-    target: &str,
-) -> Result<Option<String>, AgentCallFailure> {
-    if target == scope.session_id {
-        return Ok(None);
-    }
-    working_turn(state, &scope.session_id).map(|turn| Some(turn.id))
+/// Every message needs the caller's working Turn, at entry and at commit,
+/// also one to the caller's own Session (decided by the lead on 2026-12-07,
+/// departing from T3 Code, which checks the live caller only for another
+/// thread): a runtime and its credential outlive the Turn, so an idle
+/// Session's leftover process could otherwise start work the user stopped.
+fn fence(state: &State, scope: &CallerScope) -> Result<String, AgentCallFailure> {
+    working_turn(state, &scope.session_id).map(|turn| turn.id)
 }
 
 /// Whether the target's working Turn takes guidance now: the provider said
@@ -734,12 +782,13 @@ fn accepts_guidance(state: &State, target: &str) -> bool {
             .is_none_or(|steer| steer.turn_id != turn.id || steer.status != SteerStatus::Submitting)
 }
 
-/// The steer's status as the target records it now; false once the target
-/// no longer exists.
-fn steer_status(state: &State, reply: &mut AgentSend) -> bool {
-    let Some(session) = state.sessions.get(&reply.session_id) else {
-        return false;
-    };
+/// The steer's status as the target records it now, and whether that is
+/// final; `None` once the target no longer exists. A Session holds only its
+/// latest steer, and a later steer is accepted only once this one settled,
+/// so a steer the latest no longer names is settled: its notice keeps the
+/// outcome, though not a refusal's reason.
+fn steer_status(state: &State, reply: &mut AgentSend) -> Option<bool> {
+    let session = state.sessions.get(&reply.session_id)?;
     if let Some(steer) = session
         .summary
         .latest_steer
@@ -748,17 +797,48 @@ fn steer_status(state: &State, reply: &mut AgentSend) -> bool {
     {
         reply.steer = Some(steer.status);
         reply.steer_reason = steer.reason.clone();
+        return Some(steer.status != SteerStatus::Submitting);
     }
-    true
+    let noticed = state
+        .store
+        .as_ref()
+        .and_then(|store| history_canonical::item(&store.connection, &reply.message_id).ok())
+        .and_then(|item| notice_status(&item.text));
+    if let Some(status) = noticed {
+        reply.steer = Some(status);
+        reply.steer_reason = None;
+    }
+    Some(true)
 }
 
-/// Whether an engine event can change a steer's answer in this Session.
-fn touches(update: &EngineUpdate, session: &str) -> bool {
+/// What an engine event says about a steer's answer.
+enum Answer {
+    Unrelated,
+    /// The target's latest steer is this one, settled.
+    Settled(SteerStatus, Option<String>),
+    /// Read the target again: a later steer replaced this one, the target
+    /// went away or was archived.
+    Read,
+}
+
+fn answer_in(update: &EngineUpdate, reply: &AgentSend) -> Answer {
     match update {
-        EngineUpdate::SessionChanged { session: changed } => changed.id == session,
+        EngineUpdate::SessionChanged { session } if session.id == reply.session_id => match session
+            .latest_steer
+            .as_ref()
+            .filter(|steer| steer.item_id == reply.message_id)
+        {
+            Some(steer) if steer.status == SteerStatus::Submitting => Answer::Unrelated,
+            Some(steer) => Answer::Settled(steer.status, steer.reason.clone()),
+            None => Answer::Read,
+        },
         EngineUpdate::SessionArchived { session_id }
-        | EngineUpdate::SessionRemoved { session_id } => session_id == session,
-        _ => false,
+        | EngineUpdate::SessionRemoved { session_id }
+            if *session_id == reply.session_id =>
+        {
+            Answer::Read
+        }
+        _ => Answer::Unrelated,
     }
 }
 

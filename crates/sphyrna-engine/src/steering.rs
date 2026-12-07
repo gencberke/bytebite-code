@@ -328,14 +328,33 @@ impl Engine {
     }
 }
 
-fn notice_text(steer: &SteerReceipt) -> String {
-    let label = match steer.status {
+fn notice_label(status: SteerStatus) -> &'static str {
+    match status {
         SteerStatus::Submitting => "Steering submitted",
         SteerStatus::Rejected => "Steering was refused",
         SteerStatus::Uncertain => "Steering delivery is uncertain",
         SteerStatus::Applied => "Steering applied",
-    };
-    format!("{label}\n\n{}", steer.text)
+    }
+}
+
+fn notice_text(steer: &SteerReceipt) -> String {
+    format!("{}\n\n{}", notice_label(steer.status), steer.text)
+}
+
+/// The status a steer's notice records: the outcome of a steer that the
+/// Session's latest steer no longer names (`notice_text` in reverse).
+pub(super) fn notice_status(text: &str) -> Option<SteerStatus> {
+    [
+        SteerStatus::Submitting,
+        SteerStatus::Rejected,
+        SteerStatus::Uncertain,
+        SteerStatus::Applied,
+    ]
+    .into_iter()
+    .find(|status| {
+        text.strip_prefix(notice_label(*status))
+            .is_some_and(|rest| rest.starts_with("\n\n"))
+    })
 }
 
 pub(super) fn settle_item(

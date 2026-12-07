@@ -341,68 +341,215 @@ async fn a_message_is_refused_for_an_archived_unknown_or_wider_session() {
 /// Another Session needs the caller's working Turn; the caller's own
 /// Session does not (T3 Code checks the live caller only for another
 /// thread).
+/// Every message needs the caller's working Turn, one to its own Session
+/// too (lead decision of 2026-12-07): a runtime outlives its Turn, so an
+/// idle Session's leftover process must not start work there. During the
+/// Turn a message to itself still queues, and a steer into its own Turn
+/// returns at once, since the provider may take it only after the call.
 #[tokio::test]
-async fn only_a_message_to_another_session_needs_the_callers_working_turn() {
+async fn every_message_needs_the_callers_working_turn_its_own_session_included() {
     let fixture = fixture();
     let (caller, token) = fixture.session("caller").await;
     fixture.settled(&caller, 0).await;
     let other = fixture.start("other");
     fixture.settled(&other, 0).await;
-    assert_eq!(
-        code(fixture.send(&token, send_call(&other, "late", None)).await),
-        AgentErrorCode::CallerNotActive
-    );
-    assert_eq!(
-        fixture
-            .engine
-            .read_session_control(&other)
-            .unwrap()
-            .latest_turn
-            .unwrap()
-            .position,
-        0
-    );
+    for target in [&other, &caller] {
+        assert_eq!(
+            code(fixture.send(&token, send_call(target, "late", None)).await),
+            AgentErrorCode::CallerNotActive
+        );
+        let control = fixture.engine.read_session_control(target).unwrap();
+        assert_eq!(control.latest_turn.unwrap().position, 0);
+        assert!(control.summary.queue.entries.is_empty());
+    }
+
+    let (working, token) = fixture.session("hold:working").await;
     let own = fixture
-        .send(&token, send_call(&caller, "note to self", None))
+        .send(&token, send_call(&working, "note to self", None))
         .await
         .unwrap();
-    assert_eq!(own.delivery, AgentDelivery::Started);
-    fixture.settled(&caller, 1).await;
+    assert_eq!(own.delivery, AgentDelivery::Queued);
     assert_eq!(
-        sent_by(&fixture.saved_items(&caller), "note to self"),
-        [Some(caller.clone())]
+        fixture.queue(&working).entries[0]
+            .sender_session_id
+            .as_deref(),
+        Some(working.as_str())
     );
+    fixture.script.release("hold:working");
+
+    let (steering, token) = fixture.session("hold:steerable-silent self").await;
+    until(|| {
+        fixture
+            .engine
+            .read_session_control(&steering)
+            .unwrap()
+            .summary
+            .steerable_turn_id
+            .is_some()
+    })
+    .await;
+    let steered = tokio::time::timeout(
+        Duration::from_secs(5),
+        fixture.send(
+            &token,
+            send_call(&steering, "steer myself", Some(AgentSendMode::Steer)),
+        ),
+    )
+    .await
+    .expect("a steer into the caller's own Turn is not waited for")
+    .unwrap();
+    assert_eq!(
+        (steered.delivery, steered.steer),
+        (AgentDelivery::Steered, Some(SteerStatus::Submitting))
+    );
+    fixture.script.release("hold:steerable-silent self");
+}
+
+/// A steer's answer comes from the target's latest steer while it names
+/// that steer, and from its notice once a later steer replaced it, which
+/// happens only after it settled: neither the wait nor a replay sits out
+/// the 50 s bound on a steer already answered.
+#[tokio::test]
+async fn a_steer_replaced_by_a_later_one_reports_its_outcome_at_once() {
+    let fixture = fixture();
+    let (_, first) = fixture.session("hold:first caller").await;
+    let (_, second) = fixture.session("hold:second caller").await;
+    let (target, _) = fixture.session("hold:steerable target").await;
+    until(|| {
+        fixture
+            .engine
+            .read_session_control(&target)
+            .unwrap()
+            .summary
+            .steerable_turn_id
+            .is_some()
+    })
+    .await;
+    let call = SendMessageCall {
+        request_id: Some("steer-1".into()),
+        ..send_call(&target, "first steer", Some(AgentSendMode::Steer))
+    };
+    let applied = fixture.send(&first, call.clone()).await.unwrap();
+    assert_eq!(applied.steer, Some(SteerStatus::Applied));
+    let later = fixture
+        .send(
+            &second,
+            send_call(&target, "second steer", Some(AgentSendMode::Steer)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(later.steer, Some(SteerStatus::Applied));
+
+    // A retry of the first call, after the later steer.
+    let replayed = tokio::time::timeout(Duration::from_secs(5), fixture.send(&first, call))
+        .await
+        .expect("a replay does not wait on a settled steer")
+        .unwrap();
+    assert_eq!(
+        replayed,
+        AgentSend {
+            replayed: true,
+            ..applied.clone()
+        }
+    );
+
+    // A wait that missed the first steer's answer before the later one.
+    let events = fixture.engine.0.updates.subscribe();
+    let closing = fixture.engine.0.agent_credentials.closing();
+    let waiting = AgentSend {
+        steer: Some(SteerStatus::Submitting),
+        ..applied.clone()
+    };
+    let answer = {
+        let engine = fixture.engine.clone();
+        tokio::spawn(async move { engine.steer_answer(waiting, events, closing).await })
+    };
+    fixture
+        .send(
+            &second,
+            send_call(&target, "queued behind", Some(AgentSendMode::Queue)),
+        )
+        .await
+        .unwrap();
+    let answered = tokio::time::timeout(Duration::from_secs(5), answer)
+        .await
+        .expect("the wait ends once a later steer replaced this one")
+        .unwrap();
+    assert_eq!(answered.steer, Some(SteerStatus::Applied));
+    fixture.script.release("hold:first caller");
+    fixture.script.release("hold:second caller");
+    fixture.script.release("hold:steerable target");
+}
+
+/// Quit ends a wait for a steer's answer at once, as it ends every call.
+#[tokio::test]
+async fn quit_ends_the_wait_for_a_steers_answer() {
+    let fixture = Arc::new(fixture());
+    let (_, token) = fixture.session("hold:caller").await;
+    let (target, _) = fixture.session("hold:steerable-silent target").await;
+    until(|| {
+        fixture
+            .engine
+            .read_session_control(&target)
+            .unwrap()
+            .summary
+            .steerable_turn_id
+            .is_some()
+    })
+    .await;
+    let call = {
+        let fixture = fixture.clone();
+        tokio::spawn(async move {
+            fixture
+                .send(
+                    &token,
+                    send_call(&target, "never answered", Some(AgentSendMode::Steer)),
+                )
+                .await
+        })
+    };
+    until(|| !fixture.script.steers.lock().unwrap().is_empty()).await;
+    fixture.engine.shutdown().await;
+    let reply = tokio::time::timeout(Duration::from_secs(5), call)
+        .await
+        .expect("Quit ends the wait")
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.delivery, AgentDelivery::Steered);
+    assert_eq!(reply.steer, Some(SteerStatus::Submitting));
 }
 
 /// The user's Send's obstacles refuse a started Turn as `not_admitted` with
-/// its reason, and nothing is committed.
+/// its reason, and nothing is committed. A message queued on that idle
+/// Session is refused the same way: nothing would ever start it.
 #[tokio::test]
 async fn a_message_that_cannot_start_a_turn_is_not_admitted_and_commits_nothing() {
     let fixture = fixture();
     let (_, token) = fixture.session("hold:caller").await;
     let target = fixture.start("target");
     fixture.settled(&target, 0).await;
+    let refused = |result: Result<AgentSend, AgentCallFailure>, reason| match result {
+        Err(AgentCallFailure::Refused(error)) => {
+            assert_eq!(error.code, AgentErrorCode::NotAdmitted);
+            assert_eq!(error.reason, Some(reason));
+        }
+        other => panic!("expected not_admitted, got {other:?}"),
+    };
     fixture
         .engine
         .0
         .lock_state()
         .unwrap()
         .runtime_recovery_error = Some(RuntimeRecovery::Failed("cleanup failed".into()));
-    let refused = fixture
-        .send(
-            &token,
-            SendMessageCall {
-                request_id: Some("request-1".into()),
-                ..send_call(&target, "blocked", None)
-            },
-        )
-        .await;
-    match refused {
-        Err(AgentCallFailure::Refused(error)) => {
-            assert_eq!(error.code, AgentErrorCode::NotAdmitted);
-            assert_eq!(error.reason, Some(AgentAdmissionReason::RecoveryPending));
-        }
-        other => panic!("expected not_admitted, got {other:?}"),
+    for mode in [None, Some(AgentSendMode::Queue)] {
+        let call = SendMessageCall {
+            request_id: Some("request-1".into()),
+            ..send_call(&target, "blocked", mode)
+        };
+        refused(
+            fixture.send(&token, call).await,
+            AgentAdmissionReason::RecoveryPending,
+        );
     }
     fixture
         .engine
@@ -410,6 +557,36 @@ async fn a_message_that_cannot_start_a_turn_is_not_admitted_and_commits_nothing(
         .lock_state()
         .unwrap()
         .runtime_recovery_error = None;
+    // A conversation the provider never confirmed cannot be continued.
+    let reference = fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .sessions
+        .get_mut(&target)
+        .unwrap()
+        .detail
+        .provider_conversation_reference
+        .take();
+    for mode in [None, Some(AgentSendMode::Queue)] {
+        refused(
+            fixture
+                .send(&token, send_call(&target, "unconfirmed", mode))
+                .await,
+            AgentAdmissionReason::ConversationUnavailable,
+        );
+    }
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .sessions
+        .get_mut(&target)
+        .unwrap()
+        .detail
+        .provider_conversation_reference = reference;
     let control = fixture.engine.read_session_control(&target).unwrap();
     assert_eq!(control.latest_turn.unwrap().position, 0);
     assert!(control.summary.queue.entries.is_empty());

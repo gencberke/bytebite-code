@@ -55,8 +55,9 @@ struct Index {
     entries: HashMap<TokenHash, Entry>,
 }
 
+/// The index, and whether Quit has closed it, for calls that wait.
 #[derive(Default)]
-pub(super) struct CredentialIndex(Mutex<Index>);
+pub(super) struct CredentialIndex(Mutex<Index>, tokio::sync::watch::Sender<bool>);
 
 impl CredentialIndex {
     fn lock(&self) -> MutexGuard<'_, Index> {
@@ -156,6 +157,12 @@ impl CredentialIndex {
         index.closed = true;
         index.endpoint = None;
         index.entries.clear();
+        self.1.send_replace(true);
+    }
+
+    /// Whether Quit has closed the index; a call that waits ends with it.
+    pub(super) fn closing(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.1.subscribe()
     }
 
     #[cfg(test)]
