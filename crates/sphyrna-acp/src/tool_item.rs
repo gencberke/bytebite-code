@@ -41,6 +41,23 @@ pub fn path(tool: &Value) -> Option<String> {
 
 /// One tool call as a transcript item: its kind, its text and its work.
 pub fn item(tool: &Value, workspace: &Path, denied: bool) -> (ItemKind, String, WorkItem) {
+    item_titled(
+        tool,
+        tool["title"].as_str().unwrap_or(""),
+        workspace,
+        denied,
+    )
+}
+
+/// [`item`] shown under `title` instead of the call's own, such as a
+/// subagent's call without the prefix its agent adds, so the call is not
+/// copied to change it.
+pub fn item_titled(
+    tool: &Value,
+    title: &str,
+    workspace: &Path,
+    denied: bool,
+) -> (ItemKind, String, WorkItem) {
     let command = command(tool);
     let kind = match tool["kind"].as_str() {
         Some(kind) if !kind.is_empty() => kind,
@@ -58,7 +75,7 @@ pub fn item(tool: &Value, workspace: &Path, denied: bool) -> (ItemKind, String, 
         "failed" => WorkStatus::Failed,
         _ => WorkStatus::Running,
     };
-    let title = tool["title"].as_str().map(str::trim).unwrap_or("");
+    let title = title.trim();
     let work = |title: String, output: &str, action, changes| {
         let cut = output.ceil_char_boundary(output.len().saturating_sub(FRAME_LIMIT));
         WorkItem {

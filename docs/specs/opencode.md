@@ -251,7 +251,10 @@ What the adapter does:
   names the child, and a child created while only one launch from its
   caller is unlinked takes that launch's facts at once. A follow-up names an
   existing child and changes no brief. A launch that fails without a child
-  is shown as the failed call it is.
+  is shown as the failed call it is. A launch's update that shows nothing
+  new leaves the conversation's reply open, so text before and after a
+  delegation is one reply; a launch the Turn's end cut short is forgotten,
+  so it never takes the next launch's child (GEN-302, outside review 4).
 - `running` after an end is new work on the child (`reopen`); `completed`,
   `interrupted` (stopped) and `failed` (with the error's message as the
   reason) end it, closing its reply and settling a call it left open.

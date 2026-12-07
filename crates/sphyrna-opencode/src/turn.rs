@@ -407,7 +407,12 @@ impl Turn<'_> {
                     match self.children.launch(id, fields, None) {
                         Launch::Child(events) => {
                             self.produced = true;
-                            self.streams.finish(self.events);
+                            // Only a launch that shows something ends the
+                            // reply so far; one that changes nothing leaves
+                            // it open, as a repeated tool update does.
+                            if !events.is_empty() {
+                                self.streams.finish(self.events);
+                            }
                             for event in events {
                                 let _ = self.events.send(event);
                             }

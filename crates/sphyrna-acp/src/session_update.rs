@@ -55,7 +55,12 @@ pub fn session_update(params: &Value) -> Result<(&str, SessionUpdate<'_>), &'sta
     let session = params["sessionId"]
         .as_str()
         .ok_or("session update names no session")?;
-    let update = &params["update"];
+    Ok((session, update_content(&params["update"])?))
+}
+
+/// Read one session update on its own, as another notification carries it
+/// (OpenCode's `child_update`), without copying it into a `session/update`.
+pub fn update_content(update: &Value) -> Result<SessionUpdate<'_>, &'static str> {
     let kind = update["sessionUpdate"]
         .as_str()
         .ok_or("session update has no kind")?;
@@ -121,7 +126,7 @@ pub fn session_update(params: &Value) -> Result<(&str, SessionUpdate<'_>), &'sta
         },
         _ => SessionUpdate::Other(kind),
     };
-    Ok((session, update))
+    Ok(update)
 }
 
 /// The tool calls of one prompt, each kept whole across its partial changes.

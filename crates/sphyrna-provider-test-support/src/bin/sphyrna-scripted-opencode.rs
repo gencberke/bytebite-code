@@ -24,6 +24,7 @@
 //! between Turns), `subagent-settings` (the child ends while the next
 //! Turn's effort is set: its reply before the setting's reply, which still
 //! reports the old value, its end before the update that confirms it),
+//! `subagent-reply` (a delegation between two pieces of one reply),
 //! `subagent-stop` (Stop leaves the child running, as
 //! OpenCode 2.4.5 did), `subagent-failed` (a launch that fails and a child
 //! that fails), `large-listings` (models and configuration over
@@ -745,6 +746,19 @@ impl Peer {
                     "Echo probe",
                     json!({"status":"completed"}),
                 );
+            }
+            "subagent-reply" => {
+                notify(text("agent_message_chunk", "Hel"));
+                self.launch_child(LAUNCH, "Run echo.");
+                notify(text("agent_message_chunk", "lo"));
+                self.child_status(
+                    CHILD,
+                    SESSION,
+                    1,
+                    "Echo probe",
+                    json!({"status":"completed"}),
+                );
+                self.end(id, "end_turn");
             }
             "subagent-settings" if self.prompts == 1 => {
                 self.launch_child(LAUNCH, "Run echo later.");

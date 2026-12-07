@@ -29,6 +29,6 @@ pub use permission::{
 pub use prompt_blocks::prompt_blocks;
 pub use session::{Agent, ConfigOption, ConfigValue, HttpMcpServer, PromptWrite, Session};
 pub use session_update::{
-    AvailableCommand, PlanEntry, SessionUpdate, ToolCall, ToolCalls, session_update,
+    AvailableCommand, PlanEntry, SessionUpdate, ToolCall, ToolCalls, session_update, update_content,
 };
 pub use streams::Streams;

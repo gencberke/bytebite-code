@@ -1369,6 +1369,20 @@ async fn model_and_configuration_listings_over_64_kib_are_read() {
     );
 }
 
+/// The updates of a `subagent` call that show nothing new leave the reply
+/// open: text before and after a delegation is one reply (GEN-302, fourth
+/// outside review).
+#[tokio::test]
+async fn a_delegation_does_not_split_the_reply_around_it() {
+    let fixture = Fixture::new("subagent-reply");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(replies(&events), ["Hello"]);
+    assert_eq!(subagents(&events)[0].brief.as_deref(), Some("Run echo."));
+    assert_eq!(fixture.violation(), None);
+}
+
 /// Every report about OpenCode's own subagents, in order.
 fn subagents(events: &[ProviderEvent]) -> Vec<&SubagentEvent> {
     events

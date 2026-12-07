@@ -13,12 +13,11 @@
 //! background channel.
 
 use crate::turn::with_diff;
-use serde_json::{Value, json};
-use sphyrna_acp::{SessionUpdate, Streams, ToolCalls, session_update, tool_item};
+use serde_json::Value;
+use sphyrna_acp::{SessionUpdate, Streams, ToolCalls, tool_item, update_content};
 use sphyrna_contracts::{ItemKind, SubagentState, WorkStatus};
 use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     path::Path,
 };
@@ -67,6 +66,40 @@ pub(crate) struct Children {
     denied: HashSet<String>,
     /// Child calls that asked a question, which are no work.
     questions: HashSet<String>,
+    /// Collects what a child's reply and calls emit, for every report.
+    relay: Relay,
+}
+
+/// One channel, reused for every report, that gathers what a child's
+/// streams and calls emit, so each can be wrapped as that child's.
+struct Relay {
+    sender: mpsc::UnboundedSender<ProviderEvent>,
+    received: mpsc::UnboundedReceiver<ProviderEvent>,
+}
+
+impl Default for Relay {
+    fn default() -> Self {
+        let (sender, received) = mpsc::unbounded_channel();
+        Self { sender, received }
+    }
+}
+
+impl Relay {
+    /// Run `change` and add what it emitted to `events` as `child`'s.
+    fn collect(
+        &mut self,
+        child: &str,
+        events: &mut Vec<ProviderEvent>,
+        change: impl FnOnce(&mpsc::UnboundedSender<ProviderEvent>),
+    ) {
+        change(&self.sender);
+        while let Ok(event) = self.received.try_recv() {
+            events.push(ProviderEvent::Child {
+                child: child.into(),
+                event: Box::new(event),
+            });
+        }
+    }
 }
 
 struct Child {
@@ -270,8 +303,11 @@ impl Children {
         self.diffs.insert(tool_call_id.into(), diffs);
     }
 
+    /// The user denied a call; only a child's is kept here.
     pub fn deny(&mut self, tool_call_id: &str) {
-        self.denied.insert(tool_call_id.into());
+        if self.prefixed(tool_call_id).is_some() {
+            self.denied.insert(tool_call_id.into());
+        }
     }
 
     pub fn ask_question(&mut self, tool_call_id: &str) {
@@ -286,8 +322,7 @@ impl Children {
         workspace: &Path,
         events: &mut Vec<ProviderEvent>,
     ) {
-        let params = json!({"sessionId": child, "update": update});
-        let Ok((_, update)) = session_update(&params) else {
+        let Ok(update) = update_content(update) else {
             return;
         };
         match update {
@@ -335,18 +370,21 @@ impl Children {
         workspace: &Path,
         events: &mut Vec<ProviderEvent>,
     ) {
+        let Some(known) = self.known.get_mut(child) else {
+            return;
+        };
+        if known.tools.repeats(id, fields) {
+            return;
+        }
         let denied = self.denied.contains(id);
-        let diffs = self.diffs.get(id).cloned();
+        let diffs = self.diffs.get(id);
         let mut ended = false;
-        self.work(child, events, |known, sender| {
-            if known.tools.repeats(id, fields) {
-                return;
-            }
+        self.relay.collect(child, events, |sender| {
             known.streams.finish(sender);
             let call = known.tools.merge(id, fields);
-            let fields = untitled(call.fields(), known.title.as_deref());
-            let shown = with_diff(&fields, diffs.as_ref());
-            let (item_kind, text, work) = tool_item::item(&shown, workspace, denied);
+            let shown = with_diff(call.fields(), diffs);
+            let title = own_title(call.fields(), known.title.as_deref());
+            let (item_kind, text, work) = tool_item::item_titled(&shown, title, workspace, denied);
             ended = call.ended();
             let _ = sender.send(ProviderEvent::ItemUpdated {
                 completed: ended,
@@ -374,15 +412,8 @@ impl Children {
         let Some(known) = self.known.get_mut(child) else {
             return;
         };
-        let (sender, mut emitted) = mpsc::unbounded_channel();
-        change(known, &sender);
-        drop(sender);
-        while let Ok(event) = emitted.try_recv() {
-            events.push(ProviderEvent::Child {
-                child: child.into(),
-                event: Box::new(event),
-            });
-        }
+        self.relay
+            .collect(child, events, |sender| change(known, sender));
     }
 
     /// OpenCode reported the child's end. Its open reply closes and a call it
@@ -405,6 +436,14 @@ impl Children {
             return;
         };
         known.open = false;
+        // What was kept for the child's calls goes with its end, and so does
+        // a launch of its own that never ended. The child itself stays
+        // known: a follow-up can reopen it.
+        let prefix = format!("{child}:");
+        self.diffs.retain(|id, _| !id.starts_with(&prefix));
+        self.denied.retain(|id| !id.starts_with(&prefix));
+        self.questions.retain(|id| !id.starts_with(&prefix));
+        self.forget_launches(Some(child));
         events.push(ProviderEvent::Subagent {
             event: SubagentEvent {
                 reference: child.into(),
@@ -422,37 +461,47 @@ impl Children {
         workspace: &Path,
         events: &mut Vec<ProviderEvent>,
     ) {
-        let denied = &self.denied;
         let Some(known) = self.known.get_mut(child) else {
             return;
         };
-        let title = known.title.clone();
-        let (sender, mut emitted) = mpsc::unbounded_channel();
-        known.streams.finish(&sender);
-        for (id, call) in known.tools.take_open() {
-            let fields = untitled(call.fields(), title.as_deref());
-            let shown = with_diff(&fields, self.diffs.get(&id));
-            let declined = denied.contains(&id);
-            let (item_kind, text, mut work) = tool_item::item(&shown, workspace, declined);
-            work.status = if declined {
-                WorkStatus::Declined
-            } else {
-                status
-            };
-            let _ = sender.send(ProviderEvent::ItemUpdated {
-                completed: true,
-                reference: id,
-                item_kind,
-                text,
-                work: Some(work),
-            });
-        }
-        drop(sender);
-        while let Ok(event) = emitted.try_recv() {
-            events.push(ProviderEvent::Child {
-                child: child.into(),
-                event: Box::new(event),
-            });
+        let (denied, diffs) = (&self.denied, &mut self.diffs);
+        self.relay.collect(child, events, |sender| {
+            known.streams.finish(sender);
+            for (id, call) in known.tools.take_open() {
+                let requested = diffs.remove(&id);
+                let shown = with_diff(call.fields(), requested.as_ref());
+                let title = own_title(call.fields(), known.title.as_deref());
+                let declined = denied.contains(&id);
+                let (item_kind, text, mut work) =
+                    tool_item::item_titled(&shown, title, workspace, declined);
+                work.status = if declined {
+                    WorkStatus::Declined
+                } else {
+                    status
+                };
+                let _ = sender.send(ProviderEvent::ItemUpdated {
+                    completed: true,
+                    reference: id,
+                    item_kind,
+                    text,
+                    work: Some(work),
+                });
+            }
+        });
+    }
+
+    /// Forget the launches `caller` made (`None` for the conversation) that
+    /// never ended.
+    fn forget_launches(&mut self, caller: Option<&str>) {
+        let open: Vec<String> = self
+            .launch_links
+            .iter()
+            .filter(|(_, (from, _))| from.as_deref() == caller)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in open {
+            self.launch_links.remove(&id);
+            self.launches.remove(&id);
         }
     }
 
@@ -460,7 +509,13 @@ impl Children {
     /// them running in the background, after a Stop too (observed), so each
     /// is marked as background work and goes on reporting between Turns. Its
     /// reply so far closes, so the Turn holds no open stream.
+    ///
+    /// A launch of the conversation's that never ended was cut short with
+    /// the Turn, by Stop or a failure. It is forgotten: left unlinked, it
+    /// would keep the next Turn's launch from giving its child its brief and
+    /// role when the child is created.
     pub fn turn_ended(&mut self) -> Vec<ProviderEvent> {
+        self.forget_launches(None);
         let mut events = vec![];
         let mut open: Vec<String> = self
             .known
@@ -505,27 +560,19 @@ fn fill(event: &mut SubagentEvent, input: &Value) {
     }
 }
 
-/// A child's call titled without the `<child title>: ` OpenCode adds.
-fn untitled<'a>(fields: &'a Value, title: Option<&str>) -> Cow<'a, Value> {
-    let Some(prefix) = title.map(|title| format!("{title}: ")) else {
-        return Cow::Borrowed(fields);
-    };
-    match fields["title"]
-        .as_str()
-        .and_then(|own| own.strip_prefix(&prefix))
-    {
-        Some(own) if !own.is_empty() => {
-            let mut fields = fields.clone();
-            fields["title"] = Value::String(own.to_owned());
-            Cow::Owned(fields)
-        }
-        _ => Cow::Borrowed(fields),
-    }
+/// A child's call's own title, without the `<child title>: ` OpenCode adds.
+fn own_title<'a>(fields: &'a Value, child_title: Option<&str>) -> &'a str {
+    let title = fields["title"].as_str().unwrap_or("");
+    child_title
+        .and_then(|child| title.strip_prefix(child)?.strip_prefix(": "))
+        .filter(|own| !own.is_empty())
+        .unwrap_or(title)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const ROOT: &str = "ses_root";
 
@@ -587,6 +634,30 @@ mod tests {
         };
         assert_eq!(subagent(&events)[0].reference, "ses_c");
         assert_eq!(subagent(&events)[0].brief.as_deref(), Some("Second."));
+    }
+
+    /// A launch cut short with its Turn names no child. The next Turn's
+    /// launch still gives the child it creates its brief and role at once
+    /// (GEN-302, fourth outside review).
+    #[test]
+    fn a_launch_cut_short_by_its_turn_does_not_take_the_next_ones_child() {
+        let mut children = Children::default();
+        children.launch(
+            "call_1",
+            &launch(json!({"agent": "general", "prompt": "Stopped."})),
+            None,
+        );
+        assert!(children.turn_ended().is_empty(), "no child was working");
+        let mut next = launch(json!({"agent": "explore", "prompt": "Look around."}));
+        next["toolCallId"] = json!("call_2");
+        children.launch("call_2", &next, None);
+        let created =
+            children.notification(ROOT, &status("ses_b", ROOT, "created"), Path::new("/"));
+        let [event] = subagent(&created)[..] else {
+            panic!("one record: {created:?}");
+        };
+        assert_eq!(event.role.as_deref(), Some("explore"));
+        assert_eq!(event.brief.as_deref(), Some("Look around."));
     }
 
     #[test]
