@@ -902,6 +902,24 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         thread_state.active=true;journal(&dir,"turn-started",json!({"cwd":thread_state.workspace,"model":p["model"]}));
+                        // GEN-69: a thread's first Turn delegates through the app's
+                        // endpoint with the arguments in `delegate.json`, as Codex
+                        // calls an approved server's tool; every later prompt, such
+                        // as a delegated result's delivery, is recorded with its input.
+                        if scenario == "delegate" {
+                            if thread_state.prompt_count == 1 && !thread_state.resumed {
+                                let server = agent_servers.iter().find(|(owner, _)| owner == thread).map(|(_, server)| server.clone()).unwrap_or_default();
+                                let arguments = std::fs::read_to_string(dir.join("delegate.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_else(|| json!({"brief":"Write approved.txt."}));
+                                let reply = agent_endpoint::call(&server, "delegate", arguments);
+                                journal(&dir,"delegate-call",json!({"thread":thread,"reply":reply}));
+                            } else {
+                                journal(&dir,"delegate-prompt",json!({"thread":thread,"turn":turn,"input":p["input"]}));
+                            }
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                            continue;
+                        }
                         // GEN-300: call the app's `capabilities` with every header
                         // received so far, as Codex calls an approved server's
                         // tool; an unapproved server's tool asks first.

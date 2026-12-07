@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { ClaudeApp } from './claude-app.mjs'
+import { alive, exists, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
+
+// GEN-69 on the assembled app: a scripted Codex parent calls `delegate` through the app's own
+// agent endpoint, from its own process, and the child runs on the scripted Claude peer, whose
+// `approval` scenario asks to Write approved.txt. Only the two external peers are scripted; the
+// endpoint, engine, store, adapters and screens are the real ones.
+
+const title = 'Fixture check'
+const brief = 'Write approved.txt in the shared folder, then report.'
+const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
+const childWork = 'session-timeline/child-work'
+const delegatedArchive = 'session-list/delegated-archive'
+const extraRegions = { dialog: '[role="dialog"]', archiveWait: '[data-slot="archive-wait"]' }
+
+export class DelegationApp extends ClaudeApp {
+  constructor(service, binary, run, id) {
+    super(service, binary, run, id, 'approval')
+    this.environment.SPHYRNA_CODEX_SCENARIO = 'delegate'
+  }
+  async open() {
+    await super.open()
+    await writeFile(
+      join(this.control, 'delegate.json'),
+      // Manual, narrower than the parent's Accept edits: the scripted Write asks only there.
+      JSON.stringify({ brief, title, provider_instance: 'claude', model: 'haiku', permission_level: 'manual' })
+    )
+    // The scripted Claude answers an interrupt at once, as the real CLI ends its Turn.
+    await writeFile(join(this.control, 'terminal'), 'release\n')
+  }
+  /** Both peers' owned processes, the Codex parent's and the Claude children's, have exited. */
+  async gone() {
+    const traces = [
+      ...(await jsonLines(join(this.trace, 'codex.jsonl'))).filter(
+        (r) => r.direction === 'spawn' || r.direction === 'owned-child'
+      ),
+      ...(await this.records()).filter((r) => r.direction === 'spawn')
+    ]
+    const pids = [...new Set(traces.flatMap((r) => [r.message.pid, r.message.wrapperPid]).filter(Boolean))]
+    for (const pid of pids) await until(() => !alive(pid), `owned provider process ${pid} gone`, 10000)
+    this.result.ownedPids = pids
+    this.result.processCleanup = pids.length ? 'verified' : 'none recorded'
+  }
+  journal() {
+    return jsonLines(join(this.control, 'peer.jsonl'))
+  }
+}
+
+/** Waits until the harness is offered and checked, without choosing it. */
+async function harnessReady(browser, name) {
+  const trigger = browser.$(modelPickerSelector)
+  const option = browser.$(`[role="group"][aria-label="Harness"] button[aria-label*="${name}"]`)
+  await until(
+    async () => {
+      if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
+      return (await option.isExisting()) && (await option.getAttribute('aria-disabled')) !== 'true'
+    },
+    `${name} checked and offered`,
+    45000
+  )
+  await until(async () => {
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') return true
+    await browser.keys('Escape')
+    return false
+  }, 'model picker closed')
+}
+
+/** The parent's message, its `delegate` call and the child it started. */
+async function delegate(app, message) {
+  const before = (await app.journal()).filter((entry) => entry.stage === 'delegate-call').length
+  await app.send(message)
+  const call = await until(
+    async () => (await app.journal()).filter((entry) => entry.stage === 'delegate-call')[before],
+    'the parent called delegate through the endpoint',
+    30000
+  )
+  const reply = call.value.reply
+  const task = reply?.body?.result?.structuredContent
+  assert.ok(task?.session_id && task?.task_id, `delegate answered: ${JSON.stringify(reply)}`)
+  assert.equal(reply.status, 200)
+  const parent = await app.browser.$('[data-session-id]').getAttribute('data-session-id')
+  return { parent, child: task.session_id, task: task.task_id, reply: task }
+}
+
+const sidebarRows = (app) =>
+  app.browser.execute(() =>
+    [...document.querySelectorAll('aside[aria-label="Sessions"] [data-session-row-id]')].map(
+      (row) => row.dataset.sessionRowId
+    )
+  )
+const rowState = (app, id) => app.browser.$(`[data-session-row-id="${id}"]`).getAttribute('data-session-state')
+const childApproval = (app, child) => app.browser.$(`[data-request-session-id="${child}"]`)
+const turns = (app) => app.browser.$$('[data-turn-status]')
+const deliveries = async (app) =>
+  (await app.journal()).filter((entry) => entry.stage === 'delegate-prompt').map((entry) => entry.value)
+const inputText = (input) => (input ?? []).map((part) => part.text ?? '').join('\n')
+
+/** Holds `check` true for `ms`: an absence can only be watched for a bounded time. */
+async function stays(check, description, ms = 3000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    assert.ok(await check(), description)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+/** The child's approval waits in the parent's dock, named with the task's title. */
+async function awaitChildApproval(app, ids) {
+  const card = childApproval(app, ids.child)
+  await card.waitForDisplayed({ timeout: 30000 })
+  const text = await card.getText()
+  assert.match(text, new RegExp(`${title}: `), 'the card names the child')
+  assert.match(text, /approved\.txt/, 'and the Write it asks for')
+  return card
+}
+
+export async function delegationStates(app, { shot }) {
+  const observed = {}
+  app.result.observations = observed
+  const { browser } = app
+  await harnessReady(browser, 'Claude')
+  const ids = await delegate(app, 'Have the fixture check delegated to Claude.')
+  observed.ids = ids
+  observed.delegateReply = ids.reply
+
+  // The child's line in the parent's chat: its title alone, with Claude's mark, not Codex's.
+  const line = browser.$('[data-slot="child-work-row"]')
+  await line.waitForDisplayed({ timeout: 30000 })
+  await until(async () => (await line.getText()).includes(title), "the line names the child's title")
+  assert.ok(await line.$('[data-slot="provider-mark"][title="Claude"]').isExisting(), "the child's own mark")
+  assert.equal(await line.$('[data-slot="provider-mark"][title="Codex"]').isExisting(), false)
+  assert.doesNotMatch(await line.getText(), /\bTask\b/, 'no kind before the title')
+
+  // The child asks; the parent waits for the user and shows the child's own Request.
+  const card = await awaitChildApproval(app, ids)
+  await until(async () => /awaiting approval/.test(await line.getText()), 'the line waits for approval')
+  observed.lineWaiting = await line.getText()
+  observed.parentRowWaiting = await rowState(app, ids.parent)
+  assert.equal(observed.parentRowWaiting, 'needs-approval', "the parent's row waits on the child's Request")
+  assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the child is not in the sidebar')
+  assert.equal(await exists(join(app.workspace, 'approved.txt')), false, 'nothing written before the answer')
+  await line.$('button').click()
+  // Re-queried each time: the detail re-mounts when the child settles.
+  const panel = () => browser.$('[data-slot="child-work-panel"]')
+  await panel().waitForDisplayed()
+  await shot(app, 'delegation-child-approval', { extraRegions })
+
+  // Answered from the parent, the answer is the child's own; the child finishes and its result
+  // reaches the parent once, in a delivery Turn that opens with the child's end line.
+  await card.$('button[aria-label="Allow once"]').click()
+  await until(
+    async () =>
+      (await turns(app)).length === 2 && (await (await turns(app))[1].getAttribute('data-turn-status')) === 'completed',
+    'the delivery Turn completed in the parent',
+    30000
+  )
+  assert.equal(await exists(join(app.workspace, 'approved.txt')), true, 'the child wrote its file once allowed')
+  const delivered = await deliveries(app)
+  observed.deliveryInput = delivered.map((entry) => inputText(entry.input))
+  assert.equal(delivered.length, 1, 'the result reached the parent once')
+  assert.match(
+    observed.deliveryInput[0],
+    new RegExp(`Delegated task ${ids.task} \\(${title}\\) \\[completed\\]:`),
+    'the delivery names the task and how it ended'
+  )
+  const endLines = await browser.$$('[data-slot="child-work-end-line"]')
+  assert.equal(endLines.length, 1, 'one end line opens the delivery Turn')
+  observed.endLine = await endLines[0].getText()
+  assert.match(observed.endLine, new RegExp(title))
+  assert.ok(await endLines[0].$('[data-slot="provider-mark"][title="Claude"]').isExisting())
+  assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the settled child stays off the sidebar')
+  // The settled parent Turn folds its work, line included; its detail stays open beside it.
+  const panelText = () =>
+    browser.execute(() => document.querySelector('[data-slot="child-work-panel"]')?.textContent ?? '')
+  await until(async () => /done/.test(await panelText()), 'the detail shows the settled child')
+  observed.panelSettled = await panelText()
+  await shot(app, 'delegation-delivered', { extraRegions })
+
+  // Open Session goes to the child, still off the sidebar.
+  await panel().$('button*=Open Session').click()
+  await until(
+    async () => (await browser.$('[data-session-id]').getAttribute('data-session-id')) === ids.child,
+    'Open Session selects the child'
+  )
+  observed.childView = await browser.$('[data-slot="app-panel"]').getText()
+  assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the opened child stays off the sidebar')
+  await shot(app, 'delegation-child-opened')
+
+  // Quit and relaunch: the result is neither lost nor delivered again.
+  await app.close()
+  await app.open()
+  await app.selectSession(ids.parent, { expand: false })
+  await until(async () => (await turns(app)).length === 2, 'the parent reopens with its two Turns')
+  await stays(
+    async () => (await turns(app)).length === 2 && (await deliveries(app)).length === 1,
+    'no second delivery after the relaunch'
+  )
+  // The relaunch opened a new driver session.
+  assert.equal((await app.browser.$$('[data-slot="child-work-end-line"]')).length, 1)
+  assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the child stays off the sidebar after the relaunch')
+  observed.afterRelaunch = { deliveries: (await deliveries(app)).length, turns: (await turns(app)).length }
+  await app.capture('delegation-after-relaunch')
+}
+
+const invoke = async (app, command, args) => {
+  const [value] = await app.browser.execute(
+    async (command, args) => [await window.__TAURI_INTERNALS__.invoke(command, args)],
+    command,
+    args
+  )
+  return value
+}
+const archivedIds = async (app) =>
+  (await invoke(app, 'read_archived_sessions', { query: { cursor: null, limit: null } })).sessions.map(
+    (row) => row.sessionId
+  )
+
+async function archiveFromMenu(app, openMenu, id) {
+  await openMenu(app, `[data-session-row-id="${id}"] button[aria-label^="Session actions: "]`)
+  await app.browser.$('//*[@role="menuitem" and normalize-space(.)="Archive"]').click()
+  const dialog = app.browser.$('[role="dialog"]')
+  await dialog.waitForDisplayed({ timeout: 10000 })
+  return dialog
+}
+
+export async function delegationArchiveStates(app, { shot, openMenu }) {
+  const observed = {}
+  app.result.observations = observed
+  const { browser } = app
+  await harnessReady(browser, 'Claude')
+
+  // Archive when it ends: the parent waits, then archives when its task ends.
+  const first = await delegate(app, 'Have the fixture check delegated to Claude.')
+  observed.first = first
+  await awaitChildApproval(app, first)
+  const dialog = await archiveFromMenu(app, openMenu, first.parent)
+  const text = await dialog.getText()
+  observed.dialog = text
+  assert.match(text, /This session has a delegated task running\./)
+  assert.match(text, new RegExp(title))
+  assert.match(text, /not sent/i, 'results are not sent either way')
+  await until(
+    () =>
+      browser.execute(
+        () => document.activeElement?.closest('[role="dialog"]') && document.activeElement.textContent.trim()
+      ),
+    'focus inside the dialog'
+  )
+  observed.focused = await browser.execute(() => document.activeElement?.textContent?.trim())
+  assert.equal(observed.focused, 'Cancel', 'Cancel holds focus')
+  await shot(app, 'delegation-archive-dialog', { keepFocus: true, extraRegions })
+  await dialog.$('button=Archive when it ends').click()
+  await dialog.waitForDisplayed({ reverse: true })
+  const wait = browser.$('[data-slot="archive-wait"]')
+  await wait.waitForDisplayed({ timeout: 10000 })
+  observed.waitLine = await wait.getText()
+  assert.match(observed.waitLine, /Archives when its delegated task ends\. New work here cancels it\./)
+  assert.ok((await sidebarRows(app)).includes(first.parent), 'the parent stays while it waits')
+  await shot(app, 'delegation-archive-waiting', { extraRegions })
+  await (await childApproval(app, first.child)).$('button[aria-label="Allow once"]').click()
+  await until(
+    async () => (await archivedIds(app)).includes(first.parent),
+    'the parent archived when its task ended',
+    30000
+  )
+  await until(async () => !(await sidebarRows(app)).includes(first.parent), 'the archived parent leaves the sidebar')
+  assert.equal((await deliveries(app)).length, 0, 'no result is delivered to an archived parent')
+  await until(
+    async () => (await sidebarRows(app)).includes(first.child),
+    'the child is listed once its parent is archived'
+  )
+  observed.afterFirst = { rows: await sidebarRows(app), archived: await archivedIds(app) }
+  await app.capture('delegation-archived-after-end')
+
+  // Stop and archive: the running child is stopped and the parent archived at once.
+  await app.newSession()
+  const second = await delegate(app, 'Have the fixture check delegated to Claude again.')
+  observed.second = second
+  await awaitChildApproval(app, second)
+  const again = await archiveFromMenu(app, openMenu, second.parent)
+  await again.$('button=Stop and archive').click()
+  await again.waitForDisplayed({ reverse: true })
+  await until(async () => (await archivedIds(app)).includes(second.parent), 'Stop and archive archived the parent')
+  await until(async () => (await sidebarRows(app)).includes(second.child), 'the stopped child is listed')
+  await app.selectSession(second.child, { expand: false })
+  await until(
+    async () => (await (await turns(app)).at(-1).getAttribute('data-turn-status')) === 'interrupted',
+    "the child's Turn was stopped"
+  )
+  const interrupts = (await app.records()).filter(
+    (r) => r.direction === 'out' && r.message.type === 'control_request' && r.message.request?.subtype === 'interrupt'
+  )
+  observed.interrupts = interrupts.length
+  assert.equal(interrupts.length, 1, 'one interrupt reached the second child')
+  assert.equal((await deliveries(app)).length, 0, 'no result is delivered either way')
+  await app.capture('delegation-stopped-and-archived')
+}
+
+const pending = ['Pending fixture', 'Test app']
+const delegationPairs = [
+  ['delegation-child-approval', 'center', childWork, 'waitingForApproval'],
+  ['delegation-delivered', 'center', childWork, 'delegatedChild'],
+  ['delegation-delivered', 'center', childWork, 'deliveryStackedA']
+]
+const archivePairs = [
+  // The dialog is portalled out of the fixture root; both sides are measured by the dialog itself.
+  ['delegation-archive-dialog', 'profileDialog', delegatedArchive, 'dialogOneTaskA', 'profileDialog'],
+  ['delegation-archive-waiting', 'center', delegatedArchive, 'waitingA']
+]
+const comparison = (pairs) => ({
+  fixtures: pairs.map(([, , file, state]) => [file, state]),
+  pairs: pairs.map(([app, region, file, state, designRegion = 'root']) => ({
+    id: `${app}-${state}`,
+    design: [shotName(file, state), designRegion],
+    app: [app, region],
+    labels: pending
+  }))
+})
+export const delegationComparison = comparison(delegationPairs)
+export const delegationArchiveComparison = comparison(archivePairs)

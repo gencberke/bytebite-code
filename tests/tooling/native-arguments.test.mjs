@@ -91,7 +91,8 @@ const expectedExecutables = [
   'bytebite-code-launcher',
   'sphyrna-scripted-codex',
   'sphyrna-scripted-claude',
-  'sphyrna-scripted-antigravity'
+  'sphyrna-scripted-antigravity',
+  'sphyrna-scripted-opencode'
 ]
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
@@ -158,7 +159,7 @@ test('acceptance refuses a changed executable or an incomplete name set', async 
   const records = fixture.identity.stage.binaries
   const last = records.pop()
   fixture.record()
-  await assert.rejects(fixture.stage(), /must list the six acceptance executables/)
+  await assert.rejects(fixture.stage(), /must list the seven acceptance executables/)
   records.push({ ...last, staged: records[0].staged })
   fixture.record()
   await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop'/)

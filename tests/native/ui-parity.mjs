@@ -77,6 +77,14 @@ import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
 import { assertComposerStates, m1ComposerStates, m1EditedTooltip } from './m1-parity.mjs'
 import { assertM2States, m2Comparison, m2ParityStates, prepareM2Parity } from './m2-parity.mjs'
+import {
+  DelegationApp,
+  delegationArchiveComparison,
+  delegationArchiveStates,
+  delegationComparison,
+  delegationStates
+} from './delegated-tasks.mjs'
+import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
 import { usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
@@ -895,6 +903,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         (selection === 'question-lifecycle' ? questionComparison : undefined) ??
         (selection === 'm1-parity' ? m1Comparison : undefined) ??
         (selection === 'm2-parity' ? m2Comparison(app.result.captures) : undefined) ??
+        (selection === 'delegation' ? delegationComparison : undefined) ??
+        (selection === 'delegation-archive' ? delegationArchiveComparison : undefined) ??
+        (selection === 'opencode' ? openCodeComparison : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1263,6 +1274,24 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       },
       prepareM2Parity
     )
+  // GEN-69 and GEN-302 on the assembled app; each writes its pending fixture pairs.
+  for (const [id, states, App] of [
+    ['delegation', delegationStates, DelegationApp],
+    ['delegation-archive', delegationArchiveStates, DelegationApp],
+    ['opencode', openCodeStates, OpenCodeApp]
+  ])
+    if (only === id)
+      await scenario(
+        id,
+        'ordinary',
+        async (app) => {
+          await states(app, { shot, openMenu })
+          await captureFixtures(app, id)
+          assert.deepEqual(app.result.missingPairs ?? [], [])
+        },
+        undefined,
+        App
+      )
   if (only === 'usage-limits') await scenario('usage-limits', 'ordinary', (app) => usageLimits(app, { shot }))
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)

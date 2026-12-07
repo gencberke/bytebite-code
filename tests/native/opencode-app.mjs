@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { alive, chooseHarness, CodexApp, exists, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
+import { openProviders, closeProviders } from './provider-profiles.mjs'
+
+// GEN-302 on the assembled app (D-76): an OpenCode Session through the scripted OpenCode peer's
+// `subagent-stop` scenario, whose first prompt starts a child that works until the app stops
+// it, and whose reopened conversation answers like `text`. Only the peer is scripted.
+
+const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
+const extraRegions = { settingsPage: '[data-slot="settings-page"]', modeMenu: '[role="menu"][data-state="open"]' }
+
+export class OpenCodeApp extends CodexApp {
+  constructor(service, binary, run, id) {
+    super(service, binary, run, id, 'ordinary')
+    this.environment = {
+      SPHYRNA_OPENCODE_EXECUTABLE: join(dirname(binary), 'sphyrna-scripted-opencode'),
+      SPHYRNA_OPENCODE_SCENARIO: 'subagent-stop',
+      SPHYRNA_OPENCODE_CONTROL_DIR: this.control
+    }
+  }
+  launches() {
+    return jsonLines(join(this.control, 'launches.jsonl'))
+  }
+  /** Every frame the app wrote to the peer, across its launches. */
+  async received() {
+    const text = await readFile(join(this.control, 'received'), 'utf8').catch(() => '')
+    return text
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+  }
+  async gone() {
+    await super.gone()
+    for (const { pid } of await this.launches())
+      await until(() => !alive(pid), `owned OpenCode process ${pid} gone`, 10000)
+  }
+}
+
+const turns = (app) => app.browser.$$('[data-turn-status]')
+const lastTurn = async (app) => (await turns(app)).at(-1)?.getAttribute('data-turn-status')
+
+export async function openCodeStates(app, { shot, openMenu }) {
+  const observed = {}
+  app.result.observations = observed
+  const { browser } = app
+  const composer = browser.$('textarea[aria-label="Message"]')
+
+  // OpenCode chosen from the harness strip; its models carry their ids and it offers one mode.
+  await chooseHarness(browser, 'OpenCode', 45000)
+  const picker = browser.$('button[aria-label="Model and options, OpenCode"]')
+  await until(
+    async () => (await picker.isExisting()) && !(await composer.getProperty('readOnly')),
+    'OpenCode workspace and catalog ready',
+    45000
+  )
+  await browser.$(modelPickerSelector).click()
+  await browser.$('[role="group"][aria-label="Harness"]').waitForDisplayed()
+  observed.pickerText = await browser
+    .$('[role="dialog"][data-state="open"]')
+    .getText()
+    .catch(() => null)
+  await shot(app, 'opencode-model-picker', { keepFocus: true, extraRegions })
+  await until(async () => {
+    if ((await browser.$(modelPickerSelector).getAttribute('aria-expanded')) !== 'true') return true
+    await browser.keys('Escape')
+    return false
+  }, 'model picker closed')
+
+  const permissions = browser.$('button[aria-label^="Permissions:"]')
+  await permissions.waitForDisplayed()
+  observed.permissions = await permissions.getAttribute('aria-label')
+  assert.equal(observed.permissions, 'Permissions: Full access', 'OpenCode runs in Full access')
+  assert.equal(await browser.$('button=Plan').isExisting(), false, 'no Plan control')
+  await shot(app, 'opencode-composer-idle', { extraRegions })
+  // The driver's click only focuses a menu trigger; openMenu opens it as a keyboard user does.
+  await openMenu(app, 'button[aria-label^="Permissions:"]')
+  const menu = browser.$('[role="menu"][data-state="open"]')
+  observed.modeMenu = await menu.getText()
+  assert.match(observed.modeMenu, /Full access/)
+  assert.equal(
+    (await browser.$$('[role="menu"][data-state="open"] [role="menuitemradio"]')).length,
+    0,
+    'the one mode offers no choice'
+  )
+  await shot(app, 'opencode-mode-menu', { keepFocus: true, extraRegions })
+  await browser.keys('Escape')
+  await menu.waitForDisplayed({ reverse: true })
+
+  // A Turn whose own subagent works on; Stop closes the process and sends no cancel (D-76).
+  await app.send('Delegate a sleep probe to a subagent.')
+  const child = browser.$('[data-slot="child-work-row"]')
+  await child.waitForDisplayed({ timeout: 30000 })
+  await until(async () => /running/.test(await child.getText()), 'the subagent works')
+  observed.childRunning = await child.getText()
+  const [first] = await until(async () => {
+    const launches = await app.launches()
+    return launches.length === 1 && launches
+  }, 'one OpenCode process')
+  assert.equal(first.config_content, null, 'launched without OPENCODE_CONFIG_CONTENT')
+  const modes = (await app.received()).filter(
+    (frame) => frame.method === 'session/set_config_option' && frame.params?.configId === 'mode'
+  )
+  observed.modeSettings = modes.map((frame) => frame.params.value)
+  // The conversation opens in `build`, Full access; nothing may move it to `plan`.
+  assert.ok(
+    observed.modeSettings.every((value) => value === 'build'),
+    'no mode other than build is set'
+  )
+  await app.capture('opencode-subagent-working')
+  await browser.$('button[aria-label="Stop the agent"]').click()
+  await until(async () => (await lastTurn(app)) === 'interrupted', 'the Turn ends Interrupted', 30000)
+  await until(() => !alive(first.pid), 'Stop closed the OpenCode process', 10000)
+  // The settled Turn folds its work; open it as a reader does and read the line afresh.
+  for (const bar of await browser.$$('[data-slot="turn-line"][aria-expanded="false"]')) await bar.click()
+  const stoppedLine = () =>
+    browser.execute(() => document.querySelector('[data-slot="child-work-row"]')?.textContent ?? '')
+  await until(async () => /done/.test(await stoppedLine()), 'the subagent ends with the Stop')
+  observed.childStopped = await stoppedLine()
+  observed.cancelSent = (await app.received()).some((frame) => frame.method === 'session/cancel')
+  assert.equal(observed.cancelSent, false, 'no session/cancel with a child open')
+  assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
+  await app.capture('opencode-stopped')
+
+  // The follow-up loads the conversation in a new process and completes.
+  await app.send('Reply once more.')
+  await until(async () => (await turns(app)).length === 2, 'the follow-up Turn')
+  await until(async () => (await lastTurn(app)) === 'completed', 'the follow-up completes', 30000)
+  const launches = await app.launches()
+  observed.launches = launches.map(({ pid }) => pid)
+  assert.equal(launches.length, 2, 'the follow-up started one new OpenCode process')
+  assert.ok(
+    (await app.received()).some((frame) => frame.method === 'session/load'),
+    'the new process loaded the conversation'
+  )
+  await app.capture('opencode-resumed')
+
+  // Settings → Providers lists OpenCode with its mark.
+  await openProviders(app)
+  const row = browser.$('[data-provider-instance="opencode"]')
+  await row.waitForDisplayed({ timeout: 15000 })
+  observed.providerRow = await row.getText()
+  await shot(app, 'opencode-providers', { extraRegions })
+  await closeProviders(app)
+}
+
+const pending = ['Pending fixture', 'Test app']
+const openCodePairs = [
+  ['opencode-composer-idle', 'composer', 'composer/work-modes', 'openCodeIdle'],
+  ['opencode-mode-menu', 'center', 'composer/work-modes', 'openCodeModeMenu'],
+  ['opencode-model-picker', 'center', 'new-session/new-session', 'providerPickerOpenCode'],
+  ['opencode-providers', 'settingsPage', 'settings/provider-management', 'ready']
+]
+export const openCodeComparison = {
+  fixtures: openCodePairs.map(([, , file, state]) => [file, state]),
+  pairs: openCodePairs.map(([app, region, file, state]) => ({
+    id: `${app}-${state}`,
+    design: [shotName(file, state), 'root'],
+    app: [app, region],
+    labels: pending
+  }))
+}

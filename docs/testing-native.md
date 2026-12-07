@@ -670,7 +670,7 @@ run. Compare those hashes with the identity record to tie a measurement to its b
 To run acceptance against a specific retained release build, use
 `pnpm test:native --built --release --stage <root> …`, where `<root>` contains
 `identity.json` and `bin/` from `pnpm native:build --release --stage`. The runner
-checks all six executable names and hashes, verifies its private run copies,
+checks all seven executable names and hashes, verifies its private run copies,
 and records the selected build identity in `staging.json`. Measurement stages
 and files that differ from their recorded hashes are refused. Without `--stage`,
 `--built --release` continues to use `target/release`.
@@ -1385,6 +1385,31 @@ latches. It writes `observations.json` and Target, or Pending fixture, beside
 Test app pairs in light and dark. A wrong behavior fails after the pairs are
 written; fixture states the scripted app cannot reach are listed with their
 reasons instead.
+
+## Delegated tasks and OpenCode
+
+`pnpm test:native --built --ui-parity --case delegation`
+(`tests/native/delegated-tasks.mjs`, [GEN-69](specs/session-delegation.md))
+has the scripted Codex peer's `delegate` scenario call `delegate` through the
+app's agent endpoint, from its own process, with the arguments in the control
+folder's `delegate.json`; the child runs on the scripted Claude peer's
+`approval` scenario. It checks the child's line in the parent's Turn (title,
+Claude's mark), the child's approval in the parent's dock answered there, the
+child's file, one delivery prompt and one end line, the child off the sidebar,
+Open Session, and after Quit and relaunch still one delivery (watched for three
+seconds). `--case delegation-archive` archives a parent whose child waits:
+the dialog with Cancel focused, Archive when it ends with its waiting line,
+then the archive once the child's approval is answered, with no delivery; then
+Stop and archive for a second parent, one interrupt to its child and its Turn
+Interrupted.
+
+`--case opencode` (`tests/native/opencode-app.mjs`,
+[GEN-302](specs/opencode.md)) chooses OpenCode with the scripted OpenCode
+peer's `subagent-stop` scenario: Full access as the one mode with no choice
+and no Plan control, a Turn whose subagent works, Stop closing the process
+without `session/cancel`, a follow-up that loads the conversation in a new
+process, and the Providers row. Each case writes pending fixture pairs in
+light and dark.
 
 ## Provider work modes
 

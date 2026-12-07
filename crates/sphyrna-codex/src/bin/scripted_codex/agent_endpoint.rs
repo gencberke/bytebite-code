@@ -10,13 +10,19 @@ use std::time::Duration;
 /// `mcp_servers.bytebite-code` entry. Returns the HTTP status and the JSON
 /// body, or the transport error.
 pub(super) fn capabilities(server: &Value) -> Value {
+    call(server, "capabilities", json!({}))
+}
+
+/// Call the endpoint's tool `name` with `arguments` through `server`, as
+/// `capabilities` does (GEN-69: a parent's `delegate`).
+pub(super) fn call(server: &Value, name: &str, arguments: Value) -> Value {
     let (Some(url), Some(authorization)) = (
         server["url"].as_str(),
         server["http_headers"]["Authorization"].as_str(),
     ) else {
         return json!({"error": "the server entry has no url or header"});
     };
-    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"capabilities","arguments":{}}});
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
     match post(url, authorization, &request.to_string()) {
         Ok((status, body)) => json!({
             "status": status,

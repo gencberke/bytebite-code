@@ -10,7 +10,8 @@ const NATIVE_EXECUTABLE_NAMES = [
   'bytebite-code-launcher',
   'sphyrna-scripted-codex',
   'sphyrna-scripted-claude',
-  'sphyrna-scripted-antigravity'
+  'sphyrna-scripted-antigravity',
+  'sphyrna-scripted-opencode'
 ]
 export const nativeExecutables = (profile, targetDirectory = 'target') =>
   NATIVE_EXECUTABLE_NAMES.map((name) => resolve(targetDirectory, profile, name))
@@ -39,7 +40,7 @@ export async function stageAcceptanceRelease(directory) {
 
   const records = identity.stage?.binaries
   if (!Array.isArray(records) || records.length !== NATIVE_EXECUTABLE_NAMES.length)
-    throw new Error(`The identity record of ${root} must list the six acceptance executables`)
+    throw new Error(`The identity record of ${root} must list the seven acceptance executables`)
   const hashes = new Map()
   for (const record of records) {
     const name = typeof record?.staged === 'string' ? basename(record.staged) : ''
