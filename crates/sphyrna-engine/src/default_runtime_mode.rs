@@ -1,6 +1,6 @@
 use super::{ProviderRegistry, State, id};
 use sphyrna_contracts::{
-    DraftState, EntityUpdate, InteractionMode, PermissionLevel, Setting, WorkModes,
+    DraftState, EntityUpdate, InteractionMode, PermissionLevel, SessionSummary, Setting, WorkModes,
 };
 use std::collections::BTreeMap;
 
@@ -45,6 +45,45 @@ pub(super) fn start_modes(
         },
         None => catalog.default_modes,
     })
+}
+
+/// A stored Session's next modes and its queued messages' modes, read again against what its
+/// provider offers now: modes it no longer offers become its default modes, with their label.
+/// OpenCode offered Manual, Accept edits and Plan until it kept only Full access (D-76), so a
+/// Session saved in one of them continues in Full access instead of refusing every message.
+pub(super) fn offered(providers: &ProviderRegistry, summary: &mut SessionSummary) {
+    let Some(catalog) = providers
+        .adapter(&summary.provider_instance)
+        .and_then(|provider| provider.work_mode_catalog())
+    else {
+        return;
+    };
+    let offers = |modes: &WorkModes| {
+        catalog
+            .runtime_modes
+            .iter()
+            .any(|mode| mode.id == modes.runtime_mode)
+            && (modes.interaction_mode != InteractionMode::Plan || catalog.supports_plan)
+    };
+    if summary
+        .next_work_modes
+        .as_ref()
+        .is_some_and(|modes| !offers(modes))
+    {
+        summary.next_work_modes = Some(catalog.default_modes.clone());
+    }
+    for entry in &mut summary.queue.entries {
+        if entry
+            .work_modes
+            .as_ref()
+            .is_some_and(|modes| !offers(modes))
+        {
+            entry.work_modes = Some(catalog.default_modes.clone());
+            if let Some(label) = catalog.label(&catalog.default_modes) {
+                entry.runtime_mode = label;
+            }
+        }
+    }
 }
 
 /// Puts a draft in its starting modes, with the label the composer shows for them.

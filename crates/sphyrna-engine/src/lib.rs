@@ -982,7 +982,8 @@ impl Engine {
             state.sequence=background_task_store::recover(&store, sequence)?;
             for (session_id, offer) in restart_offers { state.live_mut(&session_id).restart_offer = Some(offer); }
             owned=runtimes;
-            for (summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
+            for (mut summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
+                default_runtime_mode::offered(&state.providers, &mut summary);
                 state.order.push(summary.id.clone());
                 state.sessions.insert(summary.id.clone(), SessionState::from_summary(summary, next_turn, next_item));
             }
