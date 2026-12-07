@@ -364,6 +364,7 @@ impl Provider for CodexProvider {
             &["login"],
             request.registry,
             self.home_environment(),
+            runtime_job::ProcessPolicy::default(),
             runtime_job::SIGN_IN_LIMIT,
             request.cancel,
             |line| {

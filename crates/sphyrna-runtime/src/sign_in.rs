@@ -1,4 +1,4 @@
-use crate::{Job, with_cleanup_error};
+use crate::{Job, ProcessPolicy, with_cleanup_error};
 use sphyrna_provider::RuntimeRegistry;
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, sync::oneshot, time::timeout};
@@ -12,12 +12,15 @@ const JOIN_STREAMS: &str = "exec \"$0\" \"$@\" 2>&1";
 
 /// Run a provider's sign-in command as an owned job in its configuration directory and wait
 /// until it exits, is cancelled or runs past `limit`. Each printed line goes to `on_line`; the
-/// job is always cleaned up, and a failed cleanup is added to the first error.
+/// job is always cleaned up, and a failed cleanup is added to the first error. `policy` is the
+/// provider's own for its process.
+#[allow(clippy::too_many_arguments)]
 pub async fn sign_in(
     executable: &Path,
     arguments: &[&str],
     registry: Option<Arc<dyn RuntimeRegistry>>,
     home_environment: Option<(&str, &Path)>,
+    policy: ProcessPolicy,
     limit: Duration,
     cancel: oneshot::Receiver<()>,
     mut on_line: impl FnMut(&str) + Send,
@@ -36,6 +39,7 @@ pub async fn sign_in(
         &shell,
         registry,
         home_environment,
+        policy,
     )
     .await
     .map_err(|error| format!("Could not start the sign-in: {error}"))?;

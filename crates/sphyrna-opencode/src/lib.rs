@@ -166,6 +166,7 @@ async fn models(
         registry,
         None,
         sphyrna_runtime::LISTING_OUTPUT_LIMIT,
+        sphyrna_runtime::ProcessPolicy::default(),
         listing_failure,
         |output| {
             let listed = output

@@ -191,11 +191,38 @@ are launch arguments.
 | Waiting or response submitted | `control_cancel_request` for that request | Running | Request cancelled; an accepted answer is retained with uncertain delivery, and later answers are refused |
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
 | Stopping | A matching `result` arrives | Ready | A confirmed completion racing Stop stays Completed. Other matching results settle Interrupted. The attachment can be reused after the prompt was verified. |
-| Stopping | Deadline passes | Closing | Settle Interrupted, close stdin, then escalate signals if needed. |
+| Stopping | Deadline passes | Closing | Settle Interrupted, close stdin, then escalate signals as [a working process ends](#ending-a-claude-process). |
 | Running | Matching `result` | Ready | Publish the outcome and final usage. The attachment can take a compatible follow-up. |
 | Running | Protocol failure or process exit without `result` | Closing | Fail the Turn with the reported reason and expire its Requests. |
 | Closing | Owned process tree confirmed gone | Gone | Remove the owned-runtime record. |
 | Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
+
+### Ending a Claude process
+
+Every Claude Code using one configuration directory shares one stored login,
+and its refresh token is replaced on each renewal. A process killed after the
+server issued a new token and before it saved it leaves the next process a
+refused token, after which the CLI signs out every Claude Code using that
+login, the user's terminal included. That cause is read from the CLI 2.1.330
+code, not observed ([GEN-298](https://linear.app/gencberke/issue/GEN-298)).
+So when the app is done with a Claude process it lets the process end by
+itself before the owned job's kill sweep, which still ends every descendant:
+
+| Process | How it ends |
+| --- | --- |
+| Idle: a check's or usage read's runtime after its answer, a slash-menu read's runtime, a Turn runtime released, closed as quiet or stale, replaced for a launch setting or closed at Quit while no Turn is working; a probe or title request past its own end | Close stdin. Up to 3 s for it to exit, then SIGTERM to every process of its job, up to 2 s more, then the kill sweep (at most 2 s). |
+| Working: a Turn that ended without Claude confirming it stopped (an unanswered Stop, Quit or a failure during the Turn) | Closing stdin does not end it, so it gets SIGTERM at once and the 700 ms the app gave it before, then the kill sweep. |
+| Cancelled work, such as a check aborted at Quit | The kill sweep at once. |
+| Sign-in | It ends by itself when the browser returns; a cancelled sign-in is ended at once. |
+
+The waits run on a blocking thread while the process's output is drained,
+never under the engine lock. A Stop Claude confirms keeps the runtime and ends
+no process. A Turn settles before its runtime is released, so an unanswered
+Stop still settles Interrupted at its 3 s deadline; a follow-up then waits for
+that cleanup as before, at most 700 ms and the kill sweep. Quit's worst case,
+7 s, fits its 10 s limit. A version or `auth status` probe and a title request
+have usually exited by the time their cleanup runs, so their grace applies
+only after a timeout or a failed read.
 
 Claude's background roster and task notifications update a separate Session
 task even during live settings acknowledgement and after the originating Turn

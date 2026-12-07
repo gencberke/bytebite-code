@@ -45,8 +45,15 @@ impl Runtime {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         home_environment: Option<(&str, &Path)>,
     ) -> Result<Self, String> {
-        let (job, input, output) =
-            Job::spawn(executable, workspace, args, registry, home_environment).await?;
+        let (job, input, output) = Job::spawn_with_policy(
+            executable,
+            workspace,
+            args,
+            registry,
+            home_environment,
+            crate::process_policy::POLICY,
+        )
+        .await?;
         Ok(Self {
             job,
             input: Some(input),
@@ -375,9 +382,14 @@ impl Runtime {
     pub fn close(&mut self) {
         self.input.take();
     }
-    pub async fn drain(&mut self) {
-        let _ = self.output.discard_until_eof().await;
+    /// Whether the last Turn left the process working, which decides how
+    /// long its cleanup lets it end by itself (GEN-298).
+    pub fn set_busy(&mut self, busy: bool) {
+        self.job
+            .set_exit_grace(Some(crate::process_policy::exit_grace(busy)));
     }
+    /// Close stdin, let the process end by itself within its exit grace while
+    /// its output is drained, then end what is left.
     pub async fn cleanup(&mut self) -> Result<(), String> {
         self.close();
         let cleanup = self.job.cleanup_async();

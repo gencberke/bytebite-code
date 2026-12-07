@@ -97,6 +97,7 @@ impl CodexProvider {
             ],
             request.runtime_registry,
             self.home_environment(),
+            runtime_job::ProcessPolicy::default(),
             &prompt(&request.first_message),
             OUTPUT_LIMIT,
         )

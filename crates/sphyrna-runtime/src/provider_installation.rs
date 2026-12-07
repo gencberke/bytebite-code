@@ -297,6 +297,7 @@ async fn probe(command: &Command, registry: Arc<dyn RuntimeRegistry>) -> Option<
         &args,
         Some(registry),
         None,
+        crate::ProcessPolicy::default(),
     )
     .await
     .ok()?;

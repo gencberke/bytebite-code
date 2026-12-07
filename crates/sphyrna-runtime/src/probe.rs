@@ -1,4 +1,4 @@
-use crate::{Job, with_cleanup_error};
+use crate::{Job, ProcessPolicy, with_cleanup_error};
 use sphyrna_provider::RuntimeRegistry;
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, time::timeout};
@@ -48,13 +48,15 @@ pub async fn probe<T>(
         registry,
         home_environment,
         PROBE_OUTPUT_LIMIT,
+        ProcessPolicy::default(),
         describe,
         interpret,
     )
     .await
 }
 
-/// [`probe`] reading at most `limit` bytes of stdout.
+/// [`probe`] reading at most `limit` bytes of stdout, with the provider's own
+/// `policy` for the process.
 #[allow(clippy::too_many_arguments)]
 pub async fn probe_bounded<T>(
     executable: &Path,
@@ -63,13 +65,20 @@ pub async fn probe_bounded<T>(
     registry: Option<Arc<dyn RuntimeRegistry>>,
     home_environment: Option<(&str, &Path)>,
     limit: u64,
+    policy: ProcessPolicy,
     describe: fn(ProbeFailure) -> String,
     interpret: impl FnOnce(ProbeOutput) -> Result<T, String>,
 ) -> Result<T, String> {
-    let (mut job, input, output) =
-        Job::spawn_probe(executable, workspace, arguments, registry, home_environment)
-            .await
-            .map_err(|error| describe(ProbeFailure::Start(error)))?;
+    let (mut job, input, output) = Job::spawn_probe(
+        executable,
+        workspace,
+        arguments,
+        registry,
+        home_environment,
+        policy,
+    )
+    .await
+    .map_err(|error| describe(ProbeFailure::Start(error)))?;
     drop(input);
     let result = timeout(PROBE_TIMEOUT, async {
         let mut bytes = Vec::new();

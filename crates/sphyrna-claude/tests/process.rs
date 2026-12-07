@@ -1852,3 +1852,123 @@ async fn refused_and_unacknowledged_settings_never_make_the_next_prompt_ready() 
     }
     tokio::join!(check("refuse", "refused"), check("timeout", "timed out"));
 }
+
+/// Make the scripted Claude of `phase` go on after its stdin closes, as a CLI
+/// still saving a renewed login does (GEN-298): `setup` runs first, then the
+/// peer, which ends when its input closes, then `then`.
+fn after_input_closes(f: &Fixture, phase: &str, setup: &str, then: &str) {
+    let executable = f.root.join("claude");
+    let script = std::fs::read_to_string(&executable).unwrap();
+    let wrapper = format!(
+        "run() {{\n  if [ \"$phase\" = {phase} ]; then\n    {setup}\n    \"$@\"\n    {then}\n    exit 0\n  fi\n  exec \"$@\"\n}}\nrun "
+    );
+    std::fs::write(&executable, script.replacen("exec ", &wrapper, 1)).unwrap();
+}
+
+fn process_running(pid: &str) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[tokio::test]
+async fn claude_finishes_saving_before_its_turn_or_check_process_is_cleaned_up() {
+    // 1.5 s outlasts the 700 ms the app waited before it killed a Turn's
+    // process, and a check's process was killed at once.
+    for phase in ["--session-id", "--safe-mode"] {
+        let f = Fixture::new("text");
+        let saved = f.root.join("saved");
+        after_input_closes(
+            &f,
+            phase,
+            ":",
+            &format!("/bin/sleep 1.5; : > '{}'", saved.display()),
+        );
+        if phase == "--session-id" {
+            let (_controls, _events, task) = f.start();
+            timeout(Duration::from_secs(20), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        } else {
+            f.provider
+                .inspect(f.root.join("workspace"), None)
+                .await
+                .unwrap();
+        }
+        assert!(saved.exists(), "{phase} was ended before it saved");
+    }
+}
+
+#[tokio::test]
+async fn claude_ignoring_input_close_and_sigterm_is_still_killed_within_the_bound() {
+    let f = Fixture::new("text");
+    let pids = f.root.join("pids");
+    after_input_closes(
+        &f,
+        "--session-id",
+        "trap '' TERM",
+        &format!("/bin/sleep 60 & echo $$ $! > '{}'; wait", pids.display()),
+    );
+    let started = std::time::Instant::now();
+    let (_controls, _events, task) = f.start();
+    timeout(Duration::from_secs(20), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let elapsed = started.elapsed();
+    // 3 s after its input closed and 2 s after SIGTERM, then the kill sweep.
+    assert!(
+        elapsed >= Duration::from_secs(5) && elapsed < Duration::from_secs(10),
+        "{elapsed:?}"
+    );
+    let pids = std::fs::read_to_string(pids).unwrap();
+    for pid in pids.split_whitespace() {
+        assert!(!process_running(pid), "{pid} survived its cleanup");
+    }
+}
+
+#[tokio::test]
+async fn an_unanswered_stop_ends_a_working_claude_as_promptly_as_before() {
+    // Claude ignores the interrupt, its input closing and SIGTERM. The Turn
+    // settles at the 3 s Stop deadline and the process is killed 700 ms
+    // later, not after the idle exit grace, so a follow-up waits no longer.
+    let f = Fixture::new("interrupt-no-terminal");
+    let pids = f.root.join("pids");
+    after_input_closes(
+        &f,
+        "--session-id",
+        "trap '' TERM",
+        &format!("/bin/sleep 60 & echo $$ $! > '{}'; wait", pids.display()),
+    );
+    let (controls, mut events, task) = f.start();
+    loop {
+        if matches!(next(&mut events).await, ProviderEvent::ItemDelta { .. }) {
+            break;
+        }
+    }
+    let stopped = std::time::Instant::now();
+    controls.send(ProviderControl::Interrupt).unwrap();
+    timeout(Duration::from_secs(20), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let elapsed = stopped.elapsed();
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    loop {
+        if let ProviderEvent::Terminal { outcome } = next(&mut events).await {
+            assert!(matches!(outcome, Outcome::Interrupted));
+            break;
+        }
+    }
+    let pids = std::fs::read_to_string(pids).unwrap();
+    for pid in pids.split_whitespace() {
+        assert!(!process_running(pid), "{pid} survived its cleanup");
+    }
+}

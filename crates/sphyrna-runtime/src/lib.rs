@@ -5,6 +5,7 @@ mod connection_owner;
 mod executable_search;
 mod jsonl_transport;
 mod probe;
+mod process_policy;
 pub mod provider_installation;
 mod shell_path;
 mod sign_in;
@@ -19,6 +20,7 @@ pub use jsonl_transport::{
 pub use probe::{
     LISTING_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, ProbeFailure, ProbeOutput, probe, probe_bounded,
 };
+pub use process_policy::{ExitGrace, ProcessPolicy};
 pub use shell_path::{prepare_provider_path, provider_path};
 pub use sign_in::{SIGN_IN_LIMIT, sign_in, sign_in_url};
 
@@ -388,6 +390,8 @@ mod mac {
         /// `cleanup_async` failed, so Drop on a single-threaded runtime
         /// retries on a blocking thread.
         retry_off_worker: bool,
+        /// How long `cleanup_async` lets the process end by itself (GEN-298).
+        exit_grace: Option<ExitGrace>,
     }
     impl Job {
         fn record(&self) -> Result<(), String> {
@@ -447,6 +451,7 @@ mod mac {
                 registry: None,
                 stderr: None,
                 retry_off_worker: false,
+                exit_grace: None,
             };
             job.cleanup_with_observer(observer)
         }
@@ -465,6 +470,28 @@ mod mac {
                 home_environment,
                 &[],
                 JobMode::Protocol,
+                ProcessPolicy::default(),
+            )
+            .await
+        }
+        /// Like `spawn`, with a provider's own `policy` for the process.
+        pub async fn spawn_with_policy(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            policy: ProcessPolicy,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                &[],
+                JobMode::Protocol,
+                policy,
             )
             .await
         }
@@ -490,6 +517,7 @@ mod mac {
                 home_environment,
                 values,
                 JobMode::Protocol,
+                ProcessPolicy::default(),
             )
             .await
         }
@@ -500,6 +528,7 @@ mod mac {
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
             home_environment: Option<(&str, &Path)>,
+            policy: ProcessPolicy,
         ) -> Result<(Self, Input, Output), String> {
             Self::spawn_mode(
                 executable,
@@ -509,6 +538,7 @@ mod mac {
                 home_environment,
                 &[],
                 JobMode::Probe,
+                policy,
             )
             .await
         }
@@ -520,6 +550,7 @@ mod mac {
             arguments: &[&str],
             registry: Arc<dyn RuntimeRegistry>,
             home_environment: Option<(&str, &Path)>,
+            policy: ProcessPolicy,
         ) -> Result<(Self, Input, Output), String> {
             Self::spawn_mode(
                 executable,
@@ -529,6 +560,7 @@ mod mac {
                 home_environment,
                 &[],
                 JobMode::Request,
+                policy,
             )
             .await
         }
@@ -548,10 +580,12 @@ mod mac {
                 None,
                 &[],
                 JobMode::Installer,
+                ProcessPolicy::default(),
             )
             .await
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn spawn_mode(
             executable: &Path,
             workspace: &Path,
@@ -560,6 +594,7 @@ mod mac {
             home_environment: Option<(&str, &Path)>,
             values: &[(&str, &str)],
             mode: JobMode,
+            policy: ProcessPolicy,
         ) -> Result<(Self, Input, Output), String> {
             check_launch_values(home_environment, values)?;
             let path_environment = provider_path().await;
@@ -611,6 +646,7 @@ mod mac {
                 registry,
                 stderr: None,
                 retry_off_worker: false,
+                exit_grace: policy.exit_grace,
             };
             // Persist the unique job before registration, then its kernel identity
             // before the launcher is allowed to execute the provider.
@@ -772,6 +808,12 @@ mod mac {
             info::<UniqueInfo>(self.root.pid, 17)
                 .is_none_or(|id| id.unique_id != self.root.unique_id)
         }
+        /// Replace the exit grace the job was launched with, such as when its
+        /// provider learns the process is busy and closing its input would
+        /// not end it. `None` ends it with the kill sweep at once.
+        pub fn set_exit_grace(&mut self, grace: Option<ExitGrace>) {
+            self.exit_grace = grace;
+        }
         pub fn latest_stderr_line(&self) -> Option<String> {
             self.stderr.as_ref()?.latest()
         }
@@ -782,13 +824,18 @@ mod mac {
             self.cleanup_with_observer(&mut |_, _, _| {})
         }
         /// `cleanup` on a blocking thread, so its waits and launchctl calls do
-        /// not hold an async worker. The job is moved there and back.
+        /// not hold an async worker. The job is moved there and back. A job
+        /// with an exit grace first gets that long to end by itself; `cleanup`
+        /// and Drop, which follow a cancellation, still end it at once.
         pub async fn cleanup_async(&mut self) -> Result<(), String> {
             if self.cleaned {
                 return Ok(());
             }
             let mut job = std::mem::replace(self, Self::released());
             let (job, result) = tokio::task::spawn_blocking(move || {
+                if let Some(grace) = job.exit_grace {
+                    job.let_exit(grace);
+                }
                 let result = job.cleanup();
                 // The caller can be canceled after this task completes, before taking the Job.
                 job.retry_off_worker = result.is_err();
@@ -817,7 +864,39 @@ mod mac {
                 registry: None,
                 stderr: None,
                 retry_off_worker: false,
+                exit_grace: None,
             }
+        }
+        /// Let the job end by itself within its exit grace: wait for the root
+        /// to exit, its input already closed by the caller, then send SIGTERM
+        /// to every process still in the job and wait for all of them. The
+        /// kill sweep that follows ends whatever is left (GEN-298).
+        fn let_exit(&self, grace: ExitGrace) {
+            if self.root.coalition == 0 {
+                return;
+            }
+            let until = |limit: Duration, ended: &dyn Fn() -> bool| {
+                let deadline = Instant::now() + limit;
+                loop {
+                    if ended() {
+                        return true;
+                    }
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            };
+            if until(grace.after_input_closed, &|| self.root_exited()) {
+                return;
+            }
+            let Ok(owned) = self.members() else { return };
+            for process in &owned {
+                let _ = signal(process, libc::SIGTERM);
+            }
+            until(grace.after_terminate, &|| {
+                self.members().is_ok_and(|owned| owned.is_empty())
+            });
         }
         fn cleanup_with_observer(
             &mut self,
@@ -1327,6 +1406,7 @@ mod mac {
                     Some(probing as Arc<dyn RuntimeRegistry>),
                     None,
                     crate::PROBE_OUTPUT_LIMIT,
+                    crate::ProcessPolicy::default(),
                     |_| "probe failed".to_owned(),
                     |_| Ok(()),
                 ));
@@ -1437,6 +1517,16 @@ mod unsupported {
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
+        pub async fn spawn_with_policy(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+            _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
+            _: ProcessPolicy,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Provider runtime ownership is currently supported only on macOS".into())
+        }
         pub async fn spawn_with_environment(
             _: &Path,
             _: &Path,
@@ -1453,6 +1543,7 @@ mod unsupported {
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
             _: Option<(&str, &Path)>,
+            _: ProcessPolicy,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -1462,6 +1553,7 @@ mod unsupported {
             _: &[&str],
             _: Arc<dyn RuntimeRegistry>,
             _: Option<(&str, &Path)>,
+            _: ProcessPolicy,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is only supported on macOS".into())
         }
@@ -1491,6 +1583,7 @@ mod unsupported {
         pub fn root_exited(&self) -> bool {
             true
         }
+        pub fn set_exit_grace(&mut self, _: Option<ExitGrace>) {}
         pub fn latest_stderr_line(&self) -> Option<String> {
             None
         }
@@ -1515,19 +1608,28 @@ pub use unsupported::{Input, Job, Output};
 
 /// Pass private input on stdin and collect bounded stdout after an owned
 /// one-shot process has exited. Stderr uses the launcher's discarded stream.
+#[allow(clippy::too_many_arguments)]
 pub async fn request(
     executable: &Path,
     workspace: &Path,
     arguments: &[&str],
     registry: Arc<dyn RuntimeRegistry>,
     home_environment: Option<(&str, &Path)>,
+    policy: ProcessPolicy,
     prompt: &str,
     output_limit: u64,
 ) -> Result<Vec<u8>, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let (mut job, mut input, output) =
-        Job::spawn_request(executable, workspace, arguments, registry, home_environment).await?;
+    let (mut job, mut input, output) = Job::spawn_request(
+        executable,
+        workspace,
+        arguments,
+        registry,
+        home_environment,
+        policy,
+    )
+    .await?;
     let result = async {
         let mut bytes = Vec::new();
         let send = async move {

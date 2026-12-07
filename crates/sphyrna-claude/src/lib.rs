@@ -4,6 +4,7 @@ mod command_catalog;
 mod compatibility;
 mod mcp_approval;
 mod model_name;
+mod process_policy;
 mod prompt_result;
 mod request;
 mod runtime;
@@ -190,12 +191,14 @@ async fn probe(
     registry: Option<Arc<dyn RuntimeRegistry>>,
     home_environment: Option<(&str, &Path)>,
 ) -> Result<Vec<u8>, String> {
-    sphyrna_runtime::probe(
+    sphyrna_runtime::probe_bounded(
         executable,
         workspace,
         args,
         registry,
         home_environment,
+        sphyrna_runtime::PROBE_OUTPUT_LIMIT,
+        process_policy::POLICY,
         probe_failure,
         |output| {
             if !output.success {
@@ -384,6 +387,7 @@ impl Provider for ClaudeProvider {
             &arguments,
             request.registry,
             self.home_environment(),
+            sphyrna_runtime::ProcessPolicy::default(),
             sphyrna_runtime::SIGN_IN_LIMIT,
             request.cancel,
             |_| {},
@@ -874,8 +878,7 @@ impl ProviderRuntime for AttachedRuntime {
     }
 
     async fn close(mut self: Box<Self>) -> Result<(), String> {
-        self.runtime.close();
-        let _ = time::timeout(Duration::from_millis(700), self.runtime.drain()).await;
+        // The process gets its exit grace while its output is drained (GEN-298).
         self.runtime
             .cleanup()
             .await
@@ -1051,7 +1054,24 @@ struct ClaudeTurn<'a> {
     leading: bool,
 }
 
+/// Read a Turn to its end. Until Claude confirms the Turn stopped, closing
+/// its input would not end the process, so a runtime closed meanwhile or
+/// after an unconfirmed end is asked to end at once (GEN-298).
 async fn read_turn(
+    attached: &mut AttachedRuntime,
+    turn: ClaudeTurn<'_>,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Option<TurnEnd>, String> {
+    attached.runtime.set_busy(true);
+    let result = read_turn_frames(attached, turn, controls, events).await;
+    attached
+        .runtime
+        .set_busy(!matches!(&result, Ok(Some(end)) if end.cessation_confirmed));
+    result
+}
+
+async fn read_turn_frames(
     attached: &mut AttachedRuntime,
     turn: ClaudeTurn<'_>,
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,

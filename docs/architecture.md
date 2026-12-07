@@ -246,7 +246,11 @@ their bootstrap messages. A mixed host and launcher pair rejects the message
 before starting the child. The shared
 `bytebite-code-launcher` preserves the existing recovery-token format.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
-keeps it and blocks new work. A failed async cleanup retries on a blocking
+keeps it and blocks new work. A provider can give its jobs an exit grace (Claude
+does, [GEN-298](https://linear.app/gencberke/issue/GEN-298)): async cleanup then
+waits a bounded time for the root to exit after its input closed, sends SIGTERM
+to the job and waits again before the kill sweep. Cleanup after a cancellation
+and Drop still kill at once. A failed async cleanup retries on a blocking
 thread even when its caller is canceled before taking the result. Launch
 reaping runs outside the engine lock, so history is readable immediately.
 Until reaping succeeds, setup and sends are

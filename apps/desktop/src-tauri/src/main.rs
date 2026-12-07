@@ -29,7 +29,8 @@ use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
 /// Quit stops owned work within this limit. The longest owned cleanup is a
-/// Codex stop deadline (5 s) followed by a process-tree kill (2 s). Past it the
+/// Codex stop deadline (5 s) or a Claude exit grace (3 s, then 2 s after
+/// SIGTERM, GEN-298) followed by a process-tree kill (2 s). Past it the
 /// app exits; startup recovery then reaps what is left, as after a crash.
 /// Accepted installer work extends the wait (provider-checks spec).
 const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);

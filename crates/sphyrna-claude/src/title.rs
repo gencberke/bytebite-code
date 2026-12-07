@@ -74,6 +74,7 @@ impl ClaudeProvider {
             ],
             request.runtime_registry,
             self.home_environment(),
+            crate::process_policy::POLICY,
             &prompt(&request.first_message),
             OUTPUT_LIMIT,
         )
