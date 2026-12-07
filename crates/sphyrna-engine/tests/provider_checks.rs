@@ -1690,10 +1690,10 @@ async fn a_report_taking_away_the_drafts_effort_keeps_its_model() {
             .map(|selection| (selection.model, selection.effort));
         (selection, setup.error)
     };
-    let mut turns = 1;
-    for (chosen, report, left, kept) in [
-        ("low", "narrow", 2, Some("default")),
-        ("high", "forget", 0, None),
+    // Each report is the Session's next Turn: its second, then its third.
+    for (chosen, report, turns, left, kept) in [
+        ("low", "narrow", 2, 2, Some("default")),
+        ("high", "forget", 3, 0, None),
     ] {
         let configured = engine.dispatch(Command::Configure {
             command_id: format!("choose-{chosen}"),
@@ -1710,7 +1710,6 @@ async fn a_report_taking_away_the_drafts_effort_keeps_its_model() {
             text: report.into(),
         });
         assert!(sent.accepted, "{sent:?}");
-        turns += 1;
         wait(|| {
             engine.detail(&session).unwrap().session.turns.len() == turns
                 && efforts(&engine).is_some_and(|efforts| efforts.len() == left)
