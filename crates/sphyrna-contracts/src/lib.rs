@@ -561,6 +561,28 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub delegated_by: Option<DelegatedBy>,
+    /// The Requests open in this Session's delegated children, each child
+    /// counting those of its own children too (GEN-69): the parent shows
+    /// them in its chat and counts as waiting for the user. Live only, never
+    /// saved: a restart expires every Request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_requests: Option<Vec<ChildRequests>>,
+}
+
+/// The open Requests of one delegated child, as its parent shows them
+/// (GEN-69). The Requests stay the child Session's own: answering one in
+/// either Session answers it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildRequests {
+    /// The child Session.
+    pub session_id: String,
+    /// The child entry in the parent's history.
+    pub item_id: String,
+    pub requests: u32,
+    /// How many of `requests` are questions.
+    pub questions: u32,
 }
 
 /// A child Session's lineage: the parent Session that delegated it and the
@@ -624,6 +646,7 @@ impl Session {
             worktree: None,
             created_by_session_id: None,
             delegated_by: None,
+            child_requests: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
@@ -1889,6 +1912,7 @@ pub fn typescript() -> String {
         ArchivedSessionQuery::decl(&config),
         ArchivedSessionPage::decl(&config),
         DelegatedBy::decl(&config),
+        ChildRequests::decl(&config),
         SessionSummary::decl(&config),
         EngineUpdate::decl(&config),
         ContentField::decl(&config),

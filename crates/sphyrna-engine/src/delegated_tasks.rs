@@ -328,23 +328,42 @@ pub(super) fn running_titles(
 }
 
 /// The delegated tasks still running, each with its parent and child
-/// Session. Every commit that writes a task keeps it in step with the store
-/// (`record`), so the checks each commit and each Stop make ask the store
-/// nothing for a Session that runs no task (fifth outside review).
+/// Session and its child entry. Every commit that writes a task keeps it in
+/// step with the store (`record`), so the checks each commit and each Stop
+/// make ask the store nothing for a Session that runs no task (fifth outside
+/// review).
 #[derive(Default)]
-pub(super) struct RunningTasks(HashMap<String, (String, String)>);
+pub(super) struct RunningTasks(HashMap<String, RunningTask>);
+
+/// Where a running task lives: its parent Session, its child Session and
+/// the child entry in the parent's history.
+pub(super) struct RunningTask {
+    pub parent: String,
+    pub child: String,
+    pub entry: String,
+}
 
 impl RunningTasks {
     /// The running tasks as the store holds them, at startup.
     pub(super) fn load(connection: &Connection) -> Result<Self, String> {
         let mut statement = connection
             .prepare(
-                "SELECT id, parent_session_id, child_session_id FROM delegated_tasks
-                 WHERE state='running'",
+                "SELECT id, parent_session_id, child_session_id,
+                   json_extract(record,'$.entryItemId')
+                 FROM delegated_tasks WHERE state='running'",
             )
             .map_err(|error| error.to_string())?;
         let rows = statement
-            .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    RunningTask {
+                        parent: row.get(1)?,
+                        child: row.get(2)?,
+                        entry: row.get(3)?,
+                    },
+                ))
+            })
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<_, _>>()
             .map(Self)
@@ -357,10 +376,11 @@ impl RunningTasks {
             if task.state == TaskState::Running {
                 self.0.insert(
                     task.id.clone(),
-                    (
-                        task.parent_session_id.clone(),
-                        task.child_session_id.clone(),
-                    ),
+                    RunningTask {
+                        parent: task.parent_session_id.clone(),
+                        child: task.child_session_id.clone(),
+                        entry: task.entry_item_id.clone(),
+                    },
                 );
             } else {
                 self.0.remove(&task.id);
@@ -374,12 +394,17 @@ impl RunningTasks {
 
     /// Whether `session` delegated a task that still runs.
     pub(super) fn of_parent(&self, session: &str) -> bool {
-        self.0.values().any(|(parent, _)| parent == session)
+        self.0.values().any(|task| task.parent == session)
     }
 
     /// Whether `session` is the child of a task that still runs.
     pub(super) fn of_child(&self, session: &str) -> bool {
-        self.0.values().any(|(_, child)| child == session)
+        self.task_of_child(session).is_some()
+    }
+
+    /// The running task `session` is the child of.
+    pub(super) fn task_of_child(&self, session: &str) -> Option<&RunningTask> {
+        self.0.values().find(|task| task.child == session)
     }
 }
 

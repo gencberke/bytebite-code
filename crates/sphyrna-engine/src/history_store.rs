@@ -21,6 +21,18 @@ pub(super) struct SavedHistory {
 
 // Completed bodies are already durable as supplied. For unfinished Items, build
 // the saved form without copying the transient text, output or diffs.
+/// A Session's summary as saved: its delegated children's open Requests are
+/// live only, since a restart expires every Request (GEN-69).
+fn saved_summary(summary: &SessionSummary) -> Cow<'_, SessionSummary> {
+    if summary.child_requests.is_none() {
+        return Cow::Borrowed(summary);
+    }
+    Cow::Owned(SessionSummary {
+        child_requests: None,
+        ..summary.clone()
+    })
+}
+
 pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
     if item.completed {
         return Cow::Borrowed(item);
@@ -934,7 +946,7 @@ fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), Strin
         EntityUpdate::SettingRemoved { key } => tx.execute("DELETE FROM settings WHERE key=?1", [key]),
         EntityUpdate::ProjectChanged { project } => tx.execute("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),
         EntityUpdate::ProjectRemoved { project_id } => tx.execute("DELETE FROM projects WHERE id=?1", [project_id]),
-        EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(session)?]),
+        EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(&saved_summary(session))?]),
         EntityUpdate::TurnChanged { session_id, turn } => tx.execute("INSERT INTO turns VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![turn.id, session_id, turn.position, json(turn)?]),
         EntityUpdate::ItemChanged { session_id, item } => tx.execute("INSERT INTO items VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![item.id, session_id, item.turn_id, item.position, json(&saved_item(item))?]),
         EntityUpdate::RequestChanged { session_id, request } => tx.execute("INSERT INTO requests VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![request.id, session_id, request.turn_id, json(request)?]),

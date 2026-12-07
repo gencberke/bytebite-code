@@ -30,6 +30,9 @@ const STEERABLE: &str = "hold:steerable";
 const SILENT: &str = "hold:steerable-silent";
 /// A prompt starting with this replies `partial work`, then fails.
 const FAIL: &str = "fail:";
+/// A held prompt starting with this first reports a running read of
+/// `src/lib.rs`, then asks to run `cargo test`; an answer resolves it.
+const ASKING: &str = "hold:asking";
 
 #[derive(Default)]
 struct Script {
@@ -258,6 +261,37 @@ impl ProviderRuntime for Connection {
         if request.text.starts_with(STEERABLE) {
             let _ = events.send(ProviderEvent::SteeringReady);
         }
+        if request.text.starts_with(ASKING) {
+            let _ = events.send(ProviderEvent::ItemUpdated {
+                completed: false,
+                reference: "read".into(),
+                item_kind: ItemKind::Tool,
+                text: String::new(),
+                work: Some(WorkItem {
+                    title: "Read src/lib.rs".into(),
+                    status: WorkStatus::Running,
+                    output: String::new(),
+                    output_dropped_bytes: 0,
+                    changes: vec![],
+                    action: None,
+                }),
+            });
+            let _ = events.send(ProviderEvent::Approval {
+                reference: "approval".into(),
+                item_reference: String::new(),
+                title: "Run this command?".into(),
+                subject: "cargo test".into(),
+                is_command: true,
+                reason: String::new(),
+                scope: String::new(),
+                details: String::new(),
+                options: vec![ApprovalOption {
+                    id: "allow".into(),
+                    label: "Allow".into(),
+                    detail: String::new(),
+                }],
+            });
+        }
         if request.text.starts_with(HOLD) {
             let release = self.script.release_of(&request.text);
             loop {
@@ -278,6 +312,14 @@ impl ProviderRuntime for Connection {
                                 command_id,
                                 result: sphyrna_provider::protocol::SteerResult::Applied,
                             });
+                        }
+                        Some(ProviderControl::Answer { reference, permit, .. })
+                            if permit.try_submit() =>
+                        {
+                            let _ = events.send(ProviderEvent::ResponseSubmitted {
+                                reference: reference.clone(),
+                            });
+                            let _ = events.send(ProviderEvent::RequestResolved { reference });
                         }
                         Some(_) => {}
                     },
@@ -1645,3 +1687,6 @@ mod delegated_tasks_tests;
 
 #[path = "agent_tasks_tests.rs"]
 mod agent_tasks_tests;
+
+#[path = "delegated_children_tests.rs"]
+mod delegated_children_tests;

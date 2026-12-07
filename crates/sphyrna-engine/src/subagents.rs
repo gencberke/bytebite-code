@@ -96,6 +96,12 @@ fn line(value: Option<String>, limit: usize) -> Option<String> {
     capped(plain, limit)
 }
 
+/// A child's progress as its entry shows it: one plain line, capped as a
+/// provider child's is.
+pub(super) fn progress_line(value: &str) -> Option<String> {
+    line(Some(value.to_string()), PROGRESS_BYTES)
+}
+
 /// A brief, result or failure: line breaks and tabs stay, other control and hidden characters go.
 fn body(value: Option<String>, limit: usize) -> Option<String> {
     let plain: String = value?

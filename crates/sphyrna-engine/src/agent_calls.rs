@@ -256,7 +256,12 @@ impl Engine {
             })
             .collect();
         let status = match summary.latest_turn_status {
-            TurnStatus::Working if summary.pending_requests > 0 => AgentSessionStatus::Waiting,
+            // A delegated child's open Request is the parent's wait too (GEN-69).
+            TurnStatus::Working
+                if summary.pending_requests > 0 || summary.child_requests.is_some() =>
+            {
+                AgentSessionStatus::Waiting
+            }
             TurnStatus::Working => AgentSessionStatus::Running,
             TurnStatus::Stopping => AgentSessionStatus::Stopping,
             _ => AgentSessionStatus::Idle,

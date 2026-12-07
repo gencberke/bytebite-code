@@ -13,6 +13,7 @@ mod branches;
 mod command_catalog;
 mod continuation;
 mod default_runtime_mode;
+mod delegated_children;
 mod delegated_tasks;
 mod directory_identity;
 mod draft;
@@ -1523,8 +1524,13 @@ impl Engine {
         durable: bool,
         agent: Option<&history_store::AgentRecords<'_>>,
     ) -> bool {
+        let children = delegated_children::ChildChanges::of(state, &changes);
         if !durable {
-            return self.commit_transition(state, changes, receipt, durable, agent);
+            let committed = self.commit_transition(state, changes, receipt, durable, agent);
+            if committed {
+                self.show_delegated_children(state, children);
+            }
+            return committed;
         }
         let explicit = agent.map_or(&[][..], |agent| &agent.tasks);
         let disposed = match delegated_tasks::disposals(state, &changes, explicit) {
@@ -1552,6 +1558,7 @@ impl Engine {
             for session_id in archive_requests {
                 self.end_archive_request(state, &session_id);
             }
+            self.show_delegated_children(state, children);
         }
         committed
     }
@@ -3043,6 +3050,7 @@ impl Engine {
                                 worktree: target.binding.map(Box::new),
                                 created_by_session_id: None,
                                 delegated_by: None,
+                                child_requests: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([
