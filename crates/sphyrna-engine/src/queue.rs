@@ -637,6 +637,8 @@ impl Engine {
             &state,
             NewTurn {
                 background_task_id: entry.background_task_id,
+                delegated_task_ids: (!delivered.is_empty())
+                    .then(|| delivered.iter().map(|task| task.id.clone()).collect()),
                 session_id: session_id.clone(),
                 turn_position,
                 item_position,

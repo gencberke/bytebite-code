@@ -230,6 +230,11 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub background_task_id: Option<String>,
+    /// The delegated tasks whose results this delivery Turn delivers (GEN-69),
+    /// so its opening line can name each child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delegated_task_ids: Option<Vec<String>>,
     #[serde(default)]
     pub origin: TurnOrigin,
     // Recent contiguous automatic recovery attempts, in chronological order.

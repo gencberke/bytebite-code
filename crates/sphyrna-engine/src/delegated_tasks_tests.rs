@@ -242,7 +242,8 @@ async fn quit_then_relaunch_queues_one_held_delivery() {
 }
 
 /// Results that settle before their entry starts ride in it: three children
-/// ending while their parent works reach it in one delivery Turn.
+/// ending while their parent works reach it in one delivery Turn, which
+/// records the three tasks.
 #[tokio::test]
 async fn three_children_settling_while_the_parent_works_ride_in_one_entry() {
     let (fixture, _store) = checked_fixture().await;
@@ -291,6 +292,16 @@ async fn three_children_settling_while_the_parent_works_ride_in_one_entry() {
         );
     }
     assert_eq!(fixture.delivery_notices(&parent).len(), 1);
+    // The delivery Turn records the tasks it delivers, so its opening line
+    // can name each child instead of a bare notice.
+    let turns = fixture
+        .engine
+        .read_session_history(&parent, HistoryWindow::Latest)
+        .unwrap()
+        .entries;
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0].delegated_task_ids, None);
+    assert_eq!(turns[1].delegated_task_ids.as_ref(), Some(&ids));
 }
 
 /// A child whose Turn ends while a task it delegated runs still owes that

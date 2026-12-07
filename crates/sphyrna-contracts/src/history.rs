@@ -143,6 +143,10 @@ pub struct TurnOverview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub background_task_id: Option<String>,
+    /// The delegated tasks a delivery Turn delivers (GEN-69).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delegated_task_ids: Option<Vec<String>>,
     pub origin: super::TurnOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

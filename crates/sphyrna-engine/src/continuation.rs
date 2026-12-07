@@ -195,6 +195,7 @@ impl Engine {
         let StartedTurn { turn, item, effect } = self.start_turn(
             state,
             NewTurn {
+                delegated_task_ids: None,
                 background_task_id: None,
                 opening_notice: None,
                 session_id: session_id.clone(),

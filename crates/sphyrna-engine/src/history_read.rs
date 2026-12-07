@@ -1009,6 +1009,7 @@ impl HistoryStore {
         Ok(TurnOverview {
             changes: turn.changes.clone(),
             background_task_id: turn.background_task_id,
+            delegated_task_ids: turn.delegated_task_ids,
             origin: turn.origin,
             id: turn.id,
             session_id: turn.session_id,

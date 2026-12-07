@@ -120,6 +120,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
                 background_task_id: None,
                 origin: sphyrna_contracts::TurnOrigin::User,
                 automatic_restart_chain: None,
+                delegated_task_ids: None,
                 work_modes: None,
                 id: random.id(),
                 session_id: session_id.clone(),

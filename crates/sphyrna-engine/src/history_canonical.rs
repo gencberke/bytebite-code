@@ -102,6 +102,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
     Ok(Turn {
         changes: header.changes,
         background_task_id: header.background_task_id,
+        delegated_task_ids: header.delegated_task_ids,
         origin: header.origin,
         automatic_restart_chain: header.automatic_restart_chain,
         id: id.into(),
@@ -288,6 +289,7 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
     Ok(Turn {
         changes: header.changes,
         background_task_id: header.background_task_id,
+        delegated_task_ids: header.delegated_task_ids,
         origin: header.origin,
         automatic_restart_chain: header.automatic_restart_chain,
         id,

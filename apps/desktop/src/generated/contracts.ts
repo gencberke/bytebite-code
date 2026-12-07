@@ -348,7 +348,12 @@ export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsup
 
 export type TurnChanges = { "status": "pending" } | { "status": "measured", fileCount: number, additions: number, deletions: number, kind?: TurnChangesKind, singlePath?: string, } | { "status": "unavailable", reason: TurnChangesUnavailableReason, } | { "status": "ambiguous" };
 
-export type Turn = { changes?: TurnChanges, backgroundTaskId?: string, origin: TurnOrigin, automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, 
+export type Turn = { changes?: TurnChanges, backgroundTaskId?: string, 
+/**
+ * The delegated tasks whose results this delivery Turn delivers (GEN-69),
+ * so its opening line can name each child.
+ */
+delegatedTaskIds?: Array<string>, origin: TurnOrigin, automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, 
 /**
  * GEN-72: present when the provider stopped this Turn at a usage limit.
  */
@@ -534,7 +539,11 @@ export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Arr
  */
 senderSessionId?: string, };
 
-export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, origin: TurnOrigin, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
+export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, 
+/**
+ * The delegated tasks a delivery Turn delivers (GEN-69).
+ */
+delegatedTaskIds?: Array<string>, origin: TurnOrigin, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
 /**
  * The work modes the Turn started with; a Turn in Plan never opens steering.
  */

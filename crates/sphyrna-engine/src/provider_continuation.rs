@@ -178,6 +178,7 @@ impl Engine {
             background_task_id: Some(record.task.id.clone()),
             origin: TurnOrigin::Provider,
             automatic_restart_chain: None,
+            delegated_task_ids: None,
             progress: None,
             error: None,
             failure_detail: None,

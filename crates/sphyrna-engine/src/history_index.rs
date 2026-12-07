@@ -81,6 +81,8 @@ pub(super) struct TurnHeader {
     pub changes: Option<sphyrna_contracts::TurnChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delegated_task_ids: Option<Vec<String>>,
     #[serde(default)]
     pub origin: sphyrna_contracts::TurnOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -530,6 +532,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
     let header = TurnHeader {
         changes: turn.changes.clone(),
         background_task_id: turn.background_task_id.clone(),
+        delegated_task_ids: turn.delegated_task_ids.clone(),
         origin: turn.origin,
         automatic_restart_chain: turn.automatic_restart_chain.clone(),
         id: owner.clone(),

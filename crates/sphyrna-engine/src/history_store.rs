@@ -1386,6 +1386,7 @@ mod tests {
             background_task_id: None,
             origin: Default::default(),
             automatic_restart_chain: None,
+            delegated_task_ids: None,
             progress: None,
             work_modes: None,
             position: 0,
