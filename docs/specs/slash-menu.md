@@ -48,7 +48,7 @@ chosen follows T3 Code (D-50); appearance follows the approved composer design.
 | Claude Code | The `commands` of the `initialize` reply in that folder, without denied and terminal-only names and without names that are Skills. | Discovery in Claude's project, user and installed-plugin Skill folders marks which listed names are Skills, with `plugin:name` naming, giving path and source; a plugin's install is the user-wide one or the one for this folder. A Skill with `user-invocable: false` is left out even when Claude lists it; a disabled plugin's Skills are not listed by Claude. | Each Turn's launch `initialize` reply and any `system/commands_changed` frame replace the folder's list (the frame also brings MCP prompts). |
 | Codex | None yet: the operation table below is not built. | `skills/list {cwds: [folder]}`; enabled entries with a path only, with scope and plugin as source. | `skills/changed` causes `skills/list` with `forceReload`; one that arrives while a read runs reads again after it. |
 | Antigravity | The latest `available_commands_update` of a conversation in that folder, without names that are Skills. | Discovery in the folder's `.agents/skills`, then `~/.gemini/config/skills` and `~/.gemini/antigravity-cli/skills`, so a Project Skill wins over a User Skill of its name, giving path and source. | Each `available_commands_update` replaces the list. Before any conversation exists, see Open question 6. |
-| OpenCode | As Antigravity, when its adapter lands. | None reported yet. | As Antigravity. |
+| OpenCode | The latest `available_commands_update` of a conversation in that folder: OpenCode's own and the user's commands, MCP prompts, `compact`, and the Skills OpenCode found, each as a command, since the list does not say which names are Skills (GEN-302 slice 6, read from the 2.4.5 bundle). | None marked as Skills: they are in the command list. | Each `available_commands_update` replaces the list, also one a Session's runtime reports between Turns, as OpenCode sends when its commands or Skills change. Before any Session, a conversation opened with no prompt, then closed and deleted, so OpenCode's own list of conversations keeps nothing of the read (as Antigravity, Open question 6). |
 
 A name that is both a command and a Skill shows once, as the Skill. Skills
 with the same name show once, the first in the provider's precedence order.
@@ -106,6 +106,7 @@ text.
 | Claude Code | Sent as text. A command that answers without a model turn, such as `/context`, shows its answer as the Turn's reply. | The last selected Skill and the text form the message's last text block, `/name <text>`, after any images. With more than one Skill, a text block before it holds the whole message with each Skill written as `/name`. A Skill the model may not start itself, other than the last, is followed by "[The user invoked this skill. Follow the instructions at: <path>]". |
 | Codex | The operation table, or text. | `$name` before the text for each Skill, in pill order (Open question 4). |
 | Antigravity | Sent as text. | `/name` before the text for each Skill, in pill order. The model reads the Skill itself. |
+| OpenCode | Sent as text: OpenCode runs the command, `compact` or the Skill that `/name` names (read from the 2.4.5 bundle). | None: OpenCode's Skills are command rows. |
 
 ## Commands and events
 

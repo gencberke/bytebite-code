@@ -39,8 +39,9 @@ Use the affected revision and its issue when comparing a changed surface.
   owner settled its spec's questions on 2026-12-06 (D-74 and the spec's Owner
   decisions), and its [build plan](plans/opencode-adapter.md) is on `main`.
   Slices 1 (the ACP client additions), 2 (the checks), 4 (Turns, with
-  scripted and live acceptance), 5 (learned efforts) and 4b (OpenCode's own
-  subagents, with live OL6) are on `main`, and slice 3's visible rows wait
+  scripted and live acceptance), 5 (learned efforts), 4b (OpenCode's own
+  subagents, with live OL6) and 6 (the slash menu's list) are on `main`, and
+  slice 3's visible rows wait
   for the owner; the real app registers the provider since slice 4 landed
   (lead, 2026-12-07). The owner's D-76 the same day made Full access
   OpenCode's only mode with no Plan, made Stop close the process when

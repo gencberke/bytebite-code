@@ -7,8 +7,8 @@ usage, scripted and live acceptance), efforts learned from Sessions
 (slice 5) and OpenCode's own subagents (slice 4b, scripted and live OL6) are
 on `main`. Since D-76 (2026-12-07) OpenCode offers only Full access and no
 Plan, Stop with children open closes the process, and a background child
-holds its runtime; the mode control and the dimmed mark wait for the owner. The slash menu list (slice 6) and the agent endpoint (slice 7)
-are not built. Its visible rows exist (slice 3) and wait for the owner, and the
+holds its runtime; the mode control and the dimmed mark wait for the owner. The slash menu's list (slice 6) is on `main`; the agent endpoint
+(slice 7) is not built. Its visible rows exist (slice 3) and wait for the owner, and the
 real app registers the provider since 2026-12-07. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
@@ -337,7 +337,7 @@ stays declined. A shutdown leaves them to startup recovery.
 | Other tool calls | Tool activity, titled from `title` |
 | `usage_update {used, size, cost}` | Latest context usage. The cost is not shown |
 | Prompt result `usage` | Turn usage (source `openCodePromptResult`), complete for a completed Turn and partial for a stopped one. OpenCode counts it for the Turn alone (`usage.turn`, summed over the Turn's steps). Its `inputTokens` leave out cached reads and cache writes and its `outputTokens` leave out thinking (read from the 2.4.5 bundle, where input is `nonCachedInputTokens` and output the visible output; the cache-read part confirmed live), so input is `inputTokens + cachedReadTokens + cachedWriteTokens` and output `outputTokens + thoughtTokens`, with reads, writes and thinking as their subsets (GEN-302, 2026-12-07) |
-| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind |
+| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind. A runtime passes on each list its conversation reports: when it opens, during a Turn and between Turns, whenever OpenCode's commands or Skills change. The list holds OpenCode's commands, `compact` and the Skills it found, by name and without saying which are Skills, so every entry is a command, sent as `/name` text, which OpenCode runs (read from the 2.4.5 bundle; GEN-302 slice 6) |
 | `config_option_update` | No item |
 
 Tool text is bounded as for the other adapters.
@@ -439,6 +439,14 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   (`sphyrna-acp::dropped_write`). The runtime forgets all but the 256
   children that ended last, never a working one (`sphyrna-opencode`,
   `only_the_latest_ended_children_are_remembered`).
+
+- Slash menu (slice 6): the list is read from a conversation opened with no
+  prompt and no setting, then closed and deleted, also when no list arrives
+  in time or the read is stopped; every entry is a command, Skills included
+  (`sphyrna-opencode::process`). Through the engine, a draft's menu lists the
+  commands before any Session, and a Session's runtime replaces them with
+  the list it reports during and after a Turn
+  (`the_slash_menu_lists_opencodes_commands_and_follows_its_changes`).
 
 On the assembled app (`pnpm test:native --built --ui-parity --case opencode`,
 2026-12-07), the same peer's `subagent-stop` scenario shows Full access as

@@ -592,6 +592,7 @@ its public entry and the modules listed after it.
 | `subagent` | OpenCode's child sessions: their entries and work, their `agent` background tasks, and ending them all when Stop closes the process (D-76) |
 | `permission_mode` | Full access, the one mode OpenCode offers, and OpenCode's `build` agent (D-76) |
 | `catalog` | The model catalog from `opencode --standalone models` |
+| `command_catalog` | The slash menu's list: read from a conversation opened with no prompt and then removed, and passed on as a runtime's conversation reports it (slice 6) |
 | `compatibility` | OpenCode's version policy and reading `opencode --version` |
 
 **`sphyrna-provider-test-support`** (test providers)

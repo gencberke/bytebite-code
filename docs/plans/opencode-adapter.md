@@ -12,7 +12,8 @@ and in [Probes run for this plan](#probes-run-for-this-plan). Written on
 `main` since 2026-12-07, and slice 2, the checks, followed the same day
 (registered in acceptance builds only at first; see slice 2), then slice 3's
 rows and slice 4, Turns, after which `main.rs` registers the provider, then
-slice 5, learned effort, with Turn usage and the Stop fix.
+slice 5, learned effort, with Turn usage and the Stop fix, then slice 6, the
+slash menu's list.
 
 ## Goal and user outcome
 
@@ -380,6 +381,35 @@ windows: run only the named ones, after saying so.
    [risks](#risks-and-unknowns). Checks: process cases as Antigravity's three
    command-list cases; `pnpm test:engine --suite sphyrna-opencode::process` for the read; `pnpm --dir apps/desktop test:file tests/slash-menu.test.tsx`
    only if the UI changes (it should not).
+
+   Built (2026-12-07). The 2.4.5 bundle settled what the list holds: the
+   catalog's commands (OpenCode's own, the user's and MCP prompts),
+   `compact`, and every Skill OpenCode found, each by name only; a prompt
+   whose text starts with `/name` runs the command, compaction or Skill it
+   names. The list is sent when a conversation is attached (`session/new`
+   and `session/load`) and again whenever the catalog changes (`command`,
+   `skill` and other catalog events), at any time. So `command_catalog.rs`
+   reads it as the plan says (initialize, `session/new` with no servers, the
+   list after the reply, then `session/close` and `session/delete` on every
+   path, 15 s limit, Stop honoured), lists every entry as a command (Skills
+   included, since nothing marks them; no name hidden), and a runtime passes
+   on every list its conversation reports: while settings are applied (the
+   list after `session/new`), during a Turn and between Turns. No engine,
+   contract or UI change. Checks: `sphyrna-opencode::process` (the read
+   removes its conversation and sends no prompt; nothing listed in time and
+   a stopped read still remove it; a runtime reports the opening list and a
+   Turn's change), `sphyrna-opencode::engine_sessions`
+   (`the_slash_menu_lists_opencodes_commands_and_follows_its_changes`: the
+   draft's menu through the engine, then the list a runtime reports between
+   Turns), and the unit test in `command_catalog.rs`. A no-prompt probe of
+   the installed 2.4.5 (2026-12-07, a temp folder, the user's own
+   configuration, a throwaway client outside the repo) saw the list 0.95 s
+   after `session/new`, after its reply: `init`, `review`, `goal`,
+   `automation`, `compact`, then the user's Skills by name, with
+   descriptions; `session/close` and `session/delete` answered `{}`,
+   `session/list` was then empty and the process exited 0. `goal` ("keep
+   working until an objective is met") is listed like the rest; whether it
+   makes OpenCode work on after its prompt, as children do, is not observed.
 7. **Agent endpoint hook** (after GEN-300 slice 2). That slice adds
    `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant {url,
    authorization}>` and the HTTP `McpServer` form to the ACP client; OpenCode
@@ -406,7 +436,7 @@ windows: run only the named ones, after saying so.
    | Worktrees (GEN-74) | Works: provider-neutral; the worktree is the `cwd` | one `sphyrna-opencode::engine_sessions` case in a worktree (engine suites use fake providers, adapter crates hold the engine-plus-peer cases) |
    | Notifications (GEN-41) | Works: driven by Requests and Turn ends | covered by engine notifications cases with any provider; one native check optional |
    | Usage-limit resume (GEN-72) | Unavailable for now: a failed prompt carries the provider's HTTP `status` and `retryAfterMs` (read from the 2.4.2 source), but no quota error was observed, so none is classified as a limit and no Resume is offered | spec line in `limit-recovery.md`; OL7 later if a quota error can be produced |
-   | Slash menu (GEN-75) | Commands work (slice 6); Skills not listed | slice 6 |
+   | Slash menu (GEN-75) | Works (slice 6): commands, `compact` and Skills, all as command rows; no Skill pills | slice 6 |
    | Subagents (GEN-68) | Works (owner, 2026-12-06): child sessions as GEN-68 shows subagents | slice 4b; OpenCode row in `provider-subagents.md` |
    | Activity, archive, window close (GEN-77, GEN-45, GEN-76) | Work: provider-neutral | none beyond slice 4 |
 
@@ -510,7 +540,10 @@ Other risks:
 - **Skills.** The slash menu spec lists no OpenCode Skills, while T3 Code
   reads `.opencode/skills` and `~/.config/opencode/skills` among its generic
   roots. Under D-50 that spec row may need the T3 behavior; that is the slash
-  menu spec's owner's change, not this plan's.
+  menu spec's owner's change, not this plan's. (Slice 6, 2026-12-07:
+  OpenCode 2.4.5 lists its Skills by name among its commands and runs one
+  named by `/name`, so they are offered as command rows; marking them as
+  Skill pills would need folder discovery as for Antigravity.)
 
 ## Design
 
@@ -790,7 +823,7 @@ the rows built, OpenCode was registered in `main.rs` beside Antigravity,
 and slice 5 followed with Turn usage and the Stop fix, and slice 4b with
 OpenCode's subagents. The owner's D-76 (Full access only, Stop ending
 children, background children holding the runtime, a dimmer mark) followed
-the same day. Next: slices 6 and 7.
+the same day. Slice 6, the slash menu's list, followed. Next: slice 7.
 Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
