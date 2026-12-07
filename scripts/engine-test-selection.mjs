@@ -9,6 +9,7 @@ export const engineTestPackages = [
   'sphyrna-acp',
   'sphyrna-antigravity',
   'sphyrna-runtime',
+  'sphyrna-provider',
   'sphyrna-provider-test-support'
 ]
 
