@@ -97,7 +97,9 @@ const SidebarSessionItem = memo(
         <div
           data-session-row-id={session.id}
           data-session-state={
-            session.pendingRequests || row.state === 'background' ? row.state : session.latestTurnStatus
+            session.pendingRequests || session.childRequests || row.state === 'background'
+              ? row.state
+              : session.latestTurnStatus
           }
           data-unread={session.unread}
         >

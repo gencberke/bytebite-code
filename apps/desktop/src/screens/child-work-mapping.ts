@@ -1,6 +1,7 @@
 import { createContext, type ReactNode } from 'react'
 import type { ChildWorkView } from '@/components/session-timeline/child-work-view'
-import type { ApprovalRequest, BackgroundTask, HistoryItem } from '@/generated/contracts'
+import { delegatedChildKind } from '@/components/session-timeline/child-work-wording'
+import type { ApprovalRequest, BackgroundTask, ChildRequests, HistoryItem } from '@/generated/contracts'
 import { elapsedLabel } from './background-task-mapping'
 
 /**
@@ -36,15 +37,31 @@ export function childWaiting(requests: readonly ApprovalRequest[]): Map<string, 
 }
 
 /**
- * `childWaiting` as a key that stays equal while what children wait on does, so an unrelated
- * control update keeps the same map (`childWaitingOf`).
+ * What each delegated child waits on, by its entry (GEN-69): the Requests open in its own Session,
+ * which the parent's summary counts. An approval is what a reader acts on first.
  */
-export function childWaitingKey(requests: readonly ApprovalRequest[]) {
-  return JSON.stringify([...childWaiting(requests)])
+export function delegatedWaiting(children: readonly ChildRequests[] = []): Map<string, 'approval' | 'answer'> {
+  return new Map(children.map((child) => [child.itemId, child.requests > child.questions ? 'approval' : 'answer']))
+}
+
+/**
+ * `childWaiting`, with the delegated children's waits, as a key that stays equal while what
+ * children wait on does, so an unrelated control update keeps the same map (`childWaitingOf`).
+ */
+export function childWaitingKey(requests: readonly ApprovalRequest[], children?: readonly ChildRequests[]) {
+  return JSON.stringify([...childWaiting(requests), ...delegatedWaiting(children)])
 }
 export const childWaitingOf = (key: string): ReadonlyMap<string, 'approval' | 'answer'> => new Map(JSON.parse(key))
 
 const tokens = (count: number) => (count < 1000 ? `${count} tokens` : `${Math.round(count / 1000)}k tokens`)
+
+/** A delegated task's child: its own Session, on its own provider (GEN-69). */
+export function delegatedChild(item: HistoryItem) {
+  const child = item.subagent
+  return child?.origin === 'delegated' && child.childSessionId
+    ? { sessionId: child.childSessionId, provider: child.provider ?? '', taskId: child.taskId }
+    : undefined
+}
 
 /** Whether a child still works: its clock ticks and it counts as active. */
 export const childRunning = (item: HistoryItem) => item.subagent?.state === 'running'
@@ -83,7 +100,7 @@ export function childWorkView(
   return {
     id: item.id,
     title: child.title,
-    role: child.role,
+    role: child.origin === 'delegated' ? delegatedChildKind : child.role,
     state,
     waitingFor: waiting ? context.waitingFor : undefined,
     background: child.background,

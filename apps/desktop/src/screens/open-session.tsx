@@ -53,7 +53,11 @@ export const OpenSession = memo(function OpenSession({
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
   const modelLabel = modelLabelFor(target.instanceId)
   const paging = useSessionPaging(view.timeline, controller, taskRequest)
-  const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
+  // A delegated child's question shows in its parent, where the user follows the child (GEN-69).
+  const questions =
+    conversation?.questions.filter(
+      (request) => request.sessionId === selected || request.parentSessionId === selected
+    ) ?? []
   const block = shownBlock(view.block, !!control)
   return (
     <SessionView

@@ -73,6 +73,23 @@ export function OpenSessionDock({
               </div>
             ))
         : undefined}
+      {/* A delegated child's approval shows in its parent naming the child; it stays the child's (GEN-69). */}
+      {!storageError
+        ? view.childApprovals.map(({ sessionId, request }) => (
+            <div
+              key={request.id}
+              data-request-id={request.id}
+              data-request-session-id={sessionId}
+              data-response-submitted={request.responseSubmitted}
+            >
+              <ApprovalCard
+                request={approvalView(request)}
+                submittingOptionId={request.selectedOption ?? undefined}
+                onChoose={(optionId) => void answer(request.id, optionId, sessionId)}
+              />
+            </div>
+          ))
+        : null}
       {!storageError
         ? questions
             .filter((request) => request.status === 'pending')

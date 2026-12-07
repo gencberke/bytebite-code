@@ -71,7 +71,7 @@ export function OpenSessionTimeline({
   const pendingRequests = view.workEndedUnsaved ? undefined : view.control?.pendingRequests
   const provider = session?.provider ?? ''
   // Keyed by what children wait on, so an unrelated control update keeps every line as it is.
-  const waitingKey = childWaitingKey(pendingRequests ?? [])
+  const waitingKey = childWaitingKey(pendingRequests ?? [], view.workEndedUnsaved ? [] : session?.childRequests)
   const waiting = useMemo(() => childWaitingOf(waitingKey), [waitingKey])
   const navigation = useMemo(
     () => ({

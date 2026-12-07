@@ -271,6 +271,7 @@ export function createRealSessionSource(): SessionSource & {
           if (!closed) conversation.control(undefined, false)
         },
         control: (value) => conversation.control(value, false),
+        childControls: (values, parentSessionId) => conversation.children(values, parentSessionId),
         close: () => {
           if (closed) return
           closed = true

@@ -14,6 +14,10 @@ import { providerMark } from './provider-mapping'
 function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): SessionState {
   if (session.pendingRequests > 0)
     return session.pendingRequests > session.pendingQuestions ? 'needs-approval' : 'needs-answer'
+  // A delegated child's Request is shown and answered in its parent, which waits on it (GEN-69).
+  const children = session.childRequests ?? []
+  if (children.length)
+    return children.some((child) => child.requests > child.questions) ? 'needs-approval' : 'needs-answer'
   if (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') return 'working'
   // A usage limit waits on time, not on a fix (GEN-72).
   if (session.latestTurnStatus === 'failed') return session.limit ? 'limited' : 'failed'

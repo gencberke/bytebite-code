@@ -1,4 +1,4 @@
-import type { ConversationSource, ConversationState } from '../app-source/conversation-source'
+import type { ConversationSource, ConversationState, QuestionRequest } from '../app-source/conversation-source'
 import type { Command, CommandReceipt, EngineEvent, SessionControl, Snapshot } from '../generated/contracts'
 
 type Submission = {
@@ -22,38 +22,62 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     if (!closed) for (const listener of listeners) listener()
   }
 
+  /** The pending questions of one Session's control, as the open Session shows them. */
+  function questionsOf(value: SessionControl, parentSessionId?: string): QuestionRequest[] {
+    return value.pendingRequests.flatMap((request) => {
+      if (request.status !== 'pending' || !request.question) return []
+      // A delegated child's question names the child, as its parent shows it (GEN-69).
+      const childTitle = parentSessionId ? value.summary.title : request.childTitle
+      return [
+        {
+          id: request.id,
+          sessionId: value.sessionId,
+          turnId: request.turnId,
+          questions: request.question.questions,
+          answers: request.question.answers ?? [],
+          status: request.status,
+          submitting: request.question.answers !== null || request.responseSubmitted,
+          uncertain: request.uncertain,
+          canCancel: false,
+          ...(childTitle ? { childTitle } : {}),
+          ...(parentSessionId ? { parentSessionId } : {})
+        }
+      ]
+    })
+  }
+
+  let own: QuestionRequest[] = []
+  let children: QuestionRequest[] = []
+
+  function forget(value: SessionControl) {
+    const pending = new Set(value.pendingRequests.map((request) => request.id))
+    for (const [id, submission] of submissions) {
+      if (submission.sessionId === value.sessionId && submission.sequence < value.sequence && !pending.has(id))
+        submissions.delete(id)
+    }
+  }
+
   function control(value: SessionControl | undefined, notify = true) {
     if (closed) return
     controlSequence = value?.sequence ?? 0
-    if (value) {
-      const pending = new Set(value.pendingRequests.map((request) => request.id))
-      for (const [id, submission] of submissions) {
-        if (submission.sessionId === value.sessionId && submission.sequence < value.sequence && !pending.has(id))
-          submissions.delete(id)
-      }
-    }
+    if (value) forget(value)
+    else children = []
     const latest = value?.latestTurn
+    own = value ? questionsOf(value) : []
     state = {
       progress: latest?.progress ? { [latest.id]: latest.progress } : {},
-      questions: (value?.pendingRequests ?? []).flatMap((request) => {
-        if (request.status !== 'pending' || !request.question || !value) return []
-        return [
-          {
-            id: request.id,
-            sessionId: value.sessionId,
-            turnId: request.turnId,
-            questions: request.question.questions,
-            answers: request.question.answers ?? [],
-            status: request.status,
-            submitting: request.question.answers !== null || request.responseSubmitted,
-            uncertain: request.uncertain,
-            canCancel: false,
-            ...(request.childTitle ? { childTitle: request.childTitle } : {})
-          }
-        ]
-      })
+      questions: [...own, ...children]
     }
     if (notify) publish()
+  }
+
+  /** The open Session's delegated children that wait on a Request (GEN-69). */
+  function childControls(values: SessionControl[], parentSessionId: string | undefined) {
+    if (closed) return
+    for (const value of values) forget(value)
+    children = parentSessionId ? values.flatMap((value) => questionsOf(value, parentSessionId)) : []
+    state = { ...state, questions: [...own, ...children] }
+    publish()
   }
 
   function event(event: EngineEvent) {
@@ -148,6 +172,7 @@ export function createRealConversationSource(submit: (command: Command) => Promi
   return {
     ...source,
     control,
+    children: childControls,
     snapshot,
     event,
     resync,
@@ -155,6 +180,8 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     close() {
       closed = true
       state = { progress: {}, questions: [] }
+      own = []
+      children = []
       listeners.clear()
       submissions.clear()
     }

@@ -11,8 +11,10 @@ export type QuestionRequest = {
   submitting: boolean
   uncertain: boolean
   canCancel: boolean
-  /** The provider subagent that asked, by name (GEN-68). */
+  /** The provider subagent or delegated child that asked, by name (GEN-68, GEN-69). */
   childTitle?: string
+  /** The open Session that shows this question of its delegated child (GEN-69). */
+  parentSessionId?: string
 }
 export type ConversationState = {
   progress: Record<string, TurnProgress>

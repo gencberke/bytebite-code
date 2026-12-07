@@ -53,6 +53,11 @@ export interface SessionConnection {
   select(id?: string): Promise<void>
   /** Adopt the already reconciled control, without another transport read. The caller publishes it. */
   control?(value: SessionControl | undefined): void
+  /**
+   * Adopt the current controls of the open Session's delegated children that wait on a Request
+   * (GEN-69): their questions show in the parent, which `parentSessionId` names.
+   */
+  childControls?(values: SessionControl[], parentSessionId: string | undefined): void
   close(): void
 }
 

@@ -87,6 +87,8 @@ const screenStateAllowed = [
   `${screens}/session-background-tasks.tsx`,
   // A mounted nested history collection holds its cache entry for its lifetime.
   `${screens}/use-history-child.ts`,
+  // A mounted reader of a delegated child's own history holds the child's view for its lifetime (GEN-69).
+  `${screens}/use-delegated-child-history.ts`,
   // A deferred screen chooses once per mount whether its code has arrived, so arriving never remounts it.
   `${screens}/deferred-screen.tsx`
 ]

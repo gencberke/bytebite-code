@@ -10,8 +10,9 @@ import { HistoryEntry } from '@/components/session-timeline/history-content'
 import type { BackgroundTask, HistoryItem } from '@/generated/contracts'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { elapsedLabel } from './background-task-mapping'
-import { SubagentNavigation, childRunning, childWorkView } from './child-work-mapping'
-import { providerDisplayName } from './provider-mapping'
+import { SubagentNavigation, childRunning, childWorkView, delegatedChild } from './child-work-mapping'
+import { ProviderMark } from '@/components/session-list/provider-mark'
+import { providerDisplayName, providerMark } from './provider-mapping'
 import { SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { useSubagentList, type SubagentList } from './use-session-subagents'
 
@@ -86,6 +87,12 @@ function useSubagent(id: string | undefined) {
   return useSyncExternalStore(list.subscribe, () => (id === undefined ? undefined : list.entry(id)))
 }
 
+/** A delegated child shows its own provider's mark; a provider's own child, its Session's (GEN-69). */
+export function childMark(item: HistoryItem, sessionMark: ReactNode): ReactNode {
+  const delegated = delegatedChild(item)
+  return delegated ? <ProviderMark provider={providerMark(delegated.provider)} /> : sessionMark
+}
+
 function useChildLine() {
   const navigation = useContext(SubagentNavigation)
   return { navigation, mark: navigation.providerMark, providerName: providerDisplayName(navigation.provider) }
@@ -110,7 +117,7 @@ export function SubagentLines({ items }: { items: HistoryItem[] }) {
         child,
         selected: navigation.selectedChildId === item.id,
         onSelect: navigation.open ? () => navigation.open?.(item.id) : undefined,
-        providerMark: mark,
+        providerMark: childMark(item, mark),
         elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined
       }
     ]
@@ -152,6 +159,44 @@ export function SubagentEndLine({ taskId, fallback = null }: { taskId: string; f
     <ChildWorkEndLine
       child={child}
       providerMark={mark}
+      selected={navigation.selectedChildId === item.id}
+      onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}
+    />
+  )
+}
+
+/**
+ * The lines that open a delivery Turn (GEN-69): one end line per delegated task whose result it
+ * delivers, each opening its child in the Subagents tab, or `fallback` while none is a known child.
+ */
+export function DelegatedEndLines({ taskIds, fallback = null }: { taskIds: readonly string[]; fallback?: ReactNode }) {
+  const { navigation, providerName } = useChildLine()
+  const list = useContext(SessionSubagents)
+  const key = taskIds.join('\n')
+  const ids = useSyncExternalStore(list.subscribe, () =>
+    idsOf(list.entries(), (item) => !!item.subagent?.taskId && key.split('\n').includes(item.subagent.taskId))
+  )
+  const lines = ids ? ids.split('\n') : []
+  if (!lines.length) return fallback
+  return lines.map((id) => <DelegatedEndLine key={id} id={id} providerName={providerName} navigation={navigation} />)
+}
+
+function DelegatedEndLine({
+  id,
+  providerName,
+  navigation
+}: {
+  id: string
+  providerName: string
+  navigation: ReturnType<typeof useChildLine>['navigation']
+}) {
+  const item = useSubagent(id)
+  const child = item && childWorkView(item, { providerName })
+  if (!item || !child) return null
+  return (
+    <ChildWorkEndLine
+      child={child}
+      providerMark={childMark(item, navigation.providerMark)}
       selected={navigation.selectedChildId === item.id}
       onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}
     />

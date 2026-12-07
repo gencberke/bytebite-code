@@ -82,9 +82,17 @@ export function SidePanelPane({
   )
   const waitingKey = useSyncExternalStore(selectedSession.subscribe, () => {
     const view = selectedSession.read()
-    return childWaitingKey(view.workEndedUnsaved ? [] : (view.control?.pendingRequests ?? []))
+    return view.workEndedUnsaved
+      ? childWaitingKey([])
+      : childWaitingKey(view.control?.pendingRequests ?? [], view.control?.summary.childRequests)
   })
   const waiting = useMemo(() => childWaitingOf(waitingKey), [waitingKey])
+  // A delegated child opens as its own Session, while it still exists (GEN-69).
+  const sessionIds = useSyncExternalStore(controller.frame.subscribe, () => controller.frame.read().sessionIds)
+  const openChildSession = useCallback(
+    (sessionId: string) => (sessionIds.includes(sessionId) ? () => void controller.select(sessionId) : undefined),
+    [controller, sessionIds]
+  )
   const item = changesOpenItem(current)
   const files = workspaceChangesCounts(current)?.files
   const showingChanges = sidePanel.activeTabId === 'changes'
@@ -152,6 +160,8 @@ export function SidePanelPane({
               selectedId={active.childId}
               onSelect={sidePanel.showSubagent}
               onBack={() => sidePanel.showSubagent()}
+              childHistories={controller.childHistories}
+              onOpenSession={openChildSession}
             />
           </SessionBackgroundTasks.Provider>
         )

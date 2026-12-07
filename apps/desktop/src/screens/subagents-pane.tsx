@@ -3,10 +3,12 @@ import type { SessionHistoryState } from '@/app/session-history-state'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { SubagentsPanel, type SubagentListEntry } from '@/components/session-timeline/child-work-panel'
 import { HistoryContent } from '@/components/session-timeline/history-content'
-import { SubagentNavigation, childRunning, childWorkView } from './child-work-mapping'
+import { SubagentNavigation, childRunning, childWorkView, delegatedChild } from './child-work-mapping'
+import { DelegatedChildActivity } from './delegated-child-activity'
+import type { DelegatedChildHistories } from '@/app/delegated-child-histories'
 import { HistorySubagentActivity } from './history-work'
 import { providerDisplayName, providerMark } from './provider-mapping'
-import { ChildElapsed, SessionChildTasks, useChildTasks } from './subagent-lines'
+import { ChildElapsed, SessionChildTasks, childMark, useChildTasks } from './subagent-lines'
 import { useSessionSubagents } from './use-session-subagents'
 
 /**
@@ -20,7 +22,9 @@ export function SubagentsPane({
   waiting,
   selectedId,
   onSelect,
-  onBack
+  onBack,
+  childHistories,
+  onOpenSession
 }: {
   history: SessionHistoryState
   /** The Session's provider, as the engine names it ("Claude"). */
@@ -30,6 +34,10 @@ export function SubagentsPane({
   selectedId?: string
   onSelect(childItemId?: string): void
   onBack(): void
+  /** Where a delegated child's own history is read (GEN-69). */
+  childHistories?: DelegatedChildHistories
+  /** Opens a delegated child's Session; absent for one that no longer exists (GEN-69). */
+  onOpenSession?: (sessionId: string) => (() => void) | undefined
 }) {
   const { entries, error, retry } = useSessionSubagents(history)
   const tasks = useChildTasks(history.scope.sessionId)
@@ -43,13 +51,27 @@ export function SubagentsPane({
   const list: SubagentListEntry[] = entries.flatMap((item) => {
     const child = childWorkView(item, { waitingFor: waiting.get(item.id), task: tasks.get(item.id), providerName })
     if (!child) return []
+    const delegated = delegatedChild(item)
+    // Only the open child reads its work: a delegated child's from its own Session (GEN-69).
+    const activity =
+      item.id !== selectedId ? undefined : delegated ? (
+        childHistories ? (
+          <DelegatedChildActivity
+            histories={childHistories}
+            sessionId={delegated.sessionId}
+            provider={delegated.provider}
+          />
+        ) : undefined
+      ) : (
+        <HistorySubagentActivity history={history} child={item} />
+      )
     return [
       {
         child,
-        providerMark: mark,
+        providerMark: childMark(item, mark),
         elapsed: childRunning(item) ? <ChildElapsed startedAtMs={item.subagent!.startedAtMs} /> : undefined,
-        // Only the open child reads its work.
-        activity: item.id === selectedId ? <HistorySubagentActivity history={history} child={item} /> : undefined
+        activity,
+        onOpenSession: delegated ? onOpenSession?.(delegated.sessionId) : undefined
       }
     ]
   })

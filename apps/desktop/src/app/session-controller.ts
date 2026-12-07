@@ -3,6 +3,7 @@ import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
 import { WorktreeFlow } from './worktree-flow.ts'
 import type {
+  ApprovalRequest,
   Command,
   DraftState,
   Project,
@@ -18,6 +19,8 @@ import type {
   WorkspaceChoice
 } from '../generated/contracts'
 import { SessionHistoryState } from './session-history-state.ts'
+import { ChildRequestControls } from './child-request-controls.ts'
+import { DelegatedChildHistories } from './delegated-child-histories.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
 import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
@@ -109,7 +112,12 @@ export type SelectedSessionView = {
    * its saved status could not be updated (GEN-154).
    */
   workEndedUnsaved: boolean
+  /** The pending approvals of the Session's delegated children, which its dock shows (GEN-69). */
+  childApprovals: ChildApproval[]
 }
+
+/** A delegated child's pending approval as its parent shows it: the child's own Request (GEN-69). */
+export type ChildApproval = { sessionId: string; request: ApprovalRequest }
 
 /** What the composer reads besides its own drafts and attachments. */
 export type ComposerView = {
@@ -166,7 +174,8 @@ export class SessionController {
     timelineRevision: 0,
     latestRequest: 0,
     questionDrafts: {},
-    workEndedUnsaved: false
+    workEndedUnsaved: false,
+    childApprovals: []
   })
   readonly composerView = new ViewStore<ComposerView>({ configuring: false, stopRequested: false })
   private state: SessionControllerState = {
@@ -202,6 +211,9 @@ export class SessionController {
   private stopComposer?: () => void
   private timelineRevision = 0
   private currentHistory?: SessionHistoryState
+  /** The open Session's delegated children that wait on a Request (GEN-69). */
+  private readonly childRequests: ChildRequestControls
+  private childRequestsQueued = false
   private historyAnchor?: string
   private latestRequest = 0
   private historyItemAnchor?: string
@@ -213,6 +225,21 @@ export class SessionController {
     return this.retainedHistoryBudget
   }
   readonly historyReads = new HistoryReadPool()
+  /** The delegated children's own histories, read in the Subagents tab (GEN-69). */
+  readonly childHistories = new DelegatedChildHistories((sessionId, failed) => {
+    const epoch = this.state.snapshot?.epoch
+    if (!epoch || this.closed) return undefined
+    return new SessionHistoryState(
+      this.source.historyReader,
+      epoch,
+      sessionId,
+      this.historyBudget,
+      this.historyReads,
+      () => {},
+      () => {},
+      failed
+    )
+  })
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -221,6 +248,15 @@ export class SessionController {
     this.source = source
     this.platform = platform
     this.composer = new ComposerFlow(source, this.composerContext)
+    this.childRequests = new ChildRequestControls(source.historyReader, this.historyReads, () => {
+      // Published after the change that caused it, never inside a publication.
+      if (this.childRequestsQueued) return
+      this.childRequestsQueued = true
+      queueMicrotask(() => {
+        this.childRequestsQueued = false
+        this.publishChildRequests()
+      })
+    })
     this.worktrees = new WorktreeFlow(source.worktrees)
     this.branches = new BranchFlow(source.branches, (target, checkout) => {
       // The draft's checkout arrives with its next snapshot. Files and Changes of every
@@ -273,6 +309,7 @@ export class SessionController {
           // A Session selected during the renewal read its control before this
           // snapshot; retire that read like the one the gap interrupted.
           this.currentHistory?.disconnect()
+          this.childHistories.reset()
           this.awaitingHistorySnapshot = false
           const selected = this.state.selected
           if (
@@ -286,6 +323,7 @@ export class SessionController {
       },
       event: (event) => {
         const update = event.update
+        this.childHistories.event(event.sequence, update)
         if (update.kind === 'sessionRemoved') this.removed(update.sessionId)
         else if (update.kind === 'worktreeRemoval') {
           const { outcome } = update
@@ -296,11 +334,14 @@ export class SessionController {
           // one, but keeps its drafts for a restore. An archived Session opened to read stays open.
           if (update.kind === 'sessionArchived' && update.sessionId !== this.archivedSelection)
             this.leave(update.sessionId)
+          this.childRequests.event(event.sequence, update)
           this.currentHistory?.event(event.sequence, update)
         }
       },
       resync: () => {
         this.awaitingHistorySnapshot = true
+        this.childRequests.clear()
+        this.childHistories.reset()
         this.currentHistory?.disconnect()
         this.connection?.control?.(undefined)
         this.update({ control: undefined, ...this.conversationUpdate() })
@@ -709,6 +750,9 @@ export class SessionController {
     const work = selected ? workControl?.sessions[selected] : undefined
     const previous = this.selectedSession.read()
     const currentControl = control?.sessionId === selected && control?.epoch === snapshot?.epoch ? control : undefined
+    const children = currentControl?.summary.childRequests?.map((child) => child.sessionId) ?? []
+    this.childRequests.follow(snapshot?.epoch, children)
+    const childControls = this.childRequests.read(children)
     // The stream gap clears actionable controls, but the same frozen transcript still shows saved status.
     const workEndedUnsaved =
       snapshot?.storage?.fault === 'writeFailed' &&
@@ -729,7 +773,12 @@ export class SessionController {
       error: this.composerStatus.error ?? this.actionError,
       block,
       restartContinuation: this.restartContinuation,
-      workEndedUnsaved
+      workEndedUnsaved,
+      childApprovals: childControls.flatMap((child) =>
+        child.pendingRequests
+          .filter((request) => !request.question && request.status === 'pending')
+          .map((request) => ({ sessionId: child.sessionId, request: { ...request, childTitle: child.summary.title } }))
+      )
     })
     const turn = control?.latestTurn ?? undefined
     this.composerView.publish({
@@ -745,6 +794,15 @@ export class SessionController {
       context: turn ? conversation?.progress[turn.id]?.context : undefined,
       block
     })
+  }
+  /** The children's Requests changed: their questions join the conversation, their approvals the dock. */
+  private publishChildRequests() {
+    if (this.closed) return
+    const { control, selected, snapshot } = this.state
+    const current = control?.sessionId === selected && control?.epoch === snapshot?.epoch ? control : undefined
+    const children = current?.summary.childRequests?.map((child) => child.sessionId) ?? []
+    this.connection.childControls?.(current ? this.childRequests.read(children) : [], current?.sessionId)
+    this.update(this.conversationUpdate())
   }
   /** A newer app-wide error replaces the errors of the target in view, so the latest error is the one shown. */
   setError = (error?: string) => {
@@ -1340,13 +1398,14 @@ export class SessionController {
       this.setActionError(target, String(error))
     }
   }
-  answer = async (requestId: string, optionId: string) => {
-    const session = this.state.control?.summary
+  /** Answers an approval of the open Session, or of its delegated child `sessionId` (GEN-69). */
+  answer = async (requestId: string, optionId: string, sessionId?: string) => {
+    const session = sessionId ?? this.state.control?.summary.id
     if (session)
       await this.action({
         kind: 'answerRequest',
         commandId: this.commandId(),
-        sessionId: session.id,
+        sessionId: session,
         requestId,
         optionId
       })
@@ -1357,6 +1416,8 @@ export class SessionController {
     clearTimeout(this.stopTimer)
     this.clearHistory()
     this.composer.close()
+    this.childRequests.close()
+    this.childHistories.reset()
     this.branches.close()
     this.worktrees.close()
     this.stopComposer?.()

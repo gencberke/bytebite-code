@@ -16,7 +16,7 @@ import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
-import { KeptSubagents, SessionSubagentIds, SubagentEndLine } from './subagent-lines'
+import { DelegatedEndLines, KeptSubagents, SessionSubagentIds, SubagentEndLine } from './subagent-lines'
 import { turnChangesView } from './turn-changes-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
@@ -107,6 +107,9 @@ export function HistoryTurn({
                 />
                 {turn.limitContinuation?.automatic ? <PlainNotice>{limitAutomaticOpening}</PlainNotice> : null}
               </>
+            ) : turn.origin === 'provider' && turn.delegatedTaskIds?.length ? (
+              // A delivery Turn names each child whose result it delivers (GEN-69).
+              <DelegatedEndLines taskIds={turn.delegatedTaskIds} fallback={openingNotice} />
             ) : turn.origin === 'provider' && turn.backgroundTaskId ? (
               // A child's end that woke the agent names the child, never a background task (GEN-308).
               <SubagentEndLine
