@@ -139,8 +139,9 @@ Nothing here opens a window.
    model: Codex in Read only and Full access and Antigravity in Manual called
    `capabilities` as their own Session with no Request. Claude Code in Plan
    asked for the tool despite the rule, which the run showed as a Request;
-   the adapter now allows the endpoint's own tools in Plan, verified with
-   the scripted peer only.
+   the adapter now allows the endpoint's own tools in Plan. A second live run
+   in Plan on Claude Haiku 5.5 at medium then completed with 0 Requests, the
+   endpoint answered the call as that Session, and the reply was its id.
 3. **The tools, in three steps.**
    - 3a, reads: `read_session` pages and cuts text within 16 KiB; `wait`
      returns on settlement, at its deadline with work untouched, at once for
@@ -235,8 +236,10 @@ Session, durable, with `replayed`.
   connection slot, is fixed in GEN-309. Before it, Gemini 4 Neon High
   reviewed slice 1 (fixes applied, listed under slice 1), and an advisor
   reviewed the spec and plan at `a938b44b` on 2026-12-06.
-- **Open findings:** none for slice 1. Slice 2: a live Claude Code run in
-  Plan after the Plan allow, and an independent review.
+- **Open findings:** none for slice 1. Slice 2: an independent review, and
+  a refused server entry failing the Turn on Codex and Antigravity (see the
+  spec's endpoint failure modes) where the attachment should go on without
+  the tools.
 
 ## Next step
 

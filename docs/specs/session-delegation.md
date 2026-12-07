@@ -227,11 +227,13 @@ every provider; the endpoint enforces the caller's scope and permission
 ceiling instead (decided on 2026-12-07, below). A call to another server's
 tool still asks as today. A request for one of the app's tools that still
 reaches the app, for example through a user's own deny or ask rule, is shown
-as a normal approval and never overridden.
+as a normal approval and never overridden, with one known departure: in
+Claude Code's Plan mode every such request is allowed, because there it
+cannot be told apart from Plan's own ask (decided on 2026-12-07, below).
 
 | Provider | How | Probe |
 | --- | --- | --- |
-| Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request; the Plan allow was added after that run and is verified with the scripted peer only. |
+| Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request. With the Plan allow added, a second live run in Plan (same model and version) called `capabilities` as its own Session with no Request. |
 | Codex | `default_tools_approval_mode = "approve"` on the server entry. Without it a call asks, and fails in Full access, where the approval policy is never. | In Accept edits (slice 0), and live in Read only and Full access through the app (2026-12-07, GPT-6 Luna at medium), calls ran with no request. |
 | Antigravity | The adapter answers `allow_once` without creating a Request when `toolCall.name` is exactly `mcp_bytebite-code_` followed by one of the endpoint's tool names. | The request carries that name, `kind: other` and options `allow` (`allow_once`) and `deny`. Live in Manual through the app (2026-12-07, Gemini 4 Hydrogen at medium, Antigravity 1.5.25), the call ran with no Request. |
 | OpenCode | As Antigravity, with [GEN-302](https://linear.app/gencberke/issue/GEN-302). | — |
@@ -260,10 +262,35 @@ get its own credential like any new attachment.
 | Target provider unavailable or model unknown | `provider_unavailable` or `model_unavailable` before anything is committed. |
 | Admission refuses | `not_admitted` with its `reason`; nothing committed. |
 | Quit | Credentials revoked, open calls dropped, listener closed; the provider reports a tool error to its model if its Turn is still alive. |
-| Provider ignores or rejects the injected server | The attachment still works without the tools; the adapter records the provider's reason, scrubbed, in the local error log. The Turn is not failed for it. |
+| Provider ignores or rejects the injected server | Intended: the attachment still works without the tools and the Turn is not failed for it. Today (2026-12-07), per provider below; nothing is written to the local error log. |
 | Internal error | `endpoint_error`, retryable; the chat goes on. |
 | Malformed JSON-RPC, oversized or stalled body | JSON-RPC parse error, `413` or `408`; a size or time refusal closes the connection. |
 | A `tools/call` with no `id` | A notification: `202` and nothing runs. |
+
+What happens today when a provider refuses the injected server or cannot
+reach it (from the adapters as built in slice 2):
+
+- **Codex.** The entry is part of `thread/start` or the cold `thread/resume`,
+  which the adapter waits on for up to 15 s. If Codex refuses that request,
+  the attachment fails and the Turn fails with Codex's message, scrubbed.
+  If Codex accepts the entry and then cannot connect, the adapter is not told;
+  the Turn runs on Codex's own handling, without the tools, which has not been
+  probed.
+- **Claude Code.** The first prompt waits up to 15 s for the reply to
+  `mcp_set_servers`. Any reply, success or error, lets the attachment go on;
+  after an error it works without the tools and the user sees nothing. No
+  reply within 15 s, or Claude Code ending first, fails the attachment and the
+  Turn fails with "Claude did not answer the app's agent tools in time" or
+  "Claude ended while receiving the app's agent tools".
+- **Antigravity.** The entry is part of `session/new` or `session/load`,
+  waited on for up to 60 s. A refusal fails the attachment and the Turn fails
+  with "Antigravity could not start a conversation" or "could not reopen this
+  conversation" and the agent's reason, scrubbed; no reply within 60 s fails
+  it the same way. If the agent accepts the entry and then cannot connect,
+  the adapter is not told.
+
+The endpoint is unreachable while a grant exists only in a race with Quit or
+with serving failing: credentials are issued only while the listener serves.
 
 Checkable invariants:
 
@@ -338,6 +365,12 @@ existing rules and informs the owner afterwards), for
   Code has the same Antigravity exposure and does nothing about it. A refused
   origin gets the same `401` with no detail as any other bad credential. Built
   as described under [Origin](#session-credential).
+- **Claude Plan mode.** Plan mode asks for the app's tools past the
+  allowed-tools rule, so there the adapter allows exactly the endpoint's tools
+  itself. A user's own ask rule for those tools cannot be told apart from
+  Plan's ask and is overridden in Plan; this is a known departure from never
+  overriding such a rule, accepted because the endpoint enforces the caller's
+  permission ceiling. Decided by the lead session; the owner is informed.
 
 - Decided on 2026-12-06 (D-72): one local MCP endpoint on the loopback interface serves every provider, with a credential bound to one Session and runtime and revoked on release, as T3 Code does. The owner had disliked MCP as an inefficient kind of tool, and chose it after the measurements. The [measurements](../reference/m2-agent-interface-findings.md) of 2026-12-06: five tools cost at most 725 tokens against a baseline of about 18,000 to 23,000; Claude Code accepts them over the stdio channel the adapter already holds and Codex as dynamic tools on its existing channel, both without a server, a port or a credential; Antigravity launches a stdio server passed at session start; a command-line tool cannot reach the app from Codex's sandbox. A call that waits must return within about a minute and be asked again, because Claude Code stops a call at 60 seconds by default and Antigravity at three minutes ([GEN-300](https://linear.app/gencberke/issue/GEN-300)).
 
