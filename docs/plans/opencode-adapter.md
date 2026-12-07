@@ -225,6 +225,13 @@ windows: run only the named ones, after saying so.
    check:ui`, then the [parity workflow](../workflows/ui-parity.md) against
    `settings/provider-management`, `new-session` (`providerPickerOpen`) and
    `onboarding` fixtures with an OpenCode row.
+
+   Built on 2026-12-07 (`e8fe676b`, `90cbbc06`), except the `main.rs`
+   registration: the UI accepts and shows OpenCode with the mark from T3
+   Code's copy drawn in one color, and the three fixtures carry its row, plus
+   pending `openCodeMissing`, `openCodeOldVersion` and
+   `providerPickerOpenCode`; the rows wait for the owner (checkpoint). Left:
+   register OpenCode in `main.rs` beside Antigravity.
 4. **Turns.** Launch per mode: Manual, Accept edits and Plan with the app's
    asks, the user's own `deny` rules repeated after them (decision A) and
    `agents.plan.permissions` repeating Plan's read-only policy; Full access with no `OPENCODE_CONFIG_CONTENT` (owner,

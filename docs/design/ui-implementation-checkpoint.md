@@ -131,6 +131,18 @@ below that names a retired fixture still holds at its commit. The moved
 states keep their names and wait for owner review on
 [GEN-307](https://linear.app/gencberke/issue/GEN-307).
 
+**OpenCode provider rows (2026-12-07).** OpenCode, with its own mark (owner,
+2026-12-06), is a fourth provider row with no approved reference, waiting for
+the owner on [GEN-302](https://linear.app/gencberke/issue/GEN-302) at
+`90cbbc06`: its row in `settings/provider-management:ready`, `checking`,
+`stale` and `updateChecks`, in `onboarding/onboarding:agentsCheckingFirst`,
+`agentsAllReady`, `agentsOneMissing`, `agentsNoneReady` and
+`agentsNeedsUpdate`, and in the harness strip of
+`new-session/new-session:providerPickerOpen`; and the pending states
+`settings/provider-management:openCodeMissing` and `openCodeOldVersion` and
+`new-session/new-session:providerPickerOpenCode`. The app does not register
+OpenCode yet, so there is no native pair.
+
 **Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
 shows one faint line with inline actions in place of its failure notice, the
 Session row and card show the Usage glyph in the warning tone, and Settings →

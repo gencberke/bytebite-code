@@ -335,6 +335,9 @@ expand the implementation scope above.
   Folded/Open. Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
+  OpenCode shows its own mark rather than a model maker's, monochrome like the
+  others (owner, 2026-12-06); its rows wait for the owner on
+  [GEN-302](https://linear.app/gencberke/issue/GEN-302).
   The compact `settings:providers` and `settings:general` fixtures retired with
   their unused sections (GEN-245); `settings/provider-management` and
   `settings/application-settings:sidebarRows` carry those references.
