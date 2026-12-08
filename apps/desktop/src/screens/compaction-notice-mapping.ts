@@ -12,7 +12,6 @@ export function compactionNoticeView(compaction: Compaction): CompactionNoticeVi
     ...(tokensBefore != null && tokensAfter != null
       ? { tokens: { before: count.format(tokensBefore), after: count.format(tokensAfter) } }
       : {}),
-    ...(compaction.skippedForQueued ? { skippedForQueued: true } : {}),
     ...(compaction.failure ? { reason: compaction.failure } : {}),
     ...(compaction.failureDetail ? { details: compaction.failureDetail } : {})
   }

@@ -30,7 +30,6 @@ const settled: [string, CompactionNoticeView][] = [
   ['Automatic, before the cache expired', compactionNotices.beforeCacheExpires],
   ['Automatic, on return', compactionNotices.onReturn],
   ['Stopped', compactionNotices.stopped],
-  ['Stopped by Send now on a queued message', compactionNotices.skippedForQueued],
   ['Failed, with Details', compactionNotices.failed]
 ]
 

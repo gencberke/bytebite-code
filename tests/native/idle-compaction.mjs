@@ -3,7 +3,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ClaudeApp } from './claude-app.mjs'
-import { exists, until } from './codex-app.mjs'
+import { until } from './codex-app.mjs'
 import { slashRows } from './slash-menu.mjs'
 
 // GEN-73 CP6 on the assembled app, through the scripted Claude peer's `compact` scenario: every
@@ -48,7 +48,6 @@ const notices = (app) =>
 const lastTurnStatus = (app) =>
   app.browser.execute(() => [...document.querySelectorAll('[data-turn-status]')].at(-1)?.dataset.turnStatus)
 const queueTray = (app) => app.browser.$('[data-slot="queued-messages"]')
-const sendNow = (app) => app.browser.$('button[aria-label="Send now, skipping compaction"]')
 const rowState = (app, id) => app.browser.$(`[data-session-row-id="${id}"]`).getAttribute('data-session-state')
 
 /** Waits until the conversation shows `count` notices, the last one in `state`, and returns them. */
@@ -207,7 +206,8 @@ export async function compactionStates(app, { shot, frame }) {
   await queueTray(app).waitForDisplayed({ timeout: 15000 })
   observed.queueRow = await queueTray(app).getText()
   assert.match(observed.queueRow, new RegExp(first), 'the message waits in the queue tray')
-  assert.ok(await sendNow(app).isDisplayed(), 'its Steer reads Send now')
+  // Nothing the queue offers stops a compaction: the message just waits (the owner, 2026-12-08).
+  assert.equal(await queueTray(app).$('button=Steer').isExisting(), false, 'the waiting message offers no Steer')
   observed.rowWhileCompacting = await rowState(app, id)
   assert.notEqual(observed.rowWhileCompacting, 'working', 'an automatic compaction does not show as working')
   await shot(app, 'compaction-return-running')
@@ -224,32 +224,6 @@ export async function compactionStates(app, { shot, frame }) {
   assert.deepEqual(sent.slice(-2), ['/compact', first], 'the compaction ran first, then the message')
   await shot(app, 'compaction-return-completed')
   await rm(join(app.control, 'release-compaction'))
-
-  // Second pass: Send now skips the compaction and the message starts as its own Turn.
-  observed.secondStale = await relaunchStale(app, id, frame)
-  const second = 'Send this one now.'
-  const started = join(app.control, 'compaction-started')
-  await rm(started, { force: true })
-  await submit(app, second)
-  await noticeIn(app, 3, 'running', /^Compacting context…$/)
-  await sendNow(app).waitForDisplayed({ timeout: 15000 })
-  // Send now once Claude compacts, so the skip interrupts a running compaction. (Chosen earlier,
-  // while the runtime still launches, the engine closes it before `/compact` is written.)
-  await until(() => exists(started), 'Claude received the compaction', 30000)
-  const interruptsBefore = (await app.records()).filter(
-    (r) => r.direction === 'out' && r.message?.type === 'control_request' && r.message.request?.subtype === 'interrupt'
-  ).length
-  await sendNow(app).click()
-  observed.skipped = await noticeIn(app, 3, 'stopped', /^Skipped compaction to send a queued message$/)
-  await settledReply(app, second)
-  const interrupts = (await app.records()).filter(
-    (r) => r.direction === 'out' && r.message?.type === 'control_request' && r.message.request?.subtype === 'interrupt'
-  ).length
-  observed.interrupts = interrupts - interruptsBefore
-  assert.equal(observed.interrupts, 1, 'Send now interrupted the compaction once')
-  observed.sentAfterSkip = (await sentTexts(app)).slice(-2)
-  assert.deepEqual(observed.sentAfterSkip, ['/compact', second])
-  await shot(app, 'compaction-skipped')
 }
 
 const approved = ['Design (variant A)', 'Test app']
@@ -260,9 +234,8 @@ const compactionPairs = [
   ['compaction-manual-running', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
   ['compaction-manual-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
   ['compaction-return-running', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
-  ['compaction-return-running', 'attachmentQueue', 'composer/work-control', 'queueOne', pending],
-  ['compaction-return-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root'],
-  ['compaction-skipped', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root']
+  ['compaction-return-running', 'attachmentQueue', 'composer/composer', 'workingQueueWithoutSteer', pending],
+  ['compaction-return-completed', 'timeline', 'session-timeline/compaction-notice', 'noticeA', approved, 'root']
 ]
 export const compactionComparison = {
   fixtures: [...new Map(compactionPairs.map(([, , file, state]) => [`${file}:${state}`, [file, state]])).values()],

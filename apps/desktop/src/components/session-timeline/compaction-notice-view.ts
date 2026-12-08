@@ -8,8 +8,6 @@ export type CompactionNoticeView = {
   trigger: 'manual' | 'onReturn' | 'beforeCacheExpires'
   /** The context before and after, formatted ("29,516"), when the provider reported them. */
   tokens?: { before: string; after: string }
-  /** Stopped because a queued message was sent now (T3 Code's Send now). */
-  skippedForQueued?: boolean
   /** The provider's failure reason, and its raw output for Details. */
   reason?: string
   details?: string

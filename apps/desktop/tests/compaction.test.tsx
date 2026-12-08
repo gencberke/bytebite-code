@@ -75,34 +75,31 @@ test('a compaction Item shows its notice in every state', async () => {
     const state = () => container.querySelector('[data-slot="compaction-notice"]')?.getAttribute('data-state')
     const spinner = () => !!container.querySelector('[data-slot="spinner"]')
 
-    await show(notice({ trigger: 'onReturn', state: 'running', skippedForQueued: false }))
+    await show(notice({ trigger: 'onReturn', state: 'running' }))
     assert.equal(state(), 'running')
     assert.match(container.textContent!, /Compacting context…/)
     const automaticSpinner = spinner()
     // A manual compaction's Turn line already says it works, so its line has no spinner.
-    await show(notice({ trigger: 'manual', state: 'running', skippedForQueued: false }))
+    await show(notice({ trigger: 'manual', state: 'running' }))
     assert.equal(state(), 'running')
     assert.equal(spinner(), false)
     assert.equal(automaticSpinner, true, 'an automatic one has no Turn line and keeps its spinner')
 
     await show(
-      notice({ trigger: 'manual', state: 'completed', tokensBefore: 29516, tokensAfter: 9196, skippedForQueued: false })
+      notice({ trigger: 'manual', state: 'completed', tokensBefore: 29516, tokensAfter: 9196 })
     )
     assert.match(container.textContent!, /Context compacted · 29,516 → 9,196 tokens/)
-    await show(notice({ trigger: 'onReturn', state: 'completed', tokensBefore: 245031, skippedForQueued: false }))
+    await show(notice({ trigger: 'onReturn', state: 'completed', tokensBefore: 245031 }))
     assert.equal(container.textContent, 'Context compacted before sending', 'tokens show only when both are known')
-    await show(notice({ trigger: 'onReturn', state: 'stopped', skippedForQueued: true }))
-    assert.equal(container.textContent, 'Skipped compaction to send a queued message')
     // A restart stops a running compaction with its Turn.
-    await show(notice({ trigger: 'manual', state: 'stopped', skippedForQueued: false }))
+    await show(notice({ trigger: 'manual', state: 'stopped' }))
     assert.equal(container.textContent, 'Context compaction stopped')
     await show(
       notice({
         trigger: 'manual',
         state: 'failed',
         failure: 'Antigravity did not compact the conversation.',
-        failureDetail: 'stopReason: end_turn',
-        skippedForQueued: false
+        failureDetail: 'stopReason: end_turn'
       })
     )
     assert.equal(state(), 'failed')
@@ -125,11 +122,11 @@ test('a compaction notice is a status region only when it was running as it appe
         )
       )
     const role = () => container.querySelector('[data-slot="compaction-notice"]')?.getAttribute('role') ?? null
-    await show(notice({ trigger: 'onReturn', state: 'completed', skippedForQueued: false }), 'read-back')
+    await show(notice({ trigger: 'onReturn', state: 'completed' }), 'read-back')
     assert.equal(role(), null, 'a settled line read back')
-    await show(notice({ trigger: 'onReturn', state: 'running', skippedForQueued: false }), 'live')
+    await show(notice({ trigger: 'onReturn', state: 'running' }), 'live')
     assert.equal(role(), 'status')
-    await show(notice({ trigger: 'onReturn', state: 'completed', skippedForQueued: false }), 'live')
+    await show(notice({ trigger: 'onReturn', state: 'completed' }), 'live')
     assert.equal(role(), 'status', 'its settling is announced')
   })
 })

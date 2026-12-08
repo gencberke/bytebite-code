@@ -54,10 +54,11 @@ type WorkingTurn = Pick<Turn, 'id' | 'status'> & {
   workModes?: Turn['workModes']
   compaction?: Turn['compaction']
 }
-/** A compaction Turn at work: nothing steers into it, and a queued message can skip it (GEN-73). */
+/** A compaction Turn at work: nothing steers into it, and nothing the queue offers stops it (GEN-73). */
 const compacting = (turn: WorkingTurn | undefined) => turn?.status === 'working' && !!turn.compaction
-/** A provider that never steers, or a Turn in Plan, offers no Steer at all. */
-const neverSteers = (obstacle: SteerObstacle) => obstacle.kind === 'provider' || obstacle.kind === 'plan'
+/** A provider that never steers, a Turn in Plan or a compaction offers no Steer at all. */
+const neverSteers = (obstacle: SteerObstacle) =>
+  obstacle.kind === 'provider' || obstacle.kind === 'plan' || obstacle.kind === 'compaction'
 export function steerObstacle(
   control: SessionWorkControl,
   turn: WorkingTurn | undefined,
@@ -90,7 +91,10 @@ export function workControlView(
 ): WorkControlView {
   const active = turn?.status === 'working' || turn?.status === 'stopping'
   const steerable =
-    turn?.status === 'working' && control.providerSteers !== false && turn.workModes?.interactionMode !== 'plan'
+    turn?.status === 'working' &&
+    control.providerSteers !== false &&
+    turn.workModes?.interactionMode !== 'plan' &&
+    !compacting(turn)
   return {
     // The follow-up for an ended background task starts by itself once the Turn ends, so the
     // composer does not list it (owner, 2026-11-27). A paused queue lists it: Resume or Delete
@@ -115,11 +119,8 @@ export function workControlView(
             ? { steerUnavailable: steeringPendingReason, deleteUnavailable: steeringPendingReason, canEdit: false }
             : {}),
           // A provider or Turn that never steers offers no Steer; the note says why when Steer was chosen.
-          ...(obstacle?.kind === 'compaction' ? { sendNow: true } : {}),
-          ...(obstacle && !neverSteers(obstacle) && obstacle.kind !== 'compaction'
-            ? { steerUnavailable: steerObstacleText(obstacle) }
-            : {}),
-          // Send now already offers what a compaction leaves; no note says the message waits.
+          ...(obstacle && !neverSteers(obstacle) ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
+          // Behind a compaction the tray itself shows the message waiting; no note repeats it.
           ...(obstacle && followUp === 'steer' && obstacle.kind !== 'compaction'
             ? { note: queuedInsteadOfSteerNote(obstacle) }
             : {}),
@@ -130,7 +131,7 @@ export function workControlView(
           settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
         }
       }),
-    canSteer: steerable || compacting(turn),
+    canSteer: steerable,
     paused: control.paused,
     pausedReason: control.pausedReason,
     unpaused: control.unpaused,

@@ -8,7 +8,7 @@ export type SteerObstacle =
   | { kind: 'attachments' }
   /** Another message's Steer of this Turn has not settled yet. */
   | { kind: 'steering' }
-  /** Nothing steers into a compaction (GEN-73); a queued message can skip it with Send now. */
+  /** Nothing steers into a compaction (GEN-73); a queued message waits for it to settle. */
   | { kind: 'compaction' }
   | { kind: 'turn' }
 

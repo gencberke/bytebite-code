@@ -209,8 +209,9 @@ test('Resume says it was tried just now when the run and the new pause arrive in
   }
 })
 
-// GEN-73: nothing steers into a compaction; a queued message can skip it on every provider.
-test('while a compaction runs a queued message offers Send now and Enter queues with the reason', async () => {
+// GEN-73: nothing steers into a compaction and nothing the queue offers stops it (the owner,
+// 2026-12-08): on every provider a queued message just waits, with no Steer and no note.
+test('while a compaction runs a queued message offers no Steer and waits', async () => {
   const { workControlView } = await import('../src/screens/work-control-mapping')
   const control = {
     queue: [
@@ -227,19 +228,22 @@ test('while a compaction runs a queued message offers Send now and Enter queues 
     providerSteers: false
   } as unknown as Parameters<typeof workControlView>[0]
   const compacting = { id: 't2', status: 'working', compaction: 'onReturn' } as const
-  const view = workControlView(control, compacting, (id) => id, { followUp: 'steer', providerName: 'Claude Code' })
-  assert.equal(view.canSteer, true)
-  assert.equal(view.messages[0]!.sendNow, true)
-  assert.equal(view.messages[0]!.steerUnavailable, undefined)
-  assert.equal(view.messages[0]!.note, undefined, 'no note says it waits beside Send now')
-  await withTray(async (ui) => {
-    await ui.render(view)
-    await ui.click('Send now, skipping compaction')
-    assert.match(ui.button('Send now, skipping compaction')!.textContent!, /Send now/, 'its name holds its label')
-    assert.deepEqual(ui.steers, ['q1'])
-  })
+  // A provider that steers otherwise (Codex) offers none into a compaction either.
+  for (const providerSteers of [false, true]) {
+    const view = workControlView({ ...control, providerSteers }, compacting, (id) => id, {
+      followUp: 'steer',
+      providerName: 'Codex'
+    })
+    assert.equal(view.canSteer, false, `provider steers: ${providerSteers}`)
+    assert.equal(view.messages[0]!.steerUnavailable, undefined)
+    assert.equal(view.messages[0]!.note, undefined, 'the tray shows it waiting; no note repeats it')
+    await withTray(async (ui) => {
+      await ui.render(view)
+      assert.match(ui.text(), /Where were we\?/)
+      assert.equal(ui.button('Steer'), undefined)
+    })
+  }
   // An ordinary Turn of a provider that never steers offers no Steer at all.
   const ordinary = workControlView(control, { id: 't3', status: 'working' }, (id) => id)
   assert.equal(ordinary.canSteer, false)
-  assert.equal(ordinary.messages[0]!.sendNow, undefined)
 })

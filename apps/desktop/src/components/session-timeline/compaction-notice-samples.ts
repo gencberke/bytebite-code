@@ -13,7 +13,6 @@ export const compactionNotices = {
   },
   onReturn: { state: 'completed', trigger: 'onReturn', tokens: { before: '245,031', after: '41,207' } },
   stopped: { state: 'stopped', trigger: 'manual' },
-  skippedForQueued: { state: 'stopped', trigger: 'onReturn', skippedForQueued: true },
   failed: {
     state: 'failed',
     trigger: 'manual',
