@@ -941,8 +941,8 @@ comparison above. Each gets its rules in the spec with its slice.
   task, steered into the working Turn by the same push or opening a Turn,
   and the call does not wait for the parent to read it (the tenth round).
   It gives progress no native flow offers. A child at a narrower
-  permission level than its parent is still refused by the ceiling every
-  sender meets.
+  permission level than its parent may send it too (owner, 2026-12-08);
+  the ceiling holds for every other target.
 - **Results by size.** Built: a result over 4,000 bytes is pushed as its
   first 3,000 and last 1,000 bytes around a line that names what was left
   out, and `task_status` returns the whole of it.

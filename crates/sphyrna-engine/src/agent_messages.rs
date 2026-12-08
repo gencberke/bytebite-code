@@ -257,7 +257,8 @@ impl Engine {
 
     /// How the message goes in, and whether the caller may send it there:
     /// the target's permission level and interaction mode for that work may
-    /// not be wider than the caller's.
+    /// not be wider than the caller's, unless the target is the parent that
+    /// delegated the caller.
     fn disposition(
         &self,
         state: &mut State,
@@ -321,10 +322,16 @@ impl Engine {
         let target_plan = target_modes
             .as_ref()
             .is_some_and(|modes| modes.interaction_mode == InteractionMode::Plan);
-        if wider(
-            permission_level(state, instance, target_modes.as_ref()),
-            caller_level(state, &scope.provider_instance, caller_modes),
-        ) || (caller_plan && !target_plan)
+        // A delegated child reports to the parent that delegated it whatever
+        // their levels (owner, 2026-12-08): the parent takes its result the
+        // same way, and the message goes in marked as the task's, not as
+        // work the user sent.
+        let report = parent_of(state, scope).is_ok_and(|parent| parent == target);
+        if !report
+            && (wider(
+                permission_level(state, instance, target_modes.as_ref()),
+                caller_level(state, &scope.provider_instance, caller_modes),
+            ) || (caller_plan && !target_plan))
         {
             return Err(AgentCallError::new(
                 AgentErrorCode::PermissionEscalationDenied,

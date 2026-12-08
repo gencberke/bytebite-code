@@ -63,7 +63,7 @@ export class DelegationPushApp extends DelegationApp {
   }
   async open() {
     await super.open()
-    // No narrower level: a child below its parent's level may not message it.
+    // At its parent's level: the `text` scenario asks for nothing.
     await writeFile(
       join(this.control, 'delegate.json'),
       JSON.stringify({ brief, title, provider_instance: 'claude', model: 'haiku' })

@@ -480,9 +480,12 @@ where the rules above leave a detail open:
   refuses it as `invalid_request` for a caller that is no delegated child;
   the child's introduction names it
   ([what an agent is told](#what-an-agent-is-told-about-where-it-runs)).
-  Not changed: the permission ceiling (a child working at a narrower level
-  than its parent is refused, as any such sender), and a queued message of
-  a child that the user steers by hand, which goes as written.
+  The permission ceiling does not hold for this one target (owner,
+  2026-12-08): a child at a narrower level or in Plan may message the
+  parent that delegated it, as its result reaches that parent anyway and
+  the message goes in marked as the task's; every other Session stays
+  capped. Not changed: a queued message of a child that the user steers by
+  hand, which goes as written.
 - **A new task on a settled child** (GEN-69; `follow_up_task`). The
   message that starts a Turn on the caller's own child, while no task of
   that child runs, commits the task with that Turn: the task record, its
@@ -1199,7 +1202,9 @@ GEN-301's rules are those of `send_message` above. In addition:
   widens; a caller in Plan has the narrowest level (decided on 2026-12-07).
 - **Mutating another Session is capped by the caller's level.** `send_message`
   and `stop_session` refuse a target wider than the caller, and so do
-  `task_cancel` and `task_answer` for a task's child.
+  `task_cancel` and `task_answer` for a task's child. One exception (owner,
+  2026-12-08): a delegated child's `send_message` to the parent that
+  delegated it passes whatever their levels.
 - **An agent allows no more than it could do itself.** The parent's agent
   may deny a child's approval ([`task_answer`](#taskanswer)) and allow it
   once only while its own Turn is at full access outside Plan; otherwise

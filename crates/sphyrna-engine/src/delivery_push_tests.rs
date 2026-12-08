@@ -1199,6 +1199,55 @@ async fn a_running_childs_message_reaches_its_parent_as_the_apps_marked_text() {
     );
 }
 
+/// A child working at a narrower level than its parent still reports to it
+/// (owner, 2026-12-08); the ceiling holds for every other Session.
+#[tokio::test]
+async fn a_narrower_child_may_message_the_parent_that_delegated_it() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture
+        .session_in("full", "hold:steerable wide parent")
+        .await;
+    fixture.steerable(&parent).await;
+    let task = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                permission_level: Some("safe".into()),
+                ..titled("hold:narrow child", "Child")
+            },
+        )
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:narrow child"]).await;
+    let child = fixture.script.token("hold:narrow child");
+
+    let sent = fixture
+        .send(&child, send_call("parent", "Halfway.", None))
+        .await
+        .unwrap();
+    assert_eq!(sent.session_id, parent);
+    fixture.until_pushes(1).await;
+    assert!(
+        fixture.pushes()[0].contains(&format!(
+            "Delegated task {} (Child) says:\nHalfway.",
+            task.task_id
+        )),
+        "{:?}",
+        fixture.pushes()
+    );
+
+    // Any other wider Session stays out of the child's reach.
+    let (wide, _) = fixture.session_in("full", "hold:wide other").await;
+    let refused = fixture
+        .send(&child, send_call(&wide, "widen", None))
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("PermissionEscalationDenied"),
+        "{refused:?}"
+    );
+}
+
 /// A child's long message is pushed as its head and tail, with where the
 /// whole of it is read.
 #[tokio::test]

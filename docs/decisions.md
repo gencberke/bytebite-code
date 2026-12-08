@@ -1836,3 +1836,6 @@ result, and proposed that an agent know where it runs:
   a message to one's own child whose task ended starts a new task there
   with the child's context kept, and a running child's message to its
   parent rides the push as the app's own text naming the task.
+- **A child may always message its parent** (owner, 2026-12-08): the
+  permission ceiling on `send_message` does not hold for a delegated
+  child's message to the parent that delegated it, whatever their levels.
