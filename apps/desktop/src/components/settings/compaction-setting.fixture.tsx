@@ -1,13 +1,15 @@
 // Settings → General's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md, "What is
-// visible") in the Sessions group after "Resume after usage limits"; the group here shows that row
-// for placement only. The note under "Before the cache expires" follows open question 1.
+// visible") in the Sessions group between "Resume after usage limits" and "Messages sent while the
+// agent works", its neighbours as the General page shows them, for placement only. "Before the cache
+// expires" is not offered until it is built (slice 5).
 import { useState, type ReactNode } from 'react'
 import { Switch } from '@/components/ui/switch'
+import { modKeyLabel } from '@/lib/platform-keys'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { appSettingsPages } from './application-settings-samples'
 import { CompactIdleSessionsRow, type IdleCompactionView } from './compaction-setting'
 import { SettingsPage } from './settings-page'
-import { SettingsGroup, SettingsRow } from './settings-rows'
+import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
 
 type Mode = IdleCompactionView
 
@@ -30,10 +32,27 @@ function General({ mode }: { mode: Mode }) {
   return (
     <Page>
       <SettingsGroup title="Sessions">
-        <SettingsRow label="Resume after usage limits">
-          <Switch aria-label="Resume after usage limits" />
+        <SettingsRow
+          label="Resume after usage limits"
+          description="Continue a session once when its usage limit resets. You can cancel it in each session."
+        >
+          <Switch aria-label="Resume after usage limits" checked />
         </SettingsRow>
         <CompactionRow mode={mode} />
+        <SettingsRow
+          label="Messages sent while the agent works"
+          description={`Queue them for the next turn or steer the current one. Press ${modKeyLabel}Enter to do the other for one message.`}
+        >
+          <SettingsChoice
+            label="Messages sent while the agent works"
+            value="queue"
+            choices={[
+              { value: 'queue', label: 'Queue' },
+              { value: 'steer', label: 'Steer' }
+            ]}
+            onValueChange={() => {}}
+          />
+        </SettingsRow>
       </SettingsGroup>
     </Page>
   )
@@ -41,12 +60,6 @@ function General({ mode }: { mode: Mode }) {
 
 /** The default, When you return. */
 export const compactIdleSessions = defineFixture({ width: 960, render: () => <General mode="onReturn" /> })
-
-/** Before the cache expires chosen: Codex and Antigravity fall back to When you return. */
-export const compactIdleSessionsBeforeExpiry = defineFixture({
-  width: 960,
-  render: () => <General mode="beforeCacheExpires" />
-})
 
 /** Never: only the user's own /compact compacts. */
 export const compactIdleSessionsNever = defineFixture({ width: 960, render: () => <General mode="off" /> })

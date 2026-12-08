@@ -155,34 +155,44 @@ test('an automatic compaction leaves the Session row as the Turn before it left 
   assert.equal(sessionRow(session({ latestTurnStatus: 'working', latestTurnCompaction: 'manual' })).state, 'working')
 })
 
-// GEN-73: Settings → General's "Compact idle sessions" saves the chosen mode.
-test('Compact idle sessions shows the saved mode and saves a new one', async () => {
+// GEN-73: Settings → General's "Compact idle sessions" saves the chosen mode. "Before the cache
+// expires" is not built (slice 5), so it is not offered, and a saved one shows as what it does.
+test('Compact idle sessions offers what is built and shows a saved mode as it behaves', async () => {
   await withDom(async (React, root, container) => {
     const { ApplicationSettings } = await import('../src/components/settings/application-settings')
+    const { applicationSettingsView } = await import('../src/screens/settings-mapping')
     const chosen: string[] = []
     const render = (idleCompaction: 'onReturn' | 'beforeCacheExpires' | 'off') =>
       React.act(async () =>
         root.render(
           <ApplicationSettings
-            view={{ autoContinue: false, idleCompaction, save: { status: 'saved' } }}
+            view={{
+              ...applicationSettingsView({
+                draft: { idleCompaction },
+                load: { status: 'loaded' }
+              } as unknown as Parameters<typeof applicationSettingsView>[0]),
+              autoContinue: false,
+              save: { status: 'saved' }
+            }}
             onAutoContinue={() => {}}
             onIdleCompaction={(value) => chosen.push(value)}
           />
         )
       )
     await render('onReturn')
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Compact idle sessions"]')!
-    assert.equal(select.value, 'onReturn')
+    const select = () => container.querySelector<HTMLSelectElement>('select[aria-label="Compact idle sessions"]')!
+    assert.equal(select().value, 'onReturn')
     assert.deepEqual(
-      [...select.options].map((option) => option.textContent),
-      ['When you return', 'Before the cache expires', 'Never']
+      [...select().options].map((option) => option.textContent),
+      ['When you return', 'Never']
     )
+    assert.match(container.textContent!, /OpenCode sessions are not compacted\./)
     await React.act(async () => {
-      select.value = 'off'
-      select.dispatchEvent(new window.Event('change', { bubbles: true }))
+      select().value = 'off'
+      select().dispatchEvent(new window.Event('change', { bubbles: true }))
     })
     assert.deepEqual(chosen, ['off'])
     await render('beforeCacheExpires')
-    assert.match(container.textContent!, /Codex and Antigravity compact when you return/)
+    assert.equal(select().value, 'onReturn', 'a saved Before the cache expires compacts when you return')
   })
 })

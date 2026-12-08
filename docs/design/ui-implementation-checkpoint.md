@@ -224,9 +224,11 @@ notice and no Compact/Keep choice on the composer (D-78); `noticeB` and
 owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73), are
 `session-timeline/compaction-notice:noticeA` (Stop only in the composer) and
 `noticeNarrow`, drawn by `CompactionNotice`, and
-`settings/compaction-setting:compactIdleSessions`,
-`compactIdleSessionsBeforeExpiry` and `compactIdleSessionsNever`, drawn by
-`CompactIdleSessionsRow`. The app wires both: the timeline maps every
+`settings/compaction-setting:compactIdleSessions` and
+`compactIdleSessionsNever`, drawn by `CompactIdleSessionsRow`
+(`compactIdleSessionsBeforeExpiry` was removed on 2026-12-08 with the
+option until slice 5 is built; its neighbour rows show the General page's
+current rows). The app wires both: the timeline maps every
 compaction Item onto the notice and Settings → General shows the row. While a
 compaction runs, the queue tray's Steer on a queued message reads Send now,
 a copy change on the existing row with no fixture of its own. Pictures of the

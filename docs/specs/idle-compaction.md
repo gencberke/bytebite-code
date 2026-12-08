@@ -3,7 +3,8 @@
 Status: draft; slices 1 to 4 built, owner review pending ([GEN-73](https://linear.app/gencberke/issue/GEN-73)): manual
 compaction on Codex, Claude Code and Antigravity, the notice in every state, When you return on
 all three, and the setting. Before the cache expires (slice 5) and the native and live cases
-(slice 6) are not built; see the [build outline](#build-outline).
+(slice 6) are not built; see the [build outline](#build-outline). Until slice 5 the setting
+offers When you return and Never only.
 
 Sources: inventory row O17, [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
 [D-51](../decisions.md#d-51-queued-work-pauses-on-stop-and-recovery),
@@ -57,7 +58,7 @@ threshold, and summarising history in the app.
 | Compaction Item | The compaction's notice in its Turn (`Item.compaction`, `crates/sphyrna-contracts/src/compaction.rs`): trigger, state (`running`, `completed`, `failed`, `stopped`), the context tokens before and after when they are known, the provider's failure reason and output, and whether Send now skipped it. Saved with the Turn; unfinished until its Turn ends. |
 | Compaction Turn | An ordinary Turn with its trigger (`Turn.compaction`). A `manual` Turn has the user's message (`/compact`, with Claude's optional instructions after it) shown as typed, then the compaction Item. An automatic Turn is started by the app (origin `provider`) and has no user message; the compaction Item opens it. |
 | Context usage | Already reported per Turn: tokens used and the window (`TurnContextUsage`, `crates/sphyrna-contracts/src/turn_progress.rs:113`). Added for Claude Code: the prompt-cache lifetime of the Turn's last model request (one hour or five minutes) and that request's start time, which give the cache expiry. |
-| Setting | `general.idleCompaction`: `onReturn` (When you return, the default), `beforeCacheExpires` (Before the cache expires) or `off` (Never). Saved with the other settings ([settings storage](settings-storage.md#defined-keys)). Until slice 5, `beforeCacheExpires` behaves as `onReturn` on every provider. |
+| Setting | `general.idleCompaction`: `onReturn` (When you return, the default), `beforeCacheExpires` (Before the cache expires) or `off` (Never). Saved with the other settings ([settings storage](settings-storage.md#defined-keys)). Until slice 5, `beforeCacheExpires` behaves as `onReturn` on every provider, and the setting neither offers it nor shows it: a saved one reads as When you return. The stored key keeps all three values. |
 | Compaction timer | For `beforeCacheExpires` only: one per Session, in memory, keyed by the completed Turn it was set for. Not saved: a restart drops waiting timers, as in T3 Code. |
 
 ## Per provider
@@ -243,7 +244,7 @@ are exercised with reported usage, not real long conversations.
 | Surface | Built as |
 | --- | --- |
 | Compaction in the conversation | Variant A, the owner's choice (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`): one faint line in every state but failed. Running: "Compacting context…", with a spinner unless the Turn line already says it works (a manual Turn). Completed: "Context compacted", "Context compacted before sending" (on return) or "Context compacted before the cache expired", followed by "· 29,516 → 9,196 tokens" when both counts are known. Stopped: "Context compaction stopped", or "Skipped compaction to send a queued message". Failed: the toned notice "Context compaction failed" with the reason and Details. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A line seen running is a status region, so its settling is announced; a settled line read back from history is not. |
-| Setting "Compact idle sessions" | Settings → General, Sessions group, after "Resume after usage limits" (`settings/compaction-setting:*`): the select row with T3 Code's description and the options When you return, Before the cache expires and Never; under Before the cache expires, the note that only Claude Code reports when its cache expires. |
+| Setting "Compact idle sessions" | Settings → General, Sessions group, after "Resume after usage limits" (`settings/compaction-setting:*`): the select row with T3 Code's description, "When to compact an idle session over 200,000 tokens: when you return, or never. OpenCode sessions are not compacted.", and the options When you return and Never. Before the cache expires, with T3 Code's words and the note that only Claude Code reports when its cache expires, joins them once slice 5 is built. |
 | A message waiting behind a compaction | The existing queue tray: the message waits there; its Steer reads Send now (named "Send now, skipping compaction") and skips the compaction, on every provider; the row adds no note that the message waits, since Send now is the way past it. No Compact/Keep choice and no change to Send (D-78). |
 | `/compact` in the slash menu | The provider's own entries; Codex's row from the operation table (`slash-menu.md`), with the refusal removed. |
 | Held queue after a failed compaction | The existing held-queue tray with its reason, "Compaction failed". |
@@ -262,8 +263,11 @@ are exercised with reported usage, not real long conversations.
 4. **When you return on Codex and Antigravity.** Built on the lead's choice
    for open question 1.
 5. **Before the cache expires (CP4).** Not built: Claude's cache lifetime in
-   the adapter (after Probe C2) and timers in memory. Until then the option is
-   saved and shown, and behaves as When you return on every provider.
+   the adapter (after Probe C2) and timers in memory. Not buildable before
+   C2: the scripted peer sends no `cache_creation` split and the findings
+   only report it, unverified on the adapter's stream (checked 2026-12-08).
+   Until then the option is not offered, and a value saved earlier behaves
+   and shows as When you return.
 6. **Native and live cases** CP6, CPL1–CPL3 and
    [testing-native](../testing-native.md). Not built.
 
@@ -297,7 +301,8 @@ Routine choices:
 Following T3 Code or existing rules (for the owner's information):
 
 - Three modes, When you return by default, Before the cache expires and
-  Never; Before the cache expires only on Claude Code (D-50).
+  Never; Before the cache expires only on Claude Code (D-50), offered once
+  built.
 - The 200,000-token floor, the two-minute lead before cache expiry, the
   one-hour and five-minute lifetimes from `cache_creation`, and the 70-minute
   fallback for an unknown lifetime.

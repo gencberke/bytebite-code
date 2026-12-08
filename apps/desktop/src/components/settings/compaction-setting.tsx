@@ -1,15 +1,14 @@
 // Settings → General's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md), the select
 // row recipe of Default permissions. The label, description and options are the spec's (after
-// T3 Code).
+// T3 Code). T3 Code's "Before the cache expires" is offered once it is built (slice 5).
 import { NativeSelect } from '@/components/ui/native-select'
 import { SettingsRow } from './settings-rows'
 
-/** `general.idleCompaction`: when the app compacts an idle Session over 200,000 tokens. */
-export type IdleCompactionView = 'onReturn' | 'beforeCacheExpires' | 'off'
+/** `general.idleCompaction` as offered: when the app compacts an idle Session over 200,000 tokens. */
+export type IdleCompactionView = 'onReturn' | 'off'
 
 const modes: { value: IdleCompactionView; label: string }[] = [
   { value: 'onReturn', label: 'When you return' },
-  { value: 'beforeCacheExpires', label: 'Before the cache expires' },
   { value: 'off', label: 'Never' }
 ]
 
@@ -23,19 +22,7 @@ export function CompactIdleSessionsRow({
   return (
     <SettingsRow
       label="Compact idle sessions"
-      description={
-        <>
-          <span className="block">
-            When to compact an idle session over 200,000 tokens: when you return, just before its prompt cache expires,
-            or never.
-          </span>
-          {value === 'beforeCacheExpires' ? (
-            <span className="mt-1 block">
-              Only Claude Code reports when its cache expires; Codex and Antigravity compact when you return.
-            </span>
-          ) : null}
-        </>
-      }
+      description="When to compact an idle session over 200,000 tokens: when you return, or never. OpenCode sessions are not compacted."
     >
       <NativeSelect
         aria-label="Compact idle sessions"

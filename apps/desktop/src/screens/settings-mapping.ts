@@ -103,7 +103,9 @@ export function applicationSettingsView(
     autoContinue: draft.autoContinue,
     autoResumeLimited: draft.autoResumeLimited,
     followUpBehavior: draft.followUpBehavior,
-    idleCompaction: draft.idleCompaction,
+    // Before the cache expires is not built (GEN-73 slice 5): a saved one behaves, and shows, as When you return.
+    idleCompaction:
+      draft.idleCompaction === undefined ? undefined : draft.idleCompaction === 'off' ? 'off' : 'onReturn',
     editor: draft.editor,
     fileLinkTarget: draft.fileLinkTarget,
     defaultPermission: draft.defaultPermission === undefined ? undefined : (draft.defaultPermission ?? 'provider'),

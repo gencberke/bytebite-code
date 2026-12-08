@@ -139,8 +139,8 @@ Turn line already says so) and the tokens when reported; a failure is the
 toned notice with Details. An automatic compaction is its notice alone,
 without a Turn line. Stop stays in the composer
 (`session-timeline/compaction-notice`). Settings → General's Sessions group
-has "Compact idle sessions", a select row with When you return, Before the
-cache expires and Never (`settings/compaction-setting`).
+has "Compact idle sessions", a select row with When you return and Never;
+Before the cache expires is offered once built (`settings/compaction-setting`).
 
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The active tab uses text tone. New tab opens the Open page, which offers Changes with its file and line counts when known and Files with the workspace folder name. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
