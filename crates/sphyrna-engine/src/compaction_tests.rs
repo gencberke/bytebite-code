@@ -367,9 +367,11 @@ async fn a_message_waits_behind_a_compaction_and_never_steers_into_it() {
     );
 }
 
-// CP2: Send now on a queued message skips the compaction without holding the queue.
+// CP2: nothing the queue offers stops a compaction: Steer on a queued message
+// is refused, and the messages start in order once it completes (the owner's
+// decision of 2026-12-08).
 #[tokio::test]
-async fn send_now_skips_the_compaction_and_starts_the_message() {
+async fn a_queued_message_never_stops_the_compaction_and_starts_after_it() {
     let f = Fixture::new(30_000).await;
     f.peer.next(Step::Hold);
     assert!(f.send("compact", "/compact").accepted);
@@ -385,14 +387,23 @@ async fn send_now_skips_the_compaction_and_starts_the_message() {
         expected_provider_instance: f.summary().provider_instance,
         message_id: second,
     });
-    assert!(receipt.accepted, "{receipt:?}");
-    f.turn_settled(3).await;
-    let notice = f.notice(&compaction.id);
-    assert_eq!(notice.state, CompactionState::Stopped);
-    assert!(notice.skipped_for_queued);
     assert_eq!(
-        f.peer.texts()[2..],
-        ["Second queued.".to_string(), "First queued.".to_string()]
+        receipt.error.as_deref(),
+        Some(compaction::STEER_REFUSAL),
+        "{receipt:?}"
+    );
+    assert_eq!(f.latest().status, TurnStatus::Working);
+    assert_eq!(f.summary().queue.entries.len(), 2);
+    f.peer.0.release.notify_one();
+    f.turn_settled(3).await;
+    assert_eq!(f.notice(&compaction.id).state, CompactionState::Completed);
+    assert_eq!(
+        f.peer.texts()[1..],
+        [
+            "/compact".to_string(),
+            "First queued.".to_string(),
+            "Second queued.".to_string()
+        ]
     );
     assert!(!f.summary().queue.paused);
 }

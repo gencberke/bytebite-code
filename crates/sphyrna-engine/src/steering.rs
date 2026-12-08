@@ -51,25 +51,18 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        // Nothing steers into a compaction; Send now on a queued message skips
-        // it instead (GEN-73).
+        // Nothing steers into a compaction, nor stops it for a queued message:
+        // the message waits until the compaction settles (GEN-73, the owner's
+        // decision of 2026-12-08).
         if session.summary.provider_instance == provider_instance
-            && let Some(turn) = session
+            && session
                 .detail
                 .turns
                 .last()
-                .filter(|turn| turn.id == turn_id && turn.compaction.is_some())
+                .is_some_and(|turn| turn.id == turn_id && turn.compaction.is_some())
         {
-            return match input {
-                SteerInput::Draft(..) => {
-                    receipt.error = Some(super::compaction::STEER_REFUSAL.into());
-                    None
-                }
-                SteerInput::Queued(message_id) => {
-                    let turn = turn.clone();
-                    self.skip_compaction(state, receipt, changes, session_id, &turn, &message_id)
-                }
-            };
+            receipt.error = Some(super::compaction::STEER_REFUSAL.into());
+            return None;
         }
         // `/compact` never steers: it waits in the queue for the Turn to end.
         if let SteerInput::Draft(text, skills) = &input

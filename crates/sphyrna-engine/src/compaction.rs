@@ -5,9 +5,9 @@
 use super::session_state::SessionState;
 use super::{Effect, Engine, State, id};
 use sphyrna_contracts::{
-    COMPACTION_FLOOR_TOKENS, CommandReceipt, Compaction, CompactionState, CompactionTrigger,
-    EntityUpdate, IDLE_COMPACTION_SETTING_KEY, IdleCompaction, Item, ItemKind, QueuedMessage,
-    SkillSelection, Turn, TurnStatus,
+    COMPACTION_FLOOR_TOKENS, Compaction, CompactionState, CompactionTrigger, EntityUpdate,
+    IDLE_COMPACTION_SETTING_KEY, IdleCompaction, Item, ItemKind, QueuedMessage, SkillSelection,
+    Turn, TurnStatus,
 };
 
 /// The message an automatic compaction sends.
@@ -159,8 +159,6 @@ pub(super) enum Hold {
     Ordinary,
     /// Held with this reason.
     Reason(&'static str),
-    /// Left to run: the user sent a queued message now.
-    Run,
 }
 
 /// Settle a compaction Turn as it ends: a completion the provider never
@@ -177,9 +175,6 @@ pub(super) fn settle(turn: &mut Turn, item: Option<&Item>, reason: Option<&str>)
         turn.status = TurnStatus::Failed;
         turn.error = Some(UNCONFIRMED.into());
     }
-    let skipped = compaction
-        .as_ref()
-        .is_some_and(|compaction| compaction.skipped_for_queued);
     // The context after is only ever the provider's own figure (`confirmed`):
     // the compaction Turn's reported usage is the compaction request's, not
     // what is left (live Codex, GEN-73 CPL1), so none is taken from it here.
@@ -207,7 +202,6 @@ pub(super) fn settle(turn: &mut Turn, item: Option<&Item>, reason: Option<&str>)
         TurnStatus::Completed => Hold::Ordinary,
         _ if limited => Hold::Reason(super::limit_recovery::HOLD_REASON),
         TurnStatus::Failed => Hold::Reason(HOLD_REASON),
-        _ if skipped => Hold::Run,
         _ => Hold::Ordinary,
     };
     Settled {
@@ -257,66 +251,6 @@ impl Engine {
             changes.push(EntityUpdate::ItemChanged { session_id, item });
         }
         (turn_id, started.effect)
-    }
-
-    /// Send now on a queued message while a compaction runs: the compaction
-    /// stops without holding the queue and the message, moved to the front,
-    /// starts as its own Turn (T3 Code).
-    pub(super) fn skip_compaction(
-        &self,
-        state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
-        session_id: String,
-        turn: &Turn,
-        message_id: &str,
-    ) -> Option<Effect> {
-        let session = state.sessions.get(&session_id)?;
-        let Some(position) = session
-            .summary
-            .queue
-            .entries
-            .iter()
-            .position(|entry| entry.id == message_id)
-        else {
-            receipt.error = Some("Queued message not found or already dispatched".into());
-            return None;
-        };
-        if turn.status != TurnStatus::Working {
-            receipt.error = Some("This compaction is already stopping".into());
-            return None;
-        }
-        if let Some(live) = state.live(&session_id) {
-            live.revoke_writes();
-        }
-        let mut summary = session.summary.clone();
-        let entry = summary.queue.entries.remove(position);
-        summary.queue.entries.insert(0, entry);
-        summary.queue.paused = false;
-        summary.queue.pause_reason = None;
-        summary.latest_turn_status = TurnStatus::Stopping;
-        summary.steerable_turn_id = None;
-        let mut stopping = turn.clone();
-        stopping.status = TurnStatus::Stopping;
-        if let Some(mut item) = notice(session, &turn.id).cloned()
-            && let Some(compaction) = item.compaction.as_mut()
-        {
-            compaction.skipped_for_queued = true;
-            changes.push(EntityUpdate::ItemChanged {
-                session_id: session_id.clone(),
-                item,
-            });
-        }
-        changes.extend([
-            EntityUpdate::TurnChanged {
-                session_id: session_id.clone(),
-                turn: stopping,
-            },
-            EntityUpdate::SessionChanged { session: summary },
-        ]);
-        receipt.accepted = true;
-        receipt.turn_id = Some(turn.id.clone());
-        Some(Effect::Interrupt { session_id })
     }
 }
 

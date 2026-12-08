@@ -779,7 +779,6 @@ impl Engine {
                     None => super::compaction::Hold::Ordinary,
                 };
                 match hold {
-                    super::compaction::Hold::Run => {}
                     super::compaction::Hold::Reason(reason) => {
                         summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
                     }

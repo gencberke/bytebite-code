@@ -428,11 +428,7 @@ failure?: string,
 /**
  * The provider's own output behind Details, on a failed compaction.
  */
-failureDetail?: string, 
-/**
- * Stopped because the user sent a queued message now.
- */
-skippedForQueued: boolean, };
+failureDetail?: string, };
 
 export type IdleCompaction = "onReturn" | "beforeCacheExpires" | "off";
 

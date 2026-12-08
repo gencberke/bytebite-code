@@ -60,9 +60,6 @@ pub struct Compaction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failure_detail: Option<String>,
-    /// Stopped because the user sent a queued message now.
-    #[serde(default)]
-    pub skipped_for_queued: bool,
 }
 
 impl Compaction {
@@ -74,7 +71,6 @@ impl Compaction {
             tokens_after: None,
             failure: None,
             failure_detail: None,
-            skipped_for_queued: false,
         }
     }
 }
