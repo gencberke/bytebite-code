@@ -119,7 +119,10 @@ export function workControlView(
           ...(obstacle && !neverSteers(obstacle) && obstacle.kind !== 'compaction'
             ? { steerUnavailable: steerObstacleText(obstacle) }
             : {}),
-          ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),
+          // Send now already offers what a compaction leaves; no note says the message waits.
+          ...(obstacle && followUp === 'steer' && obstacle.kind !== 'compaction'
+            ? { note: queuedInsteadOfSteerNote(obstacle) }
+            : {}),
           skills: message.skills?.length ? skillPills(message.skills) : undefined,
           attachments: message.attachments?.map((item) =>
             queuedAttachmentChip(item, item.kind === 'image' ? thumbnail?.(message.id, item.id) : undefined)

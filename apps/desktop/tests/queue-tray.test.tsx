@@ -231,11 +231,11 @@ test('while a compaction runs a queued message offers Send now and Enter queues 
   assert.equal(view.canSteer, true)
   assert.equal(view.messages[0]!.sendNow, true)
   assert.equal(view.messages[0]!.steerUnavailable, undefined)
-  assert.equal(view.messages[0]!.note, 'Sends after this turn. Wait for context compaction to finish before steering.')
+  assert.equal(view.messages[0]!.note, undefined, 'no note says it waits beside Send now')
   await withTray(async (ui) => {
     await ui.render(view)
-    await ui.click('Skip compaction and send this message')
-    assert.match(ui.button('Skip compaction and send this message')!.textContent!, /Send now/)
+    await ui.click('Send now, skipping compaction')
+    assert.match(ui.button('Send now, skipping compaction')!.textContent!, /Send now/, 'its name holds its label')
     assert.deepEqual(ui.steers, ['q1'])
   })
   // An ordinary Turn of a provider that never steers offers no Steer at all.

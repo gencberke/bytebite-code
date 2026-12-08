@@ -193,7 +193,7 @@ export function QueuedMessages({
                             variant="ghost"
                             size="xs"
                             disabled={!!message.steerUnavailable}
-                            aria-label={message.sendNow ? 'Skip compaction and send this message' : undefined}
+                            aria-label={message.sendNow ? 'Send now, skipping compaction' : undefined}
                             onClick={() => onSteer(message.id)}
                           >
                             <ArrowCurvedRightIcon />
