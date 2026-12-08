@@ -18,6 +18,9 @@ const UPDATE_LIMIT: Duration = Duration::from_secs(2);
 pub struct Agent {
     pub capabilities: Value,
     pub info: Value,
+    /// The reply's own `_meta`, where an agent advertises its extensions,
+    /// such as OpenCode's `steering`.
+    pub meta: Value,
 }
 impl Agent {
     /// Whether the agent can reopen a saved session in a new process.
@@ -149,6 +152,7 @@ impl Connection {
         Ok(Agent {
             capabilities: reply["agentCapabilities"].take(),
             info: reply["agentInfo"].take(),
+            meta: reply["_meta"].take(),
         })
     }
 

@@ -684,6 +684,7 @@ impl TurnLoop<'_> {
                 text,
                 skills,
                 permit,
+                ..
             }) => {
                 if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
                     steering::reject(self.events, command_id, "Codex cannot steer this Turn now");

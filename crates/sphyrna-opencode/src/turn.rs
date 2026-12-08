@@ -1,6 +1,7 @@
 use crate::{
     AGENT, AttachedRuntime,
     request::{self, Normalized, Pending},
+    steering::{self, PendingSteer},
     subagent::{self, Children, Launch},
 };
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ use sphyrna_contracts::{
 use sphyrna_provider::{
     ProviderControl, TurnEnd, TurnRequest,
     execution::PromptReadiness,
-    protocol::{Outcome, ProviderEvent, SteerResult},
+    protocol::{Outcome, ProviderEvent},
 };
 use std::{
     borrow::Cow,
@@ -123,6 +124,9 @@ pub(crate) async fn run_turn(
         last_tasks: None,
         produced: false,
         stopping: false,
+        steers: attached.steers,
+        steering_ready: false,
+        pending_steer: None,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
     turn.settle_open_tools(&end);
@@ -186,12 +190,19 @@ struct Turn<'a> {
     /// Whether Stop was sent. OpenCode still reports the calls it ends after
     /// the cancel, before its result (observed).
     stopping: bool,
+    /// Whether the agent advertised `_session/steering`.
+    steers: bool,
+    /// Whether `SteeringReady` was sent: the prompt was seen running.
+    steering_ready: bool,
+    /// The one steer written and not yet answered.
+    pending_steer: Option<PendingSteer>,
 }
 
 enum Event {
     Control(Option<ProviderControl>),
     Frame(Result<Incoming, String>),
     StopDeadline,
+    SteerDeadline,
     Monitor,
     ExitDeadline,
 }
@@ -220,12 +231,14 @@ impl Turn<'_> {
         let mut monitor = time::interval(Duration::from_millis(200));
         let mut exit_deadline = None;
         loop {
+            let steer_deadline = self.pending_steer.as_ref().map(PendingSteer::deadline);
             let event = tokio::select! {
                 biased;
                 // Controls stay read while stopping, so Quit is not held up
                 // by the Stop limit.
                 control = controls.recv() => Event::Control(control),
                 _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
+                _ = at(steer_deadline), if steer_deadline.is_some() => Event::SteerDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
@@ -242,6 +255,11 @@ impl Turn<'_> {
                 Event::ExitDeadline => return Err("OpenCode ended without a result".into()),
                 // The agent did not confirm the stop; its process tree is ended.
                 Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
+                Event::SteerDeadline => {
+                    if let Some(steer) = self.pending_steer.take() {
+                        steer.expire(self.events);
+                    }
+                }
                 Event::Control(control) => match control {
                     Some(ProviderControl::Shutdown) | None => return Ok(None),
                     // Stop was sent; nothing is answered after it (invariant 3).
@@ -270,13 +288,37 @@ impl Turn<'_> {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                     }
-                    Some(ProviderControl::Steer { command_id, .. }) => {
-                        let _ = self.events.send(ProviderEvent::SteerResult {
-                            command_id,
-                            result: SteerResult::Rejected {
-                                reason: "OpenCode cannot take input during a running Turn".into(),
-                            },
-                        });
+                    Some(ProviderControl::Steer {
+                        command_id,
+                        text,
+                        skills,
+                        permit,
+                        ..
+                    }) => {
+                        if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
+                            steering::reject(
+                                self.events,
+                                command_id,
+                                "OpenCode cannot take input into this Turn now",
+                            );
+                        } else if !skills.is_empty() {
+                            // This adapter sends no Skills with a prompt either.
+                            steering::reject(
+                                self.events,
+                                command_id,
+                                "OpenCode cannot take a Skill into a running Turn",
+                            );
+                        } else {
+                            self.pending_steer = steering::send(
+                                connection,
+                                self.events,
+                                self.session,
+                                command_id,
+                                &text,
+                                permit,
+                            )
+                            .await?;
+                        }
                     }
                     Some(ProviderControl::Answer {
                         reference,
@@ -342,7 +384,18 @@ impl Turn<'_> {
                     }
                     return Ok(Some(end));
                 }
-                // A reply to an earlier exchange; nothing waits for it.
+                Event::Frame(Ok(Incoming::Response { id, result }))
+                    if self
+                        .pending_steer
+                        .as_ref()
+                        .is_some_and(|steer| steer.answers(id)) =>
+                {
+                    if let Some(steer) = self.pending_steer.take() {
+                        steer.settle(result, self.events);
+                    }
+                }
+                // A reply to an earlier exchange, or to a steer past its
+                // deadline; nothing waits for it.
                 Event::Frame(Ok(Incoming::Response { .. })) => {}
                 Event::Frame(Ok(Incoming::Notification { method, params })) => {
                     match method.as_str() {
@@ -433,6 +486,15 @@ impl Turn<'_> {
         if session != self.session || subagent::child_meta(&params["update"]).is_some() {
             return Ok(());
         }
+        if matches!(
+            update,
+            SessionUpdate::MessageChunk { .. }
+                | SessionUpdate::ThoughtChunk { .. }
+                | SessionUpdate::ToolCall { .. }
+                | SessionUpdate::Plan(_)
+        ) {
+            self.running();
+        }
         match update {
             SessionUpdate::MessageChunk { text, message_id } => {
                 self.produced |= !text.is_empty();
@@ -516,6 +578,16 @@ impl Turn<'_> {
             SessionUpdate::Other(_) => {}
         }
         Ok(())
+    }
+
+    /// The conversation's own work shows the prompt running, so OpenCode
+    /// takes a steer into it rather than answering `noRunningTurn`; steering
+    /// opens then, when the agent advertised it, and never after Stop.
+    fn running(&mut self) {
+        if self.steers && !self.steering_ready && !self.stopping {
+            self.steering_ready = true;
+            let _ = self.events.send(ProviderEvent::SteeringReady);
+        }
     }
 
     /// The agent moving a call on shows it received the answer.

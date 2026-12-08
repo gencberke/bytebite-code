@@ -24,6 +24,12 @@
 //! The received prompt uuid is saved as `prompt-uuid`. `usage-limit` and
 //! `usage-limit-no-reset` stop the first prompt at a rejected window (its reset
 //! is `limit-reset-seconds` from now, else an hour); `overloaded` fails with 529.
+//! `steer` (GEN-69) runs a long command until a steer arrives, reports each
+//! user message's `command_lifecycle` and takes a steer in at the command's
+//! end; `steer-mode` holds `refuse` (Claude refuses it) or `late` (the Turn
+//! ends first: `cancel_async_message` withdraws it, else it runs as its own
+//! Turn after about a second, or at once with `steer-runs-at-once`). Steers
+//! are journaled in `steers.jsonl`, withdrawals in `withdrawals.jsonl`.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
 //! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
@@ -64,6 +70,8 @@ const APP_TOOLS: [&str; 11] = [
     "task_wait",
 ];
 const TOOL: &str = "tool-1";
+/// The `steer` scenario's long command.
+const STEER_TOOL: &str = "steer-tool";
 const RESPONSE: &str = "Hello, world.";
 static STREAM_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -134,6 +142,8 @@ enum Scenario {
     Compact,
     /// GEN-73: `/compact` that Claude Code reports as failed.
     CompactFailed,
+    /// GEN-69: guidance written into a working Turn.
+    Steer,
 }
 
 impl Scenario {
@@ -191,6 +201,7 @@ impl Scenario {
             Ok("agent-endpoint-leak") => Ok(Self::AgentEndpointLeak),
             Ok("compact") => Ok(Self::Compact),
             Ok("compact-failed") => Ok(Self::CompactFailed),
+            Ok("steer") => Ok(Self::Steer),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -470,6 +481,14 @@ struct Peer {
     agent_server: Option<Value>,
     /// A `compact` compaction held by `hold-compaction` (GEN-73).
     compaction_held: bool,
+    /// `steer`: steers queued and not yet taken in, those the Turn took in,
+    /// whether the long command's end is due, the ticks before a leftover
+    /// runs as its own Turn, and the steer such a stray Turn runs.
+    steers_queued: Vec<String>,
+    steers_started: Vec<String>,
+    steer_boundary: bool,
+    late_ticks: Option<u32>,
+    stray: Option<String>,
 }
 
 impl Peer {
@@ -989,6 +1008,10 @@ impl Peer {
             self.child_requests_turn()?;
             return Ok(true);
         }
+        if self.scenario == Scenario::Steer {
+            self.steer_turn(frame)?;
+            return Ok(true);
+        }
         if self.scenario == Scenario::Subagents {
             if self.subagent_b_live {
                 self.subagents_next_turn()?;
@@ -1432,6 +1455,7 @@ impl Peer {
             }
             Scenario::Subagents
             | Scenario::ChildRequests
+            | Scenario::Steer
             | Scenario::AgentEndpoint
             | Scenario::AgentEndpointLeak => {
                 unreachable!("answered before this match")
@@ -1787,6 +1811,10 @@ impl Peer {
                         self.end_background("stopped")?;
                         control_response(id, json!({}))?;
                     }
+                    Some("cancel_async_message") if self.scenario == Scenario::Steer => {
+                        self.withdraw_steer(id, &frame["request"])?;
+                    }
+                    Some("interrupt") if self.stray.is_some() => self.stop_stray(id)?,
                     Some("interrupt") if self.active && !self.finished && !self.stopping => {
                         self.stopping = true;
                         if self.scenario == Scenario::ChildRequests {
@@ -1810,10 +1838,133 @@ impl Peer {
                 }
             }
             Some("control_response") => self.answer(&frame)?,
+            Some("user") if self.scenario == Scenario::Steer && self.active && !self.finished => {
+                self.steer_message(&frame)?;
+            }
             Some("user") => return self.user_message(&frame),
             _ => return Err("unsupported or malformed input frame".into()),
         }
         Ok(true)
+    }
+
+    fn lifecycle(&self, uuid: &str, state: &str) -> Result<(), String> {
+        send(
+            json!({"type":"command_lifecycle","command_uuid":uuid,"state":state,
+            "session_id":self.session}),
+        )
+    }
+
+    fn steer_mode(&self) -> String {
+        fs::read_to_string(self.directory.join("steer-mode"))
+            .map(|mode| mode.trim().to_owned())
+            .unwrap_or_else(|_| "apply".into())
+    }
+
+    /// The prompt is queued and taken in at once; a long command then runs
+    /// until a steer arrives.
+    fn steer_turn(&mut self, frame: &Value) -> Result<(), String> {
+        let uuid = frame["uuid"].as_str().ok_or("prompt without uuid")?;
+        self.lifecycle(uuid, "queued")?;
+        self.lifecycle(uuid, "started")?;
+        send(
+            json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,"parent_tool_use_id":null,
+            "message":{"id":MESSAGE,"role":"assistant","model":self.options.model,"content":[
+                {"type":"tool_use","id":STEER_TOOL,"name":"Bash","input":{"command":"sleep 30","description":"Long command"}}]}}),
+        )
+    }
+
+    /// A user message while the Turn works, acknowledged at once; the long
+    /// command ends at the next gate.
+    fn steer_message(&mut self, frame: &Value) -> Result<(), String> {
+        append_journal(&self.directory.join("steers.jsonl"), frame)?;
+        if frame["priority"] != "next" {
+            return Err("a steer must not interrupt the running tool".into());
+        }
+        let uuid = frame["uuid"].as_str().ok_or("steer without uuid")?;
+        if self.steer_mode() == "refuse" {
+            self.lifecycle(uuid, "refused")?;
+        } else {
+            self.lifecycle(uuid, "queued")?;
+            self.steers_queued.push(uuid.to_owned());
+        }
+        self.steer_boundary = true;
+        Ok(())
+    }
+
+    /// The long command ends: queued steers are taken in, unless the Turn
+    /// ends first (`late`), then it ends.
+    fn steer_boundary(&mut self) -> Result<(), String> {
+        let late = self.steer_mode() == "late";
+        send(
+            json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+            "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":STEER_TOOL,"content":"done"}]}}),
+        )?;
+        if !late {
+            for uuid in std::mem::take(&mut self.steers_queued) {
+                self.lifecycle(&uuid, "started")?;
+                self.steers_started.push(uuid);
+            }
+        }
+        text_start(&self.session)?;
+        finish_text(&self.session, &self.options.model)?;
+        let prompt = self.prompt.clone().unwrap_or_default();
+        for uuid in std::iter::once(prompt).chain(std::mem::take(&mut self.steers_started)) {
+            self.lifecycle(&uuid, "completed")?;
+        }
+        self.finished = true;
+        if late && !self.steers_queued.is_empty() {
+            if self.directory.join("steer-runs-at-once").exists() {
+                self.start_stray()?;
+            } else {
+                self.late_ticks = Some(100);
+            }
+        }
+        Ok(())
+    }
+
+    /// A leftover steer starts a Turn of its own, as Claude's queue does.
+    fn start_stray(&mut self) -> Result<(), String> {
+        let uuid = self.steers_queued.remove(0);
+        self.lifecycle(&uuid, "started")?;
+        self.stray = Some(uuid);
+        publish(&self.directory.join("stray-turn-started"), "").map_err(|e| e.to_string())?;
+        self.init()?;
+        send(
+            json!({"type":"assistant","uuid":"stray-message","session_id":self.session,"parent_tool_use_id":null,
+            "message":{"id":"stray-message","role":"assistant","model":self.options.model,"content":[
+                {"type":"tool_use","id":"stray-tool","name":"Bash","input":{"command":"sleep 30"}}]}}),
+        )
+    }
+
+    fn stop_stray(&mut self, id: &str) -> Result<(), String> {
+        let uuid = self.stray.take().unwrap_or_default();
+        // Recorded before the result, so the adapter cannot finish first.
+        publish(&self.directory.join("stray-interrupted"), "").map_err(|e| e.to_string())?;
+        control_response(id, json!({"still_queued":[]}))?;
+        send(
+            json!({"type":"result","subtype":"error_during_execution","is_error":true,
+            "terminal_reason":"aborted_tools","session_id":self.session,"num_turns":1,
+            "user_message_uuid":uuid}),
+        )?;
+        self.lifecycle(&uuid, "cancelled")
+    }
+
+    fn withdraw_steer(&mut self, id: &str, request: &Value) -> Result<(), String> {
+        let uuid = request["message_uuid"]
+            .as_str()
+            .ok_or("cancel_async_message without message_uuid")?;
+        append_journal(
+            &self.directory.join("withdrawals.jsonl"),
+            &json!({"uuid": uuid}),
+        )?;
+        match self.steers_queued.iter().position(|queued| queued == uuid) {
+            Some(index) => {
+                self.steers_queued.remove(index);
+                control_response(id, json!({"cancelled":true,"message_uuid":uuid}))?;
+                self.lifecycle(uuid, "cancelled")
+            }
+            None => control_response(id, json!({"cancelled":false})),
+        }
     }
 
     fn child_frame(&self, parent: &str, frame: Value) -> Result<(), String> {
@@ -1983,6 +2134,26 @@ impl Peer {
     }
 
     fn release_gates(&mut self) -> Result<(), String> {
+        if self.steer_boundary {
+            self.steer_boundary = false;
+            self.steer_boundary()?;
+        }
+        if let Some(ticks) = self.late_ticks.as_mut() {
+            if self.steers_queued.is_empty() {
+                self.late_ticks = None;
+            } else if *ticks == 0 {
+                // Nobody withdrew it: it runs as its own Turn to the end.
+                self.late_ticks = None;
+                self.start_stray()?;
+                text_start(&self.session)?;
+                finish_text(&self.session, &self.options.model)?;
+                let uuid = self.stray.take().unwrap_or_default();
+                self.lifecycle(&uuid, "completed")?;
+                publish(&self.directory.join("stray-turn-ran"), "").map_err(|e| e.to_string())?;
+            } else {
+                *ticks -= 1;
+            }
+        }
         if self.background_live
             && (self.directory.join("finish-background").exists()
                 || self
@@ -2203,6 +2374,11 @@ fn run() -> Result<(), String> {
         descendant: None,
         agent_server: None,
         compaction_held: false,
+        steers_queued: Vec::new(),
+        steers_started: Vec::new(),
+        steer_boundary: false,
+        late_ticks: None,
+        stray: None,
     };
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {

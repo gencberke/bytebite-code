@@ -99,7 +99,7 @@ OpenCode's shared background service during a Turn.
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval, a pending question and a running command (observed); with children open, the process is closed instead (D-76) |
 | Approvals | answered by the adapter | `session/request_permission` with allow once and reject (observed); in Full access, the only mode, the adapter allows once (D-76) |
 | Questions | yes | A form `elicitation/create` from the `question` tool, answered on its card (live OL5, 2026-12-07) |
-| Steering a running Turn | later | Advertised in `initialize`; not tried |
+| Steering a running Turn | yes | The ACP extension `_session/steering {sessionId, prompt}`, when `initialize` advertises `_meta.steering.supported`: `injected` is the receipt, the running tool is not cancelled and the one prompt response still ends the Turn; a steer during the final answer makes the Turn take one more step (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)). A second `session/prompt` is refused and never used. Steering opens at the Turn's first update; a steer with Skills is refused. Scripted peer; not run live through the adapter. |
 | Rollback | no | Not offered over ACP |
 | Fork | later | Advertised in `initialize`; not tried. Belongs to [Session fork](session-fork.md) |
 | Subagents | yes (owner, 2026-12-06) | OpenCode delegates to child sessions, which run in the background. Their updates reach the client as described in [Subagents](#subagents) (observed with 2.4.5, live OL6, 2026-12-07). Shown as [provider subagents](provider-subagents.md) shows them for the other providers |

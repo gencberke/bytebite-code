@@ -31,7 +31,12 @@
 //! process ends; a reopened conversation answers like `text`),
 //! `subagent-failed` (a launch that fails and a child that fails),
 //! `large-listings` (models over 64 KiB), `large-version` (a version over
-//! 64 KiB), `exit-without-result`, `malformed` or `prompt-error`. Launch
+//! 64 KiB), `exit-without-result`, `malformed` or `prompt-error`. In `steer`
+//! a command runs until a `_session/steering` arrives: text starting
+//! `refuse` is answered `promptRequired`, text starting `ignore` is never
+//! answered, and other text is `injected`, read and the prompt ends; a
+//! cancel ends it `cancelled`. `no-steering` runs the same command with the
+//! extension not advertised, so any steer is a violation. Launch
 //! scenarios: `old-version`, `no-models`, `missing-conversation`,
 //! `late-acknowledgement` (each setting's reply still reports the old value
 //! and the `config_option_update` after it the new one) and
@@ -322,10 +327,15 @@ impl Peer {
                             "agentInfo": {"name":"OpenCode","version":"2.4.2"},
                             "authMethods": [{"id":"opencode-login","name":"Login",
                                 "description":"Run `opencode auth login` in the terminal"}],
-                            "_meta": {"steering": {"supported": true}}
+                            "_meta": {"steering": {"supported": self.scenario != "no-steering"}}
                         }),
                     )
                 }
+                // With no running prompt OpenCode refuses a steer (2.4.5 bundle).
+                Some("_session/steering") if self.scenario != "no-steering" => reply(
+                    &id,
+                    json!({"outcome": "promptRequired", "reason": "noRunningTurn"}),
+                ),
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
                     if self.refuses_agent_server(params) {
@@ -624,6 +634,52 @@ impl Peer {
         }
     }
 
+    /// A command runs while the app steers, as `_session/steering` does
+    /// with 2.4.5 (observed): the running call goes on and the one prompt
+    /// response ends the Turn.
+    fn steered(&mut self, id: &Value) {
+        notify(
+            json!({"sessionUpdate":"tool_call","toolCallId":TOOL,"name":"shell",
+                      "title":"sleep 25","kind":"execute","status":"in_progress",
+                      "rawInput":{"command":"sleep 25","timeout":120000,"cwd":self.cwd}}),
+        );
+        loop {
+            let Some(frame) = self.receive() else { return };
+            match frame["method"].as_str() {
+                Some("session/cancel") => {
+                    notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                  "status":"failed",
+                                  "content":text_content("Command interrupted by the user")}));
+                    return self.end(id, "cancelled");
+                }
+                Some("_session/steering") if self.scenario == "steer" => {
+                    let params = &frame["params"];
+                    journal("steers.jsonl", params);
+                    if params["sessionId"] != SESSION {
+                        self.violation(&format!("a steer for another session: {frame}"));
+                    }
+                    let steer = params["prompt"][0]["text"].as_str().unwrap_or_default();
+                    if steer.starts_with("ignore") {
+                        continue;
+                    }
+                    if steer.starts_with("refuse") {
+                        reply(
+                            &frame["id"],
+                            json!({"outcome": "promptRequired", "reason": "noRunningTurn"}),
+                        );
+                        continue;
+                    }
+                    reply(&frame["id"], json!({"outcome": "injected"}));
+                    notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                  "status":"completed","content":text_content("")}));
+                    notify(text("agent_message_chunk", &format!("Noted: {steer}")));
+                    return self.end(id, "end_turn");
+                }
+                _ => self.violation(&format!("unexpected frame during a command: {frame}")),
+            }
+        }
+    }
+
     fn end(&self, id: &Value, stop_reason: &str) {
         reply(
             id,
@@ -721,6 +777,7 @@ impl Peer {
                 self.end(id, "end_turn");
             }
             "question" => self.question(id),
+            "steer" | "no-steering" => self.steered(id),
             // OpenCode withdraws a question it no longer needs; the Turn goes on.
             "withdrawn" => {
                 notify(self.question_call("tool_call", "pending"));

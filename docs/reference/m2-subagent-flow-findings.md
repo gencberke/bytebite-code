@@ -276,6 +276,32 @@ Run after the owner's decisions, with a stub MCP server offering
   Antigravity, 7,500 to 14,500 on OpenCode. What a native child's first
   request costs was not measured.
 
+### Third round: the edges of each push (verified live)
+
+- **Codex `thread/inject_items`** (`c3`; the wire name, not
+  `thread/injectItems`): a developer-role message item sent during a
+  running command answered `{}`, the command was not interrupted, no
+  `userMessage` Item appeared, and the model used it at its next step. It
+  is the closer match to a native notification, but it answers `{}`
+  whether or not a Turn runs, so it gives no receipt that the Turn took
+  it. The push stays on `turn/steer`, which refuses a Turn that has ended.
+- **OpenCode, a steer during the final answer** (`o3`): `injected`; the
+  answer being written finished, then the same prompt took one more model
+  step that read the steer, and one `end_turn` ended the Turn. So
+  `injected` means it will be read.
+- **Claude Code, a `next` frame with no tool boundary left** (`k4a`,
+  `k4b`): `command_lifecycle` arrives without `--replay-user-messages`.
+  The frame stayed `queued` through the final answer; 10 ms after the
+  Turn's `result` Claude started it as a Turn of its own (`started`, a new
+  `system/init`, a `result` with `origin: {kind: "unclassified"}`).
+  `cancel_async_message {message_uuid}` sent on the `result` answered
+  `{cancelled: false}`: the withdrawal lost that race both times. So on
+  Claude Code a result that arrives during the final answer is not lost
+  but becomes Claude's own next Turn; the adapter today interrupts that
+  Turn and the engine delivers the result again, marked. Adopting that
+  Turn as the delivery Turn would save the repeat and is the next step for
+  this adapter.
+
 ## T3 Code at the pin
 
 Reported from `Orchestrator.ts`, `ProviderContinuationService.ts`,
@@ -483,9 +509,10 @@ Run before the slice they gate. None changes the app.
 | `c1`, `o1`, `o2`, `k2`, `a1` | A push during a running shell command, per provider | Done, above |
 | `c2`, `w1` | A push to a parent blocked in an MCP call; OpenCode's longest call | Done |
 | `k3` | The real result and question texts on Claude Code | Done |
-| C3 (Codex) | A steer during the final answer: what the cut costs; `thread/injectItems` against `turn/steer`; a repeated `clientUserMessageId` | Open; before slice 2 |
-| O3 (OpenCode) | A steer admitted after the last model step; any update that marks consumption; a cancelled prompt with a steer pending | Open; before slice 3 |
-| K4 (Claude Code) | A frame still queued at the Turn's end, and `cancel_async_message`; the same frame without `--replay-user-messages` | Open; before slice 4 |
+| `c3`, `o3`, `k4a`, `k4b` | `thread/inject_items`; a push during the final answer on OpenCode and Claude Code; `cancel_async_message` | Done |
+| C4 (Codex) | A steer during the final answer: what the cut costs; a repeated `clientUserMessageId` | Open |
+| O4 (OpenCode) | A cancelled prompt with a steer pending | Open |
+| K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Open; next step for this adapter |
 | A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
 | R1 (all four) | Each push repeated: one run per provider is all there is | Open; with each adapter's live case |
 | L1 (all four) | A native child's start and first-request cost, against the figures above | Open; only if start cost matters |
@@ -501,8 +528,11 @@ Run before the slice they gate. None changes the app.
    settle rules, the race with `task_wait`, restart. Codex first, since its
    steer path exists (the plan's slice 6). Checked on the engine with a
    real store and the scripted Codex peer, then one live case.
-3. **OpenCode adapter:** `_session/steering`. Scripted peer and one live case.
-4. **Claude Code adapter:** the `next` frame, `--replay-user-messages` or
+3. **OpenCode adapter:** `_session/steering`. Built on 2026-12-08, checked
+   on the scripted peer; not yet live through the adapter.
+4. **Claude Code adapter:** built on 2026-12-08, checked on the scripted
+   peer; not yet live through the adapter; the leftover steer's own Turn
+   is interrupted today, not adopted (probe K5). As planned: the `next` frame, `--replay-user-messages` or
    the lifecycle alone as its acknowledgement, after K4.
 5. **Antigravity adapter:** the second prompt and the Turn that settles
    from the last prompt sent, after A2.

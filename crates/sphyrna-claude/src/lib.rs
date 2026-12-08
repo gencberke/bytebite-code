@@ -9,6 +9,7 @@ mod process_policy;
 mod prompt_result;
 mod request;
 mod runtime;
+mod steering;
 mod stream;
 mod subagent;
 mod title;
@@ -475,6 +476,7 @@ impl Provider for ClaudeProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
+                steering: true,
                 ..Default::default()
             },
         }
@@ -721,6 +723,7 @@ impl Provider for ClaudeProvider {
             verified_settings: None,
             context_windows: self.context_windows.clone(),
             lists: Default::default(),
+            steers: Default::default(),
         }))
     }
 }
@@ -742,6 +745,8 @@ struct AttachedRuntime {
     context_windows: turn_progress::ContextWindows,
     /// Lists Claude reports, read one at a time, latest first.
     lists: sphyrna_provider::catalog_reports::CatalogReports,
+    /// Steers written into the working Turn and not yet taken in.
+    steers: steering::Steers,
 }
 
 #[async_trait]
@@ -1080,10 +1085,24 @@ async fn read_turn(
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) -> Result<Option<TurnEnd>, String> {
     attached.runtime.set_busy(true);
-    let result = read_turn_frames(attached, turn, controls, events).await;
-    attached
-        .runtime
-        .set_busy(!matches!(&result, Ok(Some(end)) if end.cessation_confirmed));
+    let mut result = read_turn_frames(attached, turn, controls, events).await;
+    let mut busy = !matches!(&result, Ok(Some(end)) if end.cessation_confirmed);
+    match &mut result {
+        // A steer still waiting would start a Turn of its own.
+        Ok(Some(end)) if end.cessation_confirmed => {
+            if !attached
+                .steers
+                .withdraw_leftovers(&mut attached.runtime, events)
+                .await
+            {
+                // Claude may still run it: this runtime takes no more work.
+                end.retain_runtime = false;
+                busy = true;
+            }
+        }
+        _ => attached.steers.abandon(),
+    }
+    attached.runtime.set_busy(busy);
     result
 }
 
@@ -1103,13 +1122,14 @@ async fn read_turn_frames(
         verified_settings,
         context_windows,
         lists,
+        steers,
         ..
     } = attached;
     let ClaudeTurn {
         selection,
         mode,
         fresh,
-        prompt,
+        mut prompt,
         mut first_frame,
         leading,
         compaction,
@@ -1128,6 +1148,10 @@ async fn read_turn_frames(
         });
     }
     let mut verified = autonomous;
+    // The user's own Turn in Default mode takes guidance while it works;
+    // Plan uses the ordinary queue, as Codex Plan does.
+    let steerable = !autonomous && !compaction && !matches!(mode, Mode::Plan);
+    let mut steering_ready = false;
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
     let mut seen = HashSet::new();
@@ -1205,13 +1229,20 @@ async fn read_turn_frames(
                     rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await?;
                 }
                 Some(ProviderControl::Shutdown) | None => return Ok(None),
-                Some(ProviderControl::Steer { command_id, .. }) => {
-                    let _ = events.send(ProviderEvent::SteerResult {
-                        command_id,
-                        result: sphyrna_provider::protocol::SteerResult::Rejected {
-                            reason: "The Claude adapter does not support active steering".into(),
-                        },
-                    });
+                Some(ProviderControl::Steer {
+                    command_id,
+                    text,
+                    skills,
+                    permit,
+                    app_composed,
+                }) => {
+                    if !steering_ready || stopping {
+                        steering::reject(events, command_id, "Claude cannot steer this Turn now");
+                    } else {
+                        steers
+                            .send(rt, events, command_id, &text, &skills, permit, app_composed)
+                            .await?;
+                    }
                 }
                 Some(ProviderControl::Answer {
                     reference,
@@ -1287,6 +1318,16 @@ async fn read_turn_frames(
                 let kind = frame["type"].as_str().unwrap_or("");
                 if let Some(prompt) = &prompt {
                     *echoes_prompt_uuids |= prompt.is_echoed_by(&frame);
+                }
+                match steers.observe(&frame, events) {
+                    steering::Observed::Other => {}
+                    steering::Observed::Settled => continue,
+                    steering::Observed::Started(uuid) => {
+                        if let Some(prompt) = &mut prompt {
+                            prompt.adopt(uuid);
+                        }
+                        continue;
+                    }
                 }
                 if autonomous
                     && (frame["session_id"]
@@ -1539,6 +1580,12 @@ async fn read_turn_frames(
                         && !prompt_result::has_prompt_echo(&frame);
                     verified = true;
                     *verified_settings = Some((selection.clone(), mode));
+                    // Guidance waits for the user's own Turn, never a wake
+                    // that came before it.
+                    if steerable && !steering_ready && !stopping && !init_may_be_wake {
+                        steering_ready = true;
+                        let _ = events.send(ProviderEvent::SteeringReady);
+                    }
                     if !leading {
                         let _ = events.send(ProviderEvent::ModelResolved {
                             model: resolved.to_owned(),

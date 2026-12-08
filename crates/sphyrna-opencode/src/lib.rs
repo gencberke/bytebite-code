@@ -14,6 +14,7 @@ mod compatibility;
 mod model_options;
 mod permission_mode;
 mod request;
+mod steering;
 mod subagent;
 mod turn;
 
@@ -286,6 +287,9 @@ impl Provider for OpenCodeProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
+                // Each Turn opens steering only when its agent advertised
+                // `_session/steering` (D-79).
+                steering: true,
                 ..Default::default()
             },
         }
@@ -386,6 +390,7 @@ impl Provider for OpenCodeProvider {
             applied: None,
             reported: None,
             prompt_guard: None,
+            steers: false,
             children: subagent::Children::default(),
             background: None,
             events: None,
@@ -415,6 +420,8 @@ struct AttachedRuntime {
     /// What the Session reported about the model just set, not yet passed on.
     reported: Option<ProviderEvent>,
     prompt_guard: Option<PromptGuard>,
+    /// Whether `initialize` advertised `_session/steering`.
+    steers: bool,
     /// OpenCode's own subagents, which outlive the Turn that started them.
     children: subagent::Children,
     /// Where a child working in the background reports between Turns.
@@ -485,6 +492,7 @@ impl AttachedRuntime {
             )
             .await
             .map_err(|failure| format!("OpenCode {}: {}", self.version, failure.into_message()))?;
+        self.steers = steering::advertised(&agent.meta);
         if !agent.loads_sessions() {
             return Err(format!(
                 "OpenCode {} cannot reopen saved conversations",

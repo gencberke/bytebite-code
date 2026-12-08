@@ -265,6 +265,20 @@ impl Runtime {
         }
     }
 
+    /// A frame no Turn reads, met while the adapter waits on Claude: a
+    /// background wake it begins is kept for its owner, as during a live
+    /// settings acknowledgement; a child's frame is reported; a request is
+    /// refused. True when it began a wake.
+    pub async fn idle_frame(&mut self, frame: Value) -> Result<bool, String> {
+        if let Some(task_id) = self.tasks.take_wake(&frame) {
+            self.wake = Some((task_id, frame, std::time::Instant::now()));
+            return Ok(true);
+        }
+        emit_idle_child_frame(&mut self.subagents, &self.tasks, &self.workspace, &frame);
+        self.refuse_idle_request(&frame).await?;
+        Ok(false)
+    }
+
     pub async fn refuse_idle_request(&mut self, frame: &Value) -> Result<(), String> {
         if frame["type"] == "control_request"
             && let Some(id) = frame["request_id"].as_str()

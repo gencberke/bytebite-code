@@ -120,6 +120,10 @@ pub enum ProviderControl {
         /// The resolved Skills the guidance carries (GEN-75).
         skills: Vec<sphyrna_contracts::SkillSelection>,
         permit: SteerPermit,
+        /// The app composed this text itself (a delegated task's pushed
+        /// result, D-79), not the user: a provider that can mark input as
+        /// not the user's does so. Others ignore it.
+        app_composed: bool,
     },
     Interrupt,
     Shutdown,

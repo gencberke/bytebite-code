@@ -163,6 +163,43 @@ async fn a_result_is_pushed_into_the_working_turn_and_never_delivered_again() {
     assert_eq!(fixture.pushes().len(), 1);
 }
 
+/// Only the push is marked as the app's own text: the user's steer into the
+/// same Turn reaches the provider unmarked.
+#[tokio::test]
+async fn only_a_pushed_result_is_marked_as_the_apps_own_text() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let control = fixture.engine.read_session_control(&parent).unwrap();
+    let receipt = fixture.engine.dispatch(Command::SteerTurn {
+        command_id: id(),
+        session_id: parent.clone(),
+        expected_turn_id: control.summary.steerable_turn_id.clone().unwrap(),
+        expected_provider_instance: control.summary.provider_instance.clone(),
+        text: "Also check the tests.".into(),
+        skills: None,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Applied)).await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:child");
+    fixture
+        .until_task(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+
+    assert_eq!(fixture.pushes()[0], "Also check the tests.");
+    assert_eq!(
+        *fixture.script.app_composed_steers.lock().unwrap(),
+        [false, true]
+    );
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+}
+
 /// The provider refuses the push: the entry and its task stay queued, no
 /// second push is offered to that Turn, and one delivery Turn takes the
 /// result after the Turn ends.

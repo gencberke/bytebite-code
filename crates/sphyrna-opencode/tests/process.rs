@@ -8,10 +8,11 @@ use sphyrna_contracts::{
 };
 use sphyrna_opencode::{ExecutableSearch, OpenCodeProvider};
 use sphyrna_provider::{
-    Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
+    TurnRequest,
     catalog_cancel::CatalogCancel,
     execution::run_single_turn,
-    protocol::{Outcome, ProviderEvent, SubagentEvent},
+    protocol::{Outcome, ProviderEvent, SteerResult, SubagentEvent},
 };
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
@@ -1563,4 +1564,165 @@ async fn a_runtime_reports_the_list_as_its_conversation_changes_it() {
     let mut during = base.to_vec();
     during.push("during-turn".into());
     assert_eq!(listed(&events), [base.to_vec(), during]);
+}
+
+fn steer(command_id: &str, text: &str) -> (ProviderControl, SteerPermit) {
+    let permit = SteerPermit::default();
+    let control = ProviderControl::Steer {
+        command_id: command_id.into(),
+        text: text.into(),
+        skills: vec![],
+        permit: permit.clone(),
+        app_composed: false,
+    };
+    (control, permit)
+}
+
+fn steer_result(event: &ProviderEvent, command: &str) -> Option<SteerResult> {
+    match event {
+        ProviderEvent::SteerResult { command_id, result } if command_id == command => {
+            Some(result.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The `_session/steering` requests the peer received.
+fn steers(fixture: &Fixture) -> Vec<Value> {
+    fixture
+        .received()
+        .into_iter()
+        .filter(|frame| frame["method"] == "_session/steering")
+        .collect()
+}
+
+/// D-79: input into a running prompt goes as `_session/steering`, never a
+/// second prompt, and the prompt's own response still ends the Turn.
+#[tokio::test]
+async fn a_steer_into_a_running_prompt_is_injected_and_the_prompt_ends_the_turn() {
+    let fixture = Fixture::new("steer");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    controls
+        .send(steer("s1", "Also check the tests.").0)
+        .unwrap();
+    let (_, result) = until(&mut events, |event| steer_result(event, "s1").is_some()).await;
+    assert!(matches!(
+        steer_result(&result, "s1"),
+        Some(SteerResult::Applied)
+    ));
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), vec!["Noted: Also check the tests."]);
+    let sent = steers(&fixture);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["params"],
+        json!({"sessionId": SESSION,
+               "prompt": [{"type": "text", "text": "Also check the tests."}]})
+    );
+    assert_eq!(
+        fixture
+            .methods()
+            .iter()
+            .filter(|method| *method == "session/prompt")
+            .count(),
+        1
+    );
+    assert_eq!(fixture.violation(), None);
+}
+
+/// A steer OpenCode refuses is Rejected naming its outcome, and a steer
+/// whose permit Stop revoked first is Rejected unsent; the Turn goes on.
+#[tokio::test]
+async fn a_refused_or_revoked_steer_is_rejected() {
+    let fixture = Fixture::new("steer");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    let (revoked, permit) = steer("s0", "never sent");
+    assert!(permit.revoke_before_submit());
+    controls.send(revoked).unwrap();
+    let (_, result) = until(&mut events, |event| steer_result(event, "s0").is_some()).await;
+    assert!(matches!(
+        steer_result(&result, "s0"),
+        Some(SteerResult::Rejected { .. })
+    ));
+    controls.send(steer("s1", "refuse this").0).unwrap();
+    let (_, result) = until(&mut events, |event| steer_result(event, "s1").is_some()).await;
+    assert!(matches!(
+        steer_result(&result, "s1"),
+        Some(SteerResult::Rejected { reason }) if reason.contains("promptRequired")
+    ));
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    let sent = steers(&fixture);
+    assert_eq!(sent.len(), 1, "only the live permit's steer is written");
+    assert_eq!(sent[0]["params"]["prompt"][0]["text"], "refuse this");
+    assert_eq!(fixture.violation(), None);
+}
+
+/// A steer OpenCode never answers is Uncertain after the receipt deadline,
+/// and the Turn is unaffected.
+#[tokio::test]
+async fn an_unanswered_steer_is_uncertain_after_the_deadline() {
+    let fixture = Fixture::new("steer");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    controls.send(steer("s1", "ignore me").0).unwrap();
+    let sent = tokio::time::Instant::now();
+    let (_, result) = until(&mut events, |event| steer_result(event, "s1").is_some()).await;
+    assert!(sent.elapsed() >= Duration::from_secs(4));
+    assert!(matches!(
+        steer_result(&result, "s1"),
+        Some(SteerResult::Uncertain { .. })
+    ));
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert_eq!(fixture.violation(), None);
+}
+
+/// An agent that does not advertise `_session/steering` never opens
+/// steering, and a steer sent anyway is Rejected without a write.
+#[tokio::test]
+async fn an_agent_without_the_extension_never_opens_steering() {
+    let fixture = Fixture::new("no-steering");
+    let (controls, mut events, task) = fixture.start();
+    let (earlier, _) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "call_tool_1")
+    })
+    .await;
+    controls
+        .send(steer("s1", "Also check the tests.").0)
+        .unwrap();
+    let (before, result) = until(&mut events, |event| steer_result(event, "s1").is_some()).await;
+    assert!(matches!(
+        steer_result(&result, "s1"),
+        Some(SteerResult::Rejected { .. })
+    ));
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (rest, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(
+        !earlier
+            .iter()
+            .chain(&before)
+            .chain(&rest)
+            .any(|event| matches!(event, ProviderEvent::SteeringReady))
+    );
+    assert!(steers(&fixture).is_empty());
+    assert_eq!(fixture.violation(), None);
 }

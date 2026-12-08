@@ -221,6 +221,8 @@ impl Engine {
             reason: None,
         };
         let timestamp = now();
+        // Only a pushed delivery is the app's own text (D-79).
+        let app_composed = pushed.is_some();
         let (provider_text, delegated_task_ids) = match pushed {
             Some((text, task_ids)) => (text, task_ids),
             None => (steer.text.clone(), None),
@@ -254,6 +256,7 @@ impl Engine {
             text: provider_text,
             skills,
             permit: SteerPermit::default(),
+            app_composed,
         };
         summary.last_activity_at_ms = timestamp;
         summary.latest_steer = Some(Box::new(steer));

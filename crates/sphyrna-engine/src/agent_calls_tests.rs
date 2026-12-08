@@ -60,6 +60,8 @@ struct Script {
     titles: Mutex<Vec<String>>,
     /// The text of every steer a steerable Turn applied.
     steers: Mutex<Vec<String>>,
+    /// Whether each of those steers was marked as the app's own text.
+    app_composed_steers: Mutex<Vec<bool>>,
     /// Every answer a peer took for a Request: the option chosen, or the
     /// answers to a question.
     answers: Mutex<Vec<String>>,
@@ -417,10 +419,11 @@ impl ProviderRuntime for Connection {
                         Some(ProviderControl::Interrupt) | None => {
                             return Ok(Some(Outcome::Interrupted.into()));
                         }
-                        Some(ProviderControl::Steer { command_id, text, permit, .. })
+                        Some(ProviderControl::Steer { command_id, text, permit, app_composed, .. })
                             if permit.try_submit() =>
                         {
                             self.script.steers.lock().unwrap().push(text);
+                            self.script.app_composed_steers.lock().unwrap().push(app_composed);
                             if request.text.starts_with(SILENT) {
                                 continue;
                             }

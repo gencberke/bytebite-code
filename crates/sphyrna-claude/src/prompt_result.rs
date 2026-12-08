@@ -21,13 +21,21 @@ pub enum Owner {
 
 pub struct Prompt {
     uuid: String,
+    /// Steers this Turn took in: frames echoing them are this Turn's too.
+    steers: Vec<String>,
 }
 
 impl Prompt {
     pub fn new() -> Self {
         Self {
             uuid: Uuid::new_v4().to_string(),
+            steers: Vec::new(),
         }
+    }
+
+    /// The Turn took in the steer `uuid`.
+    pub fn adopt(&mut self, uuid: String) {
+        self.steers.push(uuid);
     }
 
     pub fn uuid(&self) -> &str {
@@ -49,7 +57,12 @@ impl Prompt {
         }
         let echoed = echoed(result);
         if !echoed.is_empty() {
-            return if echoed.contains(&self.uuid.as_str()) {
+            return if echoed.contains(&self.uuid.as_str())
+                || self
+                    .steers
+                    .iter()
+                    .any(|steer| echoed.contains(&steer.as_str()))
+            {
                 Owner::Turn
             } else {
                 Owner::OtherPrompt
