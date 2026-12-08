@@ -131,16 +131,15 @@ line above the bubble. An independent design review (2026-12-07) agrees with
 A on all six. Fixtures: `session-timeline/session-fork`,
 `composer/fork-transfer`, `session-view/bring-back`.
 
-Compaction beyond the completed "Context compacted" line has no approved
-design; pending variants wait for the owner on
-[GEN-73](https://linear.app/gencberke/issue/GEN-73) ([spec](../specs/idle-compaction.md)),
-none built. Every state is one faint line without an icon, with the spinner
-while an automatic compaction runs (a manual one's Turn line already says
-so) and the tokens when reported; a failure is the toned notice with
-Details. Stop stays in the composer (A, recommended by the drawing agent and
-the 2026-12-07 design review) or also sits on the running line (B)
+A compaction shows as variant A, the owner's choice, built and waiting for
+the owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73)
+([spec](../specs/idle-compaction.md)). Every state is one faint line without
+an icon, with the spinner while an automatic compaction runs (a manual one's
+Turn line already says so) and the tokens when reported; a failure is the
+toned notice with Details. An automatic compaction is its notice alone,
+without a Turn line. Stop stays in the composer
 (`session-timeline/compaction-notice`). Settings → General's Sessions group
-gains "Compact idle sessions", a select row with When you return, Before the
+has "Compact idle sessions", a select row with When you return, Before the
 cache expires and Never (`settings/compaction-setting`).
 
 The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The active tab uses text tone. New tab opens the Open page, which offers Changes with its file and line counts when known and Files with the workspace folder name. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
@@ -239,15 +238,10 @@ The composer floats over the transcript: the transcript runs on beneath it and f
 
 The queue sits on the composer as a tray of the same glass, above the task tray's place (GEN-294, pending review on [GEN-294](https://linear.app/gencberke/issue/GEN-294)). A header names it, "Queued" with its count, and folds it; folded, it shows the count and the next message, and the choice holds for the app run, across new messages and Session switches. Each message is its own inset well with up to two lines of its text, its images as 32px thumbnails (files by name) and its model · effort · access on a quiet line; the list keeps its height and scrolls. A row offers Steer while a Turn works, Edit and Delete. A control that cannot act stays, disabled, with its reason in the tooltip; with Steer chosen as the follow-up, a message Enter queued instead says why on its quiet line ([GEN-292](https://linear.app/gencberke/issue/GEN-292)). Edit loads the message into the composer, which names the edit with Cancel while the row says "Editing in the composer" ([GEN-293](https://linear.app/gencberke/issue/GEN-293)). Resume spins until the queue moves; a queue that pauses again at once says it was tried just now and why. A message held for background tasks names the running task. Fixtures: `composer/work-control` (`queueOne`, `queueThree`, `queueMany`, `queueCollapsed`, `queueEditing`, `queueInsteadOfSteer`, `queueSteerNotReady`, `queueThumbnails`, `resuming`, `resumeTriedAgain`) and `composer/held-queued-messages`.
 
-On a stale Session the composer offers to compact first (pending, none
-built, [GEN-73](https://linear.app/gencberke/issue/GEN-73)): a chip on the
-foot's track, "Compact 245k" or "Keep 245k", whose label stays when the
-other chips drop to their glyphs and which opens the choice (A), or a line
-opening the draft with Compact and Keep as a segmented control (B); with
-Compact chosen, Send's name and tooltip read "Compact and send" and
-"Summarize 245k tokens of history, then send" (`composer/compact-choice`).
-The drawing agent recommends A, the 2026-12-07 design review B; the owner
-chooses.
+The composer offers no choice to compact first (D-78): a message to a stale
+Session waits in the queue tray behind the compaction, and Send keeps its
+name. While a compaction runs, a queued message's Steer reads Send now and
+skips it ([GEN-73](https://linear.app/gencberke/issue/GEN-73)).
 
 A lost Send or Queue reply keeps the draft in place. Enter retries the unchanged draft through the existing composer. The toolbar keeps its regular Send or Stop control.
 

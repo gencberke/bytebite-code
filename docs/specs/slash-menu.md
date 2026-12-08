@@ -55,14 +55,13 @@ with the same name show once, the first in the provider's precedence order.
 
 ### Codex operation table
 
-Not built yet: compaction is [GEN-73](https://linear.app/gencberke/issue/GEN-73)
-and `goal` is [GEN-303](https://linear.app/gencberke/issue/GEN-303). Until
-then the menu lists none of these, and a message that is exactly `/compact` or
-`/feedback` is refused with the draft kept: "/compact is not available in
-ByteBite Code yet. Codex compacts the conversation itself when it fills." and
-"/feedback is not available in ByteBite Code yet. Run codex and use /feedback
-there to send it." `/goal` reaches Codex as text. The table is the behavior
-those issues build.
+Built: `compact` ([GEN-73](https://linear.app/gencberke/issue/GEN-73)), listed
+first in the menu. Not built yet: `feedback` and `goal`
+([GEN-303](https://linear.app/gencberke/issue/GEN-303)); the menu lists
+neither, a message that is exactly `/feedback` is refused with the draft kept
+("/feedback is not available in ByteBite Code yet. Run codex and use /feedback
+there to send it."), and `/goal` reaches Codex as text. The table is the
+behavior those issues build.
 
 | Entry | Argument hint | Description | What the app does with a sent message that is exactly this command |
 | --- | --- | --- | --- |
@@ -219,9 +218,8 @@ text.
    leaves out. Recommend shipping `compact` and `feedback` in GEN-75 and `goal`
    as its own issue with O15's goal Turns
    ([GEN-303](https://linear.app/gencberke/issue/GEN-303)).
-   *Not built: `compact` and `feedback` are refused as not available yet,
-   since compaction is GEN-73 (Codex operation table); `goal` is GEN-303.
-   Owner review pending (GEN-75).*
+   *`compact` built with compaction (GEN-73); `feedback` is refused as not
+   available yet; `goal` is GEN-303. Owner review pending (GEN-75).*
 
 4. **Codex Skill as `$name` text or as a Skill input item?** T3 Code sends
    `$name` text. Both work (probed). Recommend the Skill input item with the

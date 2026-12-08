@@ -228,7 +228,10 @@ Both use the existing bounded history output, including the UTF-8-safe
 8 MiB tail and truncation marker. MCP arguments use the same tail bound and
 identify any omitted bytes. Command, file and function output Items
 keep their current projections. Other nonblocking activity, including
-subagent, image and compaction Items, remains a notice.
+subagent, image and compaction Items, remains a notice. A compaction the app
+asks for (`/compact`) is `thread/compact/start`, whose native Turn is adopted as
+the compaction Turn; its `contextCompaction` Item settles the app's compaction
+notice instead ([compaction](idle-compaction.md), GEN-73).
 
 The adapter emits assistant and plan fragments directly and uses the provider's
 full text when an Item completes. It retains ordered file paths for approval

@@ -87,6 +87,7 @@ different settings reuses the process.
 | Steering a running Turn | no | ACP has no message for input during a running prompt |
 | Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
 | Fork | no | Not offered by the agent |
+| Compaction | yes | The prompt `/compact`; `end_turn` without message text is a completed compaction, a reply is a failed one ([compaction](idle-compaction.md), GEN-73; scripted) |
 | Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
 | Title generation | later | `session_info_update` reports a title (observed); the separate title model is decided per [Projects and Sessions](projects-and-sessions.md) |
 

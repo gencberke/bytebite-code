@@ -218,17 +218,20 @@ back to <source title>", with `windowBarAMergeBack` showing T3 Code's "Merge
 back" for the spec's open question 4; Remove on the staged transfer is open
 question 3; the Bring back glyph (Fork's reversed) needs the owner's OK.
 
-**Compaction (2026-12-07).** The compaction notice beyond its completed line,
-the composer's Compact/Keep choice and the "Compact idle sessions" setting
-have no approved reference. They are pending composites at `e1047d78`, for
-owner review on [GEN-73](https://linear.app/gencberke/issue/GEN-73); nothing
-is wired. Notice: `session-timeline/compaction-notice:noticeA` (Stop only in
-the composer), `noticeB` (Stop also on the running line) and `noticeNarrow`.
-Choice: `composer/compact-choice:chipA`, `chipAOpen` and `chipANarrow` (a
-chip at the track's end whose label never collapses), and `lineB` and
-`lineBNarrow` (a segmented line opening the draft). Setting:
+**Compaction (2026-12-08).** The owner chose variant A of the compaction
+notice and no Compact/Keep choice on the composer (D-78); `noticeB` and
+`composer/compact-choice` are removed. The pending composites, for the
+owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73), are
+`session-timeline/compaction-notice:noticeA` (Stop only in the composer) and
+`noticeNarrow`, drawn by `CompactionNotice`, and
 `settings/compaction-setting:compactIdleSessions`,
-`compactIdleSessionsBeforeExpiry` and `compactIdleSessionsNever`.
+`compactIdleSessionsBeforeExpiry` and `compactIdleSessionsNever`, drawn by
+`CompactIdleSessionsRow`. The app wires both: the timeline maps every
+compaction Item onto the notice and Settings → General shows the row. While a
+compaction runs, the queue tray's Steer on a queued message reads Send now,
+a copy change on the existing row with no fixture of its own. Pictures of the
+wired states beside the fixtures, light and dark:
+`artifacts/night-shift/design/step7-compaction/`.
 
 **Resource usage and Keep awake states (2026-12-07).** The resource
 popover's first sample, shared runtime, partial, failed and uncounted-window

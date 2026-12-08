@@ -128,7 +128,10 @@ and 7 depend on nothing else and can move.
 Of step 7, resource usage and Keep awake
 ([GEN-44](https://linear.app/gencberke/issue/GEN-44)) were built on
 2026-12-08 with the owner's variant A; their native cases and the owner's look
-remain.
+remain. Compaction ([GEN-73](https://linear.app/gencberke/issue/GEN-73)) has
+slices 1 to 4 built on 2026-12-08: `/compact` on Codex, Claude Code and
+Antigravity and When you return on all three, without a Compact/Keep choice
+(D-78); Before the cache expires, OpenCode, native and live cases remain.
 The Activity view, Session archive and window close were delivered before this
 order was written.
 

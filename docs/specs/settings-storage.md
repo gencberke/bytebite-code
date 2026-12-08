@@ -173,6 +173,15 @@ or enforce that restriction on arbitrary values.
   off keeps existing arms. Settings → General autosaves it as "Resume after
   usage limits" like the other General settings. No secrets.
 
+- `general.idleCompaction` ([GEN-73](https://linear.app/gencberke/issue/GEN-73)):
+  when the app compacts an idle Session over 200,000 tokens
+  ([compaction](idle-compaction.md)): `"onReturn"` (When you return),
+  `"beforeCacheExpires"` (Before the cache expires) or `"off"` (Never). A
+  missing or unrecognized value reads as `"onReturn"`, the default. The engine
+  reads it at each Send; until Before the cache expires is built it behaves as
+  When you return. Settings → General autosaves it as "Compact idle sessions"
+  like the other General settings. No secrets.
+
 - `general.keepRunning` ([GEN-76](https://linear.app/gencberke/issue/GEN-76)):
   whether work keeps running when the last window closes
   ([window close and Quit](window-close-and-quit.md)). Only a saved `false`

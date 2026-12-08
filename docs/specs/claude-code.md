@@ -64,6 +64,7 @@ extension such as `interrupt_receipt_v1` would need adapter support before use.
 | Steering a running Turn | no | T3 uses the SDK query’s priority input. Exact active-Turn delivery and acknowledgement are unverified on the direct stdio path. |
 | Rollback | no | resume-at-message exists in the SDK; exact Revert is gated separately ([GEN-42](https://linear.app/gencberke/issue/GEN-42)) |
 | Fork | no | native fork exists; not an M1 capability |
+| Compaction | yes | The message `/compact`; `system/status` with `compact_result` and `system/compact_boundary` with its tokens settle it ([compaction](idle-compaction.md), GEN-73; scripted, live probe in the findings) |
 | Attachments | yes | Native image and document text blocks in the [message attachment spec](message-attachments.md) |
 
 ## Runtime modes

@@ -129,7 +129,16 @@ Use the affected revision and its issue when comparing a changed surface.
   resource popover samples the app's and its providers' processes only while
   shown, and the cup keeps the Mac awake On, while an agent works, or Off.
   Checked on engine, host and scripted-connection tests; native cases and the
-  owner's look remain. The other M2 specs are
+  owner's look remain. Compaction ([GEN-73](https://linear.app/gencberke/issue/GEN-73))
+  has slices 1 to 4 of its [spec](specs/idle-compaction.md) on `main` since
+  2026-12-08: `/compact` on Codex, Claude Code and Antigravity as a compaction
+  Turn with its notice (the owner's variant A), queue, Send now, Stop, limit
+  and restart rules, When you return on all three for a stale Session over
+  200,000 tokens, silent in the shell unless it fails, and "Compact idle
+  sessions" in Settings → General; no Compact/Keep choice on the composer
+  (D-78). Before the cache expires behaves as When you return until slice 5;
+  OpenCode is left out. Checked on the engine with a real store and on the
+  scripted peers; native and live cases and the owner's look remain. The other M2 specs are
   still drafts in the [spec index](specs/README.md), revised when their
   issue starts.
 - Claude Code sign-outs ([GEN-298](https://linear.app/gencberke/issue/GEN-298)):

@@ -96,11 +96,11 @@ checks, title generation and slash-menu reads count in the total only.
 A Session is working for Agent mode while its latest Turn is working or
 stopping, which is when the sidebar shows it working or waiting on a Request: a Turn the user started, a provider-origin Turn, a
 Turn waiting for an approval or an answer, a limit or restart continuation
-once started, and a Turn provisioning its worktree. Not working: a running
-background task with no active Turn, a held queue, an armed limit resume, a
-restart countdown, and an automatic compaction that has not failed (it is
-silent in the shell, [compaction](idle-compaction.md)). This is R7's "active
-only while a Turn runs".
+once started, a Turn provisioning its worktree and a compaction Turn, also an
+automatic one that the sidebar does not show ([compaction](idle-compaction.md);
+the lead's choice, GEN-73: the provider still works). Not working: a running
+background task with no active Turn, a held queue, an armed limit resume and a
+restart countdown. This is R7's "active only while a Turn runs".
 
 The assertion is macOS's prevent-idle-system-sleep assertion, named
 "ByteBite Code keeps this Mac awake (On)" or "(Agent)", so `pmset -g
@@ -232,8 +232,7 @@ Routine choices:
   cup shows the host's status, never the click, so a mode shows once it is
   saved and applied; a refused save leaves the saved mode in use and says so
   app-wide ("Keep awake could not be saved. … The last saved mode is still in
-  use."). Compaction is not built yet, so "an automatic compaction" above has
-  nothing to exclude today.
+  use.").
 
 Following T3 Code, the approved concept or existing rules (for the owner's
 information):
