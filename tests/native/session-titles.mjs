@@ -85,6 +85,9 @@ export async function prepareScriptedTitles(app) {
   await config(app, { mcp_servers: userMcp })
 }
 
+/** Settings → General is taller than the window; the pictures crop this section. */
+const titlesSection = (app) => app.browser.$('section[aria-label="Session titles"]')
+
 export async function scriptedTitles(app, capture) {
   const pick = { providerInstance: 'default', model: 'alternate', effort: 'high' }
   const option = JSON.stringify([pick.providerInstance, pick.model])
@@ -93,6 +96,7 @@ export async function scriptedTitles(app, capture) {
   await waitSave(app, 'saved')
   assert.equal(await picker(app, modelLabel).getValue(), '')
   assert.equal(await chosenTitle(app), undefined)
+  await titlesSection(app).scrollIntoView()
   await capture('title-not-selected')
   await closeSettings(app)
 
@@ -125,6 +129,7 @@ export async function scriptedTitles(app, capture) {
   await choose(app, effortLabel, 'high')
   await waitSave(app, 'saved')
   assert.deepEqual(await chosenTitle(app), pick)
+  await titlesSection(app).scrollIntoView()
   await capture('title-selected')
   await closeSettings(app)
 
@@ -176,6 +181,7 @@ export async function scriptedTitles(app, capture) {
   await recheck(app)
   assert.deepEqual(await chosenTitle(app), pick)
   await settingsNotice(app, endpointReason)
+  await titlesSection(app).scrollIntoView()
   await capture('title-endpoint-unavailable')
   await closeSettings(app)
   await app.close()
