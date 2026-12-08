@@ -180,29 +180,25 @@ pub(super) fn settle(turn: &mut Turn, item: Option<&Item>, reason: Option<&str>)
     let skipped = compaction
         .as_ref()
         .is_some_and(|compaction| compaction.skipped_for_queued);
-    if let Some(compaction) = compaction {
-        if compaction.state == CompactionState::Running {
-            compaction.state = match turn.status {
-                TurnStatus::Failed => {
-                    compaction.failure = Some(
-                        reason
-                            .or(turn.error.as_deref())
-                            .unwrap_or(UNCONFIRMED)
-                            .into(),
-                    );
-                    compaction.failure_detail = turn.failure_detail.clone();
-                    CompactionState::Failed
-                }
-                _ => CompactionState::Stopped,
-            };
-        }
-        if compaction.tokens_after.is_none() && compaction.state == CompactionState::Completed {
-            compaction.tokens_after = turn
-                .progress
-                .as_ref()
-                .and_then(|progress| progress.context)
-                .map(|context| context.used_tokens);
-        }
+    // The context after is only ever the provider's own figure (`confirmed`):
+    // the compaction Turn's reported usage is the compaction request's, not
+    // what is left (live Codex, GEN-73 CPL1), so none is taken from it here.
+    if let Some(compaction) = compaction
+        && compaction.state == CompactionState::Running
+    {
+        compaction.state = match turn.status {
+            TurnStatus::Failed => {
+                compaction.failure = Some(
+                    reason
+                        .or(turn.error.as_deref())
+                        .unwrap_or(UNCONFIRMED)
+                        .into(),
+                );
+                compaction.failure_detail = turn.failure_detail.clone();
+                CompactionState::Failed
+            }
+            _ => CompactionState::Stopped,
+        };
     }
     if let Some(notice) = &mut notice {
         notice.completed = true;

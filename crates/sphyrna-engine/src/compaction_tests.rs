@@ -29,6 +29,9 @@ enum Step {
     Limit,
     /// Ends the Turn as completed without confirming the compaction.
     Unconfirmed,
+    /// Confirms it without a context after, having reported the compaction
+    /// request's own usage meanwhile, as Codex does.
+    CompleteWithoutAfter,
 }
 
 #[derive(Default)]
@@ -103,6 +106,20 @@ impl Provider for Peer {
                             }),
                         },
                         Step::Unconfirmed => Outcome::Completed,
+                        Step::CompleteWithoutAfter => {
+                            let _ = events.send(ProviderEvent::UsageUpdated {
+                                usage: None,
+                                context: Some(TurnContextUsage {
+                                    used_tokens: 22_619,
+                                    max_tokens: Some(1_000_000),
+                                }),
+                            });
+                            let _ = events.send(ProviderEvent::Compacted {
+                                tokens_before: None,
+                                tokens_after: None,
+                            });
+                            Outcome::Completed
+                        }
                     }
                 } else {
                     let _ = events.send(ProviderEvent::UsageUpdated {
@@ -298,6 +315,21 @@ async fn compact_is_a_turn_whose_notice_reports_the_context_before_and_after() {
         item.turn_id == turn.id && item.kind == ItemKind::UserMessage && item.text == "/compact"
     }));
     assert_eq!(f.peer.texts().last().map(String::as_str), Some("/compact"));
+}
+
+// CP1: a provider that confirms a compaction without the context after it
+// (Codex) shows no counts: the compaction Turn's own usage is the request's,
+// not the context left (the lead's choice, GEN-73, after CPL1).
+#[tokio::test]
+async fn a_compaction_without_a_reported_after_shows_no_turn_usage_as_after() {
+    let f = Fixture::new(30_000).await;
+    f.peer.next(Step::CompleteWithoutAfter);
+    assert!(f.send("compact", "/compact").accepted);
+    let turn = f.turn_settled(1).await;
+    assert_eq!(turn.status, TurnStatus::Completed);
+    let notice = f.notice(&turn.id);
+    assert_eq!(notice.state, CompactionState::Completed);
+    assert_eq!(notice.tokens_after, None);
 }
 
 // CP2: a message during a compaction queues and runs after it; steering is refused.
