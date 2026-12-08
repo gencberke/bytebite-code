@@ -1424,11 +1424,9 @@ report 241,240 tokens of context and whose `/compact` is held by
 `/compact` from the slash menu with its notice running and completed, then
 makes the Session stale by moving its latest Turn's saved settle time back 71
 minutes in the case's store while the app is quit. After the relaunch a message
-waits in the queue tray (Send now offered, the sidebar row not working) behind
+waits in the queue tray (no Steer offered, the sidebar row not working) behind
 the running notice, which completes as "Context compacted before sending"
-before the message's own Turn; a second stale pass chooses Send now once Claude
-compacts, which sends one interrupt, shows "Skipped compaction to send a queued
-message" and runs the message.
+before the message's own Turn.
 
 `--case keep-awake` and `--case resources`
 (`tests/native/keep-awake-and-resources.mjs`, KA2 and RU3 of

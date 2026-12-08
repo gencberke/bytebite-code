@@ -14,7 +14,8 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 `apps/server/src/orchestration-v2/IdleCompaction.ts` (eligibility, the 200,000
 token floor, the two-minute lead), `IdleCompactionService.ts` (in-memory timers,
 one compaction per completed Turn), `Orchestrator.ts` (no steering into a
-compaction; a queued message sent now skips it), `ProjectionStore.ts`
+compaction; a queued message sent now skips it, which this spec departs from),
+`ProjectionStore.ts`
 (`isSilentRunForShell`), `Adapters/ClaudeAdapterV2.ts` (`claudePromptCacheTtlMs`,
 `claudeProviderTurnTokenUsage`), `Adapters/CodexAdapterV2.ts` (`compactThread`,
 `emitCompactionItem`, restoring developer context), `Adapters/AntigravityAdapterV2.ts:274`
@@ -55,7 +56,7 @@ threshold, and summarising history in the app.
 
 | Entity | Identity and fields |
 | --- | --- |
-| Compaction Item | The compaction's notice in its Turn (`Item.compaction`, `crates/sphyrna-contracts/src/compaction.rs`): trigger, state (`running`, `completed`, `failed`, `stopped`), the context tokens before and after when they are known, the provider's failure reason and output, and whether Send now skipped it. Saved with the Turn; unfinished until its Turn ends. |
+| Compaction Item | The compaction's notice in its Turn (`Item.compaction`, `crates/sphyrna-contracts/src/compaction.rs`): trigger, state (`running`, `completed`, `failed`, `stopped`), the context tokens before and after when they are known, the provider's failure reason and output. Saved with the Turn; unfinished until its Turn ends. |
 | Compaction Turn | An ordinary Turn with its trigger (`Turn.compaction`). A `manual` Turn has the user's message (`/compact`, with Claude's optional instructions after it) shown as typed, then the compaction Item. An automatic Turn is started by the app (origin `provider`) and has no user message; the compaction Item opens it. |
 | Context usage | Already reported per Turn: tokens used and the window (`TurnContextUsage`, `crates/sphyrna-contracts/src/turn_progress.rs:113`). Added for Claude Code: the prompt-cache lifetime of the Turn's last model request (one hour or five minutes) and that request's start time, which give the cache expiry. |
 | Setting | `general.idleCompaction`: `onReturn` (When you return, the default), `beforeCacheExpires` (Before the cache expires) or `off` (Never). Saved with the other settings ([settings storage](settings-storage.md#defined-keys)). Until slice 5, `beforeCacheExpires` behaves as `onReturn` on every provider, and the setting neither offers it nor shows it: a saved one reads as When you return. The stored key keeps all three values. |
@@ -133,8 +134,8 @@ is skipped, as in T3 Code.
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
-| Compacting | The user sends a message | Queued behind the compaction, never steered: steering is refused with "Wait for context compaction to finish before steering." where a provider would otherwise steer; the composer says so under a message Enter queued when Steer is the chosen follow-up. `/compact` sent while any Turn works is queued too. |
-| Compacting | The user chooses Send now on a queued message (the queue tray's Steer, named Send now while a compaction runs, on every provider) | The message moves to the head of the queue, the compaction is stopped ("Skipped compaction to send a queued message") and the message starts as its own Turn when it settles (T3 Code). |
+| Compacting | The user sends a message | Queued behind the compaction, never steered: steering is refused with "Wait for context compaction to finish before steering." where a provider would otherwise steer. The message waits in the queue tray, which offers no Steer on it, and starts as its own Turn when the compaction settles. `/compact` sent while any Turn works is queued too. |
+| Compacting | A queued message is steered (`SteerQueuedMessage` aimed at the compaction Turn) | Refused with the same reason; the compaction runs on. Nothing the queue offers stops a compaction (the owner's decision of 2026-12-08: a running compaction finishes). |
 | Compacting | Stop | The provider's interrupt is sent. The Item becomes `stopped` when the provider confirms, the Turn settles as stopped, and waiting messages are held (D-51). |
 | Compacting | The provider confirms completion | The Item becomes `completed` with the tokens it reported; the Turn completes; queued messages start in FIFO order. A Turn that completes without the provider's confirmation is failed with "The provider did not confirm the compaction." |
 | Compacting | The provider reports failure | The Item becomes `failed` with the reason; the Turn fails; waiting messages are held with "Compaction failed" (D-51). Nothing retries during the same idle spell. |
@@ -161,7 +162,7 @@ the provider still works.
   `TurnRequest.compaction` tells it to compact. No new command.
 - The setting is written with the existing settings command and read by the
   engine at each Send.
-- Send now is the existing `SteerQueuedMessage` aimed at the compaction Turn.
+- `SteerTurn` and `SteerQueuedMessage` aimed at a compaction Turn are refused.
 - The adapter reports `ProviderEvent::Compacted` with the tokens it knows; the
   Turn's terminal outcome settles the Item.
 - `TurnChanged` carries the trigger; `ItemChanged` carries the compaction
@@ -177,7 +178,8 @@ the provider still works.
    spell yields at most one automatic compaction.
 3. A Send racing a due timer either starts before the compaction (which is then
    dropped) or queues behind it, exactly once.
-4. Nothing steers into a compaction; a compaction never steers.
+4. Nothing steers into a compaction; a compaction never steers. Only the
+   user's Stop ends a running compaction early; a queued message never does.
 5. With the setting `off`, nothing compacts unless the user sends `/compact`.
 6. Below 200,000 tokens of reported context, nothing compacts automatically.
 7. A timer never outlives the application run, and a restart never starts a
@@ -206,11 +208,11 @@ the provider still works.
 | Id | Scenario | Evidence |
 | --- | --- | --- |
 | CP1 | Manual compaction per provider | Scripted Codex (`thread/compact/start`, the native Turn, `contextCompaction` start and completion, a failure without completion), scripted Claude (the `system/status` and `compact_boundary` frames, pre and post tokens) and scripted Antigravity (`end_turn` with no text; a reply with text): the Item's states and tokens. |
-| CP2 | Queue, steer and Stop | Engine on a real store: a message during compaction queues; steering is refused; Send now stops the compaction and starts the message; Stop holds the queue; failure holds it with its reason; a limit sets no Session limit. |
+| CP2 | Queue, steer and Stop | Engine on a real store: a message during compaction queues; steering is refused, a queued message's Steer too, and the compaction runs on; the waiting messages start in order once it completes; Stop holds the queue; failure holds it with its reason; a limit sets no Session limit. |
 | CP3 | When you return | Engine: a stale Session over the floor places a compaction Turn and queues the message in one transaction; a held queue, a staged fork return (with fork), a pending Request, a running task, a delegated child, the setting Never and a `/compact` message each prevent it; below the floor or fresh nothing happens. |
 | CP4 | Before the cache expires | Engine with a controlled clock: a completed Turn sets a timer two minutes before expiry; a new Turn, the setting and archive drop it; a due timer racing a Send starts once; restart drops it; one compaction per completed Turn. |
 | CP5 | Silence | Engine and app source tests: an automatic compaction changes no unread mark, preview, last activity or working state; a failed one does. |
-| CP6 | Native flow | Scripted Claude in the assembled app (`pnpm test:native --built --ui-parity --case compaction`, `tests/native/idle-compaction.mjs`): the setting's row and both choices; `/compact` from the slash menu, its notice running and completed; a message to a stale Session waits in the queue tray (Send now offered, the sidebar row not working) while the compaction notice runs and completes, then follows; on a second stale pass Send now interrupts the running compaction once and the message follows. Light and dark pairs. Passed 2026-12-08. |
+| CP6 | Native flow | Scripted Claude in the assembled app (`pnpm test:native --built --ui-parity --case compaction`, `tests/native/idle-compaction.mjs`): the setting's row and both choices; `/compact` from the slash menu, its notice running and completed; a message to a stale Session waits in the queue tray (no Steer offered, the sidebar row not working) while the compaction notice runs and completes, then follows. Light and dark pairs. Passed 2026-12-08 with the earlier Send now pass; not rerun since its removal. |
 | CPL1 | Live Codex | GPT-6 Luna at medium (D-63): `/compact` from the slash menu in the app, then a follow-up that recalls an earlier word. Passed 2026-12-08 (`pnpm test:codex:live --built --case CPL1`): one `thread/compact/start`, the notice completed, the follow-up answered `marigold`. The notice read "19,004 → 22,619 tokens" while the next Turn's context was 19,060: the compaction Turn's `thread/tokenUsage/updated` is not the context after it. Fixed the same night on the lead's choice: the line shows no counts on Codex. |
 | CPL2 | Live Claude Code | Haiku 5.5 at medium: the same, with tokens shown. |
 | CPL3 | Live Antigravity | Gemini 4 Hydrogen at medium (D-73): the same. |
@@ -226,10 +228,8 @@ and stale times are exercised with reported usage, not real long
 conversations: the scripted Claude peer's `compact` scenario reports 241,240
 tokens of context for every ordinary reply, and the case makes a Session stale
 as the engine suite does, by moving its latest Turn's saved settle time back 71
-minutes while the app is quit, then relaunching. A Send now chosen before the
-compaction reaches Claude (its runtime still launching) closes that runtime and
-writes no `/compact`; the case waits for Claude to compact so its Send now
-exercises the interrupt. CPL1 is `pnpm test:codex:live --case CPL1`.
+minutes while the app is quit, then relaunching. CPL1 is
+`pnpm test:codex:live --case CPL1`.
 
 ## Probes needed before building
 
@@ -250,9 +250,9 @@ exercises the interrupt. CPL1 is `pnpm test:codex:live --case CPL1`.
 
 | Surface | Built as |
 | --- | --- |
-| Compaction in the conversation | Variant A, the owner's choice (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`): one faint line in every state but failed. Running: "Compacting context…", with a spinner unless the Turn line already says it works (a manual Turn). Completed: "Context compacted", "Context compacted before sending" (on return) or "Context compacted before the cache expired", followed by "· 29,516 → 9,196 tokens" when the provider reported the context after (Claude Code); otherwise no counts. Stopped: "Context compaction stopped", or "Skipped compaction to send a queued message". Failed: the toned notice "Context compaction failed" with the reason and Details. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A line seen running is a status region, so its settling is announced; a settled line read back from history is not. |
+| Compaction in the conversation | Variant A, the owner's choice (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`): one faint line in every state but failed. Running: "Compacting context…", with a spinner unless the Turn line already says it works (a manual Turn). Completed: "Context compacted", "Context compacted before sending" (on return) or "Context compacted before the cache expired", followed by "· 29,516 → 9,196 tokens" when the provider reported the context after (Claude Code); otherwise no counts. Stopped: "Context compaction stopped". Failed: the toned notice "Context compaction failed" with the reason and Details. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A line seen running is a status region, so its settling is announced; a settled line read back from history is not. |
 | Setting "Compact idle sessions" | Settings → General, Sessions group, after "Resume after usage limits" (`settings/compaction-setting:*`): the select row with T3 Code's description, "When to compact an idle session over 200,000 tokens: when you return, or never. OpenCode sessions are not compacted.", and the options When you return and Never. Before the cache expires, with T3 Code's words and the note that only Claude Code reports when its cache expires, joins them once slice 5 is built. |
-| A message waiting behind a compaction | The existing queue tray: the message waits there; its Steer reads Send now (named "Send now, skipping compaction") and skips the compaction, on every provider; the row adds no note that the message waits, since Send now is the way past it. No Compact/Keep choice and no change to Send (D-78). |
+| A message waiting behind a compaction | The existing queue tray: the message waits there with Edit and Delete and no Steer, on every provider, and starts when the compaction settles. The row adds no note: the tray and the running notice already show that it waits. No Compact/Keep choice and no change to Send (D-78). |
 | `/compact` in the slash menu | The provider's own entries; Codex's row from the operation table (`slash-menu.md`), with the refusal removed. |
 | Held queue after a failed compaction | The existing held-queue tray with its reason, "Compaction failed". |
 
@@ -261,7 +261,8 @@ exercises the interrupt. CPL1 is `pnpm test:codex:live --case CPL1`.
 1. **Manual compaction on every provider (CP1, CP2).** Built: the compaction
    Item and Turn, Codex's `thread/compact/start` behind `/compact` (removing
    the slash menu's refusal), Claude's frames, Antigravity's inferred end,
-   queue, steer, Send now, Stop, limit and restart rules.
+   queue, steer, Stop, limit and restart rules. Send now on a queued message
+   was built and removed on the owner's decision of 2026-12-08.
 2. **Compaction notice design**, then its states in the timeline. Built:
    variant A in every state.
 3. **When you return on Claude Code (CP3, CP5).** Built: eligibility at Send,
@@ -323,13 +324,17 @@ Following T3 Code or existing rules (for the owner's information):
 - The eligibility list, including no compaction of delegated children, of a
   Session with a staged fork return, or while a task or Request is pending.
 - Timers live in memory; a restart drops them.
-- A message never steers into a compaction; Send now on a queued message skips
-  the compaction.
+- A message never steers into a compaction.
 - Automatic compactions stay out of the sidebar, Activity, notifications and
   previews unless they fail.
 - A failed or stopped compaction holds the queue by the ordinary rule (D-51).
 
 ## Differences from the reference
+
+- No Send now on a queued message during a compaction (the owner, 2026-12-08:
+  a running compaction finishes; interrupting it for a message makes no sense). T3 Code
+  lets a queued message sent now stop the compaction; here it waits until the
+  compaction settles, and only Stop ends a compaction early.
 
 - No Compact/Keep choice on the composer and no "Compact and send" (D-78, the
   owner): T3 Code shows one on a stale Claude Session. The queued message and

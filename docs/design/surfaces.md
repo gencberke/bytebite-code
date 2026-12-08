@@ -240,8 +240,9 @@ The queue sits on the composer as a tray of the same glass, above the task tray'
 
 The composer offers no choice to compact first (D-78): a message to a stale
 Session waits in the queue tray behind the compaction, and Send keeps its
-name. While a compaction runs, a queued message's Steer reads Send now and
-skips it ([GEN-73](https://linear.app/gencberke/issue/GEN-73)).
+name. While a compaction runs, a queued message offers no Steer and waits for
+it to finish ([GEN-73](https://linear.app/gencberke/issue/GEN-73), the owner,
+2026-12-08).
 
 A lost Send or Queue reply keeps the draft in place. Enter retries the unchanged draft through the existing composer. The toolbar keeps its regular Send or Stop control.
 

@@ -230,8 +230,8 @@ owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73), are
 option until slice 5 is built; its neighbour rows show the General page's
 current rows). The app wires both: the timeline maps every
 compaction Item onto the notice and Settings → General shows the row. While a
-compaction runs, the queue tray's Steer on a queued message reads Send now,
-a copy change on the existing row with no fixture of its own. Pictures of the
+compaction runs, a queued message waits in the existing queue tray with no
+Steer (Send now was removed on the owner's decision of 2026-12-08). Pictures of the
 wired states beside the fixtures, light and dark:
 `artifacts/night-shift/design/step7-compaction/`.
 

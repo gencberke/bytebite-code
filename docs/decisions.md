@@ -1759,7 +1759,8 @@ compaction either way, so a per-send control is not needed."
   queued behind the running compaction in the queue tray, and the notice
   "Context compacted before sending". No new surface is added.
 - The user who wants the full history keeps it with the setting "Compact idle
-  sessions" set to Never, and can skip one compaction with Send now on the
-  queued message.
+  sessions" set to Never. (Send now on the queued message, which skipped one
+  compaction, was removed on the owner's decision of 2026-12-08: a running
+  compaction finishes, and the message waits for it.)
 - The pending `composer/compact-choice` fixture is removed. The owner also
   chose variant A of the compaction notice (`session-timeline/compaction-notice:noticeA`).
