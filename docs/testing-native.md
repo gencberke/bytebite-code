@@ -1395,7 +1395,9 @@ app's agent endpoint, from its own process, with the arguments in the control
 folder's `delegate.json`; the child runs on the scripted Claude peer's
 `approval` scenario. It checks the child's line in the parent's Turn (title,
 Claude's mark), the child's approval in the parent's dock answered there, the
-child's file, one delivery prompt and one end line, the child off the sidebar,
+Request notice's Turn opening with the child's "asked for approval" line and
+no ids, the delivery Turn shown in the open timeline, the child's file, one
+delivery prompt and one end line in it, the child off the sidebar,
 Open Session, and after Quit and relaunch still one delivery (watched for three
 seconds). `--case delegation-archive` archives a parent whose child waits:
 the dialog with Cancel focused, Archive when it ends with its waiting line,
@@ -1405,8 +1407,8 @@ Interrupted.
 
 `--case opencode` (`tests/native/opencode-app.mjs`,
 [GEN-302](specs/opencode.md)) chooses OpenCode with the scripted OpenCode
-peer's `subagent-stop` scenario: Full access as the one mode with no choice
-and no Plan control, a Turn whose subagent works, Stop closing the process
+peer's `subagent-stop` scenario: Full access as the one mode, described in a
+popover rather than a menu, with no Plan control, a Turn whose subagent works, Stop closing the process
 without `session/cancel`, a follow-up that loads the conversation in a new
 process, and the Providers row. Each case writes pending fixture pairs in
 light and dark.
