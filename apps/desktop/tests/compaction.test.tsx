@@ -111,6 +111,29 @@ test('a compaction Item shows its notice in every state', async () => {
   })
 })
 
+// GEN-73: only a compaction seen running is a status region; settled history announces nothing.
+test('a compaction notice is a status region only when it was running as it appeared', async () => {
+  await withDom(async (React, root, container) => {
+    const { HistoryMessage } = await import('../src/screens/history-messages')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const show = (item: HistoryItem, key: string) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <HistoryMessage key={key} history={{} as never} item={item} sequence={0} active />
+          </TooltipProvider>
+        )
+      )
+    const role = () => container.querySelector('[data-slot="compaction-notice"]')?.getAttribute('role') ?? null
+    await show(notice({ trigger: 'onReturn', state: 'completed', skippedForQueued: false }), 'read-back')
+    assert.equal(role(), null, 'a settled line read back')
+    await show(notice({ trigger: 'onReturn', state: 'running', skippedForQueued: false }), 'live')
+    assert.equal(role(), 'status')
+    await show(notice({ trigger: 'onReturn', state: 'completed', skippedForQueued: false }), 'live')
+    assert.equal(role(), 'status', 'its settling is announced')
+  })
+})
+
 // GEN-73 (CP5): the app's own compaction stays out of the sidebar unless it fails.
 test('an automatic compaction leaves the Session row as the Turn before it left it', async () => {
   const { sessionRow } = await import('../src/screens/session-list-mapping')
