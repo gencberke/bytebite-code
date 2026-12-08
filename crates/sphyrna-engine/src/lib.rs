@@ -13,6 +13,7 @@ mod background_tasks;
 mod branches;
 mod child_request_notices;
 mod command_catalog;
+mod compaction;
 mod continuation;
 mod default_runtime_mode;
 mod delegated_children;
@@ -3061,9 +3062,12 @@ impl Engine {
                                 turn,
                                 item,
                                 effect: start,
+                                ..
                             } = self.start_turn(
                                 &state,
                                 NewTurn {
+                                    compaction: None,
+                                    context_before: None,
                                     delegated_task_ids: None,
                                     background_task_id: None,
                                     opening_notice: None,
@@ -3117,6 +3121,7 @@ impl Engine {
                                 created_at_ms: timestamp,
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
+                                latest_turn_compaction: None,
                                 latest_turn_preview: None,
                                 latest_model_selection: selection,
                                 pending_requests: 0,
@@ -4182,6 +4187,8 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
 mod agent_calls_tests;
 #[cfg(test)]
 mod agent_credentials_tests;
+#[cfg(test)]
+mod compaction_tests;
 #[cfg(test)]
 mod continuation_tests;
 #[cfg(test)]

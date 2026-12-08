@@ -1,7 +1,9 @@
 use super::admission::Obstacle;
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{Effect, Engine, State, attachments, draft, model_memory, now, provider_checks};
-use sphyrna_contracts::{CommandReceipt, EntityUpdate, ModelSelection, TurnStatus};
+use sphyrna_contracts::{
+    CommandReceipt, CompactionTrigger, EntityUpdate, ModelSelection, TurnStatus,
+};
 use std::path::PathBuf;
 
 /// What a follow-up Turn starts from.
@@ -192,9 +194,39 @@ impl Engine {
             return None;
         };
         let timestamp = now();
-        let StartedTurn { turn, item, effect } = self.start_turn(
+        let only_text = attachments.is_none() && skills.is_empty();
+        // When you return: a stale Session over the floor compacts first and
+        // the message waits behind it (GEN-73).
+        let compact_first = kind == FollowUp::Message
+            && state.compacts_before_message(&session_id, session, &text, only_text, timestamp);
+        let waiting = compact_first.then(|| {
+            let catalog = state
+                .providers
+                .adapter(&session.detail.provider_instance)
+                .and_then(|provider| provider.work_mode_catalog());
+            let modes = session.summary.next_work_modes.clone().or_else(|| {
+                catalog
+                    .as_ref()
+                    .map(|catalog| catalog.default_modes.clone())
+            });
+            let label = modes
+                .as_ref()
+                .and_then(|modes| catalog.as_ref().and_then(|catalog| catalog.label(modes)))
+                .unwrap_or_else(|| previous.runtime_mode.clone());
+            super::compaction::waiting_message(
+                text.clone(),
+                attachments.and_then(attachments::LoadAttachments::summaries),
+                skills.clone(),
+                selection.clone(),
+                modes,
+                label,
+            )
+        });
+        let started = self.start_turn(
             state,
             NewTurn {
+                compaction: compact_first.then_some(CompactionTrigger::OnReturn),
+                context_before: super::compaction::latest_context(session),
                 delegated_task_ids: None,
                 background_task_id: None,
                 opening_notice: None,
@@ -219,9 +251,23 @@ impl Engine {
                 sender_session_id: None,
             },
         );
+        if let Some(entry) = waiting {
+            let (turn_id, effect) = self.compact_before_message(changes, session, started, entry);
+            receipt.accepted = true;
+            receipt.session_id = Some(session_id);
+            receipt.turn_id = Some(turn_id);
+            return Some(effect);
+        }
+        let StartedTurn {
+            turn,
+            item,
+            compaction,
+            effect,
+        } = started;
         let turn_id = turn.id.clone();
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
+        summary.latest_turn_compaction = turn.compaction;
         // A newer Turn ends any usage limit and its arm (GEN-72).
         summary.limit = None;
         summary.latest_model_selection = selection.clone();
@@ -239,6 +285,12 @@ impl Engine {
             },
             EntityUpdate::SessionChanged { session: summary },
         ]);
+        if let Some(item) = compaction {
+            changes.push(EntityUpdate::ItemChanged {
+                session_id: session_id.clone(),
+                item,
+            });
+        }
         receipt.accepted = true;
         receipt.session_id = Some(session_id);
         receipt.turn_id = Some(turn_id);

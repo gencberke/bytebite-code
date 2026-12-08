@@ -94,6 +94,10 @@ pub struct TurnRequest {
     pub skills: Vec<sphyrna_contracts::SkillSelection>,
     pub model_selection: ModelSelection,
     pub work_modes: Option<WorkModes>,
+    /// A compaction Turn (GEN-73): the adapter compacts the conversation
+    /// its provider's way and confirms it with `ProviderEvent::Compacted`.
+    /// `text` is then the user's `/compact` or, for an automatic one, `/compact`.
+    pub compaction: bool,
 }
 
 pub struct TurnEnd {

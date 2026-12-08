@@ -473,6 +473,9 @@ impl Provider for CodexProvider {
     fn message_refusal(&self, text: &str, only_text: bool) -> Option<String> {
         only_text.then(|| command_catalog::refusal(text)).flatten()
     }
+    fn is_compaction(&self, text: &str, only_text: bool) -> bool {
+        only_text && command_catalog::is_compaction(text)
+    }
     async fn read_usage_limits(
         &self,
         workspace: PathBuf,
@@ -844,6 +847,8 @@ struct RunState {
     child_approvals: HashSet<String>,
     /// Numbers a child's malformed messages, each its own notice.
     child_faults: u32,
+    /// A compaction Turn: its `contextCompaction` Item confirms it (GEN-73).
+    compaction: bool,
 }
 
 /// A limit error's words: its additional details when present, else its message.
@@ -1576,6 +1581,16 @@ impl RunState {
     ) -> Result<(), String> {
         let native = &params["item"];
         let reference = str_field(native, "id")?.to_string();
+        if self.compaction && native["type"] == "contextCompaction" {
+            // The compaction Turn's own notice settles instead of a new one.
+            if method == "item/completed" {
+                let _ = events.send(ProviderEvent::Compacted {
+                    tokens_before: None,
+                    tokens_after: None,
+                });
+            }
+            return Ok(());
+        }
         if let Some((kind, text, work)) = normalize_item(
             native,
             self.items.get(&reference),
@@ -1616,6 +1631,9 @@ impl RunState {
         }
         if let Some(final_items) = turn["items"].as_array() {
             for item in final_items {
+                if self.compaction && item["type"] == "contextCompaction" {
+                    continue;
+                }
                 let reference = str_field(item, "id")?.to_string();
                 if let Some((kind, text, work)) =
                     normalize_item(item, self.items.get(&reference), false, &self.workspace)?
@@ -1634,7 +1652,8 @@ impl RunState {
                 }
             }
         }
-        if turn["status"] == "completed" && self.confirmed_sandbox.is_none() {
+        // A compaction runs no work under the selected mode.
+        if turn["status"] == "completed" && self.confirmed_sandbox.is_none() && !self.compaction {
             return Err("Codex did not confirm the selected work mode".into());
         }
         Ok(match str_field(turn, "status")? {

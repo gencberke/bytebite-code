@@ -272,7 +272,9 @@ pub(super) fn startup_with_registry(
             .iter()
             .find(|summary| summary.id == turn.session)
             .expect("validated active Session");
+        // A compaction is never continued after a restart (GEN-73).
         if turn.header.origin == sphyrna_contracts::TurnOrigin::User
+            && turn.header.compaction.is_none()
             && turn.header.status == TurnStatus::Working
             && turn.pending.is_empty()
             && summary.queue.entries.is_empty()
@@ -387,6 +389,28 @@ pub(super) fn startup_with_registry(
                 )
                 .map_err(|e| e.to_string())?;
             }
+            bump(&mut changes)?;
+            continue;
+        }
+        // A compaction still running at the restart was stopped with its Turn (GEN-73).
+        if let Some(compaction) = &mut item.compaction {
+            if compaction.state == sphyrna_contracts::CompactionState::Running {
+                compaction.state = sphyrna_contracts::CompactionState::Stopped;
+            }
+            item.completed = true;
+            tx.execute(
+                "UPDATE paging_items SET completed=1, header=?2 WHERE id=?1",
+                params![
+                    item.id,
+                    serde_json::to_string(&item).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE paging_turns SET unfinished_count=unfinished_count-1 WHERE id=?1 AND session_id=?2",
+                params![item.turn_id, item.session_id],
+            )
+            .map_err(|e| e.to_string())?;
             bump(&mut changes)?;
             continue;
         }

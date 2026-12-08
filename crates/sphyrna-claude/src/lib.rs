@@ -1,6 +1,7 @@
 mod attached_input;
 mod background_task;
 mod command_catalog;
+mod compaction;
 mod compatibility;
 mod mcp_approval;
 mod model_name;
@@ -504,6 +505,9 @@ impl Provider for ClaudeProvider {
     fn message_refusal(&self, text: &str, _only_text: bool) -> Option<String> {
         command_catalog::refusal(text)
     }
+    fn is_compaction(&self, text: &str, only_text: bool) -> bool {
+        only_text && compaction::is_command(text)
+    }
     fn reads_usage_limits(&self) -> bool {
         true
     }
@@ -919,6 +923,7 @@ impl AttachedRuntime {
                 prompt: None,
                 first_frame: Some(frame),
                 leading,
+                compaction: false,
             },
             controls,
             events,
@@ -1046,6 +1051,7 @@ async fn run_turn(
             prompt: Some(prompt),
             first_frame: None,
             leading: false,
+            compaction: request.compaction,
         },
         controls,
         events,
@@ -1060,6 +1066,8 @@ struct ClaudeTurn<'a> {
     prompt: Option<prompt_result::Prompt>,
     first_frame: Option<Value>,
     leading: bool,
+    /// A compaction Turn: `compact_boundary` confirms it (GEN-73).
+    compaction: bool,
 }
 
 /// Read a Turn to its end. Until Claude confirms the Turn stopped, closing
@@ -1104,6 +1112,7 @@ async fn read_turn_frames(
         prompt,
         mut first_frame,
         leading,
+        compaction,
     } = turn;
     let reference = reference.as_str();
     let resolved = turn_settings::resolve(catalog, selection)?;
@@ -1139,6 +1148,7 @@ async fn read_turn_frames(
     // end of output alone may never arrive. Watch the process, as Codex does.
     let mut monitor = time::interval(Duration::from_millis(200));
     let mut exit_deadline = None;
+    let mut compacting = compaction::Compacting::default();
     enum Incoming {
         Control(Option<ProviderControl>),
         Frame(Result<Value, String>),
@@ -1359,7 +1369,10 @@ async fn read_turn_frames(
                                     .into(),
                             );
                         }
-                        Outcome::Completed
+                        match compacting.outcome(compaction, stopping) {
+                            Some(failed) => failed,
+                            None => Outcome::Completed,
+                        }
                     } else {
                         Outcome::Failed {
                             message: prompt_result::failure_message(&frame),
@@ -1369,7 +1382,8 @@ async fn read_turn_frames(
                     };
                     let answered = streams.final_root_reply_delivered();
                     let unfinished = streams.unfinished_root_text();
-                    if completed && (!answered || unfinished.is_some()) {
+                    // A compaction's result is its notice, not a reply.
+                    if completed && !compaction && (!answered || unfinished.is_some()) {
                         let (item_kind, text) = match prompt_result::reply(&frame) {
                             Some(text) => (ItemKind::AssistantMessage, text),
                             None if answered => {
@@ -1535,6 +1549,9 @@ async fn read_turn_frames(
                             reference: reference.into(),
                         });
                     }
+                    continue;
+                }
+                if kind == "system" && compaction && compacting.frame(&frame, events) {
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "commands_changed" {

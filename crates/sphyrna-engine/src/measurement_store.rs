@@ -119,6 +119,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
                 changes: None,
                 background_task_id: None,
                 origin: sphyrna_contracts::TurnOrigin::User,
+                compaction: None,
                 automatic_restart_chain: None,
                 delegated_task_ids: None,
                 work_modes: None,
@@ -159,6 +160,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
                     subagent: None,
                     child_item_id: None,
                     sender_session_id: None,
+                    compaction: None,
                 });
                 position += 1;
             }

@@ -260,6 +260,7 @@ async fn warm_turns(
                     }),
                     attachments: vec![],
                     text: format!("Message {}", index + 1),
+                    compaction: false,
                 },
                 &mut controls,
                 &events,
@@ -577,4 +578,85 @@ async fn sends_native_image_and_document_text_blocks() {
             {"type":"text","text":"[Attached file \"document.pdf\" is saved at: /tmp/attachments/document.pdf]","text_elements":[]},
         ])
     );
+}
+
+/// A compaction Turn on the scripted Codex: its events and how it ended (GEN-73).
+async fn compaction(scenario: &str) -> (TempDir, Result<(), String>, Vec<ProviderEvent>) {
+    let (dir, provider) = setup(scenario);
+    let request = StartRequest {
+        skills: Vec::new(),
+        attachments: vec![],
+        work_modes: None,
+        workspace: dir.path().canonicalize().unwrap(),
+        text: "/compact".into(),
+        model_selection: ModelSelection {
+            provider: "Codex".into(),
+            model: "scripted-model".into(),
+            effort: Some("low".into()),
+        },
+        conversation_reference: None,
+        runtime_registry: None,
+    };
+    let (_control, controls) = mpsc::unbounded_channel();
+    let (events, mut receiver) = mpsc::unbounded_channel();
+    let result = timeout(
+        Duration::from_secs(20),
+        request.run_compaction(&provider, controls, events),
+    )
+    .await
+    .expect("provider deadline");
+    let mut recorded = vec![];
+    while let Ok(event) = receiver.try_recv() {
+        recorded.push(event);
+    }
+    (dir, result, recorded)
+}
+
+#[tokio::test]
+async fn compact_starts_codexs_compaction_and_confirms_it_with_the_context_after() {
+    let (dir, result, events) = compaction("ordinary").await;
+    result.unwrap();
+    assert!(
+        journal(dir.path())
+            .iter()
+            .any(|entry| entry["stage"] == "compaction"),
+        "Codex was asked to compact"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Compacted { .. }))
+    );
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            ProviderEvent::ItemUpdated {
+                item_kind: ItemKind::Notice,
+                ..
+            }
+        )),
+        "the compaction's own notice settles instead of a second one: {events:?}"
+    );
+    assert!(events.iter().any(|event| matches!(event,
+        ProviderEvent::UsageUpdated { context: Some(context), .. } if context.used_tokens == 10)));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed
+        }
+    )));
+}
+
+#[tokio::test]
+async fn a_compaction_codex_ends_without_completing_its_item_is_not_confirmed() {
+    let (_dir, result, events) = compaction("compact-fail").await;
+    result.unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Compacted { .. }))
+    );
+    assert!(events.iter().any(|event| matches!(event,
+        ProviderEvent::Terminal { outcome: Outcome::Failed { message, .. } }
+            if message == "Codex could not compact the conversation.")));
 }

@@ -279,9 +279,13 @@ impl Engine {
         };
         let session_id = id();
         let timestamp = now();
-        let StartedTurn { turn, item, effect } = self.start_turn(
+        let StartedTurn {
+            turn, item, effect, ..
+        } = self.start_turn(
             &state,
             NewTurn {
+                compaction: None,
+                context_before: None,
                 delegated_task_ids: None,
                 background_task_id: None,
                 opening_notice: None,
@@ -347,6 +351,7 @@ impl Engine {
             created_at_ms: timestamp,
             last_activity_at_ms: timestamp,
             latest_turn_status: TurnStatus::Working,
+            latest_turn_compaction: None,
             latest_turn_preview: None,
             latest_model_selection: plan.selection.clone(),
             pending_requests: 0,

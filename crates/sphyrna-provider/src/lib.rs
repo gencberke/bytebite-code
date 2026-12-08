@@ -267,6 +267,13 @@ pub trait Provider: Send + Sync + 'static {
     fn message_refusal(&self, _text: &str, _only_text: bool) -> Option<String> {
         None
     }
+    /// Whether a message is this provider's compaction command, which the
+    /// engine runs as a compaction Turn (GEN-73). `only_text`: the message has
+    /// neither attachments nor Skills. Such a provider also compacts
+    /// automatically, with the message `/compact`.
+    fn is_compaction(&self, _text: &str, _only_text: bool) -> bool {
+        false
+    }
     /// Where this instance's provider keeps native session history on this
     /// machine and how to read its token use. Reading performs no provider I/O
     /// beyond local files.

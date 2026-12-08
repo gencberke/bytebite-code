@@ -86,6 +86,51 @@ exec {} "$@"
         self.start_turn(self.provider.clone(), work_modes, None, vec![])
     }
 
+    /// A compaction Turn of `/compact` on a confirmed conversation (GEN-73).
+    fn start_compaction(
+        &self,
+    ) -> (
+        mpsc::UnboundedSender<ProviderControl>,
+        mpsc::UnboundedReceiver<ProviderEvent>,
+        tokio::task::JoinHandle<Result<(), String>>,
+    ) {
+        let (ct, cr) = mpsc::unbounded_channel();
+        let (et, er) = mpsc::unbounded_channel();
+        let model_selection = ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        };
+        let launch = RuntimeLaunch {
+            provider_instance: "claude".into(),
+            generation: RuntimeGeneration::next(),
+            model_selection: model_selection.clone(),
+            work_modes: None,
+            workspace: self.root.join("workspace"),
+            conversation_reference: None,
+            runtime_registry: None,
+            agent_endpoint: None,
+        };
+        let request = TurnRequest {
+            skills: Vec::new(),
+            model_selection,
+            work_modes: None,
+            attachments: vec![],
+            text: "/compact".into(),
+            compaction: true,
+        };
+        let provider = self.provider.clone();
+        (
+            ct,
+            er,
+            tokio::spawn(async move {
+                run_single_turn(provider.as_ref(), launch, request, cr, et)
+                    .await
+                    .1
+            }),
+        )
+    }
+
     fn start_turn(
         &self,
         provider: Arc<dyn Provider>,
@@ -120,6 +165,7 @@ exec {} "$@"
             work_modes,
             attachments,
             text: "Hello".into(),
+            compaction: false,
         };
         (
             ct,
@@ -573,6 +619,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
         work_modes: None,
         attachments: vec![],
         text: "Hello".into(),
+        compaction: false,
     };
     let error = run_single_turn(f.provider.as_ref(), launch, request, cr, et)
         .await
@@ -693,6 +740,7 @@ async fn newer_version_starts_without_confirmation() {
         work_modes: None,
         attachments: vec![],
         text: "Hello".into(),
+        compaction: false,
     };
     let (_ct, cr) = mpsc::unbounded_channel();
     let (et, mut er) = mpsc::unbounded_channel();
@@ -1392,6 +1440,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
         work_modes: None,
         attachments: vec![],
         text: "Hello".into(),
+        compaction: false,
     };
     let error = timeout(
         Duration::from_secs(10),
@@ -1708,6 +1757,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
                     work_modes: None,
                     attachments: vec![],
                     text: "Hello".into(),
+                    compaction: false,
                 },
                 &mut controls,
                 &events,
@@ -1760,6 +1810,7 @@ fn settings_turn(model: &str, effort: &str, runtime_mode: &str) -> TurnRequest {
         }),
         attachments: vec![],
         text: "Hello".into(),
+        compaction: false,
     }
 }
 
@@ -2020,4 +2071,46 @@ async fn an_unanswered_stop_ends_a_working_claude_as_promptly_as_before() {
     for pid in pids.split_whitespace() {
         assert!(!process_running(pid), "{pid} survived its cleanup");
     }
+}
+
+/// The compaction's own events and how its Turn ends, with any reply it showed.
+async fn compaction_events(
+    events: &mut mpsc::UnboundedReceiver<ProviderEvent>,
+) -> (Option<(Option<u32>, Option<u32>)>, Outcome, usize) {
+    let (mut compacted, mut replies) = (None, 0);
+    loop {
+        match next(events).await {
+            ProviderEvent::Compacted {
+                tokens_before,
+                tokens_after,
+            } => compacted = Some((tokens_before, tokens_after)),
+            ProviderEvent::ItemUpdated { .. } | ProviderEvent::ItemDelta { .. } => replies += 1,
+            ProviderEvent::Terminal { outcome } => return (compacted, outcome, replies),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_compaction_reports_its_tokens_and_ends_without_a_reply() {
+    let f = Fixture::new("compact");
+    let (_controls, mut events, task) = f.start_compaction();
+    let (compacted, outcome, replies) = compaction_events(&mut events).await;
+    assert_eq!(compacted, Some((Some(29_516), Some(9_196))));
+    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    assert_eq!(replies, 0, "the compaction showed a reply");
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_compaction_claude_reports_failed_fails_with_its_reason() {
+    let f = Fixture::new("compact-failed");
+    let (_controls, mut events, task) = f.start_compaction();
+    let (compacted, outcome, _) = compaction_events(&mut events).await;
+    assert_eq!(compacted, None);
+    let Outcome::Failed { message, .. } = outcome else {
+        panic!("expected a failure, got {outcome:?}");
+    };
+    assert_eq!(message, "Not enough messages to compact.");
+    task.await.unwrap().unwrap();
 }

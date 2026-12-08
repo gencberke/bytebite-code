@@ -218,6 +218,49 @@ impl TurnConnection {
         .await
     }
 
+    /// Start Codex's compaction of the thread and adopt the Turn it starts,
+    /// as T3 Code does (GEN-73): `thread/compact/start` answers `{}`, then the
+    /// native Turn's `turn/started` names it. `None` when a Stop withheld it.
+    pub async fn start_compaction(&mut self, thread_id: &str) -> Result<Option<Value>, String> {
+        if self
+            .rpc_if_permitted(
+                "sphyrna:compact",
+                "thread/compact/start",
+                json!({"threadId": thread_id}),
+                Duration::from_secs(15),
+            )
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let started = |message: &Value| {
+            message["method"] == "turn/started"
+                && message["params"]["threadId"].as_str() == Some(thread_id)
+        };
+        // It may come before the answer, among the frames kept for the Turn.
+        if let Some(index) = self.early.iter().position(|(message, _)| started(message)) {
+            let (message, bytes) = self.early.remove(index).expect("early frame");
+            self.early_bytes -= bytes;
+            return Ok(Some(json!({"turn": message["params"]["turn"]})));
+        }
+        timeout(Duration::from_secs(15), async {
+            loop {
+                let (message, bytes) = self.read_frame(true).await?;
+                if started(&message) {
+                    return Ok(Some(json!({"turn": message["params"]["turn"]})));
+                }
+                if self.early.len() >= 1024 || self.early_bytes + bytes > 16 * 1024 * 1024 {
+                    return Err("Codex sent excessive notifications before its compaction".into());
+                }
+                self.early.push_back((message, bytes));
+                self.early_bytes += bytes;
+            }
+        })
+        .await
+        .map_err(|_| "Codex did not start the compaction in time".to_string())?
+    }
+
     /// As [`rpc`](Self::rpc), with Codex's refusal kept apart from a failed
     /// request: `Ok(Err(refusal))` when Codex answered with an error, `Err`
     /// when it did not answer in time, the connection failed or a Stop won.
@@ -258,7 +301,7 @@ impl TurnConnection {
         let preparing = matches!(method, "thread/start" | "thread/settings/update")
             || (method == "thread/resume" && params.get("cwd").is_some());
         let request = json!({"id": id, "method": method, "params": params});
-        let permit = if method == "turn/start" {
+        let permit = if matches!(method, "turn/start" | "thread/compact/start") {
             self.prompt_guard.clone().map(WritePermit::Prompt)
         } else if preparing {
             self.prompt_guard.clone().map(WritePermit::Prepare)

@@ -95,6 +95,7 @@ async fn claude_processes_do_not_inherit_an_agent_sessions_variables() {
         work_modes: None,
         attachments: Vec::new(),
         text: "Hello".into(),
+        compaction: false,
     };
     let (_controls, controls) = mpsc::unbounded_channel();
     let (events, _received) = mpsc::unbounded_channel();

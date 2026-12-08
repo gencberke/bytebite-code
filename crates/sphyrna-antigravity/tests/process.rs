@@ -80,6 +80,20 @@ impl Fixture {
         work_modes: Option<WorkModes>,
         conversation_reference: Option<String>,
     ) -> (Controls, Events, Task) {
+        self.start_request(work_modes, conversation_reference, false)
+    }
+
+    /// A compaction Turn of `/compact` (GEN-73).
+    fn start_compaction(&self) -> (Controls, Events, Task) {
+        self.start_request(None, None, true)
+    }
+
+    fn start_request(
+        &self,
+        work_modes: Option<WorkModes>,
+        conversation_reference: Option<String>,
+        compaction: bool,
+    ) -> (Controls, Events, Task) {
         let (controls, control_receiver) = mpsc::unbounded_channel();
         let (event_sender, events) = mpsc::unbounded_channel();
         let model_selection = ModelSelection {
@@ -102,7 +116,8 @@ impl Fixture {
             model_selection,
             work_modes,
             attachments: vec![],
-            text: "Hello".into(),
+            text: if compaction { "/compact" } else { "Hello" }.into(),
+            compaction,
         };
         let provider = self.provider.clone();
         let task = tokio::spawn(async move {
@@ -1216,4 +1231,43 @@ async fn a_repeated_tool_update_leaves_the_streaming_reply_whole() {
         })
         .collect();
     assert_eq!(replies, ["Hello"]);
+}
+
+/// The compaction's confirmation and how its Turn ends (GEN-73).
+async fn compaction_end(events: &mut Events) -> (bool, Outcome) {
+    let mut compacted = false;
+    loop {
+        match next(events).await {
+            ProviderEvent::Compacted { .. } => compacted = true,
+            ProviderEvent::Terminal { outcome } => return (compacted, outcome),
+            _ => {}
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_that_ends_without_a_reply_compacted() {
+    let f = Fixture::new("silent");
+    let (_controls, mut events, task) = f.start_compaction();
+    let (compacted, outcome) = compaction_end(&mut events).await;
+    assert!(compacted);
+    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_to_compact_is_a_failed_compaction() {
+    let f = Fixture::new("text");
+    let (_controls, mut events, task) = f.start_compaction();
+    let (compacted, outcome) = compaction_end(&mut events).await;
+    assert!(!compacted);
+    let Outcome::Failed {
+        message, detail, ..
+    } = outcome
+    else {
+        panic!("expected a failure, got {outcome:?}");
+    };
+    assert_eq!(message, "Antigravity did not compact the conversation.");
+    assert_eq!(detail.as_deref(), Some("stopReason: end_turn"));
+    task.await.unwrap().unwrap();
 }

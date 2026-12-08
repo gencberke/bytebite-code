@@ -1182,6 +1182,29 @@ async fn main() {
                             background_item(thread,&thread_state.background_origin,&thread_state.workspace,task,"failed").await;
                         }
                     },
+                    // GEN-73: Codex answers with nothing, then starts a Turn whose
+                    // `contextCompaction` Item completes, as codex-cli 0.172.0 did live;
+                    // `compact-fail` ends that Turn failed without completing the Item.
+                    Some("thread/compact/start")=>{
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        assert!(!thread_state.active, "compaction before the Turn settled");
+                        thread_state.prompt_count += 1;
+                        let turn = format!("native-compaction-{}-{}", std::process::id(), thread_state.prompt_count);
+                        send(json!({"id":id,"result":{}})).await;
+                        notify("turn/started",json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}})).await;
+                        journal(&dir,"compaction",json!({"thread":thread}));
+                        let compaction = json!({"type":"contextCompaction","id":"compaction"});
+                        notify("item/started",json!({"threadId":thread,"turnId":turn,"item":compaction})).await;
+                        if scenario == "compact-fail" {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed",
+                                "error":{"message":"Codex could not compact the conversation.","codexErrorInfo":null,"additionalDetails":null},"items":[]}})).await;
+                        } else {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":compaction})).await;
+                            usage(thread, &turn, (40, 4), (9, 1)).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                        }
+                    },
                     Some("turn/interrupt")=>{
                         let thread = p["threadId"].as_str().unwrap();
                         // A linked child's own thread is no conversation of this peer.

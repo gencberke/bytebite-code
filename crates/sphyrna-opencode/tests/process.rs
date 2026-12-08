@@ -181,6 +181,7 @@ impl Fixture {
             work_modes,
             attachments: vec![],
             text: "Hello".into(),
+            compaction: false,
         };
         let provider = self.provider.clone();
         let task = tokio::spawn(async move {

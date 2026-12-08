@@ -6,6 +6,7 @@ fn turn(session: &str, position: u32) -> Turn {
         changes: None,
         background_task_id: None,
         origin: sphyrna_contracts::TurnOrigin::User,
+        compaction: None,
         automatic_restart_chain: None,
         delegated_task_ids: None,
         work_modes: None,
@@ -46,6 +47,7 @@ fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: Strin
         subagent: None,
         child_item_id: None,
         sender_session_id: None,
+        compaction: None,
     }
 }
 fn populated(store: &mut HistoryStore) -> (String, Item, String) {
@@ -1585,6 +1587,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         changes: None,
         background_task_id: None,
         origin: sphyrna_contracts::TurnOrigin::User,
+        compaction: None,
         automatic_restart_chain: None,
         delegated_task_ids: None,
         work_modes: None,
@@ -1674,6 +1677,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
         subagent: None,
         child_item_id: None,
         sender_session_id: None,
+        compaction: None,
     }
 }
 

@@ -124,6 +124,7 @@ pub(crate) async fn drive(
         subagents: Default::default(),
         child_approvals: HashSet::new(),
         child_faults: 0,
+        compaction: request.compaction,
     };
     let mut run = TurnLoop {
         runtime,
@@ -378,14 +379,20 @@ async fn start_turn(
                 .await?,
         );
     }
-    let mut params = requested_settings.clone();
-    let mut input = crate::command_catalog::skill_items(&request.skills);
-    input.extend(attached_input::codex_content(
-        &request.text,
-        &request.attachments,
-    ));
-    params["input"] = Value::Array(input);
-    let Some(turn) = runtime.start_prompt(params).await? else {
+    let started = if request.compaction {
+        // `/compact` is Codex's own operation, not model input (GEN-73).
+        runtime.start_compaction(thread_id).await?
+    } else {
+        let mut params = requested_settings.clone();
+        let mut input = crate::command_catalog::skill_items(&request.skills);
+        input.extend(attached_input::codex_content(
+            &request.text,
+            &request.attachments,
+        ));
+        params["input"] = Value::Array(input);
+        runtime.start_prompt(params).await?
+    };
+    let Some(turn) = started else {
         return Ok(None);
     };
     if runtime.shared() && turn["turn"]["status"] != "inProgress" {

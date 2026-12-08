@@ -408,6 +408,30 @@ export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | 
 
 export type TurnOrigin = "user" | "provider";
 
+export type CompactionTrigger = "manual" | "onReturn" | "beforeCacheExpires";
+
+export type CompactionState = "running" | "completed" | "failed" | "stopped";
+
+export type Compaction = { trigger: CompactionTrigger, state: CompactionState, 
+/**
+ * The context before and after, when both are known.
+ */
+tokensBefore?: number, tokensAfter?: number, 
+/**
+ * The provider's reason, on a failed compaction.
+ */
+failure?: string, 
+/**
+ * The provider's own output behind Details, on a failed compaction.
+ */
+failureDetail?: string, 
+/**
+ * Stopped because the user sent a queued message now.
+ */
+skippedForQueued: boolean, };
+
+export type IdleCompaction = "onReturn" | "beforeCacheExpires" | "off";
+
 export type TurnChangesKind = "added" | "deleted" | "edited";
 
 export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsupportedWorkspace" | "captureFailed" | "lostBoundary" | "backgroundWork" | "branchSwitch";
@@ -419,7 +443,11 @@ export type Turn = { changes?: TurnChanges, backgroundTaskId?: string,
  * The delegated tasks whose results this delivery Turn delivers (GEN-69),
  * so its opening line can name each child.
  */
-delegatedTaskIds?: Array<string>, origin: TurnOrigin, automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, 
+delegatedTaskIds?: Array<string>, origin: TurnOrigin, 
+/**
+ * Present on a compaction Turn: what started it (GEN-73).
+ */
+compaction?: CompactionTrigger, automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, 
 /**
  * GEN-72: present when the provider stopped this Turn at a usage limit.
  */
@@ -481,7 +509,11 @@ childItemId?: string,
 /**
  * The Session whose agent sent this message (GEN-301); absent for the user's own.
  */
-senderSessionId?: string, };
+senderSessionId?: string, 
+/**
+ * Present on a compaction Turn's compaction notice (GEN-73).
+ */
+compaction?: Compaction, };
 
 export type Session = { providerConfigHome?: string, nextModelSelection?: ModelSelection, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
@@ -591,7 +623,12 @@ itemId: string, requests: number,
  */
 questions: number, };
 
-export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, 
+export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, 
+/**
+ * What started the latest Turn when it is a compaction (GEN-73): an
+ * automatic one that has not failed is silent outside its conversation.
+ */
+latestTurnCompaction?: CompactionTrigger, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, 
 /**
  * Present while the Session is archived; active lists never carry it.
  */
@@ -662,13 +699,21 @@ export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Arr
 /**
  * The Session whose agent sent this message (GEN-301).
  */
-senderSessionId?: string, };
+senderSessionId?: string, 
+/**
+ * Present on a compaction notice (GEN-73).
+ */
+compaction?: Compaction, };
 
 export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, 
 /**
  * The delegated tasks a delivery Turn delivers (GEN-69).
  */
-delegatedTaskIds?: Array<string>, origin: TurnOrigin, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
+delegatedTaskIds?: Array<string>, origin: TurnOrigin, 
+/**
+ * Present on a compaction Turn (GEN-73).
+ */
+compaction?: CompactionTrigger, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
 /**
  * The work modes the Turn started with; a Turn in Plan never opens steering.
  */

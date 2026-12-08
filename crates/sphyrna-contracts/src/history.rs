@@ -132,6 +132,10 @@ pub struct HistoryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sender_session_id: Option<String>,
+    /// Present on a compaction notice (GEN-73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compaction: Option<super::Compaction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -148,6 +152,10 @@ pub struct TurnOverview {
     #[ts(optional)]
     pub delegated_task_ids: Option<Vec<String>>,
     pub origin: super::TurnOrigin,
+    /// Present on a compaction Turn (GEN-73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compaction: Option<super::CompactionTrigger>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub progress: Option<TurnProgress>,

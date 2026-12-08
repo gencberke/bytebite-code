@@ -340,6 +340,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
                     work_modes: None,
                     attachments: vec![],
                     text: "Hello".into(),
+                    compaction: false,
                 },
                 &mut controls,
                 &events,

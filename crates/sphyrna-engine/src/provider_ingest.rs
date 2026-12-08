@@ -132,8 +132,10 @@ impl Engine {
         }
         match &event {
             ProviderEvent::SteeringReady => {
+                // Nothing steers into a compaction (GEN-73).
                 if let Some(session) = state.sessions.get(session_id)
                     && session.summary.latest_turn_status == TurnStatus::Working
+                    && session.summary.latest_turn_compaction.is_none()
                     && state
                         .runtime_turn(session_id)
                         .is_some_and(|turn| turn.id == turn_id)
@@ -290,6 +292,8 @@ impl Engine {
         };
         let verified_prompt = matches!(&event, ProviderEvent::ModelResolved { .. })
             && turn.is_some_and(|turn| turn.origin == TurnOrigin::User);
+        // An automatic compaction that has not failed leaves the shell as it was (GEN-73).
+        let mut quiet = turn.is_some_and(super::compaction::quiet);
         match event {
             ProviderEvent::VersionDetected { .. }
             | ProviderEvent::UsageFinalized { .. }
@@ -302,6 +306,24 @@ impl Engine {
             | ProviderEvent::ModelOptionsReported { .. }
             | ProviderEvent::Subagent { .. }
             | ProviderEvent::Child { .. } => unreachable!("handled before Turn ingestion"),
+            ProviderEvent::Compacted {
+                tokens_before,
+                tokens_after,
+            } => {
+                let Some(item) = turn
+                    .filter(|turn| turn.compaction.is_some())
+                    .and_then(|turn| super::compaction::notice(session, &turn.id))
+                    .and_then(|item| {
+                        super::compaction::confirmed(item, tokens_before, tokens_after)
+                    })
+                else {
+                    return;
+                };
+                changes.push(EntityUpdate::ItemChanged {
+                    session_id: session_id.into(),
+                    item,
+                });
+            }
             ProviderEvent::TasksUpdated { tasks } => {
                 let Some(turn) = turn else { return };
                 if !tasks.is_valid()
@@ -693,6 +715,7 @@ impl Engine {
                 let Some(turn) = turn else { return };
                 let stopped_by_user = turn.status == TurnStatus::Stopping;
                 let mut turn = turn.clone();
+                let mut failure = None;
                 turn.status = match outcome {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
@@ -701,6 +724,7 @@ impl Engine {
                         detail,
                         limit,
                     } => {
+                        failure = Some(message.clone());
                         self.record_local_error(LocalError::ProviderTurn(
                             ErrorProvider::from_name(&summary.provider),
                         ));
@@ -733,14 +757,41 @@ impl Engine {
                 if matches!(turn.status, TurnStatus::Interrupted | TurnStatus::Failed) {
                     keep_shown_replies(session, turn_id, &mut changes);
                 }
+                let compaction = turn.compaction.is_some().then(|| {
+                    super::compaction::settle(
+                        &mut turn,
+                        super::compaction::notice(session, turn_id),
+                        failure.as_deref(),
+                    )
+                });
+                quiet = super::compaction::quiet(&turn);
                 let summary = summary.to_mut();
-                if turn.status != TurnStatus::Completed {
-                    let reason = if turn.limit.is_some() {
-                        super::limit_recovery::HOLD_REASON
-                    } else {
-                        super::provider_continuation::hold_reason(turn.status, stopped_by_user)
-                    };
-                    summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
+                let hold = match compaction {
+                    Some(super::compaction::Settled { item, hold }) => {
+                        if let Some(item) = item {
+                            changes.push(EntityUpdate::ItemChanged {
+                                session_id: session_id.into(),
+                                item,
+                            });
+                        }
+                        hold
+                    }
+                    None => super::compaction::Hold::Ordinary,
+                };
+                match hold {
+                    super::compaction::Hold::Run => {}
+                    super::compaction::Hold::Reason(reason) => {
+                        summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
+                    }
+                    super::compaction::Hold::Ordinary if turn.status != TurnStatus::Completed => {
+                        let reason = if turn.limit.is_some() {
+                            super::limit_recovery::HOLD_REASON
+                        } else {
+                            super::provider_continuation::hold_reason(turn.status, stopped_by_user)
+                        };
+                        summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
+                    }
+                    super::compaction::Hold::Ordinary => {}
                 }
                 // Without a confirmed conversation nothing can continue it (GEN-72).
                 let continuable = summary.provider_conversation_reference.is_some();
@@ -757,7 +808,7 @@ impl Engine {
                 });
                 summary.latest_turn_status = turn.status;
                 summary.steerable_turn_id = None;
-                if state.selected_session.as_deref() != Some(session_id) {
+                if state.selected_session.as_deref() != Some(session_id) && !quiet {
                     summary.unread = true;
                 }
                 changes.push(EntityUpdate::TurnChanged {
@@ -814,7 +865,9 @@ impl Engine {
         let previous_preview = preview_may_change.then(|| session.live_preview());
         if durable {
             let mut summary = summary.into_owned();
-            summary.last_activity_at_ms = now();
+            if !quiet {
+                summary.last_activity_at_ms = now();
+            }
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         if self.transition(&mut state, changes, None, durable) {
@@ -952,6 +1005,7 @@ fn referenced_item(
             subagent: item.subagent.clone(),
             child_item_id: item.child_item_id.clone(),
             sender_session_id: item.sender_session_id.clone(),
+            compaction: item.compaction.clone(),
         }));
     }
     let Some(saved) = saved else { return Ok(None) };
@@ -977,6 +1031,7 @@ fn referenced_item(
         subagent: saved.subagent.clone(),
         child_item_id: saved.child_item_id.clone(),
         sender_session_id: saved.sender_session_id.clone(),
+        compaction: saved.compaction.clone(),
     }))
 }
 /// The most of an Item's live content a credential completed by the next
@@ -1182,5 +1237,6 @@ fn new_item(
         subagent: None,
         child_item_id: None,
         sender_session_id: None,
+        compaction: None,
     })
 }

@@ -51,6 +51,50 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        // Nothing steers into a compaction; Send now on a queued message skips
+        // it instead (GEN-73).
+        if session.summary.provider_instance == provider_instance
+            && let Some(turn) = session
+                .detail
+                .turns
+                .last()
+                .filter(|turn| turn.id == turn_id && turn.compaction.is_some())
+        {
+            return match input {
+                SteerInput::Draft(..) => {
+                    receipt.error = Some(super::compaction::STEER_REFUSAL.into());
+                    None
+                }
+                SteerInput::Queued(message_id) => {
+                    let turn = turn.clone();
+                    self.skip_compaction(state, receipt, changes, session_id, &turn, &message_id)
+                }
+            };
+        }
+        // `/compact` never steers: it waits in the queue for the Turn to end.
+        if let SteerInput::Draft(text, skills) = &input
+            && state.is_compaction(&provider_instance, text, skills.is_empty())
+        {
+            let selection = session
+                .summary
+                .next_model_selection
+                .clone()
+                .unwrap_or_else(|| session.summary.latest_model_selection.clone());
+            return self.decide_queue_command(
+                state,
+                receipt,
+                changes,
+                session_id,
+                sphyrna_queue::Command::Enqueue {
+                    attachments: None,
+                    skills: skills.clone(),
+                    entry_id: id(),
+                    text: text.clone(),
+                    selection,
+                    timestamp: now(),
+                },
+            );
+        }
         if session.summary.provider_instance != provider_instance
             || state.runtime(&session_id).is_none_or(|runtime| {
                 runtime.turn.as_ref().is_none_or(|turn| turn.id != turn_id)
@@ -174,6 +218,7 @@ impl Engine {
             subagent: None,
             child_item_id: None,
             sender_session_id,
+            compaction: None,
         };
         let control = ProviderControl::Steer {
             command_id: steer.command_id.clone(),

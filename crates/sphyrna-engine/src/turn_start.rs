@@ -3,8 +3,8 @@
 
 use super::{Effect, Engine, State, StoreRuntimeRegistry, id};
 use sphyrna_contracts::{
-    Item, ItemKind, MessageAttachment, ModelSelection, SkillSelection, Turn, TurnOrigin,
-    TurnStatus, WorkModes,
+    CompactionTrigger, Item, ItemKind, MessageAttachment, ModelSelection, SkillSelection, Turn,
+    TurnOrigin, TurnStatus, WorkModes,
 };
 use sphyrna_provider::{
     RuntimeGeneration, RuntimeLaunch, TurnRequest, attached_input::PreparedAttachment,
@@ -45,12 +45,20 @@ pub(super) struct NewTurn {
     pub timestamp: f64,
     /// The Session whose agent sent the opening message (GEN-301).
     pub sender_session_id: Option<String>,
+    /// An automatic compaction Turn's trigger: its compaction notice opens
+    /// it and `/compact` is sent (GEN-73). A message that is the provider's
+    /// compaction command makes a manual one by itself.
+    pub compaction: Option<CompactionTrigger>,
+    /// The context the latest Turn reported, a compaction's "before".
+    pub context_before: Option<u32>,
 }
 
 /// A started Turn, its opening Item and the effect that starts the provider.
 pub(super) struct StartedTurn {
     pub turn: Turn,
     pub item: Item,
+    /// A manual compaction's notice, after the user's message.
+    pub compaction: Option<Item>,
     pub effect: Effect,
 }
 
@@ -71,12 +79,42 @@ impl Engine {
             RuntimeModeLabel::Chosen(label) => label,
         };
         let turn_id = id();
-        let (origin, kind, text) = match new.opening_notice {
-            Some(notice) => (TurnOrigin::Provider, ItemKind::Notice, notice),
-            None => (TurnOrigin::User, ItemKind::UserMessage, new.text.clone()),
+        // A compaction continues a conversation: a first message is sent as text.
+        let compaction = new.compaction.or_else(|| {
+            (new.opening_notice.is_none()
+                && new.conversation_reference.is_some()
+                && state.is_compaction(
+                    &new.provider_instance,
+                    &new.text,
+                    new.attachment_input.is_empty() && new.skills.is_empty(),
+                ))
+            .then_some(CompactionTrigger::Manual)
+        });
+        let automatic = compaction.filter(|trigger| trigger.is_automatic());
+        let (origin, kind, text) = match (automatic, new.opening_notice) {
+            (Some(_), _) => (TurnOrigin::Provider, ItemKind::Notice, String::new()),
+            (None, Some(notice)) => (TurnOrigin::Provider, ItemKind::Notice, notice),
+            (None, None) => (TurnOrigin::User, ItemKind::UserMessage, new.text.clone()),
+        };
+        let notice = |position| {
+            compaction.map(|trigger| {
+                super::compaction::new_notice(
+                    &new.session_id,
+                    &turn_id,
+                    position,
+                    trigger,
+                    new.context_before,
+                    new.timestamp,
+                )
+            })
+        };
+        let (item, manual_notice) = match automatic {
+            Some(_) => (notice(new.item_position), None),
+            None => (None, notice(new.item_position + 1)),
         };
         let turn = Turn {
             changes: None,
+            compaction,
             origin,
             background_task_id: new.background_task_id,
             delegated_task_ids: new.delegated_task_ids,
@@ -97,7 +135,7 @@ impl Engine {
             started_at_ms: new.timestamp,
             settled_at_ms: None,
         };
-        let item = Item {
+        let item = item.unwrap_or_else(|| Item {
             skills: (!new.skills.is_empty()).then(|| new.skills.clone()),
             attachments: new.attachment_summaries,
             position: new.item_position,
@@ -113,7 +151,8 @@ impl Engine {
             subagent: None,
             child_item_id: None,
             sender_session_id: new.sender_session_id,
-        };
+            compaction: None,
+        });
         let effect = Effect::Start {
             session_id: new.session_id,
             turn_id,
@@ -134,10 +173,19 @@ impl Engine {
                 attachments: new.attachment_input,
                 skills: new.skills,
                 work_modes: modes,
-                text: new.text,
+                text: match automatic {
+                    Some(_) => super::compaction::COMMAND.into(),
+                    None => new.text,
+                },
                 model_selection: new.model_selection,
+                compaction: compaction.is_some(),
             },
         };
-        StartedTurn { turn, item, effect }
+        StartedTurn {
+            turn,
+            item,
+            compaction: manual_notice,
+            effect,
+        }
     }
 }

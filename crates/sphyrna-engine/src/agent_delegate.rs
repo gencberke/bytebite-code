@@ -201,6 +201,7 @@ pub(super) fn delegated_parts(
         }),
         child_item_id: None,
         sender_session_id: None,
+        compaction: None,
     };
     let task = DelegatedTask {
         id: task_id.clone(),

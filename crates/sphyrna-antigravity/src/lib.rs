@@ -232,6 +232,10 @@ impl Provider for AntigravityProvider {
     fn lists_commands(&self) -> bool {
         true
     }
+    /// Exactly `/compact`, which agy 1.5.24 runs as its own command (GEN-73).
+    fn is_compaction(&self, text: &str, only_text: bool) -> bool {
+        only_text && text.trim() == "/compact"
+    }
     async fn read_command_catalog(
         &self,
         workspace: PathBuf,

@@ -59,6 +59,7 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         subagent: item.subagent.clone(),
         child_item_id: item.child_item_id.clone(),
         sender_session_id: item.sender_session_id.clone(),
+        compaction: item.compaction.clone(),
         work: item.work.as_ref().map(|work| WorkItem {
             title: work.title.clone(),
             status: work.status,
@@ -1407,6 +1408,7 @@ mod tests {
             changes: None,
             background_task_id: None,
             origin: Default::default(),
+            compaction: None,
             automatic_restart_chain: None,
             delegated_task_ids: None,
             progress: None,
@@ -1445,6 +1447,7 @@ mod tests {
             subagent: None,
             child_item_id: None,
             sender_session_id: None,
+            compaction: None,
         };
         let child = Item {
             subagent: Some(sphyrna_contracts::Subagent {

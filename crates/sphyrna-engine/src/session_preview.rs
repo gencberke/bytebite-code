@@ -61,7 +61,12 @@ pub(super) fn saved(db: &Connection, session_id: &str) -> Result<Option<String>,
              LEFT JOIN paging_texts AS prompt ON prompt.session_id=turn.session_id
                 AND prompt.owner_id=turn.user_item_id AND prompt.field='text'
              LEFT JOIN paging_items AS message ON message.id=turn.user_item_id
-             WHERE turn.session_id=?1 ORDER BY turn.position DESC LIMIT 1",
+             WHERE turn.session_id=?1
+               -- An automatic compaction that has not failed keeps the preview before it (GEN-73).
+               AND NOT (turn.status<>'\"failed\"' AND json_valid(turn.header)
+                        AND coalesce(json_extract(turn.header,'$.compaction'),'')
+                            IN ('onReturn','beforeCacheExpires'))
+             ORDER BY turn.position DESC LIMIT 1",
             [session_id],
             |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?]),
         )

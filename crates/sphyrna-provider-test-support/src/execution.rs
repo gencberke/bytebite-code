@@ -29,6 +29,26 @@ impl StartRequest {
         controls: mpsc::UnboundedReceiver<ProviderControl>,
         events: mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<(), String> {
+        self.run_turn(provider, controls, events, false).await
+    }
+
+    /// Run it as a compaction Turn (GEN-73).
+    pub async fn run_compaction(
+        self,
+        provider: &dyn Provider,
+        controls: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        self.run_turn(provider, controls, events, true).await
+    }
+
+    async fn run_turn(
+        self,
+        provider: &dyn Provider,
+        controls: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+        compaction: bool,
+    ) -> Result<(), String> {
         let launch = RuntimeLaunch {
             provider_instance: self.model_selection.provider.clone(),
             generation: RuntimeGeneration::next(),
@@ -45,6 +65,7 @@ impl StartRequest {
             attachments: self.attachments,
             model_selection: self.model_selection,
             work_modes: self.work_modes,
+            compaction,
         };
         run_single_turn(provider, launch, turn, controls, events)
             .await

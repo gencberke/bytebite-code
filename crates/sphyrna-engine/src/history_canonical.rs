@@ -104,6 +104,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
         background_task_id: header.background_task_id,
         delegated_task_ids: header.delegated_task_ids,
         origin: header.origin,
+        compaction: header.compaction,
         automatic_restart_chain: header.automatic_restart_chain,
         id: id.into(),
         session_id: session.clone(),
@@ -198,6 +199,7 @@ pub(super) fn item(db: &Connection, id: &str) -> Result<Item, String> {
         subagent: header.subagent,
         child_item_id: header.child_item_id,
         sender_session_id: header.sender_session_id,
+        compaction: header.compaction,
     })
 }
 
@@ -291,6 +293,7 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
         background_task_id: header.background_task_id,
         delegated_task_ids: header.delegated_task_ids,
         origin: header.origin,
+        compaction: header.compaction,
         automatic_restart_chain: header.automatic_restart_chain,
         id,
         session_id: summary.id.clone(),

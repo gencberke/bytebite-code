@@ -321,6 +321,9 @@ struct Route {
     thread: Option<String>,
     binding: bool,
     starting: bool,
+    /// A compaction is starting: Codex answers `thread/compact/start` with
+    /// nothing, and the Turn it starts is the first `turn/started` (GEN-73).
+    compacting: bool,
     early_terminals: HashSet<String>,
     turn: Option<String>,
     frames: mpsc::Sender<Frame>,
@@ -348,6 +351,7 @@ struct ServerRequest {
 enum ClientMethod {
     Attach,
     Turn,
+    Compact,
     Unsubscribe,
     CleanTerminals,
     Other,
@@ -534,6 +538,7 @@ impl Router {
                         thread: reference,
                         binding: false,
                         starting: false,
+                        compacting: false,
                         early_terminals: HashSet::new(),
                         turn: None,
                         frames,
@@ -648,7 +653,8 @@ impl Router {
         {
             return Ok(None);
         }
-        if method == "turn/start" && (route.starting || route.turn.is_some()) {
+        let starts_turn = matches!(method, "turn/start" | "thread/compact/start");
+        if starts_turn && (route.starting || route.turn.is_some()) {
             return Err("Codex already has a live Turn on this attachment".into());
         }
         if let Some(permit) = permit
@@ -662,6 +668,10 @@ impl Router {
         } else if method == "turn/start" {
             route.starting = true;
             ClientMethod::Turn
+        } else if starts_turn {
+            route.starting = true;
+            route.compacting = true;
+            ClientMethod::Compact
         } else {
             ClientMethod::Other
         };
@@ -674,8 +684,12 @@ impl Router {
             if attaching {
                 route.binding = false;
             }
-            if message["method"] == "turn/start" {
+            if matches!(
+                message["method"].as_str(),
+                Some("turn/start" | "thread/compact/start")
+            ) {
                 route.starting = false;
+                route.compacting = false;
             }
         }
         result.map(Some)
@@ -857,6 +871,16 @@ impl Router {
             return Ok(());
         }
         if let Some(owner) = owner {
+            if method == "turn/started"
+                && child_owner.is_none()
+                && let Some(turn) = params["turn"]["id"].as_str()
+                && let Some(route) = self.routes.get_mut(&owner)
+                && route.compacting
+            {
+                route.compacting = false;
+                route.starting = false;
+                route.turn = Some(turn.into());
+            }
             if method == "turn/completed"
                 && child_owner.is_none()
                 && let Some(turn) = params["turn"]["id"].as_str()
@@ -936,6 +960,13 @@ impl Router {
                 if live_turn.is_none() {
                     self.child_threads
                         .retain(|_, child_owner| *child_owner != owner);
+                }
+            }
+            // The compaction's Turn arrives as `turn/started`; a refusal starts none.
+            ClientMethod::Compact => {
+                if message.get("result").is_none() {
+                    route.starting = false;
+                    route.compacting = false;
                 }
             }
             ClientMethod::CleanTerminals => {
@@ -1482,6 +1513,119 @@ mod tests {
             failed_rx.borrow().is_none(),
             "the parent's attachment lives on"
         );
+    }
+
+    // GEN-73: Codex answers a compaction's start with nothing; the Turn it starts, named by
+    // `turn/started`, is the attachment's live Turn until it completes, so its Stop reaches
+    // Codex and the next prompt can start.
+    #[tokio::test(start_paused = true)]
+    async fn a_compaction_adopts_the_turn_codex_starts_for_it() {
+        let (frames_tx, frames_rx) = mpsc::channel(16);
+        let (writes_tx, mut writes_rx) = mpsc::unbounded_channel();
+        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (_stop_tx, closing_rx) = watch::channel(false);
+        let (status_tx, _status_rx) = watch::channel(Status::Running);
+        let _task = tokio::spawn(serve(
+            FakeRuntime {
+                frames: frames_rx,
+                writes: writes_tx,
+                exited: Arc::new(AtomicBool::new(false)),
+                exit_checks: Arc::new(AtomicUsize::new(0)),
+            },
+            commands_rx,
+            closing_rx,
+            status_tx,
+            RateLimits::default(),
+        ));
+        let owner = RuntimeGeneration::next();
+        let (route_frames_tx, _route_frames_rx) = mpsc::channel(16);
+        let (failed_tx, failed_rx) = watch::channel(None);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Register {
+                owner,
+                reference: Some("thread-a".into()),
+                frames: route_frames_tx,
+                failed: failed_tx,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        reply_rx.await.unwrap().unwrap();
+        let write = |message: Value| {
+            let commands = commands_tx.clone();
+            async move {
+                let (reply, written) = oneshot::channel();
+                commands
+                    .send(Command::Write {
+                        owner,
+                        message,
+                        synchronous: false,
+                        permit: None,
+                        reply,
+                    })
+                    .await
+                    .unwrap();
+                settle().await;
+                written.await.unwrap()
+            }
+        };
+        let frame = |value: Value| Ok((value, 64));
+        let (reply, _written) = oneshot::channel();
+        commands_tx
+            .send(Command::Write {
+                owner,
+                message: json!({"id":"compact","method":"thread/compact/start","params":{"threadId":"thread-a"}}),
+                synchronous: false,
+                permit: None,
+                reply,
+            })
+            .await
+            .unwrap();
+        settle().await;
+        let start = writes_rx.recv().await.unwrap();
+        frames_tx
+            .send(frame(json!({"id":start["id"],"result":{}})))
+            .await
+            .unwrap();
+        frames_tx
+            .send(frame(
+                json!({"method":"turn/started","params":{"threadId":"thread-a",
+                "turn":{"id":"turn-c","status":"inProgress","items":[]}}}),
+            ))
+            .await
+            .unwrap();
+        settle().await;
+        assert!(
+            write(json!({"id":"again","method":"turn/start","params":{"threadId":"thread-a"}}))
+                .await
+                .is_err(),
+            "no second Turn starts while the compaction runs"
+        );
+        assert!(
+            write(json!({"id":"stop","method":"turn/interrupt",
+                "params":{"threadId":"thread-a","turnId":"turn-c"}}))
+            .await
+            .unwrap()
+            .is_some(),
+            "Stop reaches the compaction's Turn"
+        );
+        frames_tx
+            .send(frame(
+                json!({"method":"turn/completed","params":{"threadId":"thread-a",
+                "turn":{"id":"turn-c","status":"completed","items":[]}}}),
+            ))
+            .await
+            .unwrap();
+        settle().await;
+        assert!(
+            write(json!({"id":"next","method":"turn/start","params":{"threadId":"thread-a"}}))
+                .await
+                .unwrap()
+                .is_some(),
+            "the next prompt starts once the compaction completed"
+        );
+        assert!(failed_rx.borrow().is_none());
     }
 
     // Gemini round 2, partial #2: a Turn that ends before Codex answers its start leaves no

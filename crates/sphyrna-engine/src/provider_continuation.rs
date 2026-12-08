@@ -206,9 +206,11 @@ impl Engine {
             subagent: None,
             child_item_id: None,
             sender_session_id: None,
+            compaction: None,
         };
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
+        summary.latest_turn_compaction = None;
         summary.limit = None;
         summary.latest_model_selection = turn.model_selection.clone();
         summary.last_activity_at_ms = timestamp;

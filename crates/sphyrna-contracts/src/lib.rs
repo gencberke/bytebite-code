@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 mod appearance;
 mod branches;
+mod compaction;
 mod editor;
 mod history;
 mod keep_awake;
@@ -25,6 +26,7 @@ mod workspace_files;
 mod worktrees;
 pub use appearance::*;
 pub use branches::*;
+pub use compaction::*;
 pub use editor::*;
 pub use history::*;
 pub use keep_awake::*;
@@ -248,6 +250,10 @@ pub struct Turn {
     pub delegated_task_ids: Option<Vec<String>>,
     #[serde(default)]
     pub origin: TurnOrigin,
+    /// Present on a compaction Turn: what started it (GEN-73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compaction: Option<CompactionTrigger>,
     // Recent contiguous automatic recovery attempts, in chronological order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -449,6 +455,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sender_session_id: Option<String>,
+    /// Present on a compaction Turn's compaction notice (GEN-73).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compaction: Option<Compaction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -544,6 +554,11 @@ pub struct SessionSummary {
     #[serde(default)]
     pub continuation_unavailable_reason: Option<String>,
     pub latest_turn_status: TurnStatus,
+    /// What started the latest Turn when it is a compaction (GEN-73): an
+    /// automatic one that has not failed is silent outside its conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub latest_turn_compaction: Option<CompactionTrigger>,
     #[serde(default)]
     pub latest_turn_preview: Option<String>,
     pub latest_model_selection: ModelSelection,
@@ -677,6 +692,7 @@ impl Session {
             archive_wait: None,
             running_delegated_tasks: None,
             latest_turn_status: turn.status,
+            latest_turn_compaction: turn.compaction,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
             pending_requests: self
@@ -1965,6 +1981,10 @@ pub fn typescript() -> String {
         TurnProgress::decl(&config),
         TurnStatus::decl(&config),
         TurnOrigin::decl(&config),
+        CompactionTrigger::decl(&config),
+        CompactionState::decl(&config),
+        Compaction::decl(&config),
+        IdleCompaction::decl(&config),
         TurnChangesKind::decl(&config),
         TurnChangesUnavailableReason::decl(&config),
         TurnChanges::decl(&config),

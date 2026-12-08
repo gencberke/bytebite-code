@@ -48,6 +48,14 @@ pub enum ProviderEvent {
         usage: Option<TurnUsage>,
         context: Option<TurnContextUsage>,
     },
+    /// The provider confirmed a compaction Turn's compaction (GEN-73), with
+    /// the context before and after when it reported them.
+    Compacted {
+        #[serde(default)]
+        tokens_before: Option<u32>,
+        #[serde(default)]
+        tokens_after: Option<u32>,
+    },
     /// The slash menu list of the Turn's provider instance and workspace folder
     /// changed (GEN-75). `None` says the list is stale and should be read again.
     CommandsChanged {

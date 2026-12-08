@@ -86,6 +86,8 @@ pub(super) struct TurnHeader {
     #[serde(default)]
     pub origin: sphyrna_contracts::TurnOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction: Option<sphyrna_contracts::CompactionTrigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic_restart_chain: Option<Vec<f64>>,
     pub id: String,
     pub session_id: String,
@@ -534,6 +536,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         background_task_id: turn.background_task_id.clone(),
         delegated_task_ids: turn.delegated_task_ids.clone(),
         origin: turn.origin,
+        compaction: turn.compaction,
         automatic_restart_chain: turn.automatic_restart_chain.clone(),
         id: owner.clone(),
         session_id: session.clone(),
@@ -704,6 +707,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         }),
         child_item_id: item.child_item_id.clone(),
         sender_session_id: item.sender_session_id.clone(),
+        compaction: item.compaction.clone(),
     };
     let kind = json(&item.kind)?;
     tx.execute(

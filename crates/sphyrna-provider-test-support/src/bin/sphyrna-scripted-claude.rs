@@ -124,6 +124,12 @@ enum Scenario {
     /// GEN-300: as `agent-endpoint`, then echoes the header in text and an
     /// error; a second prompt prints it to stderr and exits.
     AgentEndpointLeak,
+    /// GEN-73: `/compact`, as Claude Code 2.1.330 reported it live: the
+    /// compacting status, its success, the boundary with its tokens and a
+    /// result with no model turn.
+    Compact,
+    /// GEN-73: `/compact` that Claude Code reports as failed.
+    CompactFailed,
 }
 
 impl Scenario {
@@ -179,6 +185,8 @@ impl Scenario {
             Ok("child-requests") => Ok(Self::ChildRequests),
             Ok("agent-endpoint") => Ok(Self::AgentEndpoint),
             Ok("agent-endpoint-leak") => Ok(Self::AgentEndpointLeak),
+            Ok("compact") => Ok(Self::Compact),
+            Ok("compact-failed") => Ok(Self::CompactFailed),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -905,6 +913,34 @@ impl Peer {
             return Ok(true);
         }
         match self.scenario {
+            Scenario::Compact | Scenario::CompactFailed => {
+                send(
+                    json!({"type":"system","subtype":"status","status":"compacting",
+                    "session_id":self.session}),
+                )?;
+                if self.scenario == Scenario::Compact {
+                    send(json!({"type":"system","subtype":"status","status":null,
+                        "compact_result":"success","session_id":self.session}))?;
+                    send(
+                        json!({"type":"system","subtype":"compact_boundary","session_id":self.session,
+                        "compact_metadata":{"trigger":"manual","pre_tokens":29516,"post_tokens":9196,
+                            "duration_ms":8000}}),
+                    )?;
+                } else {
+                    send(json!({"type":"system","subtype":"status","status":null,
+                        "compact_result":"failed","compact_error":"Not enough messages to compact.",
+                        "session_id":self.session}))?;
+                }
+                send(
+                    json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
+                    "duration_ms":8000,"duration_api_ms":8000,"num_turns":0,"total_cost_usd":0.01,
+                    "is_error":false,"terminal_reason":"completed","result":"","permission_denials":[],
+                    "usage":{"input_tokens":0,"output_tokens":0,
+                        "cache_creation_input_tokens":0,"cache_read_input_tokens":0},
+                    "modelUsage":{}}),
+                )?;
+                self.finished = true;
+            }
             Scenario::UsageLimit | Scenario::UsageLimitNoReset
                 if !self.directory.join("limit-spent").exists() =>
             {

@@ -981,9 +981,17 @@ impl HistoryStore {
                 if kind != "\"notice\"" {
                     return Err(invalid());
                 }
+                // A compaction's notice opens its Turn unfinished until the Turn ends (GEN-73).
+                let completed = turn.compaction.is_none();
                 (
                     None,
-                    Some(self.stored_item(session, &identity.id, &id, ItemKind::Notice, true)?),
+                    Some(self.stored_item(
+                        session,
+                        &identity.id,
+                        &id,
+                        ItemKind::Notice,
+                        completed,
+                    )?),
                 )
             }
             _ => return Err(invalid()),
@@ -1011,6 +1019,7 @@ impl HistoryStore {
             background_task_id: turn.background_task_id,
             delegated_task_ids: turn.delegated_task_ids,
             origin: turn.origin,
+            compaction: turn.compaction,
             id: turn.id,
             session_id: turn.session_id,
             position: turn.position,

@@ -1,6 +1,7 @@
-//! Codex's slash menu list (GEN-75): its Skills from `skills/list` for the
-//! workspace, each sent as a native `skill` input item with its path (probed
-//! with codex-cli 0.172.0). Codex reports no commands of its own.
+//! Codex's slash menu list (GEN-75): `compact` from the app's operation table
+//! (GEN-73), then its Skills from `skills/list` for the workspace, each sent as
+//! a native `skill` input item with its path (probed with codex-cli 0.172.0).
+//! Codex reports no commands of its own.
 use super::*;
 use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
@@ -43,7 +44,9 @@ impl CodexProvider {
             )
             .await
             .map_err(|_| "Codex did not list its Skills in time.".to_string())??;
-            Ok(entries(&listed))
+            Ok(std::iter::once(compact_entry())
+                .chain(entries(&listed))
+                .collect())
         };
         // Stopped, the runtime still shuts down below.
         let result = tokio::select! {
@@ -105,38 +108,35 @@ pub(crate) fn entries(listed: &Value) -> Vec<ProviderCommand> {
         .collect()
 }
 
-/// Codex's own operations, which the app reads from the text rather than
-/// sending them to the model (slash-menu.md, Codex operation table), and why
-/// each is refused for now. `/goal` follows in GEN-303.
-const OPERATIONS: &[(&str, &str)] = &[
-    (
-        "compact",
-        "/compact is not available in ByteBite Code yet. Codex compacts the conversation itself when it fills.",
-    ),
-    (
-        "feedback",
-        "/feedback is not available in ByteBite Code yet. Run codex and use /feedback there to send it.",
-    ),
-];
+/// `compact` from the operation table (slash-menu.md): the app runs it as
+/// Codex's `thread/compact/start` (GEN-73).
+fn compact_entry() -> ProviderCommand {
+    ProviderCommand {
+        kind: ProviderCommandKind::Command,
+        name: "compact".into(),
+        description: Some("Summarize the conversation and reduce context usage".into()),
+        argument_hint: None,
+        source: ProviderCommandSource::BuiltIn,
+        plugin: None,
+        skill_path: None,
+        user_invocation_only: false,
+    }
+}
 
-/// The refusal for a message that starts with a Codex operation not built
-/// yet, so it never reaches the model as literal text.
-/// The refusal for a message that is one of the operations: exactly
-/// `/compact`, or `/feedback` with an optional description. Any other text,
-/// `/compact` followed by more included, goes to Codex as text.
+/// A message that is exactly `/compact`; any other text, `/compact`
+/// followed by more included, goes to Codex as text.
+pub(crate) fn is_compaction(text: &str) -> bool {
+    text.trim() == "/compact"
+}
+
+/// Why `/feedback`, an operation not built yet, is refused, so it never
+/// reaches the model as literal text. `/goal` follows in GEN-303.
+const FEEDBACK_REFUSAL: &str = "/feedback is not available in ByteBite Code yet. Run codex and use /feedback there to send it.";
+
+/// The refusal for a message that is `/feedback` with an optional description.
 pub(crate) fn refusal(text: &str) -> Option<String> {
-    let text = text.trim();
-    let mut words = text.strip_prefix('/')?.split_whitespace();
-    let name = words.next()?;
-    let operation = match name {
-        "compact" if words.next().is_none() => "compact",
-        "feedback" => "feedback",
-        _ => return None,
-    };
-    OPERATIONS
-        .iter()
-        .find(|(known, _)| *known == operation)
-        .map(|(_, sentence)| (*sentence).to_owned())
+    let name = text.trim().strip_prefix('/')?.split_whitespace().next()?;
+    (name == "feedback").then(|| FEEDBACK_REFUSAL.to_owned())
 }
 
 /// Each selected Skill as Codex's own `skill` input item, before the text.
@@ -174,16 +174,17 @@ mod tests {
     }
 
     #[test]
-    fn codex_operations_not_built_yet_are_refused_with_the_reason() {
-        assert!(refusal("/compact").unwrap().contains("not available"));
+    fn only_feedback_is_refused_and_only_a_bare_compact_compacts() {
         assert!(
             refusal("  /feedback the model looped")
                 .unwrap()
                 .contains("/feedback")
         );
+        assert_eq!(refusal("/compact"), None);
         assert_eq!(refusal("/review"), None);
-        assert_eq!(refusal("/compact the summary table in README.md"), None);
-        assert_eq!(refusal("please /compact"), None);
+        assert!(is_compaction(" /compact "));
+        assert!(!is_compaction("/compact the summary table in README.md"));
+        assert!(!is_compaction("please /compact"));
     }
 
     #[test]

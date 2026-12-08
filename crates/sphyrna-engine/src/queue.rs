@@ -639,13 +639,17 @@ impl Engine {
             return;
         };
         let timestamp = now();
+        let context_before = super::compaction::latest_context(session);
         let StartedTurn {
             turn,
             item,
+            compaction,
             effect: start,
         } = self.start_turn(
             &state,
             NewTurn {
+                compaction: None,
+                context_before,
                 background_task_id: entry.background_task_id,
                 delegated_task_ids: (!delivered.is_empty())
                     .then(|| delivered.iter().map(|task| task.id.clone()).collect()),
@@ -670,10 +674,11 @@ impl Engine {
             },
         );
         summary.latest_turn_status = TurnStatus::Working;
+        summary.latest_turn_compaction = turn.compaction;
         summary.limit = None;
         summary.latest_model_selection = entry.model_selection;
         summary.last_activity_at_ms = timestamp;
-        let changes = vec![
+        let mut changes = vec![
             EntityUpdate::TurnChanged {
                 session_id: session_id.clone(),
                 turn,
@@ -684,6 +689,12 @@ impl Engine {
             },
             EntityUpdate::SessionChanged { session: summary },
         ];
+        if let Some(item) = compaction {
+            changes.push(EntityUpdate::ItemChanged {
+                session_id: session_id.clone(),
+                item,
+            });
+        }
         if let Effect::Start { launch, .. } = &start
             && self.must_wait_for_background(&state, &session_id, launch, &prepared)
         {

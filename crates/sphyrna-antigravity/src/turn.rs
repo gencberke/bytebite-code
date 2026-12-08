@@ -107,6 +107,7 @@ pub(crate) async fn run_turn(
         reported_lists: Default::default(),
         subagents: Subagents::default(),
         stopping: false,
+        compaction: request.compaction,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
     turn.settle_open_tools(&end);
@@ -151,6 +152,9 @@ struct Turn<'a> {
     /// Whether Stop was sent. Antigravity still reports the calls it ends
     /// after the cancel, before its result (observed).
     stopping: bool,
+    /// A compaction Turn (GEN-73): agy reports nothing of its own for
+    /// `/compact`, so a prompt that ends without a reply compacted.
+    compaction: bool,
 }
 
 enum Event {
@@ -651,6 +655,9 @@ impl Turn<'_> {
             }
             .into());
         }
+        if self.compaction {
+            return Ok(self.compaction_end(reason));
+        }
         let notice = match reason {
             "end_turn" if self.produced => None,
             "end_turn" => Some("Antigravity completed without a reply.".to_owned()),
@@ -681,6 +688,31 @@ impl Turn<'_> {
             usage: prompt_usage(&result["usage"]),
             retain_runtime: true,
         })
+    }
+}
+
+impl Turn<'_> {
+    /// A compaction's end, inferred as T3 Code cannot: `end_turn` without a
+    /// reply compacted (verified live with agy 1.5.24); a reply means the
+    /// agent read `/compact` as ordinary input, as older agy did.
+    fn compaction_end(&self, reason: &str) -> TurnEnd {
+        let message = match reason {
+            "end_turn" if !self.produced => {
+                let _ = self.events.send(ProviderEvent::Compacted {
+                    tokens_before: None,
+                    tokens_after: None,
+                });
+                return Outcome::Completed.into();
+            }
+            "end_turn" => "Antigravity did not compact the conversation.".to_owned(),
+            other => format!("Antigravity stopped: {other}"),
+        };
+        Outcome::Failed {
+            message,
+            detail: Some(format!("stopReason: {reason}")),
+            limit: None,
+        }
+        .into()
     }
 }
 
@@ -796,6 +828,7 @@ mod tests {
             reported_lists: Default::default(),
             subagents: Subagents::default(),
             stopping: false,
+            compaction: false,
         };
 
         // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.
