@@ -4,6 +4,17 @@ import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
 import { providerMark } from './provider-mapping'
+import { automaticCompaction } from './compaction-notice-mapping'
+
+/**
+ * The latest Turn's status as the shell shows it. The app's own compaction is silent there unless
+ * it fails (GEN-73): while it runs or after it ends, the Session shows as the Turn before it left it.
+ */
+export function shellTurnStatus(session: Pick<SessionSummary, 'latestTurnStatus' | 'latestTurnCompaction'>) {
+  return automaticCompaction(session.latestTurnCompaction) && session.latestTurnStatus !== 'failed'
+    ? 'completed'
+    : session.latestTurnStatus
+}
 
 /**
  * The state a Session's row, card and tab show, most pressing first: a Request waiting on the
@@ -18,13 +29,14 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
   const children = session.childRequests ?? []
   if (children.length)
     return children.some((child) => child.requests > child.questions) ? 'needs-approval' : 'needs-answer'
-  if (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') return 'working'
+  const status = shellTurnStatus(session)
+  if (status === 'working' || status === 'stopping') return 'working'
   // A usage limit waits on time, not on a fix (GEN-72).
-  if (session.latestTurnStatus === 'failed') return session.limit ? 'limited' : 'failed'
+  if (status === 'failed') return session.limit ? 'limited' : 'failed'
   if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
   // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
   if (hasBackgroundTasks || session.runningDelegatedTasks) return 'background'
-  return session.latestTurnStatus === 'completed' ? 'done' : 'idle'
+  return status === 'completed' ? 'done' : 'idle'
 }
 
 export function sessionRow(

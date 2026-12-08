@@ -87,6 +87,11 @@ export type QueuedMessageView = {
   canSteer?: boolean
   /** Why Steer cannot act on this message now; the control stays, disabled, and says so. */
   steerUnavailable?: string
+  /**
+   * A compaction runs (GEN-73): Steer is Send now, which skips the compaction and starts this
+   * message as its own Turn.
+   */
+  sendNow?: boolean
   /** Why Delete cannot act on this message now, such as a Steer of it still being submitted. */
   deleteUnavailable?: string
   /** False: the message cannot be edited (a task follow-up). */

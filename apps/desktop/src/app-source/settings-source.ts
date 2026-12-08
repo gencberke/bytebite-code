@@ -12,6 +12,8 @@ export type FileLinkTarget = 'side-panel' | 'editor'
 export type EditorPreference = 'vscode' | 'cursor' | 'system'
 /** What Enter does while a Turn works: queue the message as the next Turn, or steer the running one. */
 export type FollowUpBehavior = 'queue' | 'steer'
+/** When the app compacts an idle Session over 200,000 tokens (GEN-73). */
+export type IdleCompaction = 'onReturn' | 'beforeCacheExpires' | 'off'
 export type SettingsValues = {
   autoContinue: boolean
   keepRunning?: boolean
@@ -30,6 +32,8 @@ export type SettingsValues = {
   defaultPermission?: PermissionLevel | null
   /** Absent until supported; Mod+Enter does the other one for a single message. */
   followUpBehavior?: FollowUpBehavior
+  /** Compact idle sessions (GEN-73); absent until supported. */
+  idleCompaction?: IdleCompaction
 }
 export type SettingsPatch = Partial<Omit<SettingsValues, 'detail' | 'editor'>> & {
   detail?: Partial<SettingsDetail>

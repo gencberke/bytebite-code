@@ -1,4 +1,4 @@
-// Pending (GEN-73): fixed data for the compaction notice fixtures. Token figures are the spec's
+// Fixed data for the compaction notice fixtures. Token figures are the spec's
 // live Claude Code probe.
 import type { CompactionNoticeView } from './compaction-notice-view'
 

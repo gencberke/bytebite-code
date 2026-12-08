@@ -162,9 +162,12 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     const error = unavailable(sessionId, commandId)
     if (error) return { refused: error }
     const current = state.sessions[sessionId]!
-    if (!current.canSteer || current.steerableTurnId !== expectedTurnId)
-      return { refused: refused(sessionId, commandId, 'Steering is unavailable for this Turn.') }
     const session = snapshotTarget!.sessions.find((entry) => entry.id === sessionId)!
+    // Send now on a queued message skips a running compaction; the engine checks the Turn (GEN-73).
+    const skipsCompaction =
+      input.kind === 'steerQueuedMessage' && session.latestTurnStatus === 'working' && !!session.latestTurnCompaction
+    if (!skipsCompaction && (!current.canSteer || current.steerableTurnId !== expectedTurnId))
+      return { refused: refused(sessionId, commandId, 'Steering is unavailable for this Turn.') }
     return {
       command: {
         ...input,

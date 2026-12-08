@@ -1,5 +1,5 @@
-// Pending (GEN-73): a compaction in the conversation (docs/specs/idle-compaction.md). Nothing is
-// wired yet; the screens will map the compaction Item onto this.
+// A compaction in the conversation (GEN-73, docs/specs/idle-compaction.md); the screens map the
+// compaction Item onto this (`screens/compaction-notice-mapping.ts`).
 
 /** One compaction Item: who started it, where it stands and what the provider reported. */
 export type CompactionNoticeView = {

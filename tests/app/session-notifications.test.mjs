@@ -138,6 +138,38 @@ test('a completed Turn notifies once with the Session title and a fixed kind tit
   assert.equal(delivered.length, 2)
 })
 
+// GEN-73 (CP5): the app's own compaction notifies only when it fails; the user's /compact is a Turn like any.
+test('an automatic compaction notifies nothing unless it fails', () => {
+  const { send, delivered } = observe([summary('a', 'completed'), summary('b', 'completed'), summary('c', 'completed')])
+  const compaction = /** @type {(trigger: 'onReturn' | 'manual') => Partial<TurnOverview>} */ (trigger) => ({
+    origin: trigger === 'manual' ? 'user' : 'provider',
+    compaction: trigger
+  })
+  send(
+    turnChanged('a', 't1', 1, 'working', null, compaction('onReturn')),
+    sessionChanged('a', 'working'),
+    turnChanged('a', 't1', 1, 'completed', 2_000, compaction('onReturn')),
+    sessionChanged('a', 'completed')
+  )
+  assert.deepEqual(delivered, [], 'a completed automatic compaction is silent')
+  send(
+    turnChanged('b', 't1', 1, 'working', null, compaction('onReturn')),
+    sessionChanged('b', 'working', { queued: 1 }),
+    turnChanged('b', 't1', 1, 'failed', 2_000, compaction('onReturn')),
+    sessionChanged('b', 'failed', { queued: 1, paused: true })
+  )
+  send(
+    turnChanged('c', 't1', 1, 'working', null, compaction('manual')),
+    sessionChanged('c', 'working'),
+    turnChanged('c', 't1', 1, 'completed', 2_000, compaction('manual')),
+    sessionChanged('c', 'completed')
+  )
+  assert.deepEqual(
+    delivered.map(({ sessionId, kind }) => `${sessionId}:${kind}`),
+    ['b:failure', 'c:completion']
+  )
+})
+
 test('the first observation never notifies, also for a Turn that settled before it', () => {
   const { send, delivered } = observe([summary('a', 'completed'), summary('b', 'failed')])
   // A late update of a Turn that settled before the observation started.

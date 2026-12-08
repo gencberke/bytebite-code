@@ -1,20 +1,17 @@
-// Pending (GEN-73): a compaction in the conversation, in two variants for the owner to compare
-// (docs/specs/idle-compaction.md, "What is visible"). Only the completed one-line notice exists in
-// the app today; nothing here is built or wired. No icon marks a settled line, as the real
-// "Context compacted" line has none. A manual compaction is an ordinary Turn opened by
-// the user's `/compact`; an automatic one has no message, so its notice opens its Turn.
+// A compaction in the conversation (GEN-73, docs/specs/idle-compaction.md, "What is visible"),
+// variant A, the one the owner chose. No icon marks a settled line, as the real "Context
+// compacted" line has none. A manual compaction is an ordinary Turn opened by the user's
+// `/compact`; an automatic one has no message, so its notice opens its Turn.
 import type { ReactNode } from 'react'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { CompactionNotice, CompactionNoticeWithStop } from './compaction-notice'
+import { CompactionNotice } from './compaction-notice'
 import { compactionNotices } from './compaction-notice-samples'
 import type { CompactionNoticeView } from './compaction-notice-view'
 import { SessionTurn } from './session-turn'
 import { bars } from './timeline-samples'
 import { UserMessage } from './user-message'
-
-const noop = () => {}
 
 function State({ name, children }: { name: string; children: ReactNode }) {
   return (
@@ -68,8 +65,8 @@ function Notices({ notice }: { notice: (view: CompactionNoticeView, turnLineShow
 }
 
 /**
- * Variant A (recommended): one faint line per state, the spinner while running, Stop only in the
- * composer as for every running Turn; a failure is the toned notice with Details.
+ * One faint line per state, the spinner while running, Stop only in the composer as for every
+ * running Turn; a failure is the toned notice with Details.
  */
 export const noticeA = defineFixture({
   render: () => (
@@ -77,26 +74,12 @@ export const noticeA = defineFixture({
   )
 })
 
-/** Variant B: the same lines with Stop inline on the running one; the composer's Stop stays. */
-export const noticeB = defineFixture({
-  render: () => (
-    <Notices
-      notice={(view, turnLineShown) => (
-        <CompactionNoticeWithStop view={view} turnLineShown={turnLineShown} onStop={noop} />
-      )}
-    />
-  )
-})
-
-/** Both variants in a narrow conversation (the side panel open at the minimum width). */
+/** A narrow conversation (the side panel open at the minimum width). */
 export const noticeNarrow = defineFixture({
   render: () => (
     <div className="flex w-96 flex-col gap-6 bg-chat-canvas px-4 py-6 text-chat-foreground">
       <State name="A, automatic, running">
         <CompactionNotice view={compactionNotices.running} />
-      </State>
-      <State name="B, automatic, running">
-        <CompactionNoticeWithStop view={compactionNotices.running} onStop={noop} />
       </State>
       <State name="Automatic, before the cache expired">
         <CompactionNotice view={compactionNotices.beforeCacheExpires} />

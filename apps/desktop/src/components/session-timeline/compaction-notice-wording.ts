@@ -1,5 +1,5 @@
-// Pending (GEN-73): the words of a compaction notice. Running, completed, the two automatic lines
-// and the skipped line are the spec's (after T3 Code); stopped and failed are proposed.
+// The words of a compaction notice (GEN-73). Running, completed, the two automatic lines and the
+// skipped line are the spec's (after T3 Code); stopped and failed are the drawn variant's.
 import type { CompactionNoticeView } from './compaction-notice-view'
 
 export const compactionFailedTitle = 'Context compaction failed'

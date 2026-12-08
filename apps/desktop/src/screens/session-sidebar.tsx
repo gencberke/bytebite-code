@@ -20,6 +20,7 @@ import {
   keepsListed,
   sessionRow,
   sessionShelf,
+  shellTurnStatus,
   shelvedSessions,
   sidebarProjects,
   sidebarSessions
@@ -99,7 +100,7 @@ const SidebarSessionItem = memo(
           data-session-state={
             session.pendingRequests || session.childRequests || row.state === 'background'
               ? row.state
-              : session.latestTurnStatus
+              : shellTurnStatus(session)
           }
           data-unread={session.unread}
         >

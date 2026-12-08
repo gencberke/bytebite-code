@@ -24,6 +24,8 @@ type LatestTurn = {
   userStarted: boolean
   /** The Session whose agent's message started it. */
   sender?: string
+  /** The app's own compaction, which notifies only when it fails (GEN-73). */
+  quiet: boolean
 }
 
 const settled = (status: TurnStatus) => status !== 'working' && status !== 'stopping'
@@ -165,7 +167,8 @@ export class SessionNotifications {
       stopping: turn.status === 'stopping' || stoppedUnseen || (same && current?.stopping === true),
       limited: Boolean(turn.limit),
       userStarted: turn.origin === 'user' && !!turn.userMessage && !turn.userMessage.senderSessionId,
-      sender: turn.origin === 'user' ? (turn.userMessage?.senderSessionId ?? undefined) : undefined
+      sender: turn.origin === 'user' ? (turn.userMessage?.senderSessionId ?? undefined) : undefined,
+      quiet: turn.compaction === 'onReturn' || turn.compaction === 'beforeCacheExpires'
     }
     return true
   }
@@ -188,7 +191,7 @@ export class SessionNotifications {
     if (settlement === session.handledSettlement || turn.settledAtMs <= session.baseline) return
     if (turn.status === 'completed' && !session.idleAfterCompletion) return
     session.handledSettlement = settlement
-    if (this.silentChild(session, turn)) return
+    if (this.silentChild(session, turn) || (turn.quiet && turn.status !== 'failed')) return
     if (turn.status === 'failed') this.deliver(sessionId, session, turn.limited ? 'usageLimit' : 'failure')
     else if (turn.status === 'completed' && !turn.stopping && !this.fromOwnChild(sessionId, turn))
       this.deliver(sessionId, session, 'completion')

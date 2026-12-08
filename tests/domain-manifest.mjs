@@ -342,6 +342,7 @@ export const DOMAINS = [
       'apps/desktop/tests/composer-receipts.test.tsx',
       'apps/desktop/tests/composer-working.test.tsx',
       'apps/desktop/tests/queue-tray.test.tsx',
+      'apps/desktop/tests/compaction.test.tsx',
       'apps/desktop/tests/composer-caret-keys.test.tsx',
       'apps/desktop/tests/slash-menu.test.tsx',
       'apps/desktop/tests/harness-rail.test.tsx',

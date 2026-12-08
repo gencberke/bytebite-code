@@ -10,8 +10,6 @@ type CardComposerProps = Omit<ComponentProps<typeof Composer>, 'locationControls
   model: ReactNode
   /** Pending (GEN-74, variant C): where New session works, after the model. */
   place?: ReactNode
-  /** Pending (GEN-73): a choice about what Send does, such as compacting first, last on the track. */
-  beforeSend?: ReactNode
 }
 
 /**
@@ -23,7 +21,7 @@ type CardComposerProps = Omit<ComponentProps<typeof Composer>, 'locationControls
  * the track drops its labels to their icons when they no longer fit. An empty draft keeps two
  * lines' room (main.css).
  */
-export function CardComposer({ model, workMode, place, beforeSend, ...composer }: CardComposerProps) {
+export function CardComposer({ model, workMode, place, ...composer }: CardComposerProps) {
   return (
     <div data-slot="card-composer" className="flex min-w-0 flex-col">
       <Composer
@@ -34,7 +32,6 @@ export function CardComposer({ model, workMode, place, beforeSend, ...composer }
             {workMode}
             {model}
             {place}
-            {beforeSend}
           </>
         }
       />

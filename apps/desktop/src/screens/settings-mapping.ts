@@ -103,6 +103,7 @@ export function applicationSettingsView(
     autoContinue: draft.autoContinue,
     autoResumeLimited: draft.autoResumeLimited,
     followUpBehavior: draft.followUpBehavior,
+    idleCompaction: draft.idleCompaction,
     editor: draft.editor,
     fileLinkTarget: draft.fileLinkTarget,
     defaultPermission: draft.defaultPermission === undefined ? undefined : (draft.defaultPermission ?? 'provider'),

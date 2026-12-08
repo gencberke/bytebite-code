@@ -17,11 +17,6 @@ type SendButtonProps = {
   disabledReason?: string
   /** The disabled reason is a short wait: a drafted message shows progress in place of Send. */
   pending?: boolean
-  /**
-   * Pending (GEN-73): what a plain Send does instead, such as "Compact and send", as its name and
-   * tooltip. The icon stays.
-   */
-  sendLabel?: { name: string; hint: string }
   onSend: (mode: SendMode) => void
   onStop: () => void
 }
@@ -46,7 +41,6 @@ export function SendButton({
   modifierHeld,
   disabledReason,
   pending,
-  sendLabel,
   onSend,
   onStop
 }: SendButtonProps) {
@@ -82,9 +76,7 @@ export function SendButton({
   const disabled = !hasDraft || disabledReason !== undefined
   const alternate = modifierHeld && alternateMode !== undefined && !disabled
   const mode = alternate ? alternateMode : sendMode
-  const { icon: Icon } = modeLabel[mode]
-  const relabelled = sendLabel !== undefined && mode === 'send' && !alternate
-  const label = relabelled ? sendLabel.name : modeLabel[mode].label
+  const { label, icon: Icon } = modeLabel[mode]
   // Whether Enter or a click sent it, the waiting message is named in the slot itself.
   const waiting = pending && hasDraft && disabledReason !== undefined
 
@@ -110,13 +102,11 @@ export function SendButton({
 
   const hint =
     disabledReason ??
-    (relabelled
-      ? sendLabel.hint
-      : alternate
-        ? label
-        : alternateMode
-          ? `${label} · ${modKeyLabel}↵ to ${modeLabel[alternateMode].label.toLowerCase()}`
-          : undefined)
+    (alternate
+      ? label
+      : alternateMode
+        ? `${label} · ${modKeyLabel}↵ to ${modeLabel[alternateMode].label.toLowerCase()}`
+        : undefined)
   if (!hint) return button
 
   return (

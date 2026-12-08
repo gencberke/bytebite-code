@@ -301,6 +301,7 @@ export function SettingsScreen({
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
             onAutoResumeLimited={(autoResumeLimited) => settings.update({ autoResumeLimited })}
+            onIdleCompaction={(idleCompaction) => settings.update({ idleCompaction })}
             onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
             onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
             onEditor={(editor) => settings.update({ editor })}

@@ -9,6 +9,7 @@ import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import { fullAccessCaution } from './application-settings-wording'
 import { SidebarSettingsGroup, type SidebarSettingsValue } from './settings-sections'
+import { CompactIdleSessionsRow, type IdleCompactionView } from './compaction-setting'
 import type { ApplicationSettingsView, DefaultPermissionView } from './application-settings-view'
 
 const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
@@ -24,6 +25,7 @@ type Props = {
   onKeepRunning?(value: boolean): void
   onAutoContinue(value: boolean): void
   onAutoResumeLimited?(value: boolean): void
+  onIdleCompaction?(value: IdleCompactionView): void
   onFollowUpBehavior?(value: NonNullable<ApplicationSettingsView['followUpBehavior']>): void
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
@@ -39,6 +41,7 @@ export function ApplicationSettings({
   onKeepRunning,
   onAutoContinue,
   onAutoResumeLimited,
+  onIdleCompaction,
   onFollowUpBehavior,
   onTitleModel,
   onTitleEffort,
@@ -85,6 +88,9 @@ export function ApplicationSettings({
             />
           </SettingsRow>
         ) : null}
+        {view.idleCompaction !== undefined && onIdleCompaction ? (
+          <CompactIdleSessionsRow value={view.idleCompaction} onValueChange={onIdleCompaction} />
+        ) : null}
         {view.followUpBehavior !== undefined && onFollowUpBehavior ? (
           <SettingsRow
             label="Messages sent while the agent works"
@@ -107,8 +113,8 @@ export function ApplicationSettings({
             description={
               <>
                 <span className="block">
-                  New sessions start with these permissions, in each provider's matching mode. You can still change
-                  them in the composer.
+                  New sessions start with these permissions, in each provider's matching mode. You can still change them
+                  in the composer.
                 </span>
                 {view.permissionModes?.[defaultPermission] ? (
                   <span data-slot="permission-modes" className="mt-1 block">

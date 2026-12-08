@@ -11,6 +11,7 @@ async function withTray(
     button(label: string): HTMLButtonElement | undefined
     text(): string
     collapsedChanges: boolean[]
+    steers: string[]
     resumes: number
     finishResume(accepted: boolean): Promise<void>
   }) => Promise<void>
@@ -53,6 +54,7 @@ async function withTray(
     const container = window.document.getElementById('root')!
     const root = createRoot(container)
     const collapsedChanges: boolean[] = []
+    const steers: string[] = []
     let settle: ((accepted: boolean) => void) | undefined
     const state = { resumes: 0 }
     const render = (view: WorkControlView, collapsed = false) =>
@@ -68,7 +70,7 @@ async function withTray(
                 return new Promise<boolean>((resolve) => (settle = resolve))
               }}
               onDelete={() => {}}
-              onSteer={() => {}}
+              onSteer={(id) => steers.push(id)}
             />
           </TooltipProvider>
         )
@@ -89,6 +91,7 @@ async function withTray(
         button,
         text: () => container.textContent ?? '',
         collapsedChanges,
+        steers,
         get resumes() {
           return state.resumes
         },
@@ -204,4 +207,39 @@ test('Resume says it was tried just now when the run and the new pause arrive in
       assert.equal(ui.button('Resume')?.disabled, false)
     })
   }
+})
+
+// GEN-73: nothing steers into a compaction; a queued message can skip it on every provider.
+test('while a compaction runs a queued message offers Send now and Enter queues with the reason', async () => {
+  const { workControlView } = await import('../src/screens/work-control-mapping')
+  const control = {
+    queue: [
+      {
+        id: 'q1',
+        text: 'Where were we?',
+        options: { selection: { provider: 'claude', model: 'm', effort: null }, runtimeMode: 'default' }
+      }
+    ],
+    paused: false,
+    unpaused: 0,
+    appliedGuidance: [],
+    canSteer: false,
+    providerSteers: false
+  } as unknown as Parameters<typeof workControlView>[0]
+  const compacting = { id: 't2', status: 'working', compaction: 'onReturn' } as const
+  const view = workControlView(control, compacting, (id) => id, { followUp: 'steer', providerName: 'Claude Code' })
+  assert.equal(view.canSteer, true)
+  assert.equal(view.messages[0]!.sendNow, true)
+  assert.equal(view.messages[0]!.steerUnavailable, undefined)
+  assert.equal(view.messages[0]!.note, 'Sends after this turn. Wait for context compaction to finish before steering.')
+  await withTray(async (ui) => {
+    await ui.render(view)
+    await ui.click('Skip compaction and send this message')
+    assert.match(ui.button('Skip compaction and send this message')!.textContent!, /Send now/)
+    assert.deepEqual(ui.steers, ['q1'])
+  })
+  // An ordinary Turn of a provider that never steers offers no Steer at all.
+  const ordinary = workControlView(control, { id: 't3', status: 'working' }, (id) => id)
+  assert.equal(ordinary.canSteer, false)
+  assert.equal(ordinary.messages[0]!.sendNow, undefined)
 })

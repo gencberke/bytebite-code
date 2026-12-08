@@ -1,6 +1,7 @@
 import {
   sameTitleModel,
   type FollowUpBehavior,
+  type IdleCompaction,
   type SettingsDetail,
   type SettingsPatch,
   type SettingsSource,
@@ -20,6 +21,7 @@ type Values = Required<
     | 'editor'
     | 'defaultPermission'
     | 'followUpBehavior'
+    | 'idleCompaction'
     | 'fileLinkTarget'
   >
 >
@@ -34,6 +36,8 @@ const keys = [
   'editor',
   'general.defaultRuntimeMode',
   'general.followUpBehavior',
+  // Read by the engine at each Send (`IDLE_COMPACTION_SETTING_KEY`).
+  'general.idleCompaction',
   'general.fileLinkTarget'
 ] as const
 type Key = (typeof keys)[number]
@@ -53,6 +57,7 @@ const defaults: Values = {
   editor: 'system',
   defaultPermission: null,
   followUpBehavior: 'queue',
+  idleCompaction: 'onReturn',
   fileLinkTarget: 'side-panel',
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 }
@@ -90,6 +95,10 @@ const permissionFromSetting = (value: unknown): PermissionLevel | null =>
 /** Steer only when saved as such; anything else, or no value, queues as before the setting existed. */
 const followUpFromSetting = (value: unknown): FollowUpBehavior => (value === 'steer' ? 'steer' : 'queue')
 
+/** As the engine reads it: anything unknown, or no value, is When you return. */
+const idleCompactionFromSetting = (value: unknown): IdleCompaction =>
+  value === 'beforeCacheExpires' || value === 'off' ? value : 'onReturn'
+
 function withSetting(values: SettingsState['draft'], key: Key, value: unknown): SettingsState['draft'] {
   switch (key) {
     case 'editor':
@@ -112,6 +121,8 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
       return { ...values, defaultPermission: permissionFromSetting(value) }
     case 'general.followUpBehavior':
       return { ...values, followUpBehavior: followUpFromSetting(value) }
+    case 'general.idleCompaction':
+      return { ...values, idleCompaction: idleCompactionFromSetting(value) }
     case 'general.fileLinkTarget':
       return { ...values, fileLinkTarget: value === 'editor' ? 'editor' : 'side-panel' }
   }
@@ -133,6 +144,8 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
       return (a.defaultPermission ?? null) === (b.defaultPermission ?? null)
     case 'general.followUpBehavior':
       return a.followUpBehavior === b.followUpBehavior
+    case 'general.idleCompaction':
+      return a.idleCompaction === b.idleCompaction
     case 'general.fileLinkTarget':
       return a.fileLinkTarget === b.fileLinkTarget
     case 'sessionView':
@@ -162,6 +175,8 @@ function settingValue(key: Key, values: SettingsState['draft']) {
       return values.defaultPermission ?? null
     case 'general.followUpBehavior':
       return values.followUpBehavior ?? 'queue'
+    case 'general.idleCompaction':
+      return values.idleCompaction ?? 'onReturn'
     case 'general.fileLinkTarget':
       return values.fileLinkTarget ?? 'side-panel'
   }
@@ -198,6 +213,7 @@ export class RealSettings implements SettingsSource {
     'general.autoResumeLimited': -1,
     'general.defaultRuntimeMode': -1,
     'general.followUpBehavior': -1,
+    'general.idleCompaction': -1,
     'general.fileLinkTarget': -1,
     sessionView: -1,
     titleModel: -1,
@@ -281,6 +297,7 @@ export class RealSettings implements SettingsSource {
       defaultPermission:
         patch.defaultPermission === undefined ? (previous.defaultPermission ?? null) : patch.defaultPermission,
       followUpBehavior: patch.followUpBehavior ?? previous.followUpBehavior ?? 'queue',
+      idleCompaction: patch.idleCompaction ?? previous.idleCompaction ?? 'onReturn',
       fileLinkTarget: patch.fileLinkTarget ?? previous.fileLinkTarget ?? 'side-panel',
       detail: { ...previous.detail, ...patch.detail }
     }

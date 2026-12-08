@@ -1,4 +1,5 @@
 import type { FileLinkTarget } from './file-link-settings'
+import type { IdleCompactionView } from './compaction-setting'
 import type { SidebarSettingsValue } from './settings-sections'
 
 export type TitleChoiceView = { id: string; label: string }
@@ -13,6 +14,8 @@ export type ApplicationSettingsView = {
   autoResumeLimited?: boolean
   /** What Enter does while a Turn works. */
   followUpBehavior?: 'queue' | 'steer'
+  /** Compact idle sessions (GEN-73); absent where the app cannot save it. */
+  idleCompaction?: IdleCompactionView
   fileLinkTarget?: FileLinkTarget
   editor?: 'system' | 'vscode' | 'cursor' | null
   defaultPermission?: DefaultPermissionView

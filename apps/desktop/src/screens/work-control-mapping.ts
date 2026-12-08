@@ -49,7 +49,12 @@ export function canSteerTurn(control: SessionWorkControl | undefined, turn?: Pic
  * Why a queued message cannot steer the working Turn, or nothing when it can or no Turn works.
  * Only Codex takes guidance during a Turn; Claude Code does not (claude-code spec).
  */
-type WorkingTurn = Pick<Turn, 'id' | 'status'> & { workModes?: Turn['workModes'] }
+type WorkingTurn = Pick<Turn, 'id' | 'status'> & {
+  workModes?: Turn['workModes']
+  compaction?: Turn['compaction']
+}
+/** A compaction Turn at work: nothing steers into it, and a queued message can skip it (GEN-73). */
+const compacting = (turn: WorkingTurn | undefined) => turn?.status === 'working' && !!turn.compaction
 /** A provider that never steers, or a Turn in Plan, offers no Steer at all. */
 const neverSteers = (obstacle: SteerObstacle) => obstacle.kind === 'provider' || obstacle.kind === 'plan'
 export function steerObstacle(
@@ -59,6 +64,7 @@ export function steerObstacle(
   hasAttachments: boolean
 ): SteerObstacle | undefined {
   if (turn?.status !== 'working') return undefined
+  if (compacting(turn)) return { kind: 'compaction' }
   if (control.providerSteers === false) return { kind: 'provider', providerName }
   if (turn.workModes?.interactionMode === 'plan') return { kind: 'plan' }
   if (hasAttachments) return { kind: 'attachments' }
@@ -105,7 +111,10 @@ export function workControlView(
             ? { steerUnavailable: steeringPendingReason, deleteUnavailable: steeringPendingReason, canEdit: false }
             : {}),
           // A provider or Turn that never steers offers no Steer; the note says why when Steer was chosen.
-          ...(obstacle && !neverSteers(obstacle) ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
+          ...(obstacle?.kind === 'compaction' ? { sendNow: true } : {}),
+          ...(obstacle && !neverSteers(obstacle) && obstacle.kind !== 'compaction'
+            ? { steerUnavailable: steerObstacleText(obstacle) }
+            : {}),
           ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),
           skills: message.skills?.length ? skillPills(message.skills) : undefined,
           attachments: message.attachments?.map((item) =>
@@ -114,7 +123,7 @@ export function workControlView(
           settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
         }
       }),
-    canSteer: steerable,
+    canSteer: steerable || compacting(turn),
     paused: control.paused,
     pausedReason: control.pausedReason,
     unpaused: control.unpaused,

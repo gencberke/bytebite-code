@@ -18,6 +18,7 @@ import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './sessio
 import { HistoryReceipts } from './history-receipts'
 import { DelegatedEndLines, KeptSubagents, SessionSubagentIds, SubagentEndLine } from './subagent-lines'
 import { turnChangesView } from './turn-changes-mapping'
+import { automaticCompaction } from './compaction-notice-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
 
@@ -81,11 +82,26 @@ export function HistoryTurn({
     <HistoryOpeningNotice history={history} item={turn.openingNotice} sequence={sequence} />
   ) : undefined
   const final = turn.finalAssistantMessage
+  // A compaction's notice tells how it ended, failure and stop included (GEN-73).
   const hasOutcome =
-    !unsettled && (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error || !!limit)
+    !turn.compaction &&
+    !unsettled &&
+    (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error || !!limit)
   const answer = final ? (
     <HistoryReply history={history} item={final} sequence={sequence} active={false} showControls />
   ) : undefined
+  // The app's own compaction is its notice alone: no message and no Turn line (GEN-73).
+  if (automaticCompaction(turn.compaction) && openingNotice)
+    return (
+      <div
+        data-session-id={history.scope.sessionId}
+        data-turn-id={turn.id}
+        data-turn-status={status}
+        data-turn-origin={turn.origin}
+      >
+        {openingNotice}
+      </div>
+    )
   return (
     <ReplyPlacement scope={history.scope} turnId={turn.id} answerId={final?.id} answer={answer}>
       <div

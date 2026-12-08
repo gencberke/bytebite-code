@@ -8,6 +8,8 @@ export type SteerObstacle =
   | { kind: 'attachments' }
   /** Another message's Steer of this Turn has not settled yet. */
   | { kind: 'steering' }
+  /** Nothing steers into a compaction (GEN-73); a queued message can skip it with Send now. */
+  | { kind: 'compaction' }
   | { kind: 'turn' }
 
 /** One sentence naming the obstacle: the disabled Steer's tooltip. */
@@ -21,6 +23,8 @@ export function steerObstacleText(obstacle: SteerObstacle) {
       return "Messages with attachments can't steer."
     case 'steering':
       return 'Another message is still steering this turn.'
+    case 'compaction':
+      return 'Wait for context compaction to finish before steering.'
     case 'turn':
       return "This turn isn't ready to steer yet."
   }
