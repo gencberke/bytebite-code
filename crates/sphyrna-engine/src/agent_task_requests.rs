@@ -30,6 +30,7 @@ use sphyrna_contracts::{
     ApprovalOptionKind, ApprovalRequest, CommandReceipt, PermissionLevel, QuestionAnswer,
     RequestStatus, WorkModes,
 };
+use std::collections::HashSet;
 
 impl Engine {
     /// `task_answer`: one open Request of a running task's child answered,
@@ -293,14 +294,28 @@ pub(super) fn unanswered_requests(state: &State, child: &str) -> u32 {
     })
 }
 
-/// The child's open Requests not yet answered, with what each asks and
-/// the decisions the caller may make now, as many as fit in `room` bytes
-/// of a result.
+/// The ids of the child's open Requests not yet answered.
+pub(super) fn unanswered_ids(state: &State, child: &str) -> Vec<String> {
+    state.sessions.get(child).map_or_else(Vec::new, |session| {
+        session
+            .detail
+            .requests
+            .iter()
+            .filter(|request| unanswered(request))
+            .map(|request| request.id.clone())
+            .collect()
+    })
+}
+
+/// The child's open Requests not yet answered, but those `shown` names,
+/// with what each asks and the decisions the caller may make now, as many
+/// as fit in `room` bytes of a result.
 pub(super) fn open_requests(
     state: &State,
     scope: &CallerScope,
     child: &str,
     mut room: usize,
+    shown: &HashSet<String>,
 ) -> Vec<AgentTaskRequest> {
     let Some(session) = state.sessions.get(child) else {
         return vec![];
@@ -317,7 +332,7 @@ pub(super) fn open_requests(
         .detail
         .requests
         .iter()
-        .filter(|request| unanswered(request))
+        .filter(|request| unanswered(request) && !shown.contains(&request.id))
     {
         let entry = listed_request(request, allow);
         let size = encoded_size(&entry) + 1;

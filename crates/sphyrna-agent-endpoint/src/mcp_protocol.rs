@@ -7,8 +7,8 @@ use bytes::Bytes;
 use hyper::StatusCode;
 use serde_json::{Value, json};
 use sphyrna_contracts::agent_calls::{
-    AGENT_READ_MAX_LIMIT, AGENT_WAIT_MAX_SECONDS, AgentCall, AgentCallError, AgentCallFailure,
-    AgentErrorCode,
+    AGENT_READ_MAX_LIMIT, AGENT_WAIT_MAX_SECONDS, AGENT_WAITED_TASKS, AgentCall, AgentCallError,
+    AgentCallFailure, AgentErrorCode,
 };
 
 /// The name providers see for this server.
@@ -111,6 +111,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
             .map_err(unfit),
         "task_answer" => serde_json::from_value(arguments)
             .map(AgentCall::TaskAnswer)
+            .map_err(unfit),
+        "task_wait" => serde_json::from_value(arguments)
+            .map(AgentCall::TaskWait)
             .map_err(unfit),
         _ => Err(invalid(
             "There is no such tool. Name a tool from tools/list.",
@@ -230,7 +233,7 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Hand a brief to a new child Session you own. Only the brief reaches it; its result comes back to you as a message when it ends. Keep task_id for task_status and task_cancel.",
+            "description": "Hand a brief to a new child Session you own. Only the brief reaches it. Call task_wait when you need its result in this Turn; a result you have not read when your Turn ends comes to you as a message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -281,6 +284,18 @@ fn tools() -> Value {
                     },
                 },
                 "required": ["task_id", "request_id"],
+                "additionalProperties": false,
+            },
+        },
+        {
+            "name": "task_wait",
+            "description": "Wait for tasks you delegated (default: all running or unread) until one ends or its child asks. Returns ended results, which are then not sent as messages, and new Requests for task_answer. On timed_out call again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": AGENT_WAITED_TASKS },
+                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": AGENT_WAIT_MAX_SECONDS },
+                },
                 "additionalProperties": false,
             },
         },

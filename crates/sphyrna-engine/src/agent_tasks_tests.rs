@@ -193,7 +193,7 @@ async fn the_task_tools_answer_only_the_parent_and_report_a_running_task() {
     );
     assert_eq!(running.title, "Child");
     assert_eq!(running.result, None);
-    assert!(running.next.unwrap().contains("do not poll"));
+    assert!(running.next.unwrap().contains("task_wait"));
 
     let (_, other) = fixture.session("hold:other").await;
     let child_token = fixture.script.token("hold:child");

@@ -1,0 +1,389 @@
+//! `task_wait` against the real engine (GEN-69; the owner's answer of
+//! 2026-12-08), on the scripted peers of the agent call tests: a parent's
+//! agent receives its children's results and questions inside its working
+//! Turn, a result returned there is never delivered again as a message, a
+//! Request it was shown is not reported twice, and the caller's Stop ends
+//! the wait with nothing read.
+use super::agent_delegate_tests::delegate_call;
+use super::*;
+use crate::delegated_tasks::{DeliveryState, TaskState};
+use sphyrna_contracts::agent_calls::{
+    AgentAnswer, AgentQuestionAnswer, AgentTaskAnswer, AgentTaskDelivery, AgentTaskStatus,
+    AgentTaskWait, DelegateCall, TaskAnswerCall, TaskWaitCall,
+};
+
+fn titled(brief: &str, title: &str) -> DelegateCall {
+    DelegateCall {
+        title: Some(title.into()),
+        ..delegate_call(brief)
+    }
+}
+
+impl Fixture {
+    async fn task_wait(
+        &self,
+        token: &str,
+        task_ids: Option<Vec<String>>,
+        seconds: u32,
+    ) -> Result<AgentTaskWait, AgentCallFailure> {
+        let call = AgentCall::TaskWait(TaskWaitCall {
+            task_ids,
+            timeout_seconds: Some(seconds),
+        });
+        match self.call(token, call).await {
+            Ok(Some(AgentReply::TaskWait(reply))) => Ok(reply),
+            Ok(other) => panic!("unexpected answer {other:?}"),
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// Prompts a parent's agent received as a delivery Turn or a child's
+    /// Request notice.
+    fn messages_from_children(&self) -> Vec<String> {
+        self.script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, prompt)| prompt.clone())
+            .filter(|prompt| prompt.starts_with("Delegated task ") || prompt.starts_with(NOTICE))
+            .collect()
+    }
+
+    fn queued_in(&self, session: &str) -> Vec<sphyrna_contracts::QueuedMessage> {
+        self.engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+    }
+
+    /// The parent's Turn ends, and a later Turn of the user's own takes the
+    /// next position: no delivery or notice Turn took one between them.
+    async fn ends_with_nothing_owed(&self, parent: &str) {
+        self.script.release("hold:parent");
+        self.settled(parent, 0).await;
+        self.follow(parent, "next");
+        self.settled(parent, 1).await;
+        assert!(self.messages_from_children().is_empty());
+    }
+}
+
+/// The parent waits in its Turn, the child ends, and the call returns its
+/// result: the delivery is acknowledged and no delivery Turn follows the
+/// parent's Turn. Before the child ends, a short wait times out with the
+/// task still running.
+#[tokio::test]
+async fn a_result_returned_by_task_wait_is_not_delivered_again() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+
+    let pending = fixture.task_wait(&token, None, 1).await.unwrap();
+    assert_eq!((pending.timed_out, pending.running), (true, 1));
+    assert_eq!(pending.tasks[0].status, AgentTaskStatus::Running);
+    assert!(pending.next.unwrap().contains("task_wait again"));
+
+    let (waited, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:child");
+    });
+    let waited = waited.unwrap();
+    assert_eq!(
+        (waited.timed_out, waited.running, waited.unread, waited.next),
+        (false, 0, 0, None)
+    );
+    let ended = &waited.tasks[..];
+    assert_eq!(ended.len(), 1);
+    assert_eq!(
+        (
+            ended[0].task_id.as_str(),
+            ended[0].status,
+            ended[0].result.as_deref(),
+            ended[0].delivery
+        ),
+        (
+            task.task_id.as_str(),
+            AgentTaskStatus::Completed,
+            Some("reply to hold:child"),
+            AgentTaskDelivery::Acknowledged
+        )
+    );
+    let stored = &fixture.tasks(&parent)[0];
+    assert_eq!(
+        (stored.delivery, stored.delivery_entry_id.as_deref()),
+        (DeliveryState::Acknowledged, None)
+    );
+    assert!(fixture.queued_in(&parent).is_empty());
+    fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// Two children: each call returns the one that ended, once; the next
+/// watches only what is left, and with nothing left it returns at once.
+#[tokio::test]
+async fn task_wait_returns_each_result_once_and_counts_what_still_runs() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let first = fixture
+        .delegate(&token, titled("hold:a", "A"))
+        .await
+        .unwrap();
+    let second = fixture
+        .delegate(&token, titled("hold:b", "B"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:a", "hold:b"]).await;
+
+    let both = fixture.task_wait(&token, None, 1).await.unwrap();
+    assert_eq!(
+        (both.timed_out, both.running, both.tasks.len()),
+        (true, 2, 2)
+    );
+
+    let (one, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:a");
+    });
+    let one = one.unwrap();
+    assert_eq!((one.timed_out, one.running), (false, 1));
+    assert_eq!(
+        (
+            one.tasks[0].task_id.as_str(),
+            one.tasks[0].result.as_deref()
+        ),
+        (first.task_id.as_str(), Some("reply to hold:a"))
+    );
+    assert_eq!(
+        (one.tasks[1].task_id.as_str(), one.tasks[1].status),
+        (second.task_id.as_str(), AgentTaskStatus::Running)
+    );
+
+    let (other, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:b");
+    });
+    let other = other.unwrap();
+    assert_eq!((other.timed_out, other.running), (false, 0));
+    assert_eq!(other.tasks.len(), 1, "the first was returned already");
+    assert_eq!(
+        (
+            other.tasks[0].task_id.as_str(),
+            other.tasks[0].result.as_deref()
+        ),
+        (second.task_id.as_str(), Some("reply to hold:b"))
+    );
+
+    // Nothing left to wait for: at once, nothing timed out.
+    let none = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!(
+        (none.tasks.len(), none.timed_out, none.running),
+        (0, false, 0)
+    );
+    // Named, an ended task returns at once with its result again.
+    let named = fixture
+        .task_wait(&token, Some(vec![first.task_id.clone()]), 10)
+        .await
+        .unwrap();
+    assert_eq!(named.tasks[0].result.as_deref(), Some("reply to hold:a"));
+    assert_eq!(
+        code(
+            fixture
+                .task_wait(&token, Some(vec!["no-such-task".into()]), 1)
+                .await
+        ),
+        AgentErrorCode::TaskNotFound
+    );
+    assert!(
+        fixture
+            .tasks(&parent)
+            .iter()
+            .all(|task| task.delivery == DeliveryState::Acknowledged)
+    );
+    fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// A child's question ends the wait with what it asks; a second wait does
+/// not report it again. `task_answer` answers it, its queued notice leaves
+/// and starts no Turn, and the next wait returns the child's result.
+#[tokio::test]
+async fn a_childs_question_ends_task_wait_and_its_answer_drops_the_notice() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+
+    let asked = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!((asked.timed_out, asked.running), (false, 1));
+    let entry = &asked.tasks[0];
+    assert_eq!(
+        (entry.status, entry.open_requests, entry.requests.len()),
+        (AgentTaskStatus::Waiting, 1, 1)
+    );
+    let request = entry.requests[0].request_id.clone();
+    assert_eq!(
+        entry.requests[0].questions[0].prompt,
+        "Which crate should I test?"
+    );
+    until(|| {
+        fixture
+            .queued_in(&parent)
+            .iter()
+            .any(|queued| queued.child_request_id.as_deref() == Some(request.as_str()))
+    })
+    .await;
+
+    let again = fixture.task_wait(&token, None, 1).await.unwrap();
+    assert_eq!((again.timed_out, again.running), (true, 1));
+    assert_eq!(
+        (
+            again.tasks[0].status,
+            again.tasks[0].open_requests,
+            again.tasks[0].requests.len()
+        ),
+        (AgentTaskStatus::Waiting, 1, 0),
+        "shown once in this Turn"
+    );
+
+    let answer = fixture
+        .call(
+            &token,
+            AgentCall::TaskAnswer(TaskAnswerCall {
+                task_id: task.task_id.clone(),
+                request_id: request.clone(),
+                decision: None,
+                answers: Some(vec![AgentQuestionAnswer {
+                    question_id: "crate".into(),
+                    option_ids: vec!["engine".into()],
+                    text: String::new(),
+                }]),
+            }),
+        )
+        .await;
+    let Ok(Some(AgentReply::TaskAnswer(AgentTaskAnswer { answer, .. }))) = answer else {
+        panic!("unexpected answer {answer:?}");
+    };
+    assert_eq!(answer, AgentAnswer::Answered);
+    // The notice leaves; the child's result may already wait behind it.
+    until(|| {
+        fixture
+            .queued_in(&parent)
+            .iter()
+            .all(|queued| queued.child_request_id.is_none())
+    })
+    .await;
+
+    let ended = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!(ended.tasks[0].result.as_deref(), Some("tested engine"));
+    assert_eq!(fixture.tasks(&parent)[0].state, TaskState::Completed);
+    fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// A question shown by `task_wait` and left unanswered keeps its notice:
+/// the agent may end its Turn without answering. The notice's Turn tells
+/// it, so a wait in that Turn does not report the Request again.
+#[tokio::test]
+async fn an_unanswered_question_keeps_its_notice_and_is_reported_once_per_turn() {
+    let (fixture, _store) = checked_fixture().await;
+    fixture
+        .script
+        .hold_notices
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+    let asked = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!(asked.tasks[0].requests.len(), 1);
+
+    fixture.script.release("hold:parent");
+    until(|| fixture.messages_from_children().len() == 1).await;
+    let notice = fixture.messages_from_children().remove(0);
+    assert!(notice.starts_with(NOTICE), "{notice}");
+    let notice_token = fixture.script.token(&notice);
+    let in_notice_turn = fixture.task_wait(&notice_token, None, 1).await.unwrap();
+    assert_eq!(
+        (
+            in_notice_turn.timed_out,
+            in_notice_turn.tasks[0].open_requests,
+            in_notice_turn.tasks[0].requests.len()
+        ),
+        (true, 1, 0)
+    );
+    fixture.script.release(&notice);
+    fixture.settled(&parent, 1).await;
+}
+
+/// A Request whose notice started the parent's Turn was told in that Turn:
+/// a wait there does not report it again.
+#[tokio::test]
+async fn a_request_its_notice_told_is_not_reported_again_in_that_turn() {
+    let (fixture, _store) = checked_fixture().await;
+    fixture
+        .script
+        .hold_notices
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+    until(|| !fixture.queued_in(&parent).is_empty()).await;
+    fixture.script.release("hold:parent");
+    until(|| fixture.messages_from_children().len() == 1).await;
+    let notice = fixture.messages_from_children().remove(0);
+    let waited = fixture
+        .task_wait(&fixture.script.token(&notice), None, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        (waited.timed_out, waited.tasks[0].requests.len()),
+        (true, 0)
+    );
+    fixture.script.release(&notice);
+    fixture.settled(&parent, 1).await;
+}
+
+/// The caller's Stop ends a wait with `caller_not_active` and reads
+/// nothing: the Stop cancels the task with no delivery, as it does without
+/// a wait. A caller with no working Turn cannot wait.
+#[tokio::test]
+async fn the_callers_stop_ends_task_wait_with_nothing_read() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let turn = fixture.working_turn(&parent);
+
+    let (waited, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let receipt = fixture.engine.dispatch(Command::Interrupt {
+            command_id: id(),
+            session_id: parent.clone(),
+            turn_id: turn.clone(),
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    });
+    assert_eq!(code(waited), AgentErrorCode::CallerNotActive);
+    let stored = &fixture.tasks(&parent)[0];
+    assert_eq!(
+        (stored.state, stored.delivery),
+        (TaskState::Cancelled, DeliveryState::Disposed)
+    );
+    fixture.settled(&parent, 0).await;
+    assert_eq!(
+        code(fixture.task_wait(&token, None, 1).await),
+        AgentErrorCode::CallerNotActive
+    );
+    assert!(fixture.messages_from_children().is_empty());
+}

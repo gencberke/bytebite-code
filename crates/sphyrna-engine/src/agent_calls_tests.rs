@@ -1946,3 +1946,6 @@ mod agent_task_requests_tests;
 
 #[path = "child_request_notices_tests.rs"]
 mod child_request_notices_tests;
+
+#[path = "agent_task_wait_tests.rs"]
+mod agent_task_wait_tests;

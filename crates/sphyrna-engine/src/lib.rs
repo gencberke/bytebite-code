@@ -5,6 +5,7 @@ mod agent_delegate;
 mod agent_messages;
 mod agent_session_start;
 mod agent_task_requests;
+mod agent_task_wait;
 mod agent_tasks;
 mod attachment_content;
 mod attachments;
@@ -221,6 +222,9 @@ struct State {
     archive_after_tasks: HashSet<String>,
     /// The delegated tasks still running, in step with the store (GEN-69).
     running_tasks: delegated_tasks::RunningTasks,
+    /// The children's Requests each parent's agent was told of in this run,
+    /// by `task_wait` or by its notice starting a Turn (GEN-69).
+    reported_requests: agent_task_wait::ReportedRequests,
 
     // Per-Session data: saved Session state and its display order.
     sessions: HashMap<String, SessionState>,
@@ -987,6 +991,7 @@ impl Engine {
             delegation_limits: Default::default(),
             archive_after_tasks: HashSet::new(),
             running_tasks: Default::default(),
+            reported_requests: Default::default(),
             archive_sweep: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,

@@ -20,6 +20,7 @@ use sphyrna_contracts::agent_calls::{
     AGENT_RESULT_BYTES, AGENT_TEXT_CHARACTERS, AgentCallError, AgentCallFailure, AgentErrorCode,
     AgentTask, AgentTaskCancel, AgentTaskDelivery, AgentTaskStatus,
 };
+use std::collections::HashSet;
 
 impl Engine {
     /// `task_status`: the task and, once it settled, its outcome. A settled
@@ -32,6 +33,31 @@ impl Engine {
         task_id: &str,
     ) -> Result<AgentTask, AgentCallFailure> {
         let task = self.owned_task(state, scope, task_id)?;
+        let next =
+            (task.state == TaskState::Running).then(|| super::agent_delegate::NEXT.to_string());
+        self.task_reply(
+            state,
+            scope,
+            task,
+            AGENT_RESULT_BYTES,
+            &HashSet::new(),
+            next,
+        )
+    }
+
+    /// One task as `task_status` and `task_wait` report it, within `room`
+    /// bytes, with its open Requests but those `shown` names. A settled
+    /// result whose delivery has not started is acknowledged in the same
+    /// hold of the lock: returning it is its delivery.
+    pub(super) fn task_reply(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        task: DelegatedTask,
+        room: usize,
+        shown: &HashSet<String>,
+        next: Option<String>,
+    ) -> Result<AgentTask, AgentCallFailure> {
         let task = match self.acknowledge_delivery(state, task) {
             Ok(Some(task)) => task,
             Ok(None) => return Err(endpoint_error()),
@@ -65,13 +91,12 @@ impl Engine {
             result: None,
             result_truncated: false,
             delivery: delivery(task.delivery),
-            next: (task.state == TaskState::Running)
-                .then(|| super::agent_delegate::NEXT.to_string()),
+            next,
         };
         // A running task has no result yet, so its Requests take the room
         // a settled one's result would.
         if open_requests > 0 {
-            let room = AGENT_RESULT_BYTES
+            let room = room
                 .saturating_sub(encoded_size(&reply))
                 .saturating_sub(RESULT_SLACK);
             reply.requests = super::agent_task_requests::open_requests(
@@ -79,10 +104,11 @@ impl Engine {
                 scope,
                 &task.child_session_id,
                 room,
+                shown,
             );
         }
         if let Some(result) = &task.result {
-            let room = AGENT_RESULT_BYTES
+            let room = room
                 .saturating_sub(encoded_size(&reply))
                 .saturating_sub(RESULT_SLACK);
             let (text, truncated) = cut(result, AGENT_TEXT_CHARACTERS, room);

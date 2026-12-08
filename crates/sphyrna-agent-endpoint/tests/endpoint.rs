@@ -6,7 +6,7 @@ use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
     AgentAdmissionReason, AgentCall, AgentCallError, AgentCallFailure, AgentCaller,
     AgentCapabilities, AgentDecision, AgentDelegationLimits, AgentErrorCode, AgentQuestionAnswer,
-    AgentReply, AgentSendMode, AgentTaskRole, TaskAnswerCall, WaitCall,
+    AgentReply, AgentSendMode, AgentTaskRole, TaskAnswerCall, TaskWaitCall, WaitCall,
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -717,7 +717,8 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
             "delegate",
             "task_status",
             "task_cancel",
-            "task_answer"
+            "task_answer",
+            "task_wait"
         ]
     );
 
@@ -906,6 +907,17 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
             .await;
         assert_eq!(reply.unwrap()["result"].get("isError"), None);
     }
+    let (_, _, reply) = running
+        .rpc(
+            FIRST,
+            tool_call(
+                1,
+                "task_wait",
+                json!({"task_ids": ["k"], "timeout_seconds": 5}),
+            ),
+        )
+        .await;
+    assert_eq!(reply.unwrap()["result"].get("isError"), None);
     for (name, arguments) in [
         ("read_session", json!({})),
         ("read_session", json!({"session_id": "s", "extra": true})),
@@ -918,6 +930,8 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         ("delegate", json!({"title": "No brief"})),
         ("delegate", json!({"brief": "b", "role": "boss"})),
         ("task_status", json!({})),
+        ("task_wait", json!({"task_ids": "k"})),
+        ("task_wait", json!({"timeout_seconds": 5, "until": "ended"})),
         ("task_cancel", json!({"task_id": "k", "reason": "done"})),
         ("task_answer", json!({"task_id": "k", "decision": "allow"})),
         (
@@ -938,7 +952,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         );
     }
     let calls = running.handler.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 7, "{calls:?}");
+    assert_eq!(calls.len(), 8, "{calls:?}");
     assert!(matches!(
         &calls[0],
         AgentCall::ReadSession(read) if read.session_id == "s"
@@ -982,4 +996,11 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         AgentCall::TaskAnswer(answer) if answer.request_id == "p"
             && answer.decision == Some(AgentDecision::Deny) && answer.answers.is_none()
     ));
+    assert_eq!(
+        calls[7],
+        AgentCall::TaskWait(TaskWaitCall {
+            task_ids: Some(vec!["k".into()]),
+            timeout_seconds: Some(5),
+        })
+    );
 }

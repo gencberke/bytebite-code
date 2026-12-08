@@ -35,6 +35,22 @@ pub enum AgentCall {
     TaskStatus(TaskCall),
     TaskCancel(TaskCall),
     TaskAnswer(TaskAnswerCall),
+    TaskWait(TaskWaitCall),
+}
+
+/// The most tasks one `task_wait` names: as many as can run at once.
+pub const AGENT_WAITED_TASKS: usize = AGENT_RUNNING_TASKS as usize;
+
+/// A wait in the caller's working Turn for its delegated tasks (`task_wait`):
+/// those named, or every task of its own still running or whose result it
+/// has not read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskWaitCall {
+    #[serde(default)]
+    pub task_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
 }
 
 /// One of the caller's own delegated tasks, by the `task_id` `delegate`
@@ -230,6 +246,7 @@ pub enum AgentReply {
     TaskStatus(AgentTask),
     TaskCancel(AgentTaskCancel),
     TaskAnswer(AgentTaskAnswer),
+    TaskWait(AgentTaskWait),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -487,7 +504,7 @@ pub enum AgentTaskDelivery {
     /// Waits in the parent's queue as a message.
     Queued,
     Delivered,
-    /// The parent's agent read it through `task_status` first.
+    /// The parent's agent read it through `task_status` or `task_wait` first.
     Acknowledged,
     /// Never sent: the parent stopped, or the task was cancelled.
     Disposed,
@@ -571,6 +588,28 @@ pub struct AgentQuestionOption {
 pub struct AgentTaskCancel {
     pub task_id: String,
     pub status: AgentTaskStatus,
+}
+
+/// `task_wait`: the watched tasks once one ended or its child asks, or at
+/// the deadline. Ended ones carry their outcome, which this reply delivers;
+/// asking ones the Requests this caller was not shown before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentTaskWait {
+    pub tasks: Vec<AgentTask>,
+    pub timed_out: bool,
+    /// Watched tasks still running.
+    pub running: u32,
+    /// Ended results that did not fit in this reply; the next call returns
+    /// them at once.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread: u32,
+    /// What the agent does next, while a watched task runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// What `task_answer` gave the Request.

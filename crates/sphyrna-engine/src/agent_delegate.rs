@@ -21,9 +21,9 @@ use sphyrna_contracts::{
 };
 
 /// What `delegate` tells the agent to do next (spec; T3
-/// `ORCHESTRATOR_MCP_RUNNING_TASK_NEXT`).
-pub(super) const NEXT: &str =
-    "Its result comes to you as a message when it ends. End your Turn or go on; do not poll it.";
+/// `ORCHESTRATOR_MCP_RUNNING_TASK_NEXT`): wait for it in this Turn when the
+/// work needs it (the owner's answer of 2026-12-08).
+pub(super) const NEXT: &str = "Call task_wait when you need its result to go on in this Turn. A result you have not read when your Turn ends comes to you as a message.";
 
 /// What a child Session's start carries beyond `start_session`'s input.
 pub(super) struct Delegation {

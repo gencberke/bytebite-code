@@ -640,6 +640,9 @@ impl Engine {
         };
         let timestamp = now();
         let context_before = super::compaction::latest_context(session);
+        // A child's Request notice tells the parent's agent of it, so
+        // `task_wait` in the Turn it starts does not report it again.
+        let notice = entry.child_request_id.clone();
         let StartedTurn {
             turn,
             item,
@@ -707,6 +710,9 @@ impl Engine {
             tasks: delivered,
         };
         if self.transition_recording(&mut state, changes, None, true, Some(&records)) {
+            if let Some(request_id) = notice {
+                state.reported_requests.report(&session_id, &request_id);
+            }
             let observed_version = result
                 .as_ref()
                 .ok()

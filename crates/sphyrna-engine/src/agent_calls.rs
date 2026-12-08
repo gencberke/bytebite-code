@@ -3,10 +3,10 @@
 //! which reads the runtime's sockets on a blocking thread); `agent_call` is
 //! the one entry for the answer: it takes the engine lock on a blocking
 //! thread, so the endpoint's async tasks never block on the lock themselves.
-//! `wait` alone stays on the async runtime between its reads: it holds a
-//! subscription to the engine's events and a timer, never a thread or the
-//! lock, and dropping its future (the endpoint does when the client goes
-//! away) ends it.
+//! `wait` and `task_wait` alone stay on the async runtime between their
+//! reads: each holds a subscription to the engine's events and a timer,
+//! never a thread or the lock, and dropping its future (the endpoint does
+//! when the client goes away) ends it.
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::{Engine, State};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -78,6 +78,10 @@ impl Engine {
                 .agent_wait(credential, wait)
                 .await
                 .map(|reply| Some(AgentReply::Wait(reply))),
+            Some(AgentCall::TaskWait(wait)) => self
+                .agent_task_wait(credential, wait)
+                .await
+                .map(|reply| Some(AgentReply::TaskWait(reply))),
             // A start holds a blocking thread through its version check, as a
             // first message does; never the lock while the check runs.
             Some(AgentCall::StartSession(start)) => {
@@ -114,7 +118,7 @@ impl Engine {
 
     /// Run `answer` under the engine lock on a blocking thread, once the
     /// credential has passed the attachment check there.
-    async fn locked<T: Send + 'static>(
+    pub(super) async fn locked<T: Send + 'static>(
         &self,
         credential: &AcceptedCredential,
         answer: impl FnOnce(&Engine, &mut State, &CallerScope) -> Result<T, AgentCallFailure>
@@ -217,6 +221,7 @@ impl Engine {
             // Answered by `agent_call` itself.
             Some(
                 AgentCall::Wait(_)
+                | AgentCall::TaskWait(_)
                 | AgentCall::StartSession(_)
                 | AgentCall::SendMessage(_)
                 | AgentCall::Delegate(_),

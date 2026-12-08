@@ -207,6 +207,19 @@ pub(super) fn owed_of_parent(
     )
 }
 
+/// The tasks a Session delegated that still run or whose result its agent
+/// has not yet been given (`task_wait`'s default).
+pub(super) fn unread_of_parent(
+    connection: &Connection,
+    parent_session_id: &str,
+) -> Result<Vec<DelegatedTask>, String> {
+    select(
+        connection,
+        "parent_session_id=?1 AND (state='running' OR delivery IN ('pending','queued'))",
+        [parent_session_id],
+    )
+}
+
 /// The running task a child Session works for, if any.
 pub(super) fn running_of_child(
     connection: &Connection,
