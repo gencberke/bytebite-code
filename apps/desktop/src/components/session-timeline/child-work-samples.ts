@@ -442,6 +442,10 @@ export const requestNoticeConversation = {
   noticeAnswer: {
     text: 'The queue review asks to write its findings to docs/review.md. I allowed it, since the task asked for a written report.',
     timeLabel: '5:04 PM'
+  } satisfies AssistantMessageView,
+  questionAnswer: {
+    text: 'The runtime review asked whether to include the test helpers. I answered that it should review production code only.',
+    timeLabel: '5:06 PM'
   } satisfies AssistantMessageView
 }
 

@@ -491,7 +491,7 @@ export const requestNotice = defineFixture({
         user={<PlainNotice>{childWorkAskedLine(deliveredTasks[2]!.title, 'question')}</PlainNotice>}
         bar={requestNoticeConversation.noticeBar}
         work={null}
-        answer={<AssistantMessage message={requestNoticeConversation.noticeAnswer} />}
+        answer={<AssistantMessage message={requestNoticeConversation.questionAnswer} />}
       />
     </ChatFrame>
   )
