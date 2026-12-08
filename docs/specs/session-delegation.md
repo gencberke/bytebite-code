@@ -921,9 +921,10 @@ As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
   that Turn: answered there, it leaves the queue; left unanswered, it
   starts its Turn after, where `task_wait` does not report the Request
   again ([`task_wait`](#taskwait)).
-- **Notifies nothing more.** The child's Request notifies once and opens
+- **Notifications.** The child's Request notifies once and opens
   the parent ([notifications](notifications.md)); the parent's Turn the
-  notice starts notifies no completion.
+  notice starts notifies its completion like any Turn (the owner's answer
+  of 2026-12-08, replacing the earlier silent rule).
 - **What the reader sees.** The text with its ids is for the parent's
   agent. The queued entry and the message it starts carry
   `child_request` (the task's title and whether the child asked for
@@ -1110,6 +1111,13 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
 | Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
 | Longest tool call | Long (observed 100 s) | 60 s | 3 min | Not measured |
+
+The rows on steering are superseded by
+[D-79](../decisions.md#d-79-a-childs-events-are-pushed-into-the-parents-working-turn):
+every provider accepts input into a working Turn without cancelling tools
+([findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use),
+verified live on 2026-12-08). The table and the delivery rules are revised
+as each push is built.
 
 A child's own provider subagents show inside the child Session as GEN-68
 shows them; they are not delegated tasks and never reach the parent.

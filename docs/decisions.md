@@ -1764,3 +1764,42 @@ compaction either way, so a per-send control is not needed."
   compaction finishes, and the message waits for it.)
 - The pending `composer/compact-choice` fixture is removed. The owner also
   chose variant A of the compaction notice (`session-timeline/compaction-notice:noticeA`).
+
+## D-79: A child's events are pushed into the parent's working Turn
+
+Status: accepted
+
+Owner, 2026-12-08 ([GEN-69](https://linear.app/gencberke/issue/GEN-69)):
+communication with a delegated child on another provider must be at least
+as efficient and performant as Claude Code's or Codex's with their own
+subagents (the bar of D-71, restated as the goal of this flow). A result
+that waits for the parent's Turn to end does not meet it. The
+[subagent flow findings](reference/m2-subagent-flow-findings.md) hold the
+evidence, the design and its slices; the owner accepted their
+recommendations the same day:
+
+- **Pushed mid-Turn on every provider.** A child's result reaches a working
+  parent at its next step without cancelling a running tool: Codex
+  `turn/steer`, OpenCode `_session/steering`, Claude Code a `next` frame,
+  Antigravity a second `session/prompt`, each verified live. The order is
+  read (`task_wait`), pushed, pointed at in the app's next tool reply, then
+  the queued delivery Turn.
+- **How it looks.** To the model a marked message that is not the user's;
+  in the chat the child's line for each event (started, asked, answered,
+  ended) inside the Turn working at that moment, with no message bubble.
+- **A child's Request is pushed the same way**, replacing the answer of
+  2026-12-08 that its notice is never steered.
+- **The wait's length is per provider**, up to about four minutes,
+  replacing D-72's 50 s everywhere.
+- **One fixed line precedes a child's brief**, telling it that another
+  agent reads its final message as the report. The brief itself still
+  reaches the child exactly as sent.
+- **Claude Code's pushed message stays marked synthetic**, and a child's
+  question is worded so that answering it is the agent's own task.
+- **Once.** Never twice in one Turn; after a crash between a push and the
+  provider's answer the result is repeated once, labelled as a possible
+  repeat.
+
+The [session delegation spec](specs/session-delegation.md) is revised slice
+by slice as these are built; until then its provider table understates what
+Claude Code, Antigravity and OpenCode accept.

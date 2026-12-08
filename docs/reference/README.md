@@ -38,6 +38,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
   [provider commands and Skills](m2-provider-commands-findings.md),
   [provider subagents and child work](m2-provider-subagents-findings.md) and
   [compaction and native fork](m2-compaction-and-fork-findings.md).
+- [Subagent flow findings](m2-subagent-flow-findings.md): research of 2026-12-08 on each provider's native subagent flow, input into a working Turn per provider (all four run live), the whole delegated flow against native subagents and T3 Code, and the delivery design the owner accepted as [D-79](../decisions.md#d-79-a-childs-events-are-pushed-into-the-parents-working-turn) for [session delegation](../specs/session-delegation.md), with its probes and slices; kept current as the flow is built.
 - [Runtime lifetime, background work and right panel findings](runtime-lifetime-and-right-panel-findings.md): installed Codex and Claude behavior for a runtime that outlives its Turn, how T3 Code does the same, an audit of the client history layer, and file tree and viewer candidates; observations, not acceptance.
 
 The inventory is the deliberate exception to external-reference-only content:
