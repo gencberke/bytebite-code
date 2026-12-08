@@ -312,8 +312,16 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     // that movement first; a height-change clamp is geometry, not reader input.
     if (top !== previousTop.current && automaticTop.current !== top && (unchangedGeometry || unprocessedUpward))
       acceptScroll(geometry)
+    const overflowed = previousGeometry.current.height - previousGeometry.current.client > 0.5
     if (following.current) scrollToEnd(element, geometry)
-    else {
+    else if (overflowed && maximum <= 0.5 && !latestHistory.current?.loading) {
+      // The whole conversation came to fit without the reader moving (the dock shrank, the window
+      // grew): their view is at the latest edge again, so what arrives next is shown (T3 Code's
+      // re-arm at the end). A reader reading older Turns has a read under way and stays.
+      following.current = true
+      anchor.current = undefined
+      setAwayFromEnd(false)
+    } else {
       restoreAnchor()
       // Content growing below a reader who left from the near-end zone carries them away from it.
       setAwayFromEnd(scrollGeometry(element).maximum - element.scrollTop > FOLLOW_THRESHOLD)
