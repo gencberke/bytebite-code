@@ -330,10 +330,23 @@ the native behaviour is the standard to match. Measured against it:
   So on Codex the push must move from `turn/steer` to
   `thread/inject_items`: it is what Codex does for its own subagents, it
   never cuts the agent's output, and the Turn stays open until the note is
-  read. Its answer `{}` is no receipt by itself: the adapter reports the
-  push applied when the answer arrives while the Turn runs, and unconfirmed
-  when the Turn's end arrived first (the item is then in the history for
-  the next Turn, so the marked repeat is true).
+  read. Its answer `{}` is no receipt by itself (probe `C7`, five runs,
+  and Codex's source, `session/inject.rs` and `tasks/mod.rs`):
+  - Sent when the final answer's item completes, before the Turn's last
+    token count: answered `{}` in 6 to 12 ms, and the Turn took one more
+    step that read the note (1.2 to 2.4 s later, on cached input, 10 to 36
+    output tokens). Codex checks its pending input once more before it
+    lets a Turn end, under the same lock that takes the note.
+  - Sent after that last token count, 7 to 9 ms before `turn/completed`:
+    Codex waits for the ending Turn, writes the note into the history and
+    answers `{}` within 4 ms of `turn/completed`, once just after it and
+    once in the same millisecond. The note is then context for the next
+    Turn and nothing reads it now.
+  So the adapter (built) counts a note as read by this Turn when Codex
+  answered and the Turn then starts a new item, or stays open for one
+  second; when `turn/completed` comes first the push is left unconfirmed
+  and the engine repeats it, marked, in a delivery Turn. `thread/inject_items`
+  works without the experimental API flag too.
 - **No push enters mid-thought on any provider once Codex moves**: each
   waits for the step in progress to end. What remains of the concern is
   *what* arrives and *whether the agent asked for it*, below.
@@ -383,7 +396,13 @@ report (owner's decision 5, without a line in the brief); how results and
 questions arrive ("a result reaches you at your next step; end your Turn
 when you only wait"), which T3 Code also puts in shared instructions
 (`orchestrationInstructions.ts`, reported). The text is read once when the
-provider connects, and its cost per Turn was not measured.
+provider connects.
+
+Built on 2026-12-08: two texts, for a Session the user directs and for a
+delegated child, in the
+[spec](../specs/session-delegation.md#what-an-agent-is-told-about-where-it-runs).
+Cost (probe I2, Codex): a 63-word text added 58 input tokens to the first
+request and was served from cache after it.
 
 ## T3 Code at the pin
 
@@ -595,10 +614,11 @@ Run before the slice they gate. None changes the app.
 | `c3`, `o3`, `k4a`, `k4b` | `thread/inject_items`; a push during the final answer on OpenCode and Claude Code; `cancel_async_message` | Done |
 | `c5s`, `c5i`, `c6` | `turn/steer` against `thread/inject_items` while the model writes | Done: move the push to `inject_items` |
 | instructions | MCP `instructions` and Antigravity's `systemPrompt.append` reach the model | Done |
-| C7 (Codex) | `inject_items` as the Turn ends: the order of its answer and `turn/completed` | Open; with the adapter change |
-| I2 (all four) | The awareness text's cost per Turn, and that it changes a child's and a parent's behaviour as meant | Open; before it is built |
+| C7 (Codex) | `inject_items` as the Turn ends: the order of its answer and `turn/completed` | Done: the fourth round |
+| I2 (all four) | The awareness text's cost per Turn, and that it changes a child's and a parent's behaviour as meant | Cost done on Codex: a 63-word text added 58 input tokens to the first request (17,441 to 17,499), cached after it. Behaviour: one simple task showed no difference; to be judged in the live case |
 | O4 (OpenCode) | A cancelled prompt with a steer pending | Open |
-| K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Open; next step for this adapter |
+| K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Built on the scripted peer: the adapter keeps the same Turn open through it; not yet against the real CLI |
+| K6 (Claude Code) | A tool call longer than 60 s with `MCP_TOOL_TIMEOUT` set through `--settings` | Done: a 90 s call returned its result (93.8 s Turn) |
 | A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
 | R1 (all four) | Each push repeated: one run per provider is all there is | Open; with each adapter's live case |
 | L1 (all four) | A native child's start and first-request cost, against the figures above | Open; only if start cost matters |
@@ -617,15 +637,24 @@ Run before the slice they gate. None changes the app.
 3. **OpenCode adapter:** `_session/steering`. Built on 2026-12-08, checked
    on the scripted peer; not yet live through the adapter.
 4. **Claude Code adapter:** built on 2026-12-08, checked on the scripted
-   peer; not yet live through the adapter; the leftover steer's own Turn
-   is interrupted today, not adopted (probe K5). As planned: the `next` frame, `--replay-user-messages` or
+   peer; not yet live through the adapter. A steer still waiting at the
+   Turn's result is read next in the same Turn (probe K5): Claude starts
+   it at once, the adapter reports it applied and keeps the Turn open to
+   that turn's result, adding the usage of both. The withdrawal remains
+   for a failed or stopped Turn and for a steer Claude does not start
+   within 5 s. As planned: the `next` frame, `--replay-user-messages` or
    the lifecycle alone as its acknowledgement, after K4.
 5. **Antigravity adapter:** the second prompt and the Turn that settles
    from the last prompt sent, after A2.
 6. **A child's Request pushed** by the same route.
 7. **The chat lines** per event: variants, the owner's choice, then build.
-8. **Waiting:** the per-provider cap, the `delegate` and `task_wait` texts,
-   the `pending` list on every reply.
+8. **Waiting:** built on 2026-12-08, apart from the `pending` list on
+   every reply: the call length per provider (Codex 280 s, Claude Code
+   240 s, OpenCode 240 s, Antigravity 170 s), `delegate` with `wait`,
+   `task_wait` with `all`, a pushed result shortened to its head and tail,
+   and a task's result returned whole to the agent that asks for it. The
+   rules are in the
+   [spec](../specs/session-delegation.md#tools-for-delegation-and-messages).
 9. **Start latency**, only if L1 shows a child starts noticeably slower
    than a native one.
 
@@ -635,11 +664,14 @@ Accepted by the owner on 2026-12-08 ("all fine"), to be built after the
 push; each follows from a child being a full Session and from the
 comparison above. Each gets its rules in the spec with its slice.
 
-- **A foreground `delegate`.** `delegate` then `task_wait` costs the parent
+- **A foreground `delegate`.** Built: `wait: true`. `delegate` then
+  `task_wait` costs the parent
   two model steps where a native foreground subagent costs one. A `wait`
   argument that holds the call up to the provider's cap and returns the
   result when the child ends in time saves a step for short tasks (T3
-  Code's `mode: "wait"`).
+  Code's `mode: "wait"`). Several children still take `delegate` without
+  it and one `task_wait` with `all`: a provider that runs tool calls one
+  at a time would run waiting calls in turn.
 - **What a timed-out wait says.** `task_wait` returning `timed_out` could
   carry each running child's latest work title, so the parent can tell a
   working child from a stuck one without `read_session`.
@@ -647,8 +679,9 @@ comparison above. Each gets its rules in the spec with its slice.
   which is cheaper than briefing a new one; `delegate`'s text can say so.
 - **A child that reports on the way.** A child's `send_message` to its
   parent can ride the same push, giving progress no native flow offers.
-- **Results by size.** A long result could be pushed as its first lines and
-  a pointer, the full text read only when the parent wants it.
+- **Results by size.** Built: a result over 4,000 bytes is pushed as its
+  first 3,000 and last 1,000 bytes around a line that names what was left
+  out, and `task_status` returns the whole of it.
 
 ## The owner's decisions
 

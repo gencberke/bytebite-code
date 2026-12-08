@@ -1803,3 +1803,18 @@ recommendations the same day:
 The [session delegation spec](specs/session-delegation.md) is revised slice
 by slice as these are built; until then its provider table understates what
 Claude Code, Antigravity and OpenCode accept.
+
+Refined the same day, after the owner asked that a push never break into
+what the agent is doing and that it match each provider's own subagent
+result, and proposed that an agent know where it runs:
+
+- **Codex takes the push by `thread/inject_items`**, as its own
+  `<subagent_notification>`, not `turn/steer`, which was measured to cut
+  the response being written.
+- **The place of a result follows the agent's own choice**: `delegate`
+  with `wait` returns it in the call; a child left in the background is
+  pushed; a long pushed result is shortened, and whole when asked for.
+- **What an agent is told about its role** replaces the fixed line before
+  a child's brief: a short text per role, given with the endpoint's
+  `initialize` answer and, on Antigravity, with its system prompt. The
+  user's steer on Claude Code and OpenCode stays off.

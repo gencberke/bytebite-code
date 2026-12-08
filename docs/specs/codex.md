@@ -138,6 +138,16 @@ Default interaction. Plan does not expose the operation.
 The adapter sends `turn/steer` with its native thread ID and expected active
 Turn ID. A response must return the same Turn ID. The intake and outcome
 rules are in [Session continuation](session-continuation.md#steer-an-active-turn).
+
+Text the app composes for the working Turn (a delegated task's result,
+D-79) does not steer: `turn/steer` interrupts the response Codex is
+writing. It goes by `thread/inject_items` as a user-role item wrapped in
+`<subagent_notification>`, the form of Codex's own subagent results, and
+is read before the next model request; the rule for its receipt is in
+[session delegation](session-delegation.md#result-delivery).
+
+The app's server entry sets `tool_timeout_sec` to 300, and a waiting call
+on the app's tools is held at most 280 s.
 Source: pinned T3 Code `CodexAdapterV2.ts` and the
 [Codex controls findings](../reference/codex-controls-findings.md).
 

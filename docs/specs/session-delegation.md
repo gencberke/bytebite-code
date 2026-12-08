@@ -246,6 +246,7 @@ at 4,000 characters with `truncated`, errors as tool results with
 | `role` | Optional: `implementation`, `research`, `review`, `design`, `test` or `general` (T3 `OrchestratorMcpTaskRole`). |
 | `isolation` | Optional: `shared` (default) or `worktree` (T3). |
 | `request_id` | Optional, 1 to 256 bytes, as for `start_session`. |
+| `wait` | Optional boolean (D-79; T3 `mode: "wait"`). `true` holds the call until the child ends, asks, or the caller's [call length](#limits) passes, so a short task costs the parent one tool call, as a provider's own foreground subagent does. |
 
 Output: `task_id`, `session_id` (the child), `turn_id`, the effective provider
 instance, provider, model, effort, permission level and interaction mode,
@@ -254,6 +255,24 @@ in this Turn. A result you have not read when your Turn ends comes to you
 as a message." (T3 `ORCHESTRATOR_MCP_RUNNING_TASK_NEXT` says to end the
 Turn and not poll; the owner's answer to [question 8](#open-questions)
 changed it). A receipt replayed from before the change keeps its old text.
+
+With `wait`, the reply also carries `task`, the entry `task_wait` returns
+for a task, and `next` follows what happened:
+
+| The wait ended because | `task` | `next` |
+| --- | --- | --- |
+| The child ended | Its ended state and result, acknowledged as read: nothing is pushed and no delivery Turn repeats it | Absent |
+| The child asked | The task with its Request, reported as `task_wait` reports it | "Answer its Request with task_answer, then call task_wait for its result." |
+| The call length passed | Absent | "It still runs: go on with other work and its result will reach you in this Turn, or call task_wait." |
+
+The waiting call is registered as an open wait in the commit that starts
+the task, so nothing is pushed before it; the caller's Stop, its Turn
+ending or a dropped connection ends it with nothing acknowledged, as
+`task_wait`. `wait` is no part of the request's identity: a replay with it
+starts no second child and waits on the task that exists. A provider that
+runs its tool calls one at a time would run several waiting `delegate`
+calls in turn, so the tool's text sends an agent with several tasks to
+`delegate` without `wait` and one `task_wait`.
 
 Rules:
 
@@ -428,7 +447,7 @@ where the rules above leave a detail open:
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled (`result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `next` as `delegate`'s. |
+| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `next` as `delegate`'s. |
 | `task_cancel` | `task_id` | `task_id` and the task's `status` after the call. |
 
 Rules (T3 `task_status`, `task_cancel`):
@@ -569,7 +588,8 @@ within each provider's tool-call limit, as `wait` is.
 | Input | Rule |
 | --- | --- |
 | `task_ids` | Optional, 1 to 8 tasks the caller delegated (`task_not_found` for any other); default: each of its tasks still running or whose result has not been delivered, acknowledged or disposed. |
-| `timeout_seconds` | Optional, 1 to 50, default 50, as `wait`'s (D-72). |
+| `timeout_seconds` | Optional, at least 1; default and upper bound are the caller's [call length](#limits), and a larger value is clamped to it (D-79). |
+| `all` | Optional boolean. `true` returns only when every watched task has ended, so several children cost one wait, not one per child. |
 
 Output: `tasks`, each as `task_status` reports it but without `next`;
 `timed_out`; `running`, the watched tasks still running; `unread`, ended
@@ -579,11 +599,14 @@ message.
 
 Rules:
 
-- **When it returns.** As soon as a watched task has ended, or a watched
+- **When it returns.** As soon as a watched task has ended (with `all`,
+  once every watched task has), or a watched
   running task's child has an open, unanswered Request this caller's agent
   was not yet told of; at once when that already holds or nothing is
   watched; otherwise at the deadline with `timed_out: true`. The work goes
-  on and the agent calls again.
+  on and the agent calls again. With `all`, results that ended meanwhile
+  stay unread and unpushed while the wait is open; at the deadline the
+  reply carries those that ended.
 - **An ended result returned is delivered.** It is acknowledged as a
   `task_status` read is, in the same hold of the lock: it leaves a
   delivery entry that has not started, an entry left empty leaves the
@@ -802,11 +825,35 @@ where the rules above leave a detail open:
     has ended. This is not a message from the user. Go on with your work."
     ("Tasks you delegated have ended." for several), then the delivery
     Turn's form above.
+  - **How each provider takes it**, so that no push cuts what the agent is
+    doing and each enters as that provider's own subagent result does
+    ([findings](../reference/m2-subagent-flow-findings.md#fourth-round-does-a-push-disturb-the-agents-own-work-verified-live)):
+    - **Codex:** `thread/inject_items` with a user-role item wrapped as
+      Codex's `<subagent_notification>`, never `turn/steer`, which
+      interrupts the response being written. Codex reads it before its
+      next model request and keeps the Turn open until then. Its answer is
+      the same for a Turn already ending, so the push is applied when the
+      Turn then starts a new item or stays open for one second, and
+      unconfirmed when the Turn's end comes first.
+    - **Claude Code:** a `next` frame marked synthetic, read between tool
+      calls. One still waiting when the Turn's result arrives is read
+      next: Claude starts it at once, and the adapter keeps the same Turn
+      open through it, with the usage of both results added. If Claude
+      does not start it within 5 s, or the result was a failure or a
+      Stop, it is withdrawn and left unconfirmed or refused.
+    - **OpenCode:** `_session/steering`, read before the next model call.
   - **What the history holds.** A notice Item in the working Turn with the
     entry's text ("Delegated task ended: `<title>`") and
     `delegated_task_ids`, generated into TypeScript; its text does not
     change with the outcome. The UI draws it as a plain notice until the
     child's end line is designed.
+  - **A long result is shortened** in a push only, since nobody asked for
+    it there (Codex cuts its own subagent's notice at about 1,000 tokens):
+    a result over 4,000 bytes goes as its first 3,000 and last 1,000
+    bytes, cut at a line break near each cut or else on a character
+    boundary, around the line "[... `<n>` bytes left out. task_status with
+    task_id `<id>` returns the whole result.]". The delivery Turn's prompt
+    and every tool reply carry the result whole within their room.
   - **While it is submitting** `task_status` answers the task's state with
     no result, acknowledges nothing and says "Its result is being delivered
     to you in this Turn."; `task_wait` reports nothing of it; a task that
@@ -1039,11 +1086,24 @@ GEN-301's rules are those of `send_message` above. In addition:
 - **Sizes:** brief and message at most 120,000 characters, title 512
   characters (T3), within the endpoint's 1 MiB body; results within 16 KiB;
   delivery text within 16,000 bytes (T3 `DELEGATED_RESULT_INLINE_BYTES`).
-- **Calls:** `wait` and `task_wait` stay capped at 50 s (D-72); `delegate`
-  never waits for the child, so no call nears Claude Code's 60 s or
-  Antigravity's three-minute tool limit. T3 Code's `delegate_task` with
-  `mode: "wait"` (up to ten minutes by default) is met here by `delegate`
-  followed by `task_wait` called again every 50 s.
+- **Calls:** a waiting call (`wait`, `task_wait`, a waiting `delegate`) is
+  held at most the caller's provider's **call length**, which each adapter
+  declares (`Provider::agent_call_seconds`) inside the longest tool call
+  its provider keeps open (D-79, revising D-72's 50 s everywhere):
+
+  | Provider | Call length | Its own limit |
+  | --- | --- | --- |
+  | Codex | 280 s | `tool_timeout_sec` 300, set on the app's server entry |
+  | Claude Code | 240 s | `MCP_TOOL_TIMEOUT` 300 s, set at launch; 60 s without it (a 90 s call returned with it, observed live) |
+  | OpenCode | 240 s | A 240 s call returned (observed live) |
+  | Antigravity | 170 s | Three minutes |
+
+  A provider that declares none gets 50 s. `capabilities` reports the
+  caller's as `wait_max_seconds`. `send_message` waits at most 50 s for a
+  steer's answer, which is no waiting call in this sense. T3 Code's
+  `delegate_task` with `mode: "wait"` (up to ten minutes by default) is
+  met by `delegate` with `wait`, then `task_wait` when the task runs
+  longer.
 
 ## Stop, Quit, restart, archive and delete
 
@@ -1144,7 +1204,7 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | The user's own steer in the composer | Yes | Not offered (owner, 2026-12-08) | No | Not offered (owner, 2026-12-08) |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
 | Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
-| Longest tool call | Long (observed 100 s) | 60 s | 3 min | Not measured |
+| Longest waiting call ([call length](#limits)) | 280 s | 240 s | 170 s | 240 s |
 
 The rows on steering are superseded by
 [D-79](../decisions.md#d-79-a-childs-events-are-pushed-into-the-parents-working-turn):
@@ -1347,7 +1407,7 @@ each provider offers them.
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds` (50). |
+| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds`, the caller's [call length](#limits). |
 | `start_session` | `message` (literal text, required); optional `provider_instance`, `model`, `effort`, `permission_level`, `title`, `request_id` | `session_id`, `turn_id`, the effective provider instance, model, effort, permission level and interaction mode, and `replayed`. |
 | `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
 | `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (1 to 50, default 50) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
@@ -1419,9 +1479,9 @@ Rules:
   continues and the agent calls `wait` again. An idle Session returns at
   once. A Request opening does not end the wait; its count is in every
   response. A wait on the
-  caller's own Session is `invalid_request`. The deadline is capped at 50 s so
-  the call ends before Claude Code's 60 s tool limit; Antigravity allows three
-  minutes and Codex longer. A dropped HTTP request (the caller's Turn stopped)
+  caller's own Session is `invalid_request`. The deadline is capped at the
+  caller's [call length](#limits), and a larger `timeout_seconds` is clamped
+  to it. A dropped HTTP request (the caller's Turn stopped)
   is the cancel: the wait ends with no effect. The endpoint drops the call
   when its client closes the connection, and the wait holds nothing outside
   that call: between its reads it keeps only its event subscription and a
@@ -1459,6 +1519,36 @@ Errors are tool results with `isError: true` and
 model and say what to do next, such as "call `capabilities` for available
 models".
 
+### What an agent is told about where it runs
+
+The owner's idea of 2026-12-08: an agent knows it works inside ByteBite
+Code and in which role, in a few sentences, because every Session pays
+for them once in its context (a 63-word text cost 58 input tokens on
+Codex, cached after the first request). The text depends on the caller
+(`crates/sphyrna-engine/src/agent_introduction.rs`):
+
+- **A Session the user directs:** "You are working inside ByteBite Code,
+  a desktop app in which a user directs coding agents on several
+  providers. These tools let you hand work to other agents: `delegate`
+  starts a child Session on any provider. A child's result reaches you by
+  itself, in this Turn or as your next message, so do not poll or sleep
+  for it. Text that starts with [ByteBite Code] comes from the app, not
+  from the user."
+- **A delegated child:** "You are working inside ByteBite Code on a task
+  another agent delegated to you. That agent, not a person, reads only
+  your final message, as your report: give the result first, then what
+  you checked and what you did not, and leave out how you got there. If
+  you cannot go on without a decision, ask instead of guessing."
+
+It travels as the `instructions` of the endpoint's `initialize` answer,
+which Claude Code, Codex and OpenCode put before the model (observed
+live). Antigravity does not, so its adapter sends the same text, carried
+on the launch's endpoint grant, as `_meta.antigravity.systemPrompt.append`
+of `session/new` (observed live); a conversation reopened with
+`session/load` is sent none, and whether Antigravity keeps it there is
+not established. An agent without the endpoint's server is told nothing.
+A side chat, once it exists, gets its own text here.
+
 ### Approvals of the app's own tools
 
 Calls to the app's own tools never create a Request, in every mode and on
@@ -1489,8 +1579,8 @@ with two entries of one name has not been probed.
 
 | Provider | Where the address and token go | Resume |
 | --- | --- | --- |
-| Codex | The per-thread `config` of `thread/start`: `mcp_servers.bytebite-code` with `url`, `http_headers.Authorization` and `default_tools_approval_mode`. Only this key is set, so the user's own servers stay. Several Sessions on one Codex process each get their own entry on their own thread, and each thread presents only its own token (probed with two threads). Codex connects when the thread starts. | Sent again with the new attachment's token on the cold `thread/resume` that opens an attachment. A thread keeps the server it was loaded with: a `thread/resume` with a different token on a loaded thread is ignored, and the bare `thread/resume` the adapter uses to read settings keeps it. So a token never changes on a loaded thread; a new attachment resumes only after Codex confirms the old one unloaded, as the [Codex spec](codex.md) already requires. The title thread gets none. Code mode is not active on these threads (calls arrive as plain `mcpToolCall` items), so there is no second, wait-only registration; add T3 Code's only if code mode appears. |
-| Claude Code | The control request `mcp_set_servers` after `initialize` and before the first prompt, with `{"bytebite-code": {"type": "http", "url", "headers"}}`; the prompt waits for its success reply, which lists the server as added. Never as an `--mcp-config` argument. Claude's `mcp_status` reply echoes the header, so control replies are never logged whole. Calls stay under 60 s, so no `MCP_TOOL_TIMEOUT` is set. | Each runtime has one attachment, so a `--resume` replacement is a new launch with a new credential. |
+| Codex | The per-thread `config` of `thread/start`: `mcp_servers.bytebite-code` with `url`, `http_headers.Authorization`, `default_tools_approval_mode` and `tool_timeout_sec` (300). Only this key is set, so the user's own servers stay. Several Sessions on one Codex process each get their own entry on their own thread, and each thread presents only its own token (probed with two threads). Codex connects when the thread starts. | Sent again with the new attachment's token on the cold `thread/resume` that opens an attachment. A thread keeps the server it was loaded with: a `thread/resume` with a different token on a loaded thread is ignored, and the bare `thread/resume` the adapter uses to read settings keeps it. So a token never changes on a loaded thread; a new attachment resumes only after Codex confirms the old one unloaded, as the [Codex spec](codex.md) already requires. The title thread gets none. Code mode is not active on these threads (calls arrive as plain `mcpToolCall` items), so there is no second, wait-only registration; add T3 Code's only if code mode appears. |
+| Claude Code | The control request `mcp_set_servers` after `initialize` and before the first prompt, with `{"bytebite-code": {"type": "http", "url", "headers"}}`; the prompt waits for its success reply, which lists the server as added. Never as an `--mcp-config` argument. Claude's `mcp_status` reply echoes the header, so control replies are never logged whole. The launch's `--settings` sets `MCP_TOOL_TIMEOUT` to 300 s for waiting calls. | Each runtime has one attachment, so a `--resume` replacement is a new launch with a new credential. |
 | Antigravity | `mcpServers` of `session/new` and `session/load`: `{"type": "http", "name": "bytebite-code", "url", "headers": [{"name": "Authorization", "value"}]}`, the user's own servers loading as today. Nothing in the process environment. | `session/load` in a new process with a new credential. |
 | OpenCode | The same ACP field and entry as Antigravity; `initialize` advertises HTTP. Nothing in the process environment ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | `session/load` in a new process with a new credential, also after a Stop that closed the process while children worked (D-76). |
 
@@ -1583,9 +1673,9 @@ For delegation and messages, against T3 Code:
   agent's message never releases a held queue; an archived thread refuses
   messages; any Session is a target (D-71).
 - Waits: no blocking delegation. T3 Code's `delegate_task` with
-  `mode: "wait"` can wait up to an hour; here `delegate` always returns at
-  once and the agent waits with `task_wait`, called again every 50 s
-  (D-72), which also returns when the child asks (owner's answer to
+  `mode: "wait"` can wait up to an hour; here `delegate` with `wait` and
+  `task_wait` hold at most the caller's call length (D-79) and are called
+  again, and both also return when the child asks (owner's answer to
   [question 8](#open-questions)); T3 Code's running-task advice to end the
   Turn and not poll is replaced by advice to call `task_wait`.
 - Interaction mode: `delegate`, like the built `start_session`, inherits the
@@ -1642,7 +1732,8 @@ For the [agent endpoint](#agent-endpoint), against T3 Code:
   allowed-tools rule; the typed failure results; mutations needing the
   caller's live Turn; a started Session no wider than its caller, in permission
   level and interaction mode.
-- Waits return within 50 s and are asked again (decided with D-72). T3 Code
+- Waits return within the caller's call length, 170 to 280 s, and are asked
+  again (D-79; 50 s under D-72). T3 Code
   waits ten minutes by default and up to an hour, raising Claude's and Codex's
   tool timeouts to 65 minutes; Antigravity cannot be raised that way.
 - The token travels over stdin only (settled with the lead as a routine
