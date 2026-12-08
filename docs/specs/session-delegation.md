@@ -1,8 +1,8 @@
 # Local Session communication and delegated tasks
 
 Status: agreed. The owner answered the six questions on 2026-12-07 and
-question 7 on 2026-12-08 ([answers](#open-questions)); what remains is
-listed as missing below and in the plan.
+questions 7 and 8 on 2026-12-08 ([answers](#open-questions)); what remains
+is listed as missing below and in the plan.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` (the checkout was at the pin on 2026-12-07), `docs/orchestration-v2/orchestrator-mcp-server.md`,
 `apps/server/src/mcp/{OrchestratorMcpService,delegatedTaskModes,McpHttpServer}.ts`,
@@ -68,8 +68,8 @@ Built:
   `SessionSummary.created_by_session_id`, generated into TypeScript.
 - `send_message` (GEN-301 slice 2): the tool and its receipts, with the
   sender recorded on the Item or queued entry; see the
-  [as-built notes](#sendmessage). The tool definitions number ten with
-  `delegate`, `task_status`, `task_cancel` and `task_answer`, past the five
+  [as-built notes](#sendmessage). The tool definitions number eleven with
+  `delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`, past the five
   whose cost the cap below was measured for; probe P3 re-measures them.
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
@@ -125,6 +125,10 @@ Built:
 - The parent's agent told when its child asks (GEN-69, the owner's answer
   of 2026-12-08): one queued message per Request, the child as its sender;
   see [as built](#telling-the-parents-agent-its-child-asks).
+- `task_wait` (GEN-69, the owner's answer of 2026-12-08 to
+  [question 8](#open-questions)): the parent's agent waits inside its
+  working Turn for its children's results and questions and goes on with
+  them in that Turn, on every provider; see [as built](#taskwait).
 
 Missing: the steered delivery to a working Codex parent (plan slice 6,
 after probe P2); a task held open for a child's armed automatic continuation
@@ -137,12 +141,15 @@ The agent:
 
 - **Delegates** a brief to a child on any available provider instance and
   model, as often as it needs and several at once. Each call returns at once
-  with the task and the child Session. The agent can end its Turn or go on;
-  the result reaches it once, as a message when the task ends or through a
-  read it makes itself ([result delivery](#result-delivery)). A delegated
-  child does not delegate further.
-- **Follows** its task with `task_status` and **cancels** it with
-  `task_cancel`, tools apart from the Session tools (owner, 2026-12-07).
+  with the task and the child Session. The agent goes on, and calls
+  `task_wait` when it needs a result to continue: its children's results
+  and questions come back inside its working Turn, as a provider's own
+  subagents' do. A result it has not read when its Turn ends comes as a
+  message; either way it arrives once ([result delivery](#result-delivery)).
+  A delegated child does not delegate further.
+- **Follows** its task with `task_status`, **waits** for it with
+  `task_wait` and **cancels** it with `task_cancel`, tools apart from the
+  Session tools (owner, 2026-12-07).
 - **Answers** its task's open Requests with `task_answer`: any question,
   and an approval it may deny, or allow once only where its own Turn would
   have run the action without asking ([rules](#taskanswer)).
@@ -221,9 +228,9 @@ disposal with the change that causes it.
 ## Tools for delegation and messages
 
 The owner answered [question 1](#open-questions): as in T3 Code, the tools
-that control delegated tasks are apart from the Session tools. Five tools
+that control delegated tasks are apart from the Session tools. Six tools
 serve delegation and messages: `delegate`, `send_message`, `task_status`,
-`task_cancel` and `task_answer`; the Session tools stay as built. Inputs and outputs
+`task_cancel`, `task_answer` and `task_wait`; the Session tools stay as built. Inputs and outputs
 follow the built conventions: structured results within 16 KiB, text cut
 at 4,000 characters with `truncated`, errors as tool results with
 `isError`.
@@ -241,9 +248,11 @@ at 4,000 characters with `truncated`, errors as tool results with
 
 Output: `task_id`, `session_id` (the child), `turn_id`, the effective provider
 instance, provider, model, effort, permission level and interaction mode,
-`replayed`, and `next`: "Its result comes to you as a message when it ends.
-End your Turn or go on; do not poll it." (T3
-`ORCHESTRATOR_MCP_RUNNING_TASK_NEXT`).
+`replayed`, and `next`: "Call task_wait when you need its result to go on
+in this Turn. A result you have not read when your Turn ends comes to you
+as a message." (T3 `ORCHESTRATOR_MCP_RUNNING_TASK_NEXT` says to end the
+Turn and not poll; the owner's answer to [question 8](#open-questions)
+changed it). A receipt replayed from before the change keeps its old text.
 
 Rules:
 
@@ -546,6 +555,76 @@ As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
   one message to the parent; see
   [telling the parent's agent](#telling-the-parents-agent-its-child-asks).
 
+### `task_wait`
+
+The owner, 2026-12-08 ([question 8](#open-questions)): a child's result
+waiting until the parent's Turn ends is never acceptable; as in a
+provider's own subagent flow, the model receives its subagent's feedback
+in the middle of its Turn, goes on with it, and waits when it must. Only
+Codex can take a steer while its tools run, so the flow every provider
+shares is a task tool the agent calls inside its Turn and calls again
+within each provider's tool-call limit, as `wait` is.
+
+| Input | Rule |
+| --- | --- |
+| `task_ids` | Optional, 1 to 8 tasks the caller delegated (`task_not_found` for any other); default: each of its tasks still running or whose result has not been delivered, acknowledged or disposed. |
+| `timeout_seconds` | Optional, 1 to 50, default 50, as `wait`'s (D-72). |
+
+Output: `tasks`, each as `task_status` reports it but without `next`;
+`timed_out`; `running`, the watched tasks still running; `unread`, ended
+results that did not fit (absent when none); and while any runs, `next`:
+call `task_wait` again or end the Turn, a result not read then coming as a
+message.
+
+Rules:
+
+- **When it returns.** As soon as a watched task has ended, or a watched
+  running task's child has an open, unanswered Request this caller's agent
+  was not yet told of; at once when that already holds or nothing is
+  watched; otherwise at the deadline with `timed_out: true`. The work goes
+  on and the agent calls again.
+- **An ended result returned is delivered.** It is acknowledged as a
+  `task_status` read is, in the same hold of the lock: it leaves a
+  delivery entry that has not started, an entry left empty leaves the
+  queue, and no delivery Turn repeats it. Ended results come first in the
+  reply; one past the first that would get less than 4 KiB of the 16 KiB
+  stays unread, counted in `unread`, and the next call returns it at once.
+- **A Request is reported once.** A running task's entry lists only the
+  Requests its caller's agent was not yet told of, with what `task_status`
+  lists for each, so the agent can call `task_answer`; `open_requests`
+  still counts them all. A Request counts as told once a `task_wait` reply
+  listed it or once its [notice](#telling-the-parents-agent-its-child-asks)
+  started a Turn of the parent. A Request listed and answered drops its
+  queued notice, as any answer does; one listed and left unanswered keeps
+  its notice, since the agent may end its Turn without answering. The
+  notice waits behind the working Turn and is never steered, so it never
+  reaches the Turn that was shown the Request, and a `task_wait` in the
+  Turn the notice starts does not report it again.
+- **The caller.** Like `task_cancel` and `task_answer` it needs the caller's
+  working Turn (`caller_not_active`), checked at entry and at every read,
+  under the lock that acknowledges. The caller's Stop, or its Turn ending
+  otherwise, ends the wait with `caller_not_active` and nothing read; a
+  dropped connection ends it with no effect, as for `wait`.
+- **Holds nothing.** Between its reads it keeps an event subscription and
+  a timer, never a thread or the engine lock. It reads again when the
+  caller's Session changes (a task settling or a child's Request is
+  counted there, its Turn stops), when a watched child's Request changes or
+  the child is deleted, and at the deadline. Nothing of it survives a
+  restart beyond the acknowledgements it committed.
+
+As built (GEN-69; `crates/sphyrna-engine/src/agent_task_wait.rs`):
+
+- **Which Requests were told** is kept in memory per parent Session and
+  pruned to the Requests still open in its running tasks' children; a
+  restart expires every Request, so nothing is lost with it. It is per
+  Session, not per Turn: a Request listed in one Turn and left unanswered
+  is reported in a later Turn by its notice, not again by `task_wait`.
+- **Named tasks** are watched whatever their delivery: an ended one
+  returns at once with its result each time, as `task_status` would; the
+  default leaves out a result already given to the agent.
+- **A running entry that does not fit** is left out of `tasks` and still
+  counted in `running`.
+
 ### The Session tools on delegated children
 
 They stay as built (owner, 2026-12-07):
@@ -555,7 +634,8 @@ They stay as built (owner, 2026-12-07):
   `max_running_tasks` ([limits](#limits)).
 - **`read_session`** and **`wait`** read a child Session as any Session.
   They neither report its task nor acknowledge its result; `task_status`
-  does. A Request opening still does not end a wait (built).
+  and `task_wait` do. A Request opening still does not end a `wait`
+  (built); it ends a `task_wait`.
 - **`stop_session`** is the user's Stop on any Session, the caller's own
   child included, as T3 Code's thread interrupt is: the child's Turn is
   interrupted and its descendants stopped, and its task ends interrupted
@@ -610,19 +690,22 @@ rules above leave a detail open:
 
 When a task settles, its outcome goes to the parent's agent once:
 
-1. **Already read.** If the parent's agent has read the settled result through
-   `task_status`, the delivery is acknowledged and nothing else happens.
+1. **Read in the Turn.** The primary path (owner, 2026-12-08): the parent's
+   agent waits for its task with [`task_wait`](#taskwait) in its working
+   Turn and gets the result there, or reads it through `task_status`; the
+   delivery is acknowledged and nothing else happens.
 2. **Steered** (not built; plan slice 6 after probe P2). If the parent's
    Turn is working on a provider that steers
    without interrupting tools (Codex), and the parent's agent has no `wait`
    open on that child's Turn, the outcome is steered into that Turn (T3
    `Orchestrator.ts` steers a delivery when `supportsActiveSteering` and not
    `activeSteeringInterruptsTools`). An applied steer delivers it; a rejected
-   or uncertain one falls back to the queue below. The open-`wait` condition
-   keeps one result from arriving twice in one Turn; T3 Code reaches the same
+   or uncertain one falls back to the queue below. The open-`wait` condition,
+   which must also cover an open `task_wait`, keeps one result from
+   arriving twice in one Turn; T3 Code reaches the same
    end with its `settled_only` wake policy for a blocking delegation.
-3. **Queued.** Otherwise the outcome joins one queued entry at the end of the
-   parent's queue, as a background task's end does. Results of several tasks
+3. **Queued.** Otherwise, the fallback for a result nobody read, the
+   outcome joins one queued entry at the end of the parent's queue, as a background task's end does. Results of several tasks
    that settle before that entry starts ride in the same entry (T3
    "acceptance batches pending siblings"). The entry starts a delivery Turn in
    order, with the parent's latest model selection and work modes, and its
@@ -700,8 +783,8 @@ where the rules above leave a detail open:
   is admitted and queues the delivery held. An unexpected restart is
   treated the same way: recovery interrupts the Turn saved working and
   settles the task (owner's answer 6; held by a test of the crash path).
-- **Acknowledged** (slice 6): `task_status` on a settled task whose
-  delivery is pending or queued commits it acknowledged with its entry
+- **Acknowledged** (slice 6): `task_status` or `task_wait` returning a
+  settled task whose delivery is pending or queued commits it acknowledged with its entry
   changed: the task leaves the entry, whose visible text then names the
   rest, and an entry left with none leaves the queue, in one commit. The
   queue starts its next entry if it can.
@@ -833,6 +916,11 @@ As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
   does not block the archive as a queued message does. It cannot be edited
   or steered, also from the queued row (`child_request_id` on the queued
   entry, generated into TypeScript).
+- **Inside a waiting Turn.** A `task_wait` open in the parent's working
+  Turn returns the Request at once, and the notice stays queued behind
+  that Turn: answered there, it leaves the queue; left unanswered, it
+  starts its Turn after, where `task_wait` does not report the Request
+  again ([`task_wait`](#taskwait)).
 - **Notifies nothing more.** The child's Request notifies once and opens
   the parent ([notifications](notifications.md)); the parent's Turn the
   notice starts notifies no completion.
@@ -917,10 +1005,11 @@ GEN-301's rules are those of `send_message` above. In addition:
 - **Sizes:** brief and message at most 120,000 characters, title 512
   characters (T3), within the endpoint's 1 MiB body; results within 16 KiB;
   delivery text within 16,000 bytes (T3 `DELEGATED_RESULT_INLINE_BYTES`).
-- **Calls:** `wait` stays capped at 50 s (D-72); `delegate` never waits for
-  the child, so no call nears Claude Code's 60 s or Antigravity's three-minute
-  tool limit. T3 Code's `delegate_task` with `mode: "wait"` (up to ten
-  minutes by default) has no counterpart here.
+- **Calls:** `wait` and `task_wait` stay capped at 50 s (D-72); `delegate`
+  never waits for the child, so no call nears Claude Code's 60 s or
+  Antigravity's three-minute tool limit. T3 Code's `delegate_task` with
+  `mode: "wait"` (up to ten minutes by default) is met here by `delegate`
+  followed by `task_wait` called again every 50 s.
 
 ## Stop, Quit, restart, archive and delete
 
@@ -1204,11 +1293,11 @@ the app's own data.
 
 Five tools, each with a short description and the parameters below; their
 definitions were measured at about 725 tokens on any provider. GEN-301 adds
-`send_message` and GEN-69 `delegate`, `task_status`, `task_cancel` and
-`task_answer`
+`send_message` and GEN-69 `delegate`, `task_status`, `task_cancel`,
+`task_answer` and `task_wait`
 ([tools for delegation and messages](#tools-for-delegation-and-messages)),
-ten in all; probe P3 re-measures the ten and replaces this cap with their
-cost. Results are MCP `structuredContent` with the same JSON as text. A
+eleven in all; probe P3 re-measures the eleven and replaces this cap with
+their cost. Results are MCP `structuredContent` with the same JSON as text. A
 result never exceeds 16 KiB: message text is cut at 4,000 characters with
 `truncated: true`, and lists are paged. Permission levels are the app's, as
 each provider offers them.
@@ -1351,7 +1440,7 @@ with two entries of one name has not been probed.
 | Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names, once the Turn's `init` has verified its mode and workspace; a background child's request that arrives before then is shown as a normal approval. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request. With the Plan allow added, a second live run in Plan (same model and version) called `capabilities` as its own Session with no Request. |
 | Codex | `default_tools_approval_mode = "approve"` on the server entry. Without it a call asks, and fails in Full access, where the approval policy is never. | In Accept edits (slice 0), and live in Read only and Full access through the app (2026-12-07, GPT-6 Luna at medium), calls ran with no request. |
 | Antigravity | The adapter answers `allow_once` without creating a Request when `toolCall.name` is exactly `mcp_bytebite-code_` followed by one of the endpoint's tool names. | The request carries that name, `kind: other` and options `allow` (`allow_once`) and `deny`. Live in Manual through the app (2026-12-07, Gemini 4 Hydrogen at medium, Antigravity 1.5.25), the call ran with no Request. |
-| OpenCode | Full access, its only mode, answers any request that still arrives with `allow_once` without creating a Request (D-76); OpenCode's own policy asks for none ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | Scripted: the ten requests a user's ask rule would make each answered once, no Request. Live in Full access (2026-12-07, `opencode/deepseek-v4.1-flash-free` at low, OpenCode 2.4.5), the call ran with no Request. |
+| OpenCode | Full access, its only mode, answers any request that still arrives with `allow_once` without creating a Request (D-76); OpenCode's own policy asks for none ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | Scripted: the eleven requests a user's ask rule would make each answered once, no Request. Live in Full access (2026-12-07, `opencode/deepseek-v4.1-flash-free` at low, OpenCode 2.4.5), the call ran with no Request. |
 
 ### Injection per provider
 
@@ -1450,9 +1539,12 @@ For delegation and messages, against T3 Code:
   changes and a parent's message to a finished child starts a fresh task; an
   agent's message never releases a held queue; an archived thread refuses
   messages; any Session is a target (D-71).
-- Waits: no blocking delegation. T3 Code's `delegate_task` can wait up to an
-  hour; here `delegate` always returns at once and `wait` keeps its 50 s cap
-  (D-72).
+- Waits: no blocking delegation. T3 Code's `delegate_task` with
+  `mode: "wait"` can wait up to an hour; here `delegate` always returns at
+  once and the agent waits with `task_wait`, called again every 50 s
+  (D-72), which also returns when the child asks (owner's answer to
+  [question 8](#open-questions)); T3 Code's running-task advice to end the
+  Turn and not poll is replaced by advice to call `task_wait`.
 - Interaction mode: `delegate`, like the built `start_session`, inherits the
   caller's interaction mode and offers no explicit narrowing to Plan; T3
   Code's `interactionMode` input can narrow from default to Plan.
@@ -1470,7 +1562,7 @@ For delegation and messages, against T3 Code:
   `cancelled` rather than `cancel_requested`, since the cancellation
   commits before it returns. `task_cancel` checks the child's permission
   level only, not every descendant's runtime and interaction mode.
-- Reads: only `task_status` acknowledges a result; `read_session` does not,
+- Reads: only `task_status` and `task_wait` acknowledge a result; `read_session` does not,
   while T3 Code's `t3_thread_read` also marks a child's final result
   delivered (owner's answer 1 keeps the Session tools as built).
 - `stop_session` on one's own child is the user's Stop there, as T3 Code's
@@ -1560,8 +1652,9 @@ answers:
    tools stay as they were; `stop_session` on one's own child is the
    user's Stop there; reading a result through `task_status` acknowledges
    it. Later the same day the owner agreed to a tool that answers a
-   child's question: built as `task_answer`, a task tool. The endpoint
-   lists ten tools; probe P3 has not re-measured their cost.
+   child's question: built as `task_answer`, a task tool, and on
+   2026-12-08 `task_wait` ([question 8](#open-questions)). The endpoint
+   lists eleven tools; probe P3 has not re-measured their cost.
 2. **Depth and count limits.** "At first a subagent must not delegate to
    other subagents: depth 1." Built: a delegated child's `delegate` is
    `limit_reached`, and `capabilities` says so. The count limit of eight
@@ -1609,6 +1702,17 @@ answers:
    narrower mode `allow` is `permission_escalation_denied` and the Request
    stays the user's ([`task_answer`](#taskanswer)). Denying, as built
    before, also departs from T3 Code.
+8. **A child's result inside the parent's working Turn.** `delegate`
+   returned at once and told the agent its result would come as a
+   message, so agents ended their Turn and the result arrived as a queued
+   delivery Turn. The owner, 2026-12-08: that is "never acceptable"; as a
+   provider's native subagent flow does, "the model receives its
+   subagent's feedback in the middle of the Turn and continues acting on
+   it; if necessary it waits." Built as [`task_wait`](#taskwait), a task
+   tool apart from the Session tools (answer 1), called again within each
+   provider's tool-call limit; the queued delivery stays the fallback for a
+   result nobody read. The steered delivery to a working Codex parent
+   (plan slice 6, after probe P2) is not built.
 
 None for the agent endpoint.
 

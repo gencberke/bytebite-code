@@ -100,6 +100,7 @@ repository root.
 | `sphyrna-engine/src/history_store.rs` | Schema 16: table `delegated_tasks` with indexes by parent and child Session; receipts' digest gains the tool name. |
 | new `sphyrna-engine/src/delegated_tasks.rs` | The task record, settlement, delivery state, acknowledgement and disposal, the open-wait registry, recovery. Concept-named, beside `subagents.rs`. |
 | new `sphyrna-engine/src/agent_delegate.rs` | `delegate`'s admission and commit, sharing `agent_session_start::plan` and its commit path. |
+| new `sphyrna-engine/src/agent_task_wait.rs` | `task_wait`: the wait in the caller's Turn, its reads and wake-ups, the Requests each parent's agent was told of (`ReportedRequests`, also marked by `queue.rs` when a notice starts a Turn); its tests in `agent_task_wait_tests.rs`. |
 | new `sphyrna-engine/src/agent_messages.rs` | `send_message`: ceiling, mode choice, ordering, receipts, steer status. |
 | `sphyrna-engine/src/agent_calls.rs` | Dispatch of the two calls; `read_session`, `wait`, `stop_session` and `capabilities` additions. |
 | `sphyrna-engine/src/lib.rs` | `Command::Interrupt` reaches delegated descendants; `recovery` runs task recovery before admission. |
@@ -187,9 +188,12 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    listing the child's Requests (approvals may be denied, and allowed once
    at full access outside Plan by the owner's answer of 2026-12-08 to the
    spec's question 7), and the parent's agent told by one queued message
-   from the child when it asks (owner, 2026-12-08); the steered delivery and
-   probe P3, now over ten tools, are not. Before the answer it read: if answered
-   as recommended: `read_session` and `wait` gain `task`, `delegated_by` and
+   from the child when it asks (owner, 2026-12-08), and `task_wait`, a
+   blocking task tool that hands a child's result or question to the
+   parent's working Turn on every provider (owner, 2026-12-08: a result
+   waiting for the Turn to end is never acceptable); the steered delivery
+   and probe P3, now over eleven tools, are not. Before the answer it
+   read: if answered as recommended: `read_session` and `wait` gain `task`, `delegated_by` and
    `sender_session_id`; returning a settled result to its owner acknowledges
    it and leaves its queued entry; the open-wait registry (a count per target
    Turn, held by `agent_wait` and dropped with its future) lets a Codex parent
