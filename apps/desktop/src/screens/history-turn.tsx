@@ -16,7 +16,13 @@ import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
-import { DelegatedEndLines, KeptSubagents, SessionSubagentIds, SubagentEndLine } from './subagent-lines'
+import {
+  ChildRequestLine,
+  DelegatedEndLines,
+  KeptSubagents,
+  SessionSubagentIds,
+  SubagentEndLine
+} from './subagent-lines'
 import { turnChangesView } from './turn-changes-mapping'
 import { automaticCompaction } from './compaction-notice-mapping'
 
@@ -112,7 +118,13 @@ export function HistoryTurn({
       >
         <SessionTurn
           user={
-            turn.userMessage ? (
+            turn.userMessage?.childRequest && turn.userMessage.senderSessionId ? (
+              // A delegated child's Request notice is not the user's message (GEN-69).
+              <ChildRequestLine
+                senderSessionId={turn.userMessage.senderSessionId}
+                notice={turn.userMessage.childRequest}
+              />
+            ) : turn.userMessage ? (
               <>
                 <HistoryMessage
                   history={history}

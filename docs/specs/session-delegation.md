@@ -834,6 +834,16 @@ As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
 - **Notifies nothing more.** The child's Request notifies once and opens
   the parent ([notifications](notifications.md)); the parent's Turn the
   notice starts notifies no completion.
+- **What the reader sees.** The text with its ids is for the parent's
+  agent. The queued entry and the message it starts carry
+  `child_request` (the task's title and whether the child asked for
+  approval or a question), so the queue tray shows "`<title>` asked for
+  approval" or "asked a question", and the Turn opens with the child's line
+  in place of a user's message bubble: its mark without a state, its title
+  and those words, neutral and past since the Request may long be answered,
+  opening the child in the Subagents tab. A child no longer listed leaves
+  the same words as a plain line (`child-work:requestNotice`, pending the
+  owner on GEN-69).
 
 ## Messages between Sessions
 

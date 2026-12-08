@@ -10,6 +10,7 @@ import {
 import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
 import { fallbackRuntimeModes, planModeLabel } from '@/components/composer/work-mode-wording'
+import { childWorkAskedLine } from '@/components/session-timeline/child-work-wording'
 import type { Turn, WorkModeCatalog } from '@/generated/contracts'
 import { skillPills } from './slash-menu-mapping'
 import { queuedAttachmentChip } from './attachment-mapping'
@@ -104,7 +105,10 @@ export function workControlView(
           fixed || steering ? undefined : steerObstacle(control, turn, providerName, !!message.attachments?.length)
         return {
           id: message.id,
-          text: message.text,
+          // A child's Request notice shows what the child asked; its ids are for the agent (GEN-69).
+          text: message.childRequest
+            ? childWorkAskedLine(message.childRequest.taskTitle, message.childRequest.kind)
+            : message.text,
           ...(fixed ? { canSteer: false, canEdit: false } : {}),
           // This message is steering the Turn: the engine refuses Delete and Edit until it settles.
           ...(steering

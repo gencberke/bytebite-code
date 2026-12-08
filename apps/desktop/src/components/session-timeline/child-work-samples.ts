@@ -431,6 +431,20 @@ export const deliveryConversation = {
   } satisfies AssistantMessageView
 }
 
+/** The parent's agent told that its delegated child asked (GEN-69): it answered in its own Turn. */
+export const requestNoticeConversation = {
+  noticeBar: {
+    status: 'completed',
+    durationLabel: '6s',
+    model: 'GPT-6 Luna',
+    tokensLabel: '9k tokens'
+  } satisfies TurnBarView,
+  noticeAnswer: {
+    text: 'The queue review asks to write its findings to docs/review.md. I allowed it, since the task asked for a written report.',
+    timeLabel: '5:04 PM'
+  } satisfies AssistantMessageView
+}
+
 /** The parent's own work beside a background child. */
 export const parentDocsRun: ToolRunView = {
   summary: 'Read 1 file, edited 1 file',

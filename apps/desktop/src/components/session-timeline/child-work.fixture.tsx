@@ -25,12 +25,14 @@ import {
   parentDocsRun,
   parentPrompts,
   pingActivity,
+  requestNoticeConversation,
   researcherActivity,
   reviewActivity,
   severalLive,
   severalSettled
 } from './child-work-samples'
-import { childRequestTitle } from './child-work-wording'
+import { childRequestTitle, childWorkAskedLine } from './child-work-wording'
+import { PlainNotice } from './notice-row'
 import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
@@ -455,4 +457,42 @@ const deliveredLines = deliveredTasks.map(({ provider, ...child }) => (
  */
 export const deliveryStackedA = defineFixture({
   render: () => <DeliveryChat opening={<>{deliveredLines}</>} />
+})
+
+/**
+ * The Turn a delegated child's Request notice started (GEN-69): the child's line says what it
+ * asked, neutral and in the past with no state on its mark, in place of the message its parent's
+ * agent was sent; it opens the child in the Subagents tab. A child no longer listed leaves the
+ * same words as a plain line.
+ */
+export const requestNotice = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={deliveryConversation.prompt} />}
+        bar={deliveryConversation.launchBar}
+        work={null}
+        answer={<AssistantMessage message={deliveryConversation.launchAnswer} />}
+      />
+      <SessionTurn
+        user={
+          <ChildWorkEndLine
+            child={{ ...deliveredTasks[0]!, state: 'running' }}
+            asked="approval"
+            providerMark={claudeMark}
+            onSelect={noop}
+          />
+        }
+        bar={requestNoticeConversation.noticeBar}
+        work={null}
+        answer={<AssistantMessage message={requestNoticeConversation.noticeAnswer} />}
+      />
+      <SessionTurn
+        user={<PlainNotice>{childWorkAskedLine(deliveredTasks[2]!.title, 'question')}</PlainNotice>}
+        bar={requestNoticeConversation.noticeBar}
+        work={null}
+        answer={<AssistantMessage message={requestNoticeConversation.noticeAnswer} />}
+      />
+    </ChatFrame>
+  )
 })

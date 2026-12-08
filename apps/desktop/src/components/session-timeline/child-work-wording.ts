@@ -117,6 +117,16 @@ export function childWorkEndPhrase(child: Pick<ChildWorkView, 'state' | 'elapsed
   }
 }
 
+/** What a delegated child asked its parent, as its Request notice names it (GEN-69). */
+export type ChildWorkAsk = 'approval' | 'question'
+
+/** A Request notice's words after the title: neutral and past, since the line keeps no live state. */
+export const childWorkAskedPhrase = (asked: ChildWorkAsk) =>
+  asked === 'approval' ? 'asked for approval' : 'asked a question'
+
+/** A Request notice in one line, where the child itself is not at hand: "Fixture check asked for approval". */
+export const childWorkAskedLine = (title: string, asked: ChildWorkAsk) => `${title} ${childWorkAskedPhrase(asked)}`
+
 /** A group's header: "3 subagents". */
 export function childWorkGroupSummary(children: Pick<ChildWorkView, 'state'>[]): string {
   return `${children.length} ${children.length === 1 ? 'subagent' : 'subagents'}`

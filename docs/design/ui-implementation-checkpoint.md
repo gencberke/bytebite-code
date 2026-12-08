@@ -292,6 +292,14 @@ clean"); the grouped variant B is removed. The parent's sidebar row with
 only a delegated task running uses the approved background-task mark of
 `session-list/background-session:amongStates`.
 
+**The Request notice's Turn (2026-12-08).** The Turn a delegated child's
+Request notice starts opens with the child's line, not a user's message:
+`session-timeline/child-work:requestNotice` shows it with an end line's
+recipe saying "asked for approval" without a state on the mark, and the
+plain line left when the child is no longer listed. It has no approved
+reference and waits for the owner on GEN-69; pictures are in
+`artifacts/night-shift/design/gen-69-request-notice/`.
+
 **Archive with delegated tasks running (2026-12-07).** The choice D-77
 offers when Archive meets running delegated tasks (archive when they end,
 stop and archive, or cancel), the waiting archive and its end have no

@@ -348,6 +348,56 @@ test('a delegated child is followed, answered and opened from its parent, never 
   await act(() => changeSession((parent = { ...parent, childRequests: undefined })))
   assert.equal(sidebarRow(parent.id)!.getAttribute('data-session-state'), 'background')
 
+  // The parent's agent is told that the child asks, in a message of its own: the reader is shown
+  // what the child asked, never the ids that message gives the agent, in the queue and in the Turn.
+  const noticeText = `Your delegated task ${title} asks: Which branch? Read it with task_status (task_id task-1) and answer it with task_answer (request_id child-question).`
+  const asked = { taskTitle: title, kind: 'question' as const }
+  await act(() =>
+    changeSession(
+      (parent = {
+        ...parent,
+        queue: {
+          ...parent.queue,
+          entries: [
+            {
+              id: 'notice-entry',
+              text: noticeText,
+              senderSessionId: child.id,
+              childRequestId: 'child-question',
+              childRequest: asked,
+              modelSelection: parent.latestModelSelection,
+              runtimeMode: 'full-access',
+              workModes: null
+            }
+          ]
+        }
+      })
+    )
+  )
+  const tray = () => ui.container.querySelector('[data-slot="queued-messages"]')
+  assert.match(tray()!.textContent!, new RegExp(`${title} asked a question`), 'the queue names what the child asked')
+  assert.doesNotMatch(tray()!.textContent!, /task_status|request_id/, 'and not the ids')
+  await act(() => {
+    changeSession((parent = { ...parent, queue: { ...parent.queue, entries: [] } }))
+    engine.changeTurn(
+      turnOverview(parent.id, 'parent-notice', 2, 'completed', {
+        origin: 'user',
+        userMessage: historyItem(parent.id, 'parent-notice', 'notice-message', 2, {
+          kind: 'userMessage',
+          text: textValue('notice-message:text', noticeText),
+          senderSessionId: child.id,
+          childRequest: asked
+        })
+      })
+    )
+  })
+  const notice = turnElement('parent-notice')
+  assert.equal(!!notice.querySelector('[data-slot="user-message"]'), false, "not drawn as the user's message")
+  const askedLine = notice.querySelector('[data-slot="child-work-end-line"]')!
+  assert.match(askedLine.textContent!, new RegExp(`^Claude${title} asked a question$`), 'the child and what it asked')
+  assert.equal(askedLine.querySelector('[data-slot="child-work-mark"]')!.getAttribute('data-state'), null, 'no state')
+  assert.doesNotMatch(notice.textContent!, /task_status|request_id/)
+
   // The child settles and its result is delivered once, by a Turn that names it.
   await act(() => {
     changeEntry(
@@ -355,10 +405,10 @@ test('a delegated child is followed, answered and opened from its parent, never 
       true
     )
     engine.changeTurn(
-      turnOverview(parent.id, 'parent-delivery', 2, 'working', {
+      turnOverview(parent.id, 'parent-delivery', 3, 'working', {
         origin: 'provider',
         userMessage: null,
-        openingNotice: historyItem(parent.id, 'parent-delivery', 'delivery-notice', 2, {
+        openingNotice: historyItem(parent.id, 'parent-delivery', 'delivery-notice', 3, {
           kind: 'notice',
           text: textValue('delivery-notice:text', `Delegated task ended: ${title}`)
         }),
@@ -371,7 +421,11 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.equal(endLines.length, 1, 'the delivery names its child once')
   assert.match(endLines[0]!.textContent!, new RegExp(`^Claude${title} finished`), 'named by its title alone')
   assert.doesNotMatch(delivery.textContent!, /Delegated task ended/, 'not as a bare notice')
-  assert.equal(ui.container.querySelectorAll('[data-slot="child-work-end-line"]').length, 1)
+  assert.equal(
+    ui.container.querySelectorAll('[data-slot="child-work-end-line"]').length,
+    2,
+    'beside the line of what the child asked'
+  )
   assert.match(panel().textContent!, /No missed restart cases\./, 'the detail shows the result')
 
   // Open Session goes to the child, which still is no sidebar row.

@@ -7,6 +7,7 @@ import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
 import type { ChildWorkView } from './child-work-view'
 import {
+  childWorkAskedPhrase,
   childWorkEndPhrase,
   childWorkGroupCounts,
   childWorkGroupSummary,
@@ -20,6 +21,7 @@ import {
   childWorkBadge,
   childWorkVisualState,
   childWorkWording,
+  type ChildWorkAsk,
   type ChildWorkBadge
 } from './child-work-wording'
 import { DisclosureRow } from './disclosure-row'
@@ -338,17 +340,23 @@ export function ChildWorkGroup({
  */
 export function ChildWorkEndLine({
   child,
+  asked,
   selected = false,
   onSelect,
   providerMark
 }: {
   child: ChildWorkView
+  /**
+   * The line opens a Turn the child's Request notice started (GEN-69): it says what the child
+   * asked, in the past, with no state on its mark, since the Request may long be answered.
+   */
+  asked?: ChildWorkAsk
   selected?: boolean
   onSelect?: () => void
   providerMark?: ReactNode
 }) {
-  const phrase = childWorkEndPhrase(child)
-  const visual = childWorkVisualState(child.state)
+  const phrase = asked ? { verb: childWorkAskedPhrase(asked), after: '' } : childWorkEndPhrase(child)
+  const visual = asked ? undefined : childWorkVisualState(child.state)
   const kind = childWorkKind(child)
   return (
     <div data-slot="child-work-end-line" className="flex flex-col">
@@ -361,7 +369,7 @@ export function ChildWorkEndLine({
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={childWorkBadge(child.state)} providerMark={providerMark} />
+        <ChildWorkMark state={asked ? undefined : childWorkBadge(child.state)} providerMark={providerMark} />
         {/* A long title truncates; how the child ended stays in sight. */}
         <span className="flex min-w-0 flex-1 items-baseline">
           {kind ? <span className="shrink-0 whitespace-pre">{`${kind} `}</span> : null}

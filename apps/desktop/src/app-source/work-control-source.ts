@@ -1,4 +1,5 @@
 import type {
+  ChildRequestNotice,
   Command,
   CommandReceipt,
   MessageAttachment,
@@ -24,6 +25,8 @@ export type QueuedWork = {
   backgroundTaskId?: string
   /** A delegated child's open Request this message tells the parent's agent about (GEN-69). */
   childRequestId?: string
+  /** What the reader is shown of that message in its place (GEN-69). */
+  childRequest?: ChildRequestNotice
   id: string
   text: string
   options: WorkControlOptions & { runtimeMode: string }

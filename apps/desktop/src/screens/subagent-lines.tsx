@@ -7,7 +7,9 @@ import {
   type ChildWorkGroupItem
 } from '@/components/session-timeline/child-work-row'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
-import type { BackgroundTask, HistoryItem } from '@/generated/contracts'
+import { childWorkAskedLine } from '@/components/session-timeline/child-work-wording'
+import { PlainNotice } from '@/components/session-timeline/notice-row'
+import type { BackgroundTask, ChildRequestNotice, HistoryItem } from '@/generated/contracts'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { elapsedLabel } from './background-task-mapping'
 import {
@@ -204,6 +206,32 @@ function DelegatedEndLine({
   return (
     <ChildWorkEndLine
       child={child}
+      providerMark={childMark(item, navigation)}
+      selected={navigation.selectedChildId === item.id}
+      onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}
+    />
+  )
+}
+
+/**
+ * The line that opens a Turn a delegated child's Request notice started (GEN-69): the child and
+ * what it asked, opening it in the Subagents tab, in place of the message its parent's agent was
+ * sent. A child no longer listed leaves a plain line of the same words.
+ */
+export function ChildRequestLine({ senderSessionId, notice }: { senderSessionId: string; notice: ChildRequestNotice }) {
+  const { navigation, providerName } = useChildLine()
+  const list = useContext(SessionSubagents)
+  const id = useSyncExternalStore(
+    list.subscribe,
+    () => list.entries().find((item) => delegatedChild(item)?.sessionId === senderSessionId)?.id
+  )
+  const item = useSubagent(id)
+  const child = item && childWorkView(item, { providerName })
+  if (!item || !child) return <PlainNotice>{childWorkAskedLine(notice.taskTitle, notice.kind)}</PlainNotice>
+  return (
+    <ChildWorkEndLine
+      child={child}
+      asked={notice.kind}
       providerMark={childMark(item, navigation)}
       selected={navigation.selectedChildId === item.id}
       onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}
