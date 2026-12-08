@@ -998,6 +998,7 @@ impl Engine {
                     .and_then(|(modes, catalog)| catalog.label(modes))
                     .unwrap_or_else(|| latest.runtime_mode.clone());
                 let mut entry = QueuedMessage {
+                    child_request: None,
                     skills: None,
                     id: id(),
                     background_task_id: None,

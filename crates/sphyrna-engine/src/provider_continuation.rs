@@ -39,6 +39,7 @@ pub(super) fn enqueue(
     // provider still offers, so the queue never holds the entry for a mode
     // no longer supported.
     let mut entry = QueuedMessage {
+        child_request: None,
         skills: None,
         id: id(),
         background_task_id: Some(record.task.id.clone()),
@@ -191,6 +192,7 @@ impl Engine {
             ..verified.clone()
         };
         let item = Item {
+            child_request: None,
             skills: None,
             position: first_item,
             id: id(),

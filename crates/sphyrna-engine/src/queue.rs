@@ -671,6 +671,7 @@ impl Engine {
                 conversation_reference: Some(reference),
                 timestamp,
                 sender_session_id: entry.sender_session_id,
+                child_request: entry.child_request,
             },
         );
         summary.latest_turn_status = TurnStatus::Working;

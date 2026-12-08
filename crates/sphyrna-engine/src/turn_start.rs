@@ -3,8 +3,8 @@
 
 use super::{Effect, Engine, State, StoreRuntimeRegistry, id};
 use sphyrna_contracts::{
-    CompactionTrigger, Item, ItemKind, MessageAttachment, ModelSelection, SkillSelection, Turn,
-    TurnOrigin, TurnStatus, WorkModes,
+    ChildRequestNotice, CompactionTrigger, Item, ItemKind, MessageAttachment, ModelSelection,
+    SkillSelection, Turn, TurnOrigin, TurnStatus, WorkModes,
 };
 use sphyrna_provider::{
     RuntimeGeneration, RuntimeLaunch, TurnRequest, attached_input::PreparedAttachment,
@@ -45,6 +45,8 @@ pub(super) struct NewTurn {
     pub timestamp: f64,
     /// The Session whose agent sent the opening message (GEN-301).
     pub sender_session_id: Option<String>,
+    /// What the reader is shown of a delegated child's Request notice (GEN-69).
+    pub child_request: Option<ChildRequestNotice>,
     /// An automatic compaction Turn's trigger: its compaction notice opens
     /// it and `/compact` is sent (GEN-73). A message that is the provider's
     /// compaction command makes a manual one by itself.
@@ -136,6 +138,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = item.unwrap_or_else(|| Item {
+            child_request: new.child_request,
             skills: (!new.skills.is_empty()).then(|| new.skills.clone()),
             attachments: new.attachment_summaries,
             position: new.item_position,

@@ -203,6 +203,7 @@ impl Engine {
         };
         let timestamp = now();
         let item = Item {
+            child_request: None,
             skills: (!skills.is_empty()).then(|| skills.clone()),
             id: item_id,
             session_id: session_id.clone(),

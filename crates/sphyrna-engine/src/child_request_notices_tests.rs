@@ -11,7 +11,9 @@ use crate::delegated_tasks::TaskState;
 use sphyrna_contracts::agent_calls::{
     AgentAnswer, AgentQuestionAnswer, AgentTaskAnswer, DelegateCall, TaskAnswerCall,
 };
-use sphyrna_contracts::{ArchiveDelegatedTasks, EntityUpdate, QueuedMessage};
+use sphyrna_contracts::{
+    ArchiveDelegatedTasks, ChildRequestKind, ChildRequestNotice, EntityUpdate, QueuedMessage,
+};
 
 impl Fixture {
     /// The child's Request notices queued in `parent`.
@@ -127,6 +129,12 @@ async fn a_parents_agent_is_told_once_and_its_answer_continues_the_child() {
         ),
         (Some(task.session_id.as_str()), Some(request.as_str()))
     );
+    // The reader is shown what the child asked, never the ids.
+    let shown = Some(ChildRequestNotice {
+        task_title: "Crate check".into(),
+        kind: ChildRequestKind::Question,
+    });
+    assert_eq!(notice.child_request, shown);
     assert_eq!(
         notice.text,
         format!(
@@ -158,6 +166,7 @@ async fn a_parents_agent_is_told_once_and_its_answer_continues_the_child() {
         message.sender_session_id.as_deref(),
         Some(task.session_id.as_str())
     );
+    assert_eq!(message.child_request, shown, "saved with the message");
 
     // Reported again while the parent's agent reads it: no second notice.
     fixture.commit_request_again(&task.session_id, &request);

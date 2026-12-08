@@ -382,7 +382,11 @@ delegatedTaskIds?: Array<string>,
  * the queue unstarted once the Request is answered or withdrawn or the
  * task ends, and it is neither edited nor steered.
  */
-childRequestId?: string, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
+childRequestId?: string, 
+/**
+ * What the reader is shown of that notice in place of its text (GEN-69).
+ */
+childRequest?: ChildRequestNotice, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
 
 export type TaskStatus = "pending" | "inProgress" | "completed";
 
@@ -457,6 +461,10 @@ limit?: TurnLimit,
  */
 limitContinuation?: LimitContinuation, startedAtMs: number, settledAtMs: number | null, };
 
+export type ChildRequestKind = "approval" | "question";
+
+export type ChildRequestNotice = { taskTitle: string, kind: ChildRequestKind, };
+
 export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "mcpToolCall" | "webSearch" | "notice" | "plan" | "subagent";
 
 export type SubagentState = "running" | "completed" | "failed" | "stopped" | "ended" | "unknown";
@@ -510,6 +518,10 @@ childItemId?: string,
  * The Session whose agent sent this message (GEN-301); absent for the user's own.
  */
 senderSessionId?: string, 
+/**
+ * Present on a delegated child's Request notice (GEN-69).
+ */
+childRequest?: ChildRequestNotice, 
 /**
  * Present on a compaction Turn's compaction notice (GEN-73).
  */
@@ -700,6 +712,10 @@ export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Arr
  * The Session whose agent sent this message (GEN-301).
  */
 senderSessionId?: string, 
+/**
+ * Present on a delegated child's Request notice (GEN-69).
+ */
+childRequest?: ChildRequestNotice, 
 /**
  * Present on a compaction notice (GEN-73).
  */

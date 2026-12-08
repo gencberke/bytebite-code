@@ -225,6 +225,7 @@ impl Engine {
         let started = self.start_turn(
             state,
             NewTurn {
+                child_request: None,
                 compaction: compact_first.then_some(CompactionTrigger::OnReturn),
                 context_before: super::compaction::latest_context(session),
                 delegated_task_ids: None,

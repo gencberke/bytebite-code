@@ -3066,6 +3066,7 @@ impl Engine {
                             } = self.start_turn(
                                 &state,
                                 NewTurn {
+                                    child_request: None,
                                     compaction: None,
                                     context_before: None,
                                     delegated_task_ids: None,

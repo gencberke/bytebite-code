@@ -184,6 +184,7 @@ pub(super) fn item(db: &Connection, id: &str) -> Result<Item, String> {
         None
     };
     Ok(Item {
+        child_request: header.child_request,
         skills: header.skills,
         attachments: header.attachments,
         id: id.into(),

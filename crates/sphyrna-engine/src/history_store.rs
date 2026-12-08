@@ -45,6 +45,7 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         return Cow::Borrowed(item);
     }
     Cow::Owned(Item {
+        child_request: item.child_request.clone(),
         skills: item.skills.clone(),
         attachments: item.attachments.clone(),
         position: item.position,
@@ -1432,6 +1433,7 @@ mod tests {
             settled_at_ms: Some(2.0),
         };
         let item = |position: u32, kind: ItemKind, text: &str| Item {
+            child_request: None,
             attachments: None,
             skills: None,
             position,

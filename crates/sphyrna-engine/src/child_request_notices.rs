@@ -16,7 +16,10 @@ use super::agent_task_requests::unanswered;
 use super::delegated_tasks::{DelegatedTask, running_of_child};
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::{Engine, State, id, now};
-use sphyrna_contracts::{ApprovalRequest, CommandReceipt, EntityUpdate, QueuedMessage};
+use sphyrna_contracts::{
+    ApprovalRequest, ChildRequestKind, ChildRequestNotice, CommandReceipt, EntityUpdate,
+    QueuedMessage,
+};
 
 /// What a notice says of the Request, at most.
 const ASKS_CHARACTERS: usize = 200;
@@ -281,6 +284,14 @@ impl Engine {
                     if entry.id == entry_id {
                         entry.sender_session_id = Some(child.to_string());
                         entry.child_request_id = Some(request_id.to_string());
+                        entry.child_request = Some(ChildRequestNotice {
+                            task_title: task.title.clone(),
+                            kind: if request.question.is_some() {
+                                ChildRequestKind::Question
+                            } else {
+                                ChildRequestKind::Approval
+                            },
+                        });
                     }
                 }
             }

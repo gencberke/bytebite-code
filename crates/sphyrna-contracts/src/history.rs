@@ -132,6 +132,10 @@ pub struct HistoryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sender_session_id: Option<String>,
+    /// Present on a delegated child's Request notice (GEN-69).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_request: Option<super::ChildRequestNotice>,
     /// Present on a compaction notice (GEN-73).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

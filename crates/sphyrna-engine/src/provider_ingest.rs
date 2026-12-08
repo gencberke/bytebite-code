@@ -981,6 +981,7 @@ fn referenced_item(
 ) -> Result<Option<Item>, String> {
     if let Some(item) = existing_item(session, turn_id, reference) {
         return Ok(Some(Item {
+            child_request: None,
             skills: None,
             attachments: item.attachments.clone(),
             position: item.position,
@@ -1016,6 +1017,7 @@ fn referenced_item(
         return Err("Completed assistant work is missing from provider state".into());
     }
     Ok(Some(Item {
+        child_request: None,
         skills: None,
         attachments: None,
         id: saved.id.clone(),
@@ -1222,6 +1224,7 @@ fn new_item(
     provider_reference: Option<String>,
 ) -> Result<Item, String> {
     Ok(Item {
+        child_request: None,
         skills: None,
         attachments: None,
         completed: false,

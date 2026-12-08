@@ -224,6 +224,7 @@ fn child_item(session: &SessionState, saved: Option<HistoryItem>, item_id: &str)
     }
     let saved = saved?;
     Some(Item {
+        child_request: None,
         attachments: None,
         skills: None,
         position: saved.position,
@@ -480,6 +481,7 @@ impl Engine {
             };
             let started = now();
             let item = Item {
+                child_request: None,
                 attachments: None,
                 skills: None,
                 completed: false,

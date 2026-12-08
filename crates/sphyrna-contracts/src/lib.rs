@@ -151,6 +151,10 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub child_request_id: Option<String>,
+    /// What the reader is shown of that notice in place of its text (GEN-69).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_request: Option<ChildRequestNotice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<MessageAttachment>>,
@@ -287,6 +291,24 @@ pub struct Turn {
     pub limit_continuation: Option<LimitContinuation>,
     pub started_at_ms: f64,
     pub settled_at_ms: Option<f64>,
+}
+
+/// What a delegated child asked its parent (GEN-69).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ChildRequestKind {
+    Approval,
+    Question,
+}
+
+/// A delegated child's Request notice as the reader sees it: the task and
+/// what its child asked. The message text, with the ids to read and answer
+/// it, is for the parent's agent (GEN-69).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChildRequestNotice {
+    pub task_title: String,
+    pub kind: ChildRequestKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -455,6 +477,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sender_session_id: Option<String>,
+    /// Present on a delegated child's Request notice (GEN-69).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_request: Option<ChildRequestNotice>,
     /// Present on a compaction Turn's compaction notice (GEN-73).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1989,6 +2015,8 @@ pub fn typescript() -> String {
         TurnChangesUnavailableReason::decl(&config),
         TurnChanges::decl(&config),
         Turn::decl(&config),
+        ChildRequestKind::decl(&config),
+        ChildRequestNotice::decl(&config),
         ItemKind::decl(&config),
         SubagentState::decl(&config),
         SubagentFact::decl(&config),
