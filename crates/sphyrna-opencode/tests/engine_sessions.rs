@@ -1425,6 +1425,18 @@ mod live {
         assert!(answered.contains(&session), "{answered:?}");
     }
 
+    /// Binds the app's endpoint for `engine` and answers it as the host does.
+    fn serve_endpoint(
+        engine: &Engine,
+    ) -> (Arc<sphyrna_agent_endpoint::AgentEndpoint>, Arc<LiveCalls>) {
+        let endpoint = Arc::new(sphyrna_agent_endpoint::AgentEndpoint::bind().unwrap());
+        engine.set_agent_endpoint(endpoint.url().to_string());
+        let calls = Arc::new(LiveCalls(engine.clone(), Default::default()));
+        let (serving, handler) = (endpoint.clone(), calls.clone());
+        tokio::spawn(async move { serving.serve(handler).await });
+        (endpoint, calls)
+    }
+
     fn sphyrna_runtime_executable() -> sphyrna_runtime::ProviderExecutable {
         sphyrna_runtime::ProviderExecutable {
             binary: "opencode",
@@ -1454,6 +1466,9 @@ mod live {
     #[ignore = "live: runs real OpenCode Turns"]
     async fn live_first_message_follow_up_restart_and_resume() {
         let live = Live::new().await;
+        // The app's endpoint, as the host serves it, so each `opencode acp` gets its entry; the
+        // connections it accepts are printed by holder process, never with their credential.
+        let (endpoint, calls) = serve_endpoint(&live.engine);
         let session = live.start("Reply with only the word one.");
         live.settled_or_asking(&session, 1, false).await;
         live.follow(&session, "Reply with only the word two.");
@@ -1472,10 +1487,21 @@ mod live {
             .unwrap();
         println!("LIVE OL1 learned options: {learned}");
         let label = learned["opencode"]["labels"][FREE_MODEL].clone();
+        let before = calls.1.lock().unwrap().1.clone();
+        println!("LIVE OL1 endpoint connections: {before:?}");
+        // The handler holds the engine: let it go with the endpoint, so the old
+        // engine releases the store before the relaunch opens it.
+        endpoint.close();
+        wait_long(Duration::from_secs(10), || Arc::strong_count(&calls) == 1).await;
+        drop(calls);
         let live = live.reopen().await;
+        let (endpoint, calls) = serve_endpoint(&live.engine);
         live.follow(&session, "Reply with only the word three.");
         live.settled_or_asking(&session, 3, false).await;
         live.record("OL2", &session);
+        let after = calls.1.lock().unwrap().1.clone();
+        println!("LIVE OL2 endpoint connections: {after:?}");
+        endpoint.close();
         let statuses: Vec<_> = (0..3).map(|turn| status(&live, &session, turn)).collect();
         let usage: Vec<_> = live
             .engine
