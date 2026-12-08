@@ -458,3 +458,66 @@ export const parentDocsRun: ToolRunView = {
     { id: 'd2', kind: 'edit', verb: 'Edited', target: 'docs/backpressure.md', status: 'succeeded' }
   ]
 }
+
+// Pending (GEN-69): one Turn in which a delegated child asks, reports on the way and ends while
+// its parent works, for the variants of the line each event leaves.
+const eventsChild = {
+  id: 'review-events',
+  delegated: true,
+  title: 'Review the queue change',
+  brief: 'Review the pause and resume change on this branch for missed restart cases. Write the findings to docs/review.md.',
+  usageLabel: 'claude-opus-5-5 · High'
+} satisfies Partial<ChildWorkView>
+
+export const childEvents = {
+  prompt: {
+    text: 'Have a Claude agent review the queue change while you fix the restart test. Tell me what it finds.',
+    timeLabel: '5:02 PM',
+    delivery: 'sent'
+  } satisfies UserMessageView,
+  running: {
+    ...eventsChild,
+    state: 'running',
+    elapsedLabel: '2m 40s',
+    progress: 'Reading crates/sphyrna-queue/src/resume.rs'
+  } satisfies ChildWorkView,
+  completed: {
+    ...eventsChild,
+    state: 'completed',
+    elapsedLabel: '4m 2s',
+    result: 'Two restart cases are missed: a held head after a restart, and a resume while the queue is empty.'
+  } satisfies ChildWorkView,
+  report: 'Halfway: pause.rs is clean. Looking at resume.rs next, where the held head is released after a restart.',
+  workingBar: { status: 'working', durationLabel: '2m 46s' } satisfies TurnBarView,
+  settledBar: {
+    status: 'completed',
+    durationLabel: '4m 31s',
+    model: 'GPT-6 Luna',
+    tokensLabel: '38k tokens'
+  } satisfies TurnBarView,
+  readRun: {
+    summary: 'Read 2 files',
+    live: false,
+    calls: [
+      { id: 'e1', kind: 'read', verb: 'Read', target: 'crates/sphyrna-queue/tests/restart.rs', status: 'succeeded' },
+      { id: 'e2', kind: 'read', verb: 'Read', target: 'crates/sphyrna-queue/src/pause.rs', status: 'succeeded' }
+    ]
+  } satisfies ToolRunView,
+  editRun: {
+    summary: 'Edited 1 file, ran 1 command',
+    live: false,
+    calls: [
+      { id: 'e3', kind: 'edit', verb: 'Edited', target: 'crates/sphyrna-queue/tests/restart.rs', status: 'succeeded' },
+      { id: 'e4', kind: 'command', verb: 'Ran', target: 'cargo test -p sphyrna-queue restart', status: 'succeeded' }
+    ]
+  } satisfies ToolRunView,
+  testRun: {
+    summary: 'Ran 1 command',
+    live: false,
+    calls: [{ id: 'e5', kind: 'command', verb: 'Ran', target: 'cargo test -p sphyrna-queue', status: 'succeeded' }]
+  } satisfies ToolRunView,
+  answer: {
+    text: 'The restart test passes now. The review found two missed cases: a held head after a restart, and a resume while the queue is empty. Its notes are in docs/review.md.',
+    timeLabel: '5:07 PM'
+  } satisfies AssistantMessageView
+}

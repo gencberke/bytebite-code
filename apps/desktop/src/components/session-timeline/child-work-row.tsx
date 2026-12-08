@@ -5,8 +5,9 @@ import { RowButton } from '@/components/ui/row-button'
 import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
-import type { ChildWorkView } from './child-work-view'
+import type { ChildWorkAnswer, ChildWorkView } from './child-work-view'
 import {
+  childWorkAnsweredPhrase,
   childWorkAskedPhrase,
   childWorkEndPhrase,
   childWorkGroupCounts,
@@ -14,6 +15,7 @@ import {
   childWorkKind,
   childWorkOutcomeNote,
   childWorkPlainLine,
+  childWorkReportedPhrase,
   childWorkSettled,
   childWorkShowsElapsed,
   childWorkStateLabel,
@@ -341,6 +343,8 @@ export function ChildWorkGroup({
 export function ChildWorkEndLine({
   child,
   asked,
+  answered,
+  reported,
   selected = false,
   onSelect,
   providerMark
@@ -351,13 +355,27 @@ export function ChildWorkEndLine({
    * asked, in the past, with no state on its mark, since the Request may long be answered.
    */
   asked?: ChildWorkAsk
+  /** Pending (GEN-69): once that Request is answered, the same line says by whom. */
+  answered?: ChildWorkAnswer
+  /**
+   * Pending (GEN-69): the line stands for a message the child sent its parent on the way. With
+   * text, the words follow the title on the same line; without, a `ChildWorkReport` holds them.
+   */
+  reported?: string | true
   selected?: boolean
   onSelect?: () => void
   providerMark?: ReactNode
 }) {
-  const phrase = asked ? { verb: childWorkAskedPhrase(asked), after: '' } : childWorkEndPhrase(child)
-  const visual = asked ? undefined : childWorkVisualState(child.state)
+  const neutral = !!asked || !!reported
+  const phrase = reported
+    ? { verb: childWorkReportedPhrase, after: reported === true ? '' : `: ${childWorkPlainLine(reported)}` }
+    : asked
+      ? { verb: childWorkAskedPhrase(asked), after: answered ? ` · ${childWorkAnsweredPhrase(answered)}` : '' }
+      : childWorkEndPhrase(child)
+  const visual = neutral ? undefined : childWorkVisualState(child.state)
   const kind = childWorkKind(child)
+  // A report's words are the content: they take the room and the title keeps its own.
+  const inline = typeof reported === 'string'
   return (
     <div data-slot="child-work-end-line" className="flex flex-col">
       <RowButton
@@ -369,12 +387,14 @@ export function ChildWorkEndLine({
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={asked ? undefined : childWorkBadge(child.state)} providerMark={providerMark} />
+        <ChildWorkMark state={neutral ? undefined : childWorkBadge(child.state)} providerMark={providerMark} />
         {/* A long title truncates; how the child ended stays in sight. */}
         <span className="flex min-w-0 flex-1 items-baseline">
           {kind ? <span className="shrink-0 whitespace-pre">{`${kind} `}</span> : null}
-          <span className="min-w-0 truncate text-chat-foreground">{child.title}</span>
-          <span className="shrink-0 whitespace-pre">
+          <span className={cn('truncate text-chat-foreground', inline ? 'max-w-1/2 shrink-0' : 'min-w-0')}>
+            {child.title}
+          </span>
+          <span className={cn('whitespace-pre', inline ? 'min-w-0 truncate' : 'shrink-0')}>
             {' '}
             <span className={cn(visual === 'failed' && 'text-destructive')}>{phrase.verb}</span>
             {phrase.after}
@@ -390,6 +410,18 @@ export function ChildWorkEndLine({
           )}
         />
       </RowButton>
+    </div>
+  )
+}
+
+/**
+ * Pending (GEN-69): what a child wrote to its parent on the way, under its `reported` line, on the
+ * rail that marks nesting. Two lines at most; the child's own history holds the rest.
+ */
+export function ChildWorkReport({ text }: { text: string }) {
+  return (
+    <div data-slot="child-work-report" className={nestedClass}>
+      <p className="line-clamp-2 py-0.5 text-sm text-chat-foreground">{childWorkPlainLine(text)}</p>
     </div>
   )
 }
