@@ -428,6 +428,51 @@ reply.
   ending a waiting `delegate`; the role text's effect on what a child
   reports (each child here answered with one word).
 
+### Seventh round: the lookup before the first call (verified live)
+
+Each provider keeps a server's tools out of the prompt and has the model
+look them up, which the sixth round showed as one more model request.
+Measured on 2026-12-08 against a stub serving the endpoint's eleven real
+definitions and its introduction, the task being one waiting `delegate`:
+
+| Provider | How its lookup works | Its switch | Measured |
+| --- | --- | --- | --- |
+| Codex 0.172 | A hidden `tool_search` request loads the matching definitions (350 to 2,400 tokens), then the call | None: MCP tools are always deferred while tool search is available (source: `features/src/lib.rs`); `tools.tool_search` in the thread's config changed nothing useful | 3 requests, the first the lookup, about 1.3 s and 37 output tokens; a plain Turn's request is 17,475 input tokens either way |
+| Claude Code 2.1.330 | `ToolSearch`, then the call | `ENABLE_TOOL_SEARCH=false` loads every deferred tool, Claude Code's own too; `alwaysLoad` on the server entry, or `_meta` `anthropic/alwaysLoad` on a tool, loads just those | Below |
+| OpenCode 2.4.5 | Code Mode: the model writes `search(...)` and `tools["bytebite-code"].delegate(...)` inside one `execute` tool | `codemode` exists in OpenCode's own server configuration; on the ACP server entry it changed nothing | The model searched first in 4 of 7 runs and called directly in 3; 27,000 total tokens with the search, 16,900 without |
+
+Claude Code on Haiku, a tool Turn and a plain Turn:
+
+| Setting | Requests in the tool Turn | Its time | Its output tokens | Context of each request |
+| --- | --- | --- | --- | --- |
+| Default: all eleven deferred | 3 | 6.7 s | 259 | 27,840 |
+| `ENABLE_TOOL_SEARCH=false` | 2 | 4.9 s | 110 | 49,230: Claude Code's own deferred tools load too |
+| All eleven marked `anthropic/alwaysLoad` | 2 | 4.7 s | 110 | 29,870, 2,030 more |
+| `delegate` and `task_wait` marked | 2 | 4.8 s | 110 | 28,375, 530 more |
+
+- **Built:** the endpoint marks `delegate` and `task_wait` with
+  `_meta` `anthropic/alwaysLoad`, the two tools a delegation always
+  needs, as Claude Code's own subagent tool is always in its prompt. A
+  Session pays about 530 tokens more in each request, read from cache
+  after the first, and saves a request and about 2 s at its first
+  delegation; in tokens alone the mark costs more than it saves once a
+  Session passes about 50 requests, so the other nine stay deferred.
+  Through the real adapter the Claude Code parent of the sixth round then
+  called `delegate` with no `ToolSearch`: 68,310 input tokens against
+  108,151, 8.0 s against 9.2 s.
+- **The mark harms no other provider:** Codex and OpenCode answered as
+  before with it, and Antigravity called `capabilities` through its
+  adapter with the new list (the first live run of that adapter with the
+  introduction in its system prompt, which it accepted).
+- **Codex and OpenCode keep their lookup.** On Codex it is one request at
+  a Session's first use. On OpenCode the model decides; whether naming
+  `delegate`'s arguments in the introduction makes it skip the search is
+  not established.
+- **Seen in passing, not used:** Claude Code runs tool calls of one
+  message together only when the tool is marked safe to overlap or
+  read-only, so several `delegate` calls in one message run in turn
+  there.
+
 ### What native flows let the agent choose
 
 - **Foreground or background at the call.** Claude Code's `Agent` call
@@ -699,7 +744,7 @@ Run before the slice they gate. None changes the app.
 | A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
 | R1 (all four) | Each push repeated: one run per provider is all there is | Open; with each adapter's live case |
 | L1 (all four) | A native child's start and first-request cost, against the figures above | Codex done (the fifth round): the app's child starts about 4 s slower; the others open |
-| P3 (plan) | The context cost of the eleven tool definitions per provider | As in the plan |
+| P3 (plan) | The context cost of the eleven tool definitions per provider | Claude Code done (the seventh round): 2,030 tokens loaded, none while deferred; Codex and OpenCode defer them always |
 
 ## Slices
 

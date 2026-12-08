@@ -1519,6 +1519,16 @@ Errors are tool results with `isError: true` and
 model and say what to do next, such as "call `capabilities` for available
 models".
 
+**Loaded at once on Claude Code.** Each provider keeps a server's tools
+out of the prompt until the model looks them up, one more model request
+before the first call. `delegate` and `task_wait` carry `_meta`
+`anthropic/alwaysLoad`, so Claude Code puts those two in the prompt from
+the start, as its own subagent tool is: about 530 tokens more in each
+request against a request and about 2 s at a Session's first delegation
+([measured](../reference/m2-subagent-flow-findings.md#seventh-round-the-lookup-before-the-first-call-verified-live)).
+The other nine stay behind the lookup. Codex and OpenCode offer no such
+switch and ignore the mark, as Antigravity does.
+
 ### What an agent is told about where it runs
 
 The owner's idea of 2026-12-08: an agent knows it works inside ByteBite

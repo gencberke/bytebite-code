@@ -155,7 +155,15 @@ fn initialize(params: &Value, introduction: Option<String>) -> Value {
 
 /// The tools as the model sees them. Every description and schema is paid
 /// for in each provider's context, so they stay short.
+///
+/// Claude Code keeps a server's tools out of the prompt until the model
+/// looks them up, one more model request before the first call. The two
+/// tools a delegation always needs are marked to load at once, as Claude
+/// Code's own subagent tool is (measured on Haiku: about 530 tokens in each
+/// request, against a request and about 2 s at the first use). The other
+/// providers ignore the mark; their own lookup has no switch.
 fn tools() -> Value {
+    let always_loaded = json!({ "anthropic/alwaysLoad": true });
     let session = json!({ "type": "string", "description": "A Session id." });
     let turn = json!({ "type": "string", "description": "A Turn id; default: the active or latest Turn." });
     // The cap is the caller's provider's, as capabilities reports it.
@@ -263,6 +271,7 @@ fn tools() -> Value {
                 "required": ["brief"],
                 "additionalProperties": false,
             },
+            "_meta": always_loaded.clone(),
         },
         {
             "name": "task_status",
@@ -313,6 +322,7 @@ fn tools() -> Value {
                 },
                 "additionalProperties": false,
             },
+            "_meta": always_loaded,
         },
     ])
 }

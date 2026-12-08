@@ -738,6 +738,16 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
             "task_wait"
         ]
     );
+    // The two tools a delegation always needs are in the prompt from the
+    // start where the provider would otherwise have the model look them up.
+    let loaded: Vec<_> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(loaded, ["delegate", "task_wait"]);
 
     let (_, _, reply) = running
         .rpc(FIRST, json!({"jsonrpc": "2.0", "id": 4, "method": "ping"}))
