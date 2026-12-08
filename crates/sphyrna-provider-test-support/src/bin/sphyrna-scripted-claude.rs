@@ -126,7 +126,10 @@ enum Scenario {
     AgentEndpointLeak,
     /// GEN-73: `/compact`, as Claude Code 2.1.330 reported it live: the
     /// compacting status, its success, the boundary with its tokens and a
-    /// result with no model turn.
+    /// result with no model turn. `hold-compaction` keeps it running until
+    /// `release-compaction` or an interrupt. Any other message is a reply
+    /// reporting 241,240 tokens of context, over the app's 200,000-token floor,
+    /// and the command list includes `compact` (CP6).
     Compact,
     /// GEN-73: `/compact` that Claude Code reports as failed.
     CompactFailed,
@@ -418,6 +421,20 @@ fn finish_text(session: &str, model: &str) -> Result<(), String> {
     result(session, model, RESPONSE)
 }
 
+/// The text of a user message, whether its content is a string or blocks.
+fn prompt_text(frame: &Value) -> String {
+    let content = &frame["message"]["content"];
+    match content.as_str() {
+        Some(text) => text.to_owned(),
+        None => content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|block| block["text"].as_str())
+            .collect(),
+    }
+}
+
 fn questions() -> Value {
     json!([
         {"question":"Choose a format", "header":"Format", "multiSelect":false,
@@ -450,6 +467,8 @@ struct Peer {
     descendant: Option<Child>,
     /// The app's agent endpoint entry `mcp_set_servers` handed over (GEN-300).
     agent_server: Option<Value>,
+    /// A `compact` compaction held by `hold-compaction` (GEN-73).
+    compaction_held: bool,
 }
 
 impl Peer {
@@ -739,6 +758,71 @@ impl Peer {
         )
     }
 
+    /// The compaction's outcome: success with Claude's tokens, or `compact-failed`'s failure.
+    fn finish_compaction(&mut self) -> Result<(), String> {
+        self.compaction_held = false;
+        if self.scenario == Scenario::Compact {
+            send(json!({"type":"system","subtype":"status","status":null,
+                "compact_result":"success","session_id":self.session}))?;
+            send(
+                json!({"type":"system","subtype":"compact_boundary","session_id":self.session,
+                "compact_metadata":{"trigger":"manual","pre_tokens":29516,"post_tokens":9196,
+                    "duration_ms":8000}}),
+            )?;
+        } else {
+            send(json!({"type":"system","subtype":"status","status":null,
+                "compact_result":"failed","compact_error":"Not enough messages to compact.",
+                "session_id":self.session}))?;
+        }
+        send(
+            json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
+            "duration_ms":8000,"duration_api_ms":8000,"num_turns":0,"total_cost_usd":0.01,
+            "is_error":false,"terminal_reason":"completed","result":"","permission_denials":[],
+            "usage":{"input_tokens":0,"output_tokens":0,
+                "cache_creation_input_tokens":0,"cache_read_input_tokens":0},
+            "modelUsage":{}}),
+        )?;
+        self.finished = true;
+        Ok(())
+    }
+
+    /// A reply whose reported context is 241,240 tokens of a one-million window (GEN-73 CP6).
+    fn reply_over_the_floor(&self) -> Result<(), String> {
+        let model = if self.options.model == "haiku" {
+            "claude-haiku-5-5"
+        } else {
+            &self.options.model
+        };
+        text_start(&self.session)?;
+        stream(
+            &self.session,
+            json!({"type":"content_block_delta", "index":0,
+            "delta":{"type":"text_delta", "text":"world."}}),
+        )?;
+        send(
+            json!({"type":"assistant", "uuid":MESSAGE, "session_id":self.session, "parent_tool_use_id":null,
+            "message":{"id":MESSAGE,"role":"assistant","model":model,
+            "usage":{"input_tokens":1200,"cache_read_input_tokens":240000,"output_tokens":40},
+            "content":[{"type":"text","text":RESPONSE}]}}),
+        )?;
+        stream(
+            &self.session,
+            json!({"type":"content_block_stop", "index":0}),
+        )?;
+        stream(&self.session, json!({"type":"message_stop"}))?;
+        send(
+            json!({"type":"result", "subtype":"success", "uuid":RESULT, "session_id":self.session,
+            "duration_ms":1,"duration_api_ms":1,"num_turns":1,"total_cost_usd":0,
+            "is_error":false, "stop_reason":"end_turn", "terminal_reason":"completed",
+            "result":RESPONSE,"permission_denials":[],
+            "usage":{"input_tokens":1200,"output_tokens":40,
+                "cache_creation_input_tokens":0,"cache_read_input_tokens":240000},
+            "modelUsage":{(model):{"inputTokens":1200,"outputTokens":40,
+                "cacheReadInputTokens":240000,"cacheCreationInputTokens":0,"webSearchRequests":0,
+                "costUSD":0,"contextWindow":1000000,"maxOutputTokens":4096}}}),
+        )
+    }
+
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
         self.turn_wire(json!({"event":"prompt", "uuid":frame["uuid"]}))?;
         if self.settings_ack.is_some() {
@@ -913,33 +997,28 @@ impl Peer {
             return Ok(true);
         }
         match self.scenario {
+            // GEN-73 CP6: any other message is an ordinary reply whose context is over the
+            // 200,000-token floor, so the Session can go stale and compact before the next one.
+            Scenario::Compact if !prompt_text(frame).starts_with("/compact") => {
+                self.reply_over_the_floor()?;
+                self.finished = true;
+            }
             Scenario::Compact | Scenario::CompactFailed => {
                 send(
                     json!({"type":"system","subtype":"status","status":"compacting",
                     "session_id":self.session}),
                 )?;
-                if self.scenario == Scenario::Compact {
-                    send(json!({"type":"system","subtype":"status","status":null,
-                        "compact_result":"success","session_id":self.session}))?;
-                    send(
-                        json!({"type":"system","subtype":"compact_boundary","session_id":self.session,
-                        "compact_metadata":{"trigger":"manual","pre_tokens":29516,"post_tokens":9196,
-                            "duration_ms":8000}}),
-                    )?;
-                } else {
-                    send(json!({"type":"system","subtype":"status","status":null,
-                        "compact_result":"failed","compact_error":"Not enough messages to compact.",
-                        "session_id":self.session}))?;
+                // Touch `hold-compaction` to keep it running until `release-compaction`
+                // (or an interrupt with `terminal`) ends it.
+                if self.scenario == Scenario::Compact
+                    && self.directory.join("hold-compaction").exists()
+                {
+                    self.compaction_held = true;
+                    publish(&self.directory.join("compaction-started"), "")
+                        .map_err(|e| e.to_string())?;
+                    return Ok(true);
                 }
-                send(
-                    json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
-                    "duration_ms":8000,"duration_api_ms":8000,"num_turns":0,"total_cost_usd":0.01,
-                    "is_error":false,"terminal_reason":"completed","result":"","permission_denials":[],
-                    "usage":{"input_tokens":0,"output_tokens":0,
-                        "cache_creation_input_tokens":0,"cache_read_input_tokens":0},
-                    "modelUsage":{}}),
-                )?;
-                self.finished = true;
+                self.finish_compaction()?;
             }
             Scenario::UsageLimit | Scenario::UsageLimitNoReset
                 if !self.directory.join("limit-spent").exists() =>
@@ -1596,15 +1675,20 @@ impl Peer {
                                 "displayName":"Scripted model", "description":"Test fixture",
                                 "supportsEffort":true, "supportedEffortLevels":["low","medium","high","xhigh","max"]}));
                         }
+                        // GEN-75: a project Skill (when the workspace holds its folder), a
+                        // built-in command and a name the app hides; GEN-73: Claude Code's own
+                        // `/compact` in the compaction scenarios.
+                        let mut commands = vec![
+                            json!({"name":"fixture-review","description":"Review with the fixture checklist (project)","argumentHint":"[focus]"}),
+                            json!({"name":"context","description":"Show current context usage","argumentHint":"","builtin":true}),
+                            json!({"name":"model","description":"Set the AI model for Claude Code","argumentHint":"[model]","builtin":true}),
+                        ];
+                        if matches!(self.scenario, Scenario::Compact | Scenario::CompactFailed) {
+                            commands.push(json!({"name":"compact","description":"Clear conversation history but keep a summary in context","argumentHint":"<instructions>","builtin":true}));
+                        }
                         control_response(
                             id,
-                            // GEN-75: a project Skill (when the workspace holds its folder), a
-                            // built-in command and a name the app hides.
-                            json!({"commands":[
-                                {"name":"fixture-review","description":"Review with the fixture checklist (project)","argumentHint":"[focus]"},
-                                {"name":"context","description":"Show current context usage","argumentHint":"","builtin":true},
-                                {"name":"model","description":"Set the AI model for Claude Code","argumentHint":"[model]","builtin":true}
-                            ],"agents":[],
+                            json!({"commands":commands,"agents":[],
                             "models":models,
                             "current_permission_mode":if self.scenario == Scenario::ModeMismatch { "plan" } else { &self.options.permission_mode },
                             "account":{},"output_style":"default","available_output_styles":[],
@@ -1946,11 +2030,18 @@ impl Peer {
             result(&self.session, &self.options.model, "Request withdrawn")?;
             self.finished = true;
         }
+        if self.compaction_held
+            && !self.stopping
+            && self.directory.join("release-compaction").exists()
+        {
+            self.finish_compaction()?;
+        }
         if self.stopping
             && !self.finished
             && self.scenario != Scenario::InterruptNoTerminal
             && self.directory.join("terminal").exists()
         {
+            self.compaction_held = false;
             if let Some(mut foreground) = self.descendant.take() {
                 let _ = foreground.kill();
                 let _ = foreground.wait();
@@ -2110,6 +2201,7 @@ fn run() -> Result<(), String> {
         background_waking: false,
         descendant: None,
         agent_server: None,
+        compaction_held: false,
     };
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
