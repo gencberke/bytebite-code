@@ -18,6 +18,7 @@ use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::agent_delegate::{Delegation, delegated_parts};
 use super::agent_session_start::{caller_request_id, provider_unavailable};
 use super::delegated_tasks::{self, DelegatedTask};
+use super::delivery_push::from_child;
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::steering::{SteerInput, SteerTarget, notice_status};
 use super::{
@@ -81,7 +82,8 @@ impl Engine {
     /// for the provider's answer. The subscription comes first so that the
     /// answer cannot pass unseen between the commit and the wait. A steer
     /// into the caller's own Turn is not waited for: its provider may take
-    /// it only once this call has returned.
+    /// it only once this call has returned. Nor is a child's message to the
+    /// parent that delegated it.
     pub(super) async fn agent_send_message(
         &self,
         credential: &AcceptedCredential,
@@ -91,11 +93,20 @@ impl Engine {
         let closing = self.0.agent_credentials.closing();
         let (scope, hash) = (credential.scope.clone(), credential.hash);
         let engine = self.clone();
-        let reply = tokio::task::spawn_blocking(move || engine.send_now(&scope, &hash, send))
-            .await
-            .unwrap_or_else(|_| Err(endpoint_error()))?;
+        let (reply, report) = tokio::task::spawn_blocking(move || {
+            let reply = engine.send_now(&scope, &hash, send)?;
+            let report = engine.0.lock_state().is_ok_and(|state| {
+                from_child(&state, &reply.session_id, &scope.session_id, "", true).is_some()
+            });
+            Ok::<_, AgentCallFailure>((reply, report))
+        })
+        .await
+        .unwrap_or_else(|_| Err(endpoint_error()))?;
         // A replay reports the steer as it stands now (its first call waited).
-        if reply.replayed || reply.session_id == credential.scope.session_id {
+        // A child's report to its parent is not waited for either: a
+        // provider may read it only at its next step, and the child would
+        // stand still until then (34 s measured on Claude Code).
+        if reply.replayed || report || reply.session_id == credential.scope.session_id {
             return Ok(reply);
         }
         Ok(self.steer_answer(reply, events, closing).await)
@@ -561,7 +572,7 @@ impl Engine {
             None,
             vec![],
         );
-        let Some(effect) = effect.filter(|_| receipt.accepted) else {
+        let Some(mut effect) = effect.filter(|_| receipt.accepted) else {
             let error = receipt.error.unwrap_or_default();
             let obstacle = match state.admit_while_updating(&admission.provider_instance) {
                 Err(message) => Obstacle::ProviderUpdating(message),
@@ -575,6 +586,20 @@ impl Engine {
             };
             return Err(self.refusal(obstacle, &provider));
         };
+        // A child's message to its parent opens the Turn as written and
+        // reaches the provider as the app's text naming its task (D-79).
+        if let Effect::Start { request, .. } = &mut effect
+            && !request.compaction
+            && let Some(text) = from_child(
+                state,
+                &send.session_id,
+                &scope.session_id,
+                &send.message,
+                false,
+            )
+        {
+            request.text = text;
+        }
         let Effect::Start {
             launch, request, ..
         } = &effect
@@ -859,26 +884,15 @@ fn parent_of(state: &State, scope: &CallerScope) -> Result<String, AgentCallFail
         })
 }
 
-/// The steer a message goes in as. One a running child sends its own
-/// parent is the app's text for the provider, naming the task it comes
-/// from (D-79); any other is the literal text, as the user's steer is.
+/// The steer a message goes in as. One a child sends the parent that
+/// delegated it is the app's text for the provider, naming the task it
+/// comes from (D-79); any other is the literal text, as the user's steer is.
 fn child_message(state: &State, scope: &CallerScope, send: &SendMessageCall) -> SteerInput {
     let text = send.message.clone();
-    let task = state
-        .running_tasks
-        .id_of_child(&scope.session_id)
-        .zip(state.running_tasks.task_of_child(&scope.session_id))
-        .filter(|(_, task)| task.parent == send.session_id)
-        .zip(state.sessions.get(&scope.session_id));
-    match task {
-        Some(((task_id, _), child)) => SteerInput::ChildMessage {
-            provider_text: super::delivery_push::child_message_text(
-                task_id,
-                &child.summary.title,
-                &scope.session_id,
-                &text,
-            ),
+    match from_child(state, &send.session_id, &scope.session_id, &text, true) {
+        Some(provider_text) => SteerInput::ChildMessage {
             text,
+            provider_text,
         },
         None => SteerInput::Draft(text, vec![]),
     }

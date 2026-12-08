@@ -30,7 +30,7 @@ const LEAD: &str = "[ByteBite Code] A task you delegated has ended. This is not 
 const LEAD_SEVERAL: &str = "[ByteBite Code] Tasks you delegated have ended. This is not a message from the user. Go on with your work.";
 
 /// A pushed result longer than this many bytes is shortened.
-const MESSAGE_LEAD: &str = "[ByteBite Code] A task you delegated sent you a message while it works. This is not a message from the user.";
+const MESSAGE_LEAD: &str = "[ByteBite Code] A task you delegated sent you a message. This is not a message from the user, and it is not the task's result.";
 const PUSHED_RESULT_BYTES: usize = 4_000;
 /// The bytes of a shortened result's start and end that are pushed.
 const PUSHED_HEAD_BYTES: usize = 3_000;
@@ -92,17 +92,36 @@ fn cut(text: &str, whole: &str) -> Option<String> {
     ))
 }
 
-/// What a parent's provider receives for a message its running child
-/// `child` sent it (D-79): the app's own text naming the task, the message
-/// cut as a pushed result is, and how to reply.
-pub(super) fn child_message_text(task_id: &str, title: &str, child: &str, message: &str) -> String {
-    let whole = format!("read_session with session_id {child} shows all of it.");
+/// What `parent`'s provider receives for `message` when the Session
+/// `sender` that wrote it is a child `parent` delegated (D-79): the app's
+/// own text naming the child's task, the message cut as a pushed result
+/// is, and how to reply. `working` is a message read inside the parent's
+/// working Turn. None for any other sender, whose text goes as written.
+pub(super) fn from_child(
+    state: &State,
+    parent: &str,
+    sender: &str,
+    message: &str,
+    working: bool,
+) -> Option<String> {
+    let child = state.sessions.get(sender)?;
+    let lineage = child
+        .summary
+        .delegated_by
+        .as_ref()
+        .filter(|lineage| lineage.parent_session_id == parent)?;
+    let whole = format!("read_session with session_id {sender} shows all of it.");
     let message = cut(message, &whole).unwrap_or_else(|| message.to_string());
-    format!(
-        "{MESSAGE_LEAD}\nDelegated task {task_id} ({title}) says:\n{message}\nThe task is still \
-         running and its result comes when it ends. To reply, call send_message with session_id \
-         {child}. Go on with your work."
-    )
+    let go_on = if working {
+        " Go on with your work."
+    } else {
+        ""
+    };
+    Some(format!(
+        "{MESSAGE_LEAD}\nDelegated task {} ({}) says:\n{message}\nTo reply, call send_message \
+         with session_id {sender}.{go_on}",
+        lineage.task_id, child.summary.title
+    ))
 }
 
 /// Where a head of at most `limit` bytes ends: at the last line break

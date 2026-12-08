@@ -548,7 +548,45 @@ without `wait`, run `sleep 30`, then `task_wait` for the result.
   unconfirmed is offered no other: an adapter's 5 s receipt deadline
   would otherwise push the same entry again every 5 s.
 - **Not run:** a question (the three cases were approvals); OpenCode as
-  the parent.
+  the parent. Both ran in the tenth round.
+
+### Tenth round: a child used again, and a child that reports (verified live)
+
+Run in the headless suite on 2026-12-08, after both steps were built.
+
+| Case | Parent, child | Turn time | What happened |
+| --- | --- | --- | --- |
+| A second task on the same child | Codex, Claude Code | 17.7 s | `delegate` with `wait` told the child a code word; `send_message` to the child's Session returned a new `task_id` in 0.13 s; the child answered with the word in 1.2 s; one Turn, two child entries |
+| The same | Claude Code, Codex | 14.2 s | The child's second Turn took 1.0 s and read 17,920 of its 18,072 input tokens from the cache |
+| A report on the way | Codex, Claude Code | 53.9 s | The child sent `HALFWAY-3` to `parent`, slept 12 s and ended; the parent, in a 40 s command, read the report and then the result and named both; one Turn |
+| The same | Claude Code, Codex | 50.2 s | As above. Claude Code read the report at its tool boundary, wrote an answer, and went on in the same Turn when the result reached it |
+| A question pushed | Codex, Claude Code | 48.1 s | The child asked with `AskUserQuestion`; the parent answered with one `task_answer` naming the question and the option, no `task_status` first; one Turn |
+| An approval pushed | OpenCode, Claude Code | 43.4 s | One `task_answer` with `decision: allow`; one Turn. Every provider has now been the parent of a pushed Request |
+
+- **Reuse is the cheap follow-up.** The child's second Turn costs its
+  cached context and the new message, where a new child costs a first
+  request (about 18,000 uncached input tokens on Codex, 30,700 on Claude
+  Code) and the brief again.
+- **A report must not hold the child.** The first Claude Code run held
+  the child's `send_message` for 34 s: the call waited for the steer's
+  answer, and Claude Code reads a `next` frame only at its next tool
+  boundary, here the end of the parent's 40 s command. The child stood
+  still until then and its result came too late. The call now returns
+  `submitting` at once (4 ms in the rerun).
+- **A report that finds its parent idle looked like the user's message.**
+  In one run Claude Code refused the bare `sleep 40` and ended its Turn,
+  so the child's report started a Turn of its own with the bare text, and
+  the agent answered that it had "not received" the word from the task.
+  The started and the queued Turn now give the provider the same marked
+  text as the push; the rerun's agent named the report and said the
+  result had not come yet.
+- **One steer at a time.** While a report waits to be read on Claude
+  Code, a result that ends is pushed after it, not with it. Both are
+  read in the same Turn.
+- **Not run:** the `pending` list. It appears only for what a push could
+  not carry, and no real provider refused or lost a push in any run, so
+  no model has been shown it. A child's report on OpenCode and
+  Antigravity parents was not run either.
 
 ### What native flows let the agent choose
 
@@ -889,12 +927,13 @@ comparison above. Each gets its rules in the spec with its slice.
   queued behind a running child's Turn now belongs to its task: the task
   ends with the reply to it (before, it ended with the Turn before and the
   queued message's reply reached nobody).
-- **A child that reports on the way.** Built: a running child's
-  `send_message` steered into its parent's working Turn rides the same
-  push, as the app's text naming the task, giving progress no native flow
-  offers. A child at a narrower permission level than its parent is still
-  refused by the ceiling every sender meets, and a message that has to
-  queue starts a Turn with the literal text.
+- **A child that reports on the way.** Built: a child's `send_message`
+  to `parent` reaches its parent's provider as the app's text naming the
+  task, steered into the working Turn by the same push or opening a Turn,
+  and the call does not wait for the parent to read it (the tenth round).
+  It gives progress no native flow offers. A child at a narrower
+  permission level than its parent is still refused by the ceiling every
+  sender meets.
 - **Results by size.** Built: a result over 4,000 bytes is pushed as its
   first 3,000 and last 1,000 bytes around a line that names what was left
   out, and `task_status` returns the whole of it.

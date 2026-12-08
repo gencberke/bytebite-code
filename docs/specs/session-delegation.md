@@ -378,16 +378,19 @@ Rules:
 - A steer returns its receipt's status once the provider answers, within the
   call's 50 s bound, otherwise `submitting`; a steer into the caller's own
   Turn returns `submitting` at once, since its provider may take it only
-  after the call returns. `rejected` carries the provider's
+  after the call returns, and so does a child's message to its parent,
+  which would otherwise hold the child until the parent's provider reads
+  it. `rejected` carries the provider's
   reason and is not queued in its place; `uncertain` is never sent again by
   the app. Both stay in the target's history, as a user's steer does.
 - The recipient's provider receives the literal text only; the sender is the
   app's record, shown to the user (T3: `senderThreadId` is message metadata,
   and the ACP adapter sends `text`). Inferred: the recipient's agent knows who
-  wrote only if the text says so. One message differs (D-79): a running
-  child's message steered into its own parent's working Turn rides the
-  [push](#result-delivery), so the parent's agent reads it as the app's
-  text naming the task, not as the user's guidance.
+  wrote only if the text says so. One message differs (D-79): what a
+  delegated child sends the parent that delegated it reaches that parent's
+  provider as the app's text naming the task, steered into the working
+  Turn by the [push](#result-delivery) or opening a Turn, so the parent's
+  agent never reads it as the user's.
 - A message from the owning parent's agent to its own delegated child whose
   task has settled starts a new delegated task on the same child Session: a new
   child entry under the sender's working Turn and a delivery of its own; the
@@ -448,28 +451,38 @@ where the rules above leave a detail open:
   so its earlier receipts replay as before, and a `request_id` reused for
   another tool is a `request_conflict`. A replayed steer reports the steer's
   status as it stands at the replay, without waiting.
-- **A running child's message to its parent** (GEN-69, D-79;
-  `child_message`). When the caller is the child of a running task and the
-  target is that task's parent, a steered message reaches the parent's
-  provider as the app's own text, by the route a pushed result takes on
-  that provider (Codex `thread/inject_items`, Claude Code a synthetic
-  `next` frame), so it cuts nothing the parent's agent is writing:
-  `[ByteBite Code] A task you delegated sent you a message while it works.
-  This is not a message from the user.`, then `Delegated task <id>
-  (<title>) says:`, the message, and `The task is still running and its
-  result comes when it ends. To reply, call send_message with session_id
-  <child>. Go on with your work.` A message over 4,000 bytes is cut as a
-  pushed result is, its line naming `read_session` for the whole. The
-  chat records the child's own words as an agent's steer, with its
-  outcome and sender, as before. A child is never told its parent's id:
-  `send_message` takes `parent` as the `session_id` of the Session that
-  delegated the caller's task, and refuses it as `invalid_request` for a
-  caller that is no delegated child; the child's introduction names it
+- **A child's message to its parent** (GEN-69, D-79;
+  `delivery_push::from_child`). When the caller is a Session the target
+  delegated, the target's provider receives the app's own text in place of
+  the message as written: `[ByteBite Code] A task you delegated sent you a
+  message. This is not a message from the user, and it is not the task's
+  result.`, then `Delegated task <id> (<title>) says:`, the message, and
+  `To reply, call send_message with session_id <child>.`; the task is the
+  child's latest. A message over 4,000 bytes is cut as a pushed result is,
+  its line naming `read_session` for the whole. This holds on each way in:
+  - **Steered** into the parent's working Turn, it goes by the route a
+    pushed result takes on that provider (Codex `thread/inject_items`,
+    Claude Code a synthetic `next` frame), so it cuts nothing the parent's
+    agent is writing, and ends with `Go on with your work.` The call
+    returns `submitting` at once: Claude Code reads the frame at its next
+    tool boundary, and a call that waited for it held the child 34 s in
+    the live case. A parent's provider takes one steer at a time, so a
+    result that ends while a report still waits to be read is pushed after
+    it, in the same Turn.
+  - **Starting a Turn** on an idle parent, or **queued** behind a Turn
+    that takes no steering, the Turn opens in the chat with the child's
+    words and its provider receives the app's text. A message that is the
+    provider's compaction command is left as written.
+
+  The chat records the child's own words with their sender, as before. A
+  child is never told its parent's id: `send_message` takes `parent` as
+  the `session_id` of the Session that delegated the caller's task, and
+  refuses it as `invalid_request` for a caller that is no delegated child;
+  the child's introduction names it
   ([what an agent is told](#what-an-agent-is-told-about-where-it-runs)).
-  Not changed: the permission ceiling (a
-  child working at a narrower level than its parent is refused, as any
-  such sender), and a message that queues because the parent's Turn takes
-  no steering, which starts a Turn with the literal text.
+  Not changed: the permission ceiling (a child working at a narrower level
+  than its parent is refused, as any such sender), and a queued message of
+  a child that the user steers by hand, which goes as written.
 - **A new task on a settled child** (GEN-69; `follow_up_task`). The
   message that starts a Turn on the caller's own child, while no task of
   that child runs, commits the task with that Turn: the task record, its

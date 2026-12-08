@@ -9,12 +9,13 @@ use super::agent_messages_tests::send_call;
 use super::*;
 use crate::delegated_tasks::{DelegatedTask, DeliveryState};
 use sphyrna_contracts::agent_calls::{
-    AgentTaskDelivery, AgentTaskStatus, AgentTaskWait, DelegateCall, TaskWaitCall,
+    AgentDelivery, AgentTaskDelivery, AgentTaskStatus, AgentTaskWait, DelegateCall, TaskWaitCall,
 };
 use sphyrna_contracts::{QueuedMessage, SteerStatus};
 
 const LEAD: &str = "[ByteBite Code] A task you delegated has ended. This is not a message from the user. Go on with your work.";
 const REPEAT: &str = "This may repeat a result you already received.";
+const MESSAGE_LEAD: &str = "[ByteBite Code] A task you delegated sent you a message. This is not a message from the user, and it is not the task's result.";
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
     DelegateCall {
@@ -1150,13 +1151,14 @@ async fn a_running_childs_message_reaches_its_parent_as_the_apps_marked_text() {
         .await
         .unwrap();
     assert_eq!(sent.session_id, parent);
-    assert_eq!(sent.steer, Some(SteerStatus::Applied));
+    // The child is not held until its parent's provider has read it.
+    assert_eq!(sent.steer, Some(SteerStatus::Submitting));
+    fixture.until_pushes(1).await;
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Applied)).await;
     assert_eq!(
         fixture.pushes(),
         [format!(
-            "[ByteBite Code] A task you delegated sent you a message while it works. This is \
-             not a message from the user.\nDelegated task {} (Child) says:\nHalfway: two of \
-             four done.\nThe task is still running and its result comes when it ends. To \
+            "{MESSAGE_LEAD}\nDelegated task {} (Child) says:\nHalfway: two of four done.\nTo \
              reply, call send_message with session_id {}. Go on with your work.",
             task.task_id, task.session_id
         )]
@@ -1216,6 +1218,7 @@ async fn a_long_message_from_a_child_is_pushed_shortened() {
         .send(&child, send_call(&parent, &long, None))
         .await
         .unwrap();
+    fixture.until_pushes(1).await;
     let pushed = &fixture.pushes()[0];
     assert!(pushed.len() < 4_700, "{}", pushed.len());
     assert!(pushed.contains("says:\nstart xxx"));
@@ -1223,5 +1226,59 @@ async fn a_long_message_from_a_child_is_pushed_shortened() {
         "bytes left out. read_session with session_id {} shows all of it.]",
         task.session_id
     )));
-    assert!(pushed.contains("xxx end\nThe task is still running"));
+    assert!(pushed.contains("xxx end\nTo reply, call send_message"));
+}
+
+/// A child's message that cannot be read in a working Turn is marked the
+/// same way: queued behind a Turn that takes no steering, and starting a
+/// Turn on an idle parent, the provider receives the app's text naming the
+/// task while the Turn opens with the child's own words.
+#[tokio::test]
+async fn a_childs_message_that_starts_a_turn_names_its_task_to_the_provider() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let child = fixture.script.token("hold:child");
+    let marked = |message: &str| {
+        format!(
+            "{MESSAGE_LEAD}\nDelegated task {} (Child) says:\n{message}\nTo reply, call \
+             send_message with session_id {}.",
+            task.task_id, task.session_id
+        )
+    };
+
+    let queued = fixture
+        .send(&child, send_call("parent", "First report.", None))
+        .await
+        .unwrap();
+    assert_eq!(queued.delivery, AgentDelivery::Queued);
+    fixture.script.release("hold:parent");
+    fixture.received_all(&[&marked("First report.")]).await;
+    fixture.settled(&parent, 1).await;
+
+    let started = fixture
+        .send(&child, send_call("parent", "Second report.", None))
+        .await
+        .unwrap();
+    assert_eq!(started.delivery, AgentDelivery::Started);
+    fixture.received_all(&[&marked("Second report.")]).await;
+    fixture.settled(&parent, 2).await;
+
+    let shown: Vec<_> = fixture
+        .saved_items(&parent)
+        .into_iter()
+        .filter(|item| item.sender_session_id.as_deref() == Some(task.session_id.as_str()))
+        .map(|item| (item.kind, item.text))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (ItemKind::UserMessage, "First report.".to_string()),
+            (ItemKind::UserMessage, "Second report.".to_string())
+        ]
+    );
 }

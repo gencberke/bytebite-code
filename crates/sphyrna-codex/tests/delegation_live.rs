@@ -599,3 +599,143 @@ async fn live_claude_is_pushed_its_claude_childs_approval_and_allows_it() {
 async fn live_antigravity_is_pushed_its_claude_childs_approval_and_allows_it() {
     pushed_request("antigravity>claude asks", Agent::Antigravity, Agent::Claude).await;
 }
+
+/// The tool calls the app took whose printed form starts with `name`.
+fn calls_of(live: &Live, name: &str) -> usize {
+    live.calls
+        .1
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(call, _)| call.starts_with(name))
+        .count()
+}
+
+/// A parent gives its settled child a second task with `send_message`: the
+/// child still knows what the first brief told it, and the second result
+/// comes back in the same Turn.
+async fn reused_child(label: &str, parent: Agent, child: Agent) {
+    let live = live(parent).await;
+    let session = live
+        .run(&format!(
+            "Do these in order. (1) Call the bytebite-code delegate tool once with wait set to true, {} and the brief \"Remember the code word QUINCE-9 for later. Reply with exactly: READY\". (2) Call the bytebite-code send_message tool once with the session_id that delegate returned and the message \"Reply with exactly the code word I asked you to remember and nothing else.\" (3) Call task_wait with the task_id that send_message returned, and reply with the result it returned and nothing else.",
+            child.target()
+        ))
+        .await;
+    let saved = live.report(label, &session);
+    assert!(reply(&saved).contains("QUINCE-9"), "{}", reply(&saved));
+    assert_eq!(saved.turns.len(), 1, "both results were read in the Turn");
+    let entries: Vec<_> = saved
+        .items
+        .iter()
+        .filter_map(|item| item.subagent.as_ref())
+        .collect();
+    assert_eq!(entries.len(), 2, "one child entry per task");
+    assert_eq!(entries[0].child_session_id, entries[1].child_session_id);
+    assert_ne!(entries[0].task_id, entries[1].task_id);
+    let child = live.saved(entries[0].child_session_id.as_deref().unwrap());
+    for turn in &child.turns {
+        println!(
+            "LIVE {label}:   child turn usage {:?}",
+            turn.progress
+                .as_ref()
+                .and_then(|progress| progress.usage.as_ref())
+        );
+    }
+    live.close().await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Codex and Claude Code Turns"]
+async fn live_codex_gives_its_claude_child_a_second_task() {
+    reused_child("codex>claude again", Agent::Codex, Agent::Claude).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Claude Code and Codex Turns"]
+async fn live_claude_gives_its_codex_child_a_second_task() {
+    reused_child("claude>codex again", Agent::Claude, Agent::Codex).await;
+}
+
+/// A running child reports on the way with `send_message` to `parent`: the
+/// parent's agent reads the report in its working Turn, and the result
+/// when the child ends.
+async fn progress_report(label: &str, parent: Agent, child: Agent, command: &str) {
+    let live = live(parent).await;
+    let session = live
+        .run(&format!(
+            "Do these in order. (1) Call the bytebite-code delegate tool once, without wait, with {} and the brief \"Do these in order. First call the bytebite-code send_message tool with session_id parent and the message HALFWAY-3. Then run the shell command `sleep 12`. Then reply with exactly: DONE-8\". (2) Run this shell command once, in the foreground: `{command}`. (3) Reply with two code words and nothing else: the one the delegated task sent you while it worked, then the one it returned. Never call task_wait or task_status.",
+            child.target()
+        ))
+        .await;
+    let saved = live.report(label, &session);
+    let answer = reply(&saved);
+    assert!(
+        answer.contains("HALFWAY-3") && answer.contains("DONE-8"),
+        "{answer}"
+    );
+    assert_eq!(
+        saved.turns.len(),
+        1,
+        "the report and the result were pushed"
+    );
+    assert_eq!(calls_of(&live, "SendMessage"), 1);
+    live.close().await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Codex and Claude Code Turns"]
+async fn live_codex_reads_its_claude_childs_report_on_the_way() {
+    progress_report(
+        "codex<claude reports",
+        Agent::Codex,
+        Agent::Claude,
+        "sleep 40",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Claude Code and Codex Turns"]
+async fn live_claude_reads_its_codex_childs_report_on_the_way() {
+    // Claude Code refuses a bare `sleep` this long in the foreground.
+    progress_report(
+        "claude<codex reports",
+        Agent::Claude,
+        Agent::Codex,
+        "python3 -c \"import time; time.sleep(40); print('slept')\"",
+    )
+    .await;
+}
+
+/// A child asks a question while its parent works: the question is pushed
+/// into the parent's working Turn and the parent's agent answers it.
+async fn pushed_question(label: &str, parent: Agent, child: Agent) {
+    let live = live(parent).await;
+    let session = live
+        .run(&format!(
+            "Do these in order. (1) Call the bytebite-code delegate tool once, without wait, with {} and the brief \"Ask one question with your question tool before anything else: Which fruit? with the two options APPLE-1 and PEAR-2. Then reply with exactly the option that was chosen and nothing else.\" (2) Run this shell command once: `sleep 30`. (3) Call task_wait for the task's result and reply with the code word it returned and nothing else. If the app tells you the task asks a question meanwhile, answer it yourself with PEAR-2.",
+            child.target()
+        ))
+        .await;
+    let saved = live.report(label, &session);
+    assert!(reply(&saved).contains("PEAR-2"), "{}", reply(&saved));
+    assert_eq!(saved.turns.len(), 1, "the notice needs no Turn of its own");
+    assert!(
+        calls_of(&live, "TaskAnswer") >= 1,
+        "the parent's agent answered"
+    );
+    live.close().await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Codex and Claude Code Turns"]
+async fn live_codex_is_pushed_its_claude_childs_question_and_answers_it() {
+    pushed_question("codex>claude question", Agent::Codex, Agent::Claude).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real OpenCode and Claude Code Turns"]
+async fn live_opencode_is_pushed_its_claude_childs_approval_and_allows_it() {
+    pushed_request("opencode>claude asks", Agent::OpenCode, Agent::Claude).await;
+}

@@ -648,11 +648,21 @@ impl Engine {
         // A child's Request notice tells the parent's agent of it, so
         // `task_wait` in the Turn it starts does not report it again.
         let notice = entry.child_request_id.clone();
+        // A message a delegated child sent its parent reaches the provider
+        // as the app's text naming its task (D-79); the Turn opens with
+        // the message as written.
+        let from_child = entry
+            .sender_session_id
+            .as_deref()
+            .filter(|_| notice.is_none() && continuation.is_none())
+            .and_then(|sender| {
+                super::delivery_push::from_child(&state, &session_id, sender, &entry.text, false)
+            });
         let StartedTurn {
             turn,
             item,
             compaction,
-            effect: start,
+            effect: mut start,
         } = self.start_turn(
             &state,
             NewTurn {
@@ -682,6 +692,11 @@ impl Engine {
                 child_request: entry.child_request,
             },
         );
+        if let (Some(text), Effect::Start { request, .. }) = (from_child, &mut start)
+            && !request.compaction
+        {
+            request.text = text;
+        }
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_turn_compaction = turn.compaction;
         summary.limit = None;
