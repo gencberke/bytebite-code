@@ -812,6 +812,22 @@ export const DOMAINS = [
   },
 
   {
+    id: 'resource-usage-and-keep-awake',
+    title: 'Resource Usage & Keep Awake',
+    spec: 'docs/specs/resource-usage-and-keep-awake.md',
+    description:
+      "The status bar's resource readout, sampled only while shown, and Keep awake's On, Agent and Off modes with the host's sleep assertion (GEN-44).",
+    tags: ['usage', 'settings'],
+    appTests: [],
+    componentTests: ['apps/desktop/tests/resource-usage.test.tsx', 'apps/desktop/tests/keep-awake.test.tsx'],
+    toolingTests: [],
+    engineSuites: [],
+    nativeCases: [],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
     id: 'tooling-and-boundaries',
     title: 'Architecture Boundaries, Contracts & Test Tooling',
     spec: 'docs/architecture.md',
