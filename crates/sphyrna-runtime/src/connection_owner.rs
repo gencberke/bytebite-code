@@ -441,6 +441,54 @@ mod tests {
         assert!(walk(process(1), |candidate| candidate == holder, tree));
     }
 
+    /// A parent chain longer than [`DESCENDANT_DEPTH`], or one that lists a
+    /// process below itself again (a cycle the kernel's unique IDs rule out,
+    /// held to anyway), ends the walk within its bounds: one process per
+    /// level, the root and [`DESCENDANT_DEPTH`] levels below it, and a holder
+    /// past the last level is not found.
+    #[test]
+    fn a_long_or_cyclic_chain_ends_within_the_depth() {
+        let process = |pid: u32| RootProcess {
+            pid,
+            unique_id: u64::from(pid),
+        };
+        let mut inspected = 0;
+        let chain = |parent: RootProcess, limit: usize| {
+            vec![process(parent.pid + 1)]
+                .into_iter()
+                .take(limit)
+                .collect()
+        };
+        let past_the_depth = process(1 + DESCENDANT_DEPTH as u32 + 1);
+        let found = walk(
+            process(1),
+            |candidate| {
+                inspected += 1;
+                candidate == past_the_depth
+            },
+            chain,
+        );
+        assert!(!found);
+        assert_eq!(inspected, DESCENDANT_DEPTH + 1);
+
+        let (mut inspected, mut listings) = (0, 0);
+        let found = walk(
+            process(1),
+            |_| {
+                inspected += 1;
+                false
+            },
+            |parent, limit| {
+                listings += 1;
+                // The process is listed as its own child, and its parent with it.
+                vec![parent, process(1)].into_iter().take(limit).collect()
+            },
+        );
+        assert!(!found);
+        assert!(inspected <= PROCESSES_INSPECTED, "{inspected}");
+        assert!(listings < PROCESSES_INSPECTED, "{listings}");
+    }
+
     /// A provider started through a wrapper that does not `exec` it, such as
     /// an npm shim or a shell script, holds its connection below the root.
     #[test]
