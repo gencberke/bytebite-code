@@ -85,6 +85,8 @@ import {
   delegationStates
 } from './delegated-tasks.mjs'
 import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
+import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
+import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
 import { usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
@@ -225,7 +227,12 @@ const regions = {
   restartOffer: '[data-slot="history-recovery"] [data-slot="toned-notice"]',
   restartFixture: '[data-fixture-root] [data-slot="toned-notice"]',
   editedLineOpen: '[data-slot="turn-changes-line"][data-state$="open"]',
-  editedTooltip: '[data-slot="tooltip-content"]'
+  editedTooltip: '[data-slot="tooltip-content"]',
+  // Settings → General's Sessions group, which holds "Compact idle sessions" (GEN-73).
+  sessionsGroup: 'section[aria-label="Sessions"]',
+  // The status bar's open resource popover and Keep awake menu (GEN-44).
+  statusPopover: '[data-slot="popover-content"][data-state="open"]',
+  statusMenu: '[role="menu"][data-state="open"]'
 }
 
 async function settle(browser) {
@@ -906,6 +913,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         (selection === 'delegation' ? delegationComparison : undefined) ??
         (selection === 'delegation-archive' ? delegationArchiveComparison : undefined) ??
         (selection === 'opencode' ? openCodeComparison : undefined) ??
+        (selection === 'compaction' ? compactionComparison : undefined) ??
+        (selection === 'keep-awake' || selection === 'resources'
+          ? statusBarComparison(app.result.captures, app.result)
+          : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1274,18 +1285,23 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       },
       prepareM2Parity
     )
-  // GEN-69 and GEN-302 on the assembled app; each writes its pending fixture pairs.
+  // GEN-69, GEN-302, GEN-73 and GEN-44 on the assembled app; each writes its fixture pairs.
   for (const [id, states, App] of [
     ['delegation', delegationStates, DelegationApp],
     ['delegation-archive', delegationArchiveStates, DelegationApp],
-    ['opencode', openCodeStates, OpenCodeApp]
+    ['opencode', openCodeStates, OpenCodeApp],
+    // GEN-73 CP6, GEN-44 KA2 and RU3.
+    ['compaction', compactionStates, CompactionApp],
+    ['keep-awake', keepAwakeStates, StatusBarApp],
+    ['resources', resourceStates, StatusBarApp]
   ])
     if (only === id)
       await scenario(
         id,
         'ordinary',
         async (app) => {
-          await states(app, { shot, openMenu })
+          // A relaunched window opens at its configured size; captures need the parity viewport.
+          await states(app, { shot, openMenu, frame: () => viewport(app.browser, VIEWPORT.width, VIEWPORT.height) })
           await captureFixtures(app, id)
           assert.deepEqual(app.result.missingPairs ?? [], [])
         },
