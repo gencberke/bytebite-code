@@ -1329,3 +1329,58 @@ async fn a_long_brief_is_cut_on_its_entry_and_an_older_one_as_history_opens() {
         state.storage
     );
 }
+
+/// A settled child deleted before its result reaches the parent: with the
+/// owner's depth 1 this is what a deleted "middle" child can still be, a
+/// child gone while its task, its entry and its delivery remain. The task
+/// and the parent's line keep the result, and it is delivered once (spec,
+/// "The child is deleted"). The relaunch releases the child's runtime, as
+/// a Session holding one cannot be deleted.
+#[tokio::test]
+async fn a_deleted_settled_child_still_delivers_its_result_once() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("quick", "Quick"))
+        .await
+        .unwrap();
+    fixture
+        .until_delivery(&parent, &task.task_id, DeliveryState::Queued)
+        .await;
+    let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+    fixture.accept(Command::DeleteSession {
+        command_id: id(),
+        session_id: task.session_id.clone(),
+        remove_worktree: false,
+    });
+    assert!(
+        fixture
+            .engine
+            .read_session_control(&task.session_id)
+            .is_err()
+    );
+    let kept = fixture.task(&parent, &task.task_id);
+    assert_eq!(
+        (kept.state, kept.delivery, kept.result.as_deref()),
+        (
+            TaskState::Completed,
+            DeliveryState::Queued,
+            Some("reply to quick")
+        )
+    );
+    assert_eq!(
+        fixture.entries(&parent).pop().unwrap().1.result.as_deref(),
+        Some("reply to quick")
+    );
+    fixture.resume(&parent);
+    fixture
+        .until_delivery(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+    fixture.settled(&parent, 1).await;
+    let delivered = fixture.delivery_prompts();
+    assert_eq!(delivered.len(), 1, "{delivered:?}");
+    assert!(delivered[0].contains("reply to quick"), "{delivered:?}");
+}
