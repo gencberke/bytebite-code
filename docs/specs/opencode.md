@@ -583,6 +583,22 @@ already held the cached reads, the second Turn's input would be 111 against
 8064 cached reads, so `inputTokens` leaves cached reads out, as read from
 the bundle.
 
+OL1 and OL2 again after the endpoint and command slices (2026-12-08, once,
+from a staged test binary; the case now serves the app's endpoint): replies
+`one`, `two` and, after a new engine loaded the same conversation, `three`,
+all Completed. Each `opencode acp` process (one before the restart, a new one
+after) connected to the endpoint with its entry and was admitted four times;
+the log holds no credential. The conversation was deleted afterwards. An
+earlier attempt the same night stopped at the relaunch because the test's own
+endpoint handler still held the old engine; its conversation was not deleted.
+
+Delegation live (GEN-69, 2026-12-08, `pnpm test:codex:live --built --case
+DL1`): a Codex parent (GPT-6 Luna, medium, Full access) called `delegate` on
+the first ask; the OpenCode child `Bird probe` on the free model at `low`
+showed in the parent's chat, completed with `pelican`, was delivered once and
+the parent replied `pelican`. The child's OpenCode conversation stays in
+OpenCode's own list.
+
 ## Owner decisions
 
 Settled by the owner on 2026-12-06 (D-74), each as recommended:
