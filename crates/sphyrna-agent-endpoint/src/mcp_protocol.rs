@@ -66,8 +66,18 @@ pub(crate) async fn respond<H: AgentCallHandler>(
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
         "tools/call" => Ok(match (tool, answer) {
-            (Some(Ok(_)), Ok(Some(reply))) => {
-                let content = serde_json::to_value(reply).unwrap_or(Value::Null);
+            (Some(Ok(call)), Ok(Some(reply))) => {
+                let mut content = serde_json::to_value(reply).unwrap_or(Value::Null);
+                // `task_wait` reports what waits itself.
+                if !matches!(call, AgentCall::TaskWait(_))
+                    && let Some(pending) = handler.pending(caller).await
+                    && let Some(fields) = content.as_object_mut()
+                {
+                    fields.insert(
+                        "pending".into(),
+                        serde_json::to_value(pending).unwrap_or(Value::Null),
+                    );
+                }
                 tool_result(content, false)
             }
             (Some(Err(error)), _) | (_, Err(error)) => tool_result(json!({ "error": error }), true),

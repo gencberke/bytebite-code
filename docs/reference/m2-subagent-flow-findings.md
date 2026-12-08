@@ -853,8 +853,9 @@ Run before the slice they gate. None changes the app.
    checked on the engine with a real store and live on Codex, Claude Code
    and Antigravity parents (the ninth round).
 7. **The chat lines** per event: variants, the owner's choice, then build.
-8. **Waiting:** built on 2026-12-08, apart from the `pending` list on
-   every reply: the call length per provider (Codex 280 s, Claude Code
+8. **Waiting:** built on 2026-12-08, the `pending` list on every reply
+   included (what a push could not carry is named in the next tool reply
+   and `task_wait` returns it at once): the call length per provider (Codex 280 s, Claude Code
    240 s, OpenCode 240 s, Antigravity 170 s), `delegate` with `wait`,
    `task_wait` with `all`, a pushed result shortened to its head and tail,
    and a task's result returned whole to the agent that asks for it. The
@@ -877,9 +878,10 @@ comparison above. Each gets its rules in the spec with its slice.
   Code's `mode: "wait"`). Several children still take `delegate` without
   it and one `task_wait` with `all`: a provider that runs tool calls one
   at a time would run waiting calls in turn.
-- **What a timed-out wait says.** `task_wait` returning `timed_out` could
-  carry each running child's latest work title, so the parent can tell a
-  working child from a stuck one without `read_session`.
+- **What a timed-out wait says.** Built: every running entry of
+  `task_wait` and `task_status` carries `activity`, the work the child
+  shows now, and `idle_seconds`, so the parent can tell a working child
+  from a stuck one without `read_session`.
 - **Reusing a child.** A follow-up to a settled child keeps its context,
   which is cheaper than briefing a new one; `delegate`'s text can say so.
 - **A child that reports on the way.** A child's `send_message` to its

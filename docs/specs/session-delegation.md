@@ -446,7 +446,7 @@ where the rules above leave a detail open:
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `next` as `delegate`'s. |
+| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `activity`, `idle_seconds` and `next` as `delegate`'s. |
 | `task_cancel` | `task_id` | `task_id` and the task's `status` after the call. |
 
 Rules (T3 `task_status`, `task_cancel`):
@@ -478,6 +478,37 @@ As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
   answered, as many as fit in the result's 16 KiB after its fixed part;
   `open_requests` still counts them all. Each text in it is cut at 500
   characters.
+- **A running task's signs** (D-79, so a parent tells a working child from
+  a stuck one without `read_session`; a provider's own subagent shows its
+  parent nothing while it runs): `activity` is the work the child shows
+  now, as its entry in the parent's chat reports it (the command or tool
+  it runs), cut at 500 characters and absent when the entry is no longer
+  in memory or the child has shown no work; `idle_seconds` is the time
+  since anything last happened in the child. `task_wait` carries both on
+  each running entry, also in a reply that timed out.
+
+### What waits, in every reply
+
+D-79's third route, for what a push could not carry: a Turn that takes no
+steering, or one whose push its provider refused or never confirmed. Until
+the Turn ends, the agent would not learn that a task ended or that a child
+asks.
+
+- **Where.** The reply of any tool of the endpoint but `task_wait`, which
+  reports them itself, carries `pending` when something waits: a refusal
+  never does.
+- **What.** `ended_task_ids`, the tasks of the caller's delivery entries
+  still queued, and `asking_task_ids`, the running tasks whose child has
+  an open Request the caller's agent was not yet told of, each list at most
+  eight and absent when empty; and `next`: "Call task_wait: it returns
+  these at once." An entry being pushed now is left out.
+- **It tells and acknowledges nothing.** Naming a task here neither
+  delivers its result nor counts its Request as told: `task_wait` does
+  both when the agent calls it, and returns at once.
+- As built (`crates/sphyrna-engine/src/agent_pending.rs`, added by the
+  endpoint after the call's answer): read from the caller's queue in
+  memory under one more hold of the engine lock; a caller with nothing
+  waiting gets no field.
 
 ### `task_answer`
 

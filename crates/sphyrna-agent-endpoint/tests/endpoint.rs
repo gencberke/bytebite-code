@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
     AgentAdmissionReason, AgentCall, AgentCallError, AgentCallFailure, AgentCaller,
-    AgentCapabilities, AgentDecision, AgentDelegationLimits, AgentErrorCode, AgentQuestionAnswer,
-    AgentReply, AgentSendMode, AgentTaskRole, TaskAnswerCall, TaskWaitCall, WaitCall,
+    AgentCapabilities, AgentDecision, AgentDelegationLimits, AgentErrorCode, AgentPending,
+    AgentQuestionAnswer, AgentReply, AgentSendMode, AgentTaskRole, TaskAnswerCall, TaskWaitCall,
+    WaitCall,
 };
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -117,6 +118,14 @@ impl AgentCallHandler for Handler {
 
     async fn introduction(&self, token: &String) -> Option<String> {
         (token == SECOND).then(|| "You are session-second.".to_string())
+    }
+
+    async fn pending(&self, token: &String) -> Option<AgentPending> {
+        (token == SECOND).then(|| AgentPending {
+            ended_task_ids: vec!["task-ended".into()],
+            asking_task_ids: vec![],
+            next: "Call task_wait: it returns these at once.".into(),
+        })
     }
 }
 
@@ -662,6 +671,37 @@ async fn two_credentials_are_answered_as_two_callers() {
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(text, result["structuredContent"]);
     }
+}
+
+/// What waits for a caller's agent rides in the reply of any tool but
+/// `task_wait`, which reports it itself, and never in a refusal.
+#[tokio::test]
+async fn a_tools_reply_names_what_waits_for_its_caller() {
+    let running = start(Handler::default());
+    let pending = |reply: Option<Value>| {
+        reply.unwrap()["result"]["structuredContent"]
+            .get("pending")
+            .cloned()
+    };
+    let (_, _, reply) = running.rpc(FIRST, call(1, "capabilities")).await;
+    assert_eq!(pending(reply), None);
+    let (_, _, reply) = running.rpc(SECOND, call(1, "capabilities")).await;
+    let result = reply.clone().unwrap()["result"].clone();
+    assert_eq!(
+        pending(reply),
+        Some(json!({"ended_task_ids": ["task-ended"],
+                    "next": "Call task_wait: it returns these at once."}))
+    );
+    let text: Value = serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text, result["structuredContent"]);
+    let (_, _, reply) = running.rpc(SECOND, call(2, "task_wait")).await;
+    assert_eq!(pending(reply), None);
+    let refused = json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "wait", "arguments": {"session_id": "session_not_found"}}});
+    let (_, _, reply) = running.rpc(SECOND, refused).await;
+    let result = &reply.unwrap()["result"];
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["structuredContent"].get("pending"), None);
 }
 
 #[tokio::test]

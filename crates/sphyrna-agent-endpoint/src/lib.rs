@@ -10,7 +10,7 @@ mod request_checks;
 pub use listener::{AgentEndpoint, EndpointLimits};
 
 use async_trait::async_trait;
-use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
+use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentPending, AgentReply};
 use std::net::SocketAddr;
 
 /// Where credentials are accepted and calls answered.
@@ -47,6 +47,12 @@ pub trait AgentCallHandler: Send + Sync + 'static {
     /// server's `instructions` when it initializes. Short: the provider
     /// keeps it in the model's context.
     async fn introduction(&self, _caller: &Self::Caller) -> Option<String> {
+        None
+    }
+
+    /// What waits for the caller's agent besides the reply it asked for,
+    /// added to a tool's reply as `pending`; none when nothing does.
+    async fn pending(&self, _caller: &Self::Caller) -> Option<AgentPending> {
         None
     }
 }

@@ -4,6 +4,7 @@ mod agent_credentials;
 mod agent_delegate;
 mod agent_introduction;
 mod agent_messages;
+mod agent_pending;
 mod agent_session_start;
 mod agent_task_requests;
 mod agent_task_wait;

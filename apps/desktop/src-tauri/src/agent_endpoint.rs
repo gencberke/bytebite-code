@@ -33,6 +33,13 @@ impl AgentCallHandler for EngineCalls {
     async fn introduction(&self, caller: &AcceptedCredential) -> Option<String> {
         self.0.agent_introduction(caller).await
     }
+
+    async fn pending(
+        &self,
+        caller: &AcceptedCredential,
+    ) -> Option<sphyrna_contracts::agent_calls::AgentPending> {
+        self.0.agent_pending(caller).await
+    }
 }
 
 impl AgentEndpointHost {

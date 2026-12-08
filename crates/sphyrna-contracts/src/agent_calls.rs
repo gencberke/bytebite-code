@@ -550,10 +550,32 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub result_truncated: bool,
     pub delivery: AgentTaskDelivery,
+    /// While the task runs: the work its child shows now, such as the
+    /// command it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    /// While the task runs: the seconds since its child last did anything,
+    /// which tells a working child from a stuck one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_seconds: Option<u32>,
     /// What the agent does next, while the task runs or its result is
     /// being pushed into the caller's Turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+}
+
+/// What waits for the caller's agent besides the reply it asked for (GEN-69,
+/// D-79): ended tasks whose result it has not read, and running tasks whose
+/// child asks something it was not shown, when neither could be pushed into
+/// its working Turn. Added to a tool's reply as `pending`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentPending {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended_task_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asking_task_ids: Vec<String>,
+    /// What the agent does about them.
+    pub next: String,
 }
 
 /// An open Request in a delegated task's child Session, with what the

@@ -485,6 +485,79 @@ async fn a_push_cut_by_an_unexpected_restart_is_delivered_again_marked() {
     );
 }
 
+impl Fixture {
+    /// What the endpoint would add to a tool's reply for `token`'s agent.
+    async fn pending(&self, token: &str) -> Option<sphyrna_contracts::agent_calls::AgentPending> {
+        let accepted = self
+            .engine
+            .accept_agent_credential(token, self.endpoint.connect())
+            .await
+            .unwrap();
+        self.engine.agent_pending(&accepted).await
+    }
+}
+
+/// What could not be pushed is named in a tool's reply, so the agent need
+/// not wait for its Turn's end: an ended task after a refused push, and a
+/// task whose child asks in a Turn that takes no steering. A `task_wait`
+/// then returns both at once, and nothing is left to name.
+#[tokio::test]
+async fn what_could_not_be_pushed_is_named_for_the_next_tool_reply() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable-refusing parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    assert_eq!(fixture.pending(&token).await, None);
+    let ended = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:child");
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Rejected)).await;
+    // The refusal closed this Turn to pushes: the notice only waits.
+    let asking = fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+    fixture.asks(&asking.session_id).await;
+    until(|| fixture.request_notices(&parent).len() == 1).await;
+
+    let pending = fixture.pending(&token).await.expect("something waits");
+    assert_eq!(pending.ended_task_ids, std::slice::from_ref(&ended.task_id));
+    assert_eq!(
+        pending.asking_task_ids,
+        std::slice::from_ref(&asking.task_id)
+    );
+    assert_eq!(pending.next, "Call task_wait: it returns these at once.");
+    assert_eq!(fixture.pushes().len(), 1);
+
+    let waited = fixture.wait_for_tasks(&token, None, 5).await;
+    assert!(!waited.timed_out, "{waited:?}");
+    assert_eq!(waited.tasks.len(), 2, "{waited:?}");
+    assert_eq!(fixture.pending(&token).await, None);
+}
+
+/// A running task's entry tells a working child from a stuck one: the work
+/// its child shows now and how long the child has been quiet.
+#[tokio::test]
+async fn a_running_task_reports_its_childs_work_and_quiet_time() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:asking child", "Asking child"))
+        .await
+        .unwrap();
+    fixture.asks(&task.session_id).await;
+    let status = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert_eq!(status.activity.as_deref(), Some("Read src/lib.rs"));
+    assert!(
+        status.idle_seconds.is_some_and(|idle| idle < 5),
+        "{status:?}"
+    );
+    let _ = parent;
+}
+
 /// A provider that answers a push as unconfirmed while its Turn still
 /// works, as an adapter's receipt deadline does: the entry is marked and
 /// kept, and that Turn is pushed nothing more, neither this entry again nor

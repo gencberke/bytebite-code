@@ -26,6 +26,29 @@ use std::collections::HashSet;
 /// in place of the result (GEN-69, D-79).
 pub(super) const PUSHING: &str = "Its result is being delivered to you in this Turn.";
 
+/// What a running task's child shows now, for a parent that cannot see
+/// it: its latest work, as its entry in the parent's chat reports it, and
+/// the seconds since anything happened in it. The work is read from the
+/// live entry only; an entry no longer in memory reports none.
+fn running_signs(state: &State, task: &DelegatedTask) -> (Option<String>, Option<u32>) {
+    let activity = state
+        .sessions
+        .get(&task.parent_session_id)
+        .and_then(|parent| {
+            parent
+                .items
+                .get(&task.entry_item_id)
+                .and_then(|index| parent.detail.items.get(*index))
+        })
+        .and_then(|entry| entry.subagent.as_ref()?.progress.as_deref())
+        .map(|progress| cut(progress, LABEL_CHARACTERS, LABEL_BYTES).0);
+    let idle_seconds = state.sessions.get(&task.child_session_id).map(|child| {
+        let idle = (super::now() - child.summary.last_activity_at_ms).max(0.0) / 1000.0;
+        idle.min(f64::from(u32::MAX)) as u32
+    });
+    (activity, idle_seconds)
+}
+
 impl Engine {
     /// `task_status`: the task and, once it settled, its outcome. A settled
     /// result whose delivery has not started is acknowledged in the same
@@ -101,8 +124,13 @@ impl Engine {
             result: None,
             result_truncated: false,
             delivery: delivery(task.delivery),
+            activity: None,
+            idle_seconds: None,
             next: if pushing { Some(PUSHING.into()) } else { next },
         };
+        if task.state == TaskState::Running {
+            (reply.activity, reply.idle_seconds) = running_signs(state, &task);
+        }
         // A running task has no result yet, so its Requests take the room
         // a settled one's result would.
         if open_requests > 0 {

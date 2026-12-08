@@ -455,6 +455,14 @@ impl RunningTasks {
     pub(super) fn task_of_child(&self, session: &str) -> Option<&RunningTask> {
         self.0.values().find(|task| task.child == session)
     }
+
+    /// The id of the running task `session` is the child of.
+    pub(super) fn id_of_child(&self, session: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(_, task)| task.child == session)
+            .map(|(id, _)| id.as_str())
+    }
 }
 
 /// Cut each saved child entry's brief to what an entry keeps. An entry
