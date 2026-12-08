@@ -1,16 +1,19 @@
 #![cfg(target_os = "macos")]
-//! Live evidence for delegated tasks on the installed Codex (GEN-69, D-79):
-//! what the flow costs the parent against Codex's own subagent, and that a
-//! pushed result enters a working Turn without ending or restarting it.
-//! Nothing here runs unless asked:
+//! Live evidence for delegated tasks on the installed providers (GEN-69,
+//! D-79): what the flow costs the parent against Codex's own subagent, that
+//! a pushed result enters a working Turn without ending or restarting it,
+//! and that a child on another provider than its parent reports the same
+//! way. Nothing here runs unless asked:
 //! `cargo test -p sphyrna-codex --test delegation_live -- --ignored --nocapture <name>`.
-//! GPT-6 Luna at medium (D-63), parent and child on Codex, no app window.
+//! The owner's models only: Codex GPT-6 Luna at medium (D-63), Claude Code
+//! Haiku at medium, OpenCode's free DeepSeek at low. No app window, and each
+//! provider runs as a process of its own that this suite starts.
 use async_trait::async_trait;
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use sphyrna_contracts::{Command, ItemKind, Session, TurnStatus, WorkModes};
-use sphyrna_engine::{AcceptedCredential, Engine};
+use sphyrna_engine::{AcceptedCredential, Engine, ProviderRegistry};
 use std::{net::SocketAddr, sync::Arc, sync::Mutex};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
@@ -31,10 +34,10 @@ impl AgentCallHandler for TimedCalls {
         caller: &AcceptedCredential,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        let name = call.as_ref().map(|call| {
-            let text = format!("{call:?}");
-            text.split(['(', ' ', '{']).next().unwrap_or("").to_string()
-        });
+        // The call and its arguments, without a long brief's tail.
+        let name = call
+            .as_ref()
+            .map(|call| format!("{call:?}").chars().take(260).collect::<String>());
         let started = std::time::Instant::now();
         let reply = self.0.agent_call(caller, call).await;
         if let Some(name) = name {
@@ -51,6 +54,49 @@ impl AgentCallHandler for TimedCalls {
     }
 }
 
+/// A provider instance as the app registers it, with the owner's model.
+#[derive(Clone, Copy)]
+enum Agent {
+    Codex,
+    Claude,
+    OpenCode,
+}
+
+impl Agent {
+    fn instance(self) -> &'static str {
+        match self {
+            Self::Codex => "default",
+            Self::Claude => "claude",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    fn model(self) -> &'static str {
+        match self {
+            Self::Codex => "gpt-6-luna",
+            Self::Claude => "haiku",
+            Self::OpenCode => "opencode/deepseek-v4.1-flash-free",
+        }
+    }
+
+    fn effort(self) -> &'static str {
+        match self {
+            Self::OpenCode => "low",
+            _ => "medium",
+        }
+    }
+
+    /// The arguments that send a `delegate` to this provider.
+    fn target(self) -> String {
+        format!(
+            "provider_instance \"{}\", model \"{}\", effort \"{}\"",
+            self.instance(),
+            self.model(),
+            self.effort()
+        )
+    }
+}
+
 struct Live {
     engine: Engine,
     endpoint: Arc<AgentEndpoint>,
@@ -58,42 +104,100 @@ struct Live {
     _root: TempDir,
 }
 
-async fn live() -> Live {
+/// An engine with the three providers, its draft on `parent` in Full
+/// access with the owner's model.
+async fn live(parent: Agent) -> Live {
     let root = TempDir::new().unwrap();
     let workspace = root.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
-    let provider = CodexProvider::installed(sphyrna_codex::ExecutableSearch::environment());
-    let engine = Engine::open(
-        workspace.clone(),
-        Arc::new(provider),
-        root.path().join("store"),
-    );
+    let mut providers = ProviderRegistry::new(
+        "default",
+        Arc::new(CodexProvider::installed(
+            sphyrna_codex::ExecutableSearch::environment(),
+        )),
+    )
+    .unwrap();
+    providers
+        .register(
+            "claude",
+            Arc::new(sphyrna_claude::ClaudeProvider::installed(
+                sphyrna_claude::ExecutableSearch::environment(),
+            )),
+        )
+        .unwrap();
+    providers
+        .register(
+            "opencode",
+            Arc::new(sphyrna_opencode::OpenCodeProvider::installed(
+                sphyrna_opencode::ExecutableSearch::environment(),
+            )),
+        )
+        .unwrap();
+    let engine =
+        Engine::open_with_registry(workspace.clone(), providers, root.path().join("store"));
+    // What a first OpenCode Session would have taught the engine about the
+    // free model's efforts, so that none runs at another effort than `low`.
+    let seeded = engine.dispatch(Command::SaveSetting {
+        command_id: "learned-free-model".into(),
+        setting: sphyrna_contracts::Setting {
+            key: "bytebite-code.reportedModelOptions".into(),
+            value: serde_json::json!({"opencode": {"efforts": {Agent::OpenCode.model(): {
+                "efforts": ["low", "high", "max", "default"],
+                "default_effort": "default"}}}}),
+        },
+    });
+    assert!(seeded.accepted, "{seeded:?}");
     let endpoint = Arc::new(AgentEndpoint::bind().unwrap());
     engine.set_agent_endpoint(endpoint.url().to_string());
     let calls = Arc::new(TimedCalls(engine.clone(), Mutex::default()));
     let (serving, handler) = (endpoint.clone(), calls.clone());
     tokio::spawn(async move { serving.serve(handler).await });
     engine.start_provider_checks();
+    let draft_ready = || async {
+        timeout(Duration::from_secs(90), async {
+            while !engine
+                .snapshot()
+                .draft
+                .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+            {
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "draft not ready: {:?} {:?}",
+                engine.snapshot().draft,
+                engine.subscribe().snapshot.provider_checks
+            )
+        });
+    };
+    draft_ready().await;
+    if !matches!(parent, Agent::Codex) {
+        let selected = engine.dispatch(Command::SelectProvider {
+            command_id: "live-provider".into(),
+            provider_instance: parent.instance().into(),
+        });
+        assert!(selected.accepted, "{selected:?}");
+        draft_ready().await;
+    }
     let configured = engine.dispatch(Command::Configure {
         project_id: None,
         command_id: "live-model".into(),
         workspace: workspace.to_string_lossy().into(),
-        model: Some("gpt-6-luna".into()),
-        effort: Some("medium".into()),
+        model: Some(parent.model().into()),
+        effort: Some(parent.effort().into()),
     });
     assert!(configured.accepted, "{configured:?}");
-    timeout(Duration::from_secs(60), async {
-        while !engine
-            .snapshot()
-            .draft
-            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
-        {
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("Codex draft ready");
+    draft_ready().await;
     let setup = engine.subscribe().snapshot.draft.unwrap();
+    assert_eq!(setup.provider_instance, parent.instance());
+    let selection = setup.selection.clone().unwrap();
+    assert_eq!(
+        selection.effort.as_deref(),
+        Some(parent.effort()),
+        "{selection:?}"
+    );
     let changed = engine.dispatch(Command::ConfigureWorkModes {
         command_id: "live-mode".into(),
         session_id: None,
@@ -176,6 +280,25 @@ impl Live {
                 _ => {}
             }
         }
+        for child in self
+            .engine
+            .snapshot()
+            .sessions
+            .iter()
+            .filter(|other| other.id != session)
+        {
+            let child = self.saved(&child.id);
+            let turn = child.turns.last();
+            println!(
+                "LIVE {label}:   child {:?} {:?} seconds {:?} said {:?}",
+                turn.map(|turn| &turn.model_selection.provider),
+                turn.and_then(|turn| turn.resolved_model.as_ref()),
+                turn.and_then(|turn| turn
+                    .settled_at_ms
+                    .map(|settled| (settled - turn.started_at_ms) / 1000.0)),
+                reply(&child).chars().take(200).collect::<String>(),
+            );
+        }
         println!(
             "LIVE {label}:   tool calls held (ms) {:?}",
             self.calls.1.lock().unwrap()
@@ -214,7 +337,7 @@ fn reply(saved: &Session) -> String {
 #[tokio::test]
 #[ignore = "live: runs real Codex Turns"]
 async fn live_a_waiting_delegate_returns_the_result_in_its_own_call() {
-    let live = live().await;
+    let live = live(Agent::Codex).await;
     let session = live
         .run("Call the bytebite-code delegate tool once with wait set to true and the brief \"Reply with exactly: PINEAPPLE-42\". Then reply with the result it returned and nothing else.")
         .await;
@@ -231,7 +354,7 @@ async fn live_a_waiting_delegate_returns_the_result_in_its_own_call() {
 #[tokio::test]
 #[ignore = "live: runs real Codex Turns"]
 async fn live_a_result_is_pushed_into_the_working_turn_without_restarting_it() {
-    let live = live().await;
+    let live = live(Agent::Codex).await;
     let session = live
         .run("Do these in order. (1) Call the bytebite-code delegate tool once, without wait, with the brief \"Reply with exactly: MANGO-77\". (2) Run the shell command `sleep 60` once. (3) Reply with the code word the delegated task returned and nothing else. Never call task_wait or task_status.")
         .await;
@@ -251,7 +374,7 @@ async fn live_a_result_is_pushed_into_the_working_turn_without_restarting_it() {
 #[tokio::test]
 #[ignore = "live: runs real Codex Turns"]
 async fn live_two_tasks_come_back_together_from_one_wait() {
-    let live = live().await;
+    let live = live(Agent::Codex).await;
     let session = live
         .run("Call the bytebite-code delegate tool twice, without wait: once with the brief \"Reply with exactly: KIWI-1\" and once with the brief \"Reply with exactly: KIWI-2\". Then call task_wait once with all set to true. Then reply with both results on one line and nothing else.")
         .await;
@@ -269,11 +392,117 @@ async fn live_two_tasks_come_back_together_from_one_wait() {
 #[tokio::test]
 #[ignore = "live: runs real Codex Turns"]
 async fn live_codex_own_subagent_baseline() {
-    let live = live().await;
+    let live = live(Agent::Codex).await;
     let session = live
         .run("Spawn one subagent of your own (not a bytebite-code tool) with the task \"Reply with exactly: PINEAPPLE-42\", wait for it, then reply with its result and nothing else.")
         .await;
     let saved = live.report("native", &session);
     assert!(reply(&saved).contains("PINEAPPLE-42"), "{}", reply(&saved));
     live.close().await;
+}
+
+/// A waiting `delegate` from `parent` to a child on `child`.
+async fn waiting_delegate(label: &str, parent: Agent, child: Agent) {
+    let live = live(parent).await;
+    let session = live
+        .run(&format!(
+            "Call the bytebite-code delegate tool once with wait set to true, {} and the brief \"Reply with exactly: PINEAPPLE-42\". Then reply with the result it returned and nothing else.",
+            child.target()
+        ))
+        .await;
+    let saved = live.report(label, &session);
+    assert_eq!(
+        saved.turns.len(),
+        1,
+        "no delivery Turn follows a read result"
+    );
+    assert!(reply(&saved).contains("PINEAPPLE-42"), "{}", reply(&saved));
+    live.close().await;
+}
+
+/// A result pushed into `parent`'s working Turn while it runs `command`.
+async fn pushed_result(label: &str, parent: Agent, child: Agent, command: &str) {
+    let live = live(parent).await;
+    let session = live
+        .run(&format!(
+            "Do these in order. (1) Call the bytebite-code delegate tool once, without wait, with {} and the brief \"Reply with exactly: MANGO-77\". (2) Run this shell command once: `{command}`. (3) Reply with the code word the delegated task returned and nothing else. Never call task_wait or task_status.",
+            child.target()
+        ))
+        .await;
+    let saved = live.report(label, &session);
+    assert!(reply(&saved).contains("MANGO-77"), "{}", reply(&saved));
+    assert_eq!(saved.turns.len(), 1, "the push needs no delivery Turn");
+    assert!(
+        saved
+            .items
+            .iter()
+            .any(|item| item.kind == ItemKind::Notice && item.delegated_task_ids.is_some()),
+        "the pushed result's notice is in the working Turn"
+    );
+    live.close().await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Claude Code and Codex Turns"]
+async fn live_claude_waits_for_a_codex_child() {
+    waiting_delegate("claude>codex wait", Agent::Claude, Agent::Codex).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Claude Code and Codex Turns"]
+async fn live_claude_takes_a_codex_childs_result_between_its_tool_calls() {
+    pushed_result(
+        "claude>codex push",
+        Agent::Claude,
+        Agent::Codex,
+        "python3 -c \"import time; time.sleep(40); print('slept')\"",
+    )
+    .await;
+}
+
+/// The result arrives while Claude writes its final answer: the steer waits
+/// past the Turn's result, and the same Turn goes on into it (probe K5).
+#[tokio::test]
+#[ignore = "live: runs real Claude Code and Codex Turns"]
+async fn live_claude_reads_a_result_that_arrived_during_its_final_answer() {
+    let live = live(Agent::Claude).await;
+    let session = live
+        .run(&format!(
+            "Call the bytebite-code delegate tool once, without wait, with {} and the brief \"Reply with exactly: PAPAYA-9\". Right after it returns, write a 500-word essay about lighthouses as your answer, with no further tool calls. If a delegated task's result reaches you afterwards, reply with its code word.",
+            Agent::Codex.target()
+        ))
+        .await;
+    let saved = live.report("claude>codex late", &session);
+    assert!(reply(&saved).contains("PAPAYA-9"), "{}", reply(&saved));
+    live.close().await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real OpenCode and Codex Turns"]
+async fn live_opencode_waits_for_a_codex_child() {
+    waiting_delegate("opencode>codex wait", Agent::OpenCode, Agent::Codex).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real OpenCode and Codex Turns"]
+async fn live_opencode_takes_a_codex_childs_result_in_its_working_turn() {
+    pushed_result(
+        "opencode>codex push",
+        Agent::OpenCode,
+        Agent::Codex,
+        "sleep 40",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Codex and Claude Code Turns"]
+async fn live_codex_waits_for_a_claude_child() {
+    waiting_delegate("codex>claude wait", Agent::Codex, Agent::Claude).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Codex and OpenCode Turns"]
+async fn live_codex_waits_for_an_opencode_child() {
+    waiting_delegate("codex>opencode wait", Agent::Codex, Agent::OpenCode).await;
 }

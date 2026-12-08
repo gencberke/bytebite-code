@@ -386,9 +386,47 @@ input tokens, so the requests are inferred from the input total.
   ended the Turn near 20 s, and probe `c6` showed no cut).
 - **Two children cost one wait:** both results came back from one
   `task_wait` held 3.3 s.
-- **Not run live:** Claude Code, OpenCode and Antigravity through their
-  adapters; a child on another provider than its parent; the shortened
-  push; the role text's effect on what a child reports.
+- **Not run live** in this round: the other providers and a child on
+  another provider than its parent, which the sixth round covers.
+
+### Sixth round: a parent and its child on different providers (verified live)
+
+The same suite on 2026-12-08, the engine holding Codex, Claude Code and
+OpenCode as the app registers them, each parent in Full access: Claude
+Code on Haiku at medium, OpenCode on its free DeepSeek at low, Codex on
+GPT-6 Luna at medium. Every case ended in one parent Turn with the right
+reply.
+
+| Parent, child | Case | Turn time | Parent input tokens | The app's call held | What happened |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code, Codex | `delegate` with `wait` | 9.2 s | 108,151 | 4.0 s | The child's Turn took 3.9 s |
+| Claude Code, Codex | Pushed during a 40 s command | 47.0 s | 150,074 | 0.15 s | Applied; the command ran its 40 s; the notice is in the working Turn |
+| Claude Code, Codex | The result arrived during the final answer | 15.1 s | 150,568 | 0.16 s | Applied: the essay, the notice, then the code word, in one Turn (probe K5 through the adapter) |
+| OpenCode, Codex | `delegate` with `wait`, two runs | 22.2 s; 16.4 s | 36,976; 27,466 | 4.8 s; 4.95 s | In the first run the model also delegated once without `wait` by itself; that result was pushed and applied |
+| OpenCode, Codex | Pushed during `sleep 40` | 53.5 s | 37,040 | 0.15 s | Applied; the notice is in the working Turn |
+| Codex, Claude Code | `delegate` with `wait` | 12.5 s | 74,349 | 2.2 s | The child's Turn took 2.1 s |
+| Codex, OpenCode | `delegate` with `wait` | 13.1 s | 55,545 | 4.5 s | The child's Turn took 4.3 s |
+
+- **The push works through all three real adapters**: Codex by
+  `thread/inject_items`, Claude Code by the `next` frame, OpenCode by
+  `_session/steering`, each reported applied, none cutting the running
+  command, none needing a delivery Turn.
+- **A result that meets Claude Code's final answer continues the same
+  Turn** live, as built on the scripted peer.
+- **The app adds about 0.15 s to a child.** A waiting `delegate` is held
+  for the child's own Turn plus that: 2.2 s for a Haiku child, 4 to 5 s
+  for a Codex or OpenCode one. So the 2 to 6 s of the fifth round is
+  mostly the time a Codex Turn needs to start and answer, not the app's
+  delegation.
+- **Each provider looks the app's tools up first.** Claude Code ran its
+  `ToolSearch`, Codex sometimes its own lookup, OpenCode a first
+  `execute`, before the first `delegate`: one more model request in the
+  Turn that first uses the tools. Loading the eleven definitions up front
+  would spare that step and cost their tokens in every request; not
+  decided.
+- **Not run live:** Antigravity; the shortened push; a child's Request
+  ending a waiting `delegate`; the role text's effect on what a child
+  reports (each child here answered with one word).
 
 ### What native flows let the agent choose
 
@@ -656,7 +694,7 @@ Run before the slice they gate. None changes the app.
 | C7 (Codex) | `inject_items` as the Turn ends: the order of its answer and `turn/completed` | Done: the fourth round |
 | I2 (all four) | The awareness text's cost per Turn, and that it changes a child's and a parent's behaviour as meant | Cost done on Codex: a 63-word text added 58 input tokens to the first request (17,441 to 17,499), cached after it. Behaviour: one simple task showed no difference; to be judged in the live case |
 | O4 (OpenCode) | A cancelled prompt with a steer pending | Open |
-| K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Built on the scripted peer: the adapter keeps the same Turn open through it; not yet against the real CLI |
+| K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Done: the adapter keeps the same Turn open through it, on the scripted peer and live (the sixth round) |
 | K6 (Claude Code) | A tool call longer than 60 s with `MCP_TOOL_TIMEOUT` set through `--settings` | Done: a 90 s call returned its result (93.8 s Turn) |
 | A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
 | R1 (all four) | Each push repeated: one run per provider is all there is | Open; with each adapter's live case |
@@ -675,9 +713,9 @@ Run before the slice they gate. None changes the app.
    steer path exists (the plan's slice 6). Checked on the engine with a
    real store and the scripted Codex peer, then one live case.
 3. **OpenCode adapter:** `_session/steering`. Built on 2026-12-08, checked
-   on the scripted peer; not yet live through the adapter.
+   on the scripted peer and live through the adapter (the sixth round).
 4. **Claude Code adapter:** built on 2026-12-08, checked on the scripted
-   peer; not yet live through the adapter. A steer still waiting at the
+   peer and live through the adapter (the sixth round). A steer still waiting at the
    Turn's result is read next in the same Turn (probe K5): Claude starts
    it at once, the adapter reports it applied and keeps the Turn open to
    that turn's result, adding the usage of both. The withdrawal remains
