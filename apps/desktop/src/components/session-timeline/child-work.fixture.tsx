@@ -12,7 +12,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-work-panel'
-import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkReport, ChildWorkRow } from './child-work-row'
+import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
 import {
   childApproval,
   childEvents,
@@ -498,61 +498,39 @@ export const requestNotice = defineFixture({
   )
 })
 
-type EventLines = 'inWork' | 'kept' | 'received'
-type EventPhase = 'working' | 'folded' | 'opened'
-
 /**
- * One Turn in which a delegated child asks for approval, reports on the way and ends while its
- * parent works (GEN-69, D-79), drawn with one variant of the line each event leaves.
+ * One Turn in which a delegated child reports on the way and ends while its parent works
+ * (GEN-69, D-79): only what the parent's agent received leaves a line, in the work where it
+ * received it. A Request the child opens shows on its row and in the dock alone.
  */
-function ChildEventsTurn({ lines, phase }: { lines: EventLines; phase: EventPhase }) {
+function ChildEventsTurn({ phase }: { phase: 'working' | 'folded' | 'opened' }) {
   const settled = phase !== 'working'
-  const child = settled ? childEvents.completed : childEvents.running
-  const asked = (
-    <ChildWorkEndLine
-      child={childEvents.running}
-      asked="approval"
-      answered={{ by: 'agent', decision: 'allowed' }}
-      providerMark={claudeMark}
-      onSelect={noop}
-    />
-  )
-  const reported =
-    lines === 'received' ? (
-      <ChildWorkEndLine child={childEvents.running} reported={childEvents.report} providerMark={claudeMark} onSelect={noop} />
-    ) : (
-      <div className="flex flex-col">
-        <ChildWorkEndLine child={childEvents.running} reported providerMark={claudeMark} onSelect={noop} />
-        <ChildWorkReport text={childEvents.report} />
-      </div>
-    )
-  const ended = settled ? (
-    <ChildWorkEndLine child={childEvents.completed} providerMark={claudeMark} onSelect={noop} />
-  ) : null
-  const inWork = lines !== 'kept'
   return (
     <SessionTurn
       user={<UserMessage message={childEvents.prompt} />}
       bar={settled ? childEvents.settledBar : childEvents.workingBar}
       work={
         <>
-          <ChildWorkRow child={child} providerMark={claudeMark} onSelect={noop} />
+          <ChildWorkRow
+            child={settled ? childEvents.completed : childEvents.running}
+            providerMark={claudeMark}
+            onSelect={noop}
+          />
           <ToolRun run={childEvents.readRun} />
-          {lines === 'inWork' ? asked : null}
           <ToolRun run={childEvents.editRun} />
-          {inWork ? reported : null}
-          {settled ? <ToolRun run={childEvents.testRun} /> : null}
-          {inWork ? ended : null}
+          <ChildWorkEndLine
+            child={childEvents.running}
+            reported={childEvents.report}
+            providerMark={claudeMark}
+            onSelect={noop}
+          />
+          {settled ? (
+            <>
+              <ToolRun run={childEvents.testRun} />
+              <ChildWorkEndLine child={childEvents.completed} providerMark={claudeMark} onSelect={noop} />
+            </>
+          ) : null}
         </>
-      }
-      kept={
-        lines === 'kept' ? (
-          <div className="flex flex-col gap-1">
-            {asked}
-            {reported}
-            {ended}
-          </div>
-        ) : undefined
       }
       answer={settled ? <AssistantMessage message={childEvents.answer} /> : undefined}
       defaultExpanded={phase === 'opened'}
@@ -560,44 +538,40 @@ function ChildEventsTurn({ lines, phase }: { lines: EventLines; phase: EventPhas
   )
 }
 
-function ChildEventsPhases({ lines }: { lines: EventLines }) {
-  return (
+/**
+ * The lines a delegated child's events leave in its parent's working Turn, the owner's choice C
+ * of 2026-12-08 over a line for every event (in the work, or kept below it): a report on one
+ * line and the end, each opening the child in the Subagents tab. A report its parent's provider
+ * refused or never confirmed says so in the same place.
+ */
+export const eventLinesReceivedC = defineFixture({
+  render: () => (
     <ChatFrame>
       <Labeled name="While the Turn works">
-        <ChildEventsTurn lines={lines} phase="working" />
+        <ChildEventsTurn phase="working" />
       </Labeled>
       <Labeled name="Settled, its work folded">
-        <ChildEventsTurn lines={lines} phase="folded" />
+        <ChildEventsTurn phase="folded" />
       </Labeled>
       <Labeled name="Settled, its work opened">
-        <ChildEventsTurn lines={lines} phase="opened" />
+        <ChildEventsTurn phase="opened" />
+      </Labeled>
+      <Labeled name="A report that did not arrive, or may not have">
+        <ChildWorkEndLine
+          child={childEvents.running}
+          reported={childEvents.report}
+          reportDelivery="failed"
+          providerMark={claudeMark}
+          onSelect={noop}
+        />
+        <ChildWorkEndLine
+          child={childEvents.running}
+          reported={childEvents.report}
+          reportDelivery="uncertain"
+          providerMark={claudeMark}
+          onSelect={noop}
+        />
       </Labeled>
     </ChatFrame>
   )
-}
-
-/**
- * Pending, variant A (GEN-69, D-79): each event of a delegated child leaves its line in the
- * working Turn's work at the place it happened, so the work reads in order and folds as one. The
- * asked line says who answered once it is answered; a report's words sit under its line.
- */
-export const eventLinesInWorkA = defineFixture({
-  render: () => <ChildEventsPhases lines="inWork" />
-})
-
-/**
- * Pending, variant B: the same lines kept below the work, as today's plain notices are, so they
- * stay in sight once the Turn folds.
- */
-export const eventLinesKeptB = defineFixture({
-  render: () => <ChildEventsPhases lines="kept" />
-})
-
-/**
- * Pending, variant C: only what the parent's agent received leaves a line, in the work where it
- * received it: a report, its words on the same line, and the end. A Request shows on the child's
- * row and in the dock alone, as today.
- */
-export const eventLinesReceivedC = defineFixture({
-  render: () => <ChildEventsPhases lines="received" />
 })

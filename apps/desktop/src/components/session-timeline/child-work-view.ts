@@ -7,12 +7,6 @@
  */
 export type ChildWorkState = 'running' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'ended' | 'unknown'
 
-/**
- * Who answered a delegated child's Request, and for an approval how (GEN-69, pending): the user
- * in the dock, or the parent's agent with `task_answer`.
- */
-export type ChildWorkAnswer = { by: 'you' | 'agent'; decision?: 'allowed' | 'denied' }
-
 /** Facts a provider cannot report, which the entry says once instead of leaving a gap. */
 export type ChildWorkUnreportedFact = 'brief' | 'messages' | 'outcome'
 

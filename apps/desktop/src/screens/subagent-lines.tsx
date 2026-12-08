@@ -220,19 +220,56 @@ function DelegatedEndLine({
  */
 export function ChildRequestLine({ senderSessionId, notice }: { senderSessionId: string; notice: ChildRequestNotice }) {
   const { navigation, providerName } = useChildLine()
-  const list = useContext(SessionSubagents)
-  const id = useSyncExternalStore(
-    list.subscribe,
-    // The latest entry: a child given a later task has one entry per task.
-    () => list.entries().findLast((item) => delegatedChild(item)?.sessionId === senderSessionId)?.id
-  )
-  const item = useSubagent(id)
+  const item = useChildEntryOf(senderSessionId)
   const child = item && childWorkView(item, { providerName })
   if (!item || !child) return <PlainNotice>{childWorkAskedLine(notice.taskTitle, notice.kind)}</PlainNotice>
   return (
     <ChildWorkEndLine
       child={child}
       asked={notice.kind}
+      providerMark={childMark(item, navigation)}
+      selected={navigation.selectedChildId === item.id}
+      onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}
+    />
+  )
+}
+
+/** The entry of the delegated child Session `sessionId`: its latest, since a child given a later task has one per task. */
+function useChildEntryOf(sessionId: string) {
+  const list = useContext(SessionSubagents)
+  const id = useSyncExternalStore(
+    list.subscribe,
+    () => list.entries().findLast((item) => delegatedChild(item)?.sessionId === sessionId)?.id
+  )
+  return useSubagent(id)
+}
+
+/**
+ * A message a delegated child sent its parent's agent into the working Turn (GEN-69, D-79): the
+ * child's line with its words on it, opening the child in the Subagents tab, in place of the
+ * bubble the user's own guidance shows. `fallback` while the sender is no listed child of this
+ * Session, as another Session's agent is.
+ */
+export function ChildReportLine({
+  senderSessionId,
+  text,
+  status,
+  fallback
+}: {
+  senderSessionId: string
+  text: string
+  status: 'submitting' | 'applied' | 'rejected' | 'uncertain'
+  fallback: ReactNode
+}) {
+  const { navigation, providerName } = useChildLine()
+  const item = useChildEntryOf(senderSessionId)
+  const child = item && childWorkView(item, { providerName })
+  if (!item || !child) return fallback
+  return (
+    <ChildWorkEndLine
+      child={child}
+      reported={text}
+      reportDelivery={status === 'rejected' ? 'failed' : status === 'uncertain' ? 'uncertain' : undefined}
       providerMark={childMark(item, navigation)}
       selected={navigation.selectedChildId === item.id}
       onSelect={navigation.open ? () => navigation.open?.(item.id) : undefined}

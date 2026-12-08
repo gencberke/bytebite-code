@@ -622,3 +622,75 @@ test("a refused answer to a delegated child's question shows in the parent it wa
     'the refusal shows in the parent, where the answer was given'
   )
 })
+
+test("what a parent's agent received from its delegated child shows as the child's lines in the work", async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const parent = engine.addSession('parent', {
+    status: 'working',
+    summary: { title: 'Queue work', workspace: '/projects/queue', provider: 'Codex' }
+  })
+  const child = engine.addSession('child', {
+    summary: {
+      title: 'Review',
+      workspace: '/projects/queue',
+      provider: 'Claude',
+      providerInstance: 'claude',
+      createdBySessionId: parent.id,
+      delegatedBy: { parentSessionId: parent.id, taskId: 'task-1' }
+    }
+  })
+  const turn = engine.latestTurn(parent.id)!
+  const notice = (id: string, position: number, text: string, patch: Partial<HistoryItem>) =>
+    historyItem(parent.id, turn.id, id, position, { kind: 'notice', text: textValue(id, text), ...patch })
+  engine.items.set(turn.id, [
+    historyItem(parent.id, turn.id, 'entry', 1, {
+      kind: 'subagent',
+      subagent: {
+        origin: 'delegated',
+        taskId: 'task-1',
+        childSessionId: child.id,
+        providerInstance: 'claude',
+        provider: 'Claude',
+        state: 'completed',
+        title: 'Review',
+        background: false,
+        startedAtMs: Date.now() - 60_000,
+        endedAtMs: Date.now(),
+        unreported: []
+      }
+    }),
+    notice('asked', 2, 'Review asked for approval', {
+      senderSessionId: child.id,
+      childRequest: { taskTitle: 'Review', kind: 'approval' }
+    }),
+    notice('report', 3, 'Steering applied\n\nHalfway: pause.rs is clean.', { senderSessionId: child.id }),
+    notice('lost', 4, 'Steering was refused\n\nNearly done.', { senderSessionId: child.id }),
+    notice('elsewhere', 5, 'Steering applied\n\nFrom another Session.', { senderSessionId: 'elsewhere' }),
+    notice('pushed', 6, 'Delegated task ended: Review', { delegatedTaskIds: ['task-1'] })
+  ])
+  engine.changeTurn({ ...turn, itemCount: 7, noticeCount: 5 })
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(parent.id)
+    for (let step = 0; step < 4; step++) await settle()
+  })
+
+  const lines = [...ui.container.querySelectorAll('[data-slot="turn-work"] [data-slot="child-work-end-line"]')].map(
+    (line) => line.textContent
+  )
+  assert.equal(lines.length, 3, lines.join(' | '))
+  assert.match(lines[0]!, /Review reported: Halfway: pause\.rs is clean\.$/, 'a report is one line of the child')
+  assert.match(lines[1]!, /Review report not delivered: Nearly done\.$/, 'a refused report says so')
+  assert.match(lines[2]!, /Review finished/, "a pushed result is the child's end line where it was received")
+  const text = ui.container.textContent!
+  assert.doesNotMatch(text, /Delegated task ended/, 'the pushed result leaves no plain notice')
+  assert.doesNotMatch(text, /asked for approval/, 'a pushed Request leaves no line of its own')
+  const bubbles = [...ui.container.querySelectorAll('[data-steer-status]')].map((bubble) => bubble.textContent)
+  assert.equal(bubbles.length, 1, "only another Session's steer reads as a message")
+  assert.match(bubbles[0]!, /From another Session\./)
+})

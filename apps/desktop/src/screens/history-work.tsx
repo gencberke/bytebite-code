@@ -23,8 +23,8 @@ import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { isSteerItem } from './steer-mapping'
-import { childRunning } from './child-work-mapping'
-import { SubagentLines } from './subagent-lines'
+import { childRunning, pushedRequest, pushedResult } from './child-work-mapping'
+import { DelegatedEndLines, SubagentLines } from './subagent-lines'
 
 const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
 const groupedTool = (item: HistoryItem) =>
@@ -523,7 +523,8 @@ function WorkRows({
     // A Turn's notices and plans have their own place; a child's are part of its work.
     if (
       item.kind === 'userMessage' ||
-      (!owner.childItemId && ((item.kind === 'notice' && !isSteerItem(item)) || item.kind === 'plan')) ||
+      (!owner.childItemId &&
+        ((item.kind === 'notice' && !isSteerItem(item) && !pushedResult(item)) || item.kind === 'plan')) ||
       (owner.finalId !== undefined && item.id === owner.finalId)
     ) {
       adjacentTools = false
@@ -570,7 +571,14 @@ function WorkRows({
     if (!group.tools)
       return (
         <HistoryEntry key={group.key} id={first.id}>
-          <LiveItem history={history} page={page} item={first} active={active} />
+          {pushedResult(first) ? (
+            <DelegatedEndLines
+              taskIds={first.delegatedTaskIds!}
+              fallback={<LiveItem history={history} page={page} item={first} active={active} />}
+            />
+          ) : (
+            <LiveItem history={history} page={page} item={first} active={active} />
+          )}
         </HistoryEntry>
       )
     const calls = group.items.map((item) => callHeader(item, active))
@@ -633,7 +641,10 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
     <HistoryCollection page={page}>
       {(rows) =>
         rows
-          .filter((item) => item.id !== turn.openingNotice?.id && !isSteerItem(item))
+          .filter(
+            (item) =>
+              item.id !== turn.openingNotice?.id && !isSteerItem(item) && !pushedResult(item) && !pushedRequest(item)
+          )
           .map((item) => (
             <HistoryEntry key={item.id} id={item.id}>
               <LiveMessage history={history} page={page} item={item} />

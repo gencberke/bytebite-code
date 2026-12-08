@@ -94,17 +94,20 @@ approval or question takes the shared card in the composer's place with the
 child's name. Fixtures: `session-timeline/child-work`, and
 `session-inspector/session-inspector` (`subagents`).
 
-A delegated child's events inside its parent's working Turn have no approved
-design ([GEN-69](https://linear.app/gencberke/issue/GEN-69), D-79): what it
-asked and who answered, a message it sent on the way, and its end. Today a
-pushed result and a pushed Request are plain notice lines kept below the
-work, and a child's message reads as the user's own bubble. Three pending
-variants wait for the owner on `session-timeline/child-work`:
-`eventLinesInWorkA` (each event's line in the work where it happened,
-folding with it; proposed), `eventLinesKeptB` (the same lines kept below
-the work, in sight once the Turn folds) and `eventLinesReceivedC` (lines
-only for what the agent received: a report on one line and the end). None
-is connected.
+A delegated child's events inside its parent's working Turn leave a line
+only for what the parent's agent received
+([GEN-69](https://linear.app/gencberke/issue/GEN-69), D-79; the owner's
+choice C of 2026-12-08, "cleaner", over a line for every event in the work
+or kept below it): a message the child sent on the way is one line of the
+child, its words after "reported" and cut where the line ends, and a result
+pushed into the Turn is the child's end line. Both stand in the work where
+the agent received them, fold with it, and open the child in the Subagents
+tab; neither is a message bubble. A report the parent's provider refused or
+never confirmed says "report not delivered" or "report sent, delivery
+unconfirmed" in the same place (proposed, built as the default). A Request
+the child opens leaves no line of its own: the child's row and the shared
+card show it. Fixture: `session-timeline/child-work:eventLinesReceivedC`.
+Connected, pending the native comparison.
 
 For supported Codex and Claude Code MCP approvals the shared card displays
 the app or connector name and the provider's message. An automatic decline

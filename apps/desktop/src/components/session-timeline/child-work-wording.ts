@@ -1,4 +1,4 @@
-import type { ChildWorkAnswer, ChildWorkState, ChildWorkUnreportedFact, ChildWorkView } from './child-work-view'
+import type { ChildWorkState, ChildWorkUnreportedFact, ChildWorkView } from './child-work-view'
 
 /**
  * The muted kind before a child's title: its role when the provider reported one. A delegated
@@ -124,15 +124,19 @@ export type ChildWorkAsk = 'approval' | 'question'
 export const childWorkAskedPhrase = (asked: ChildWorkAsk) =>
   asked === 'approval' ? 'asked for approval' : 'asked a question'
 
-/**
- * How a child's Request was answered, after what it asked (GEN-69, pending): "allowed by the
- * agent", "denied by you", and for a question "answered by you".
- */
-export const childWorkAnsweredPhrase = (answer: ChildWorkAnswer) =>
-  `${answer.decision ?? 'answered'} by ${answer.by === 'you' ? 'you' : 'the agent'}`
+/** Whether a child's message reached its parent's agent, where it did not or may not have. */
+export type ChildWorkReportDelivery = 'failed' | 'uncertain'
 
-/** A child's message to its parent on the way, after its title (GEN-69, pending). */
-export const childWorkReportedPhrase = 'reported'
+/**
+ * A child's message to its parent on the way, after its title (GEN-69): "reported", or what
+ * became of one its parent's provider refused or never confirmed.
+ */
+export const childWorkReportedPhrase = (delivery?: ChildWorkReportDelivery) =>
+  delivery === 'failed'
+    ? 'report not delivered'
+    : delivery === 'uncertain'
+      ? 'report sent, delivery unconfirmed'
+      : 'reported'
 
 /** A Request notice in one line, where the child itself is not at hand: "Fixture check asked for approval". */
 export const childWorkAskedLine = (title: string, asked: ChildWorkAsk) => `${title} ${childWorkAskedPhrase(asked)}`

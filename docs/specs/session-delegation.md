@@ -1057,6 +1057,22 @@ open:
   nothing of the parent's runtime runs (owner, 2026-12-07). A child's
   approval or question still shows the parent needing approval or an
   answer, which wins over the mark.
+- **What the agent received, in the working Turn** (the owner's choice of
+  2026-12-08, variant C; `eventLinesReceivedC`). A result pushed into the
+  parent's working Turn shows as the child's end line among that Turn's
+  work, at the place its notice Item holds, in place of the plain notice
+  kept below the work. A message a child steered into the Turn shows as
+  one line of the child, "`<title>` reported: `<its words>`", cut where
+  the line ends, in place of the bubble the user's own guidance shows; one
+  the provider refused reads "report not delivered", one left unconfirmed
+  "report sent, delivery unconfirmed". Both open the child in the
+  Subagents tab and fold with the work. A Request pushed into the Turn
+  leaves no line: the child's row waits and the dock shows the card. A
+  result the agent read with `task_wait` or a waiting `delegate` has no
+  line either, since that tool call stands in the work. Not covered: a
+  Turn a child's message started or queued, which still opens with the
+  message as a user message does, until the sender of an agent's message
+  has a design.
 - **Several deliveries.** A delivery Turn for several tasks opens with one
   end line per task, stacked (`deliveryStackedA`), the owner's choice of
   2026-12-08 over one header for them all.

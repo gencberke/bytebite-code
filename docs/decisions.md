@@ -1827,6 +1827,11 @@ result, and proposed that an agent know where it runs:
   the notice so the agent answers in one call. A push does not count as
   read: `task_wait` still returns the Request, since an agent that waits
   before it reads the push would otherwise hold its own child.
+- **What the chat shows of a child's events** (owner, 2026-12-08, variant C
+  of three): a line only for what the parent's agent received, in the work
+  where it received it: a child's report on one line and its end line. A
+  Request leaves no line beside the child's row and its card. This replaces
+  "the child's line for each event" above.
 - **The further steps accepted with the findings are built** on the engine:
   a message to one's own child whose task ended starts a new task there
   with the child's context kept, and a running child's message to its

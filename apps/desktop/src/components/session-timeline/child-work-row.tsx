@@ -5,9 +5,8 @@ import { RowButton } from '@/components/ui/row-button'
 import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
-import type { ChildWorkAnswer, ChildWorkView } from './child-work-view'
+import type { ChildWorkView } from './child-work-view'
 import {
-  childWorkAnsweredPhrase,
   childWorkAskedPhrase,
   childWorkEndPhrase,
   childWorkGroupCounts,
@@ -24,7 +23,8 @@ import {
   childWorkVisualState,
   childWorkWording,
   type ChildWorkAsk,
-  type ChildWorkBadge
+  type ChildWorkBadge,
+  type ChildWorkReportDelivery
 } from './child-work-wording'
 import { DisclosureRow } from './disclosure-row'
 import { useFold } from './timeline-detail'
@@ -343,8 +343,8 @@ export function ChildWorkGroup({
 export function ChildWorkEndLine({
   child,
   asked,
-  answered,
   reported,
+  reportDelivery,
   selected = false,
   onSelect,
   providerMark
@@ -355,27 +355,28 @@ export function ChildWorkEndLine({
    * asked, in the past, with no state on its mark, since the Request may long be answered.
    */
   asked?: ChildWorkAsk
-  /** Pending (GEN-69): once that Request is answered, the same line says by whom. */
-  answered?: ChildWorkAnswer
   /**
-   * Pending (GEN-69): the line stands for a message the child sent its parent on the way. With
-   * text, the words follow the title on the same line; without, a `ChildWorkReport` holds them.
+   * The line stands for a message the child sent its parent's agent on the way (GEN-69, D-79;
+   * the owner's choice C of 2026-12-08): its words follow the title on the same line, cut where
+   * the line ends, with no state on its mark. The child's own history holds the whole of it.
    */
-  reported?: string | true
+  reported?: string
+  /** That message did not reach the agent, or may not have. */
+  reportDelivery?: ChildWorkReportDelivery
   selected?: boolean
   onSelect?: () => void
   providerMark?: ReactNode
 }) {
-  const neutral = !!asked || !!reported
-  const phrase = reported
-    ? { verb: childWorkReportedPhrase, after: reported === true ? '' : `: ${childWorkPlainLine(reported)}` }
+  const inline = reported !== undefined
+  const neutral = !!asked || inline
+  const phrase = inline
+    ? { verb: childWorkReportedPhrase(reportDelivery), after: `: ${childWorkPlainLine(reported)}` }
     : asked
-      ? { verb: childWorkAskedPhrase(asked), after: answered ? ` · ${childWorkAnsweredPhrase(answered)}` : '' }
+      ? { verb: childWorkAskedPhrase(asked), after: '' }
       : childWorkEndPhrase(child)
   const visual = neutral ? undefined : childWorkVisualState(child.state)
   const kind = childWorkKind(child)
-  // A report's words are the content: they take the room and the title keeps its own.
-  const inline = typeof reported === 'string'
+  // A report's words take the room that is left; the title keeps its own.
   return (
     <div data-slot="child-work-end-line" className="flex flex-col">
       <RowButton
@@ -410,18 +411,6 @@ export function ChildWorkEndLine({
           )}
         />
       </RowButton>
-    </div>
-  )
-}
-
-/**
- * Pending (GEN-69): what a child wrote to its parent on the way, under its `reported` line, on the
- * rail that marks nesting. Two lines at most; the child's own history holds the rest.
- */
-export function ChildWorkReport({ text }: { text: string }) {
-  return (
-    <div data-slot="child-work-report" className={nestedClass}>
-      <p className="line-clamp-2 py-0.5 text-sm text-chat-foreground">{childWorkPlainLine(text)}</p>
     </div>
   )
 }

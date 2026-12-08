@@ -459,8 +459,8 @@ export const parentDocsRun: ToolRunView = {
   ]
 }
 
-// Pending (GEN-69): one Turn in which a delegated child asks, reports on the way and ends while
-// its parent works, for the variants of the line each event leaves.
+// One Turn in which a delegated child reports on the way and ends while its parent works
+// (GEN-69), for the lines those events leave.
 const eventsChild = {
   id: 'review-events',
   delegated: true,

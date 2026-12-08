@@ -68,6 +68,18 @@ export function delegatedChild(item: HistoryItem) {
     : undefined
 }
 
+/**
+ * The notice of a result pushed into a working Turn (GEN-69, D-79): its tasks' end lines stand in
+ * the work where the agent received it (the owner's choice C of 2026-12-08), not below it.
+ */
+export const pushedResult = (item: HistoryItem) => item.kind === 'notice' && !!item.delegatedTaskIds?.length
+
+/**
+ * The notice of a child's Request pushed into a working Turn: it leaves no line of its own, since
+ * the child's row and the dock show the Request (the same choice).
+ */
+export const pushedRequest = (item: HistoryItem) => item.kind === 'notice' && !!item.childRequest
+
 /** Whether a child still works: its clock ticks and it counts as active. */
 export const childRunning = (item: HistoryItem) => item.subagent?.state === 'running'
 

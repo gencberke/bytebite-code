@@ -12,6 +12,7 @@ import { SteerMessage } from '@/components/session-timeline/steer-message'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryRow } from './history-collection'
 import { LatestSteer, steerMessage } from './steer-mapping'
+import { ChildReportLine } from './subagent-lines'
 import { HistoryText } from './history-text'
 import { compactionNoticeView } from './compaction-notice-mapping'
 
@@ -112,8 +113,8 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'plan') return <PlanCard plan={{ text }} />
           if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: reasoningLabel }} />
           const steer = steerMessage(text)
-          if (steer)
-            return (
+          if (steer) {
+            const message = (
               <SteerMessage
                 steer={{
                   ...steer,
@@ -123,6 +124,18 @@ export const HistoryMessage = memo(function HistoryMessage({
                 }}
               />
             )
+            // A delegated child's message to this Session's agent is the child's line, not a bubble.
+            return item.senderSessionId ? (
+              <ChildReportLine
+                senderSessionId={item.senderSessionId}
+                text={steer.text}
+                status={steer.status}
+                fallback={message}
+              />
+            ) : (
+              message
+            )
+          }
           return <PlainNotice>{text}</PlainNotice>
         }}
       </HistoryText>

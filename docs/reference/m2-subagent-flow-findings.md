@@ -810,6 +810,13 @@ When no Turn is working, the line goes below the last Turn, as a running
 child does today. These are visible changes on an approved composite and
 need variants and the owner's look.
 
+Decided on 2026-12-08: of three variants the owner chose the third, a line
+only for what the agent received (a report on one line, and the end line),
+in the work where it received it; asked and answered leave no line beside
+the child's row and its card. The
+[spec](../specs/session-delegation.md#how-a-child-appears-in-the-parent-chat)
+holds it as built.
+
 ## Proposed revision of the session delegation spec
 
 An outline for the lead; nothing in the spec was edited.
@@ -890,7 +897,9 @@ Run before the slice they gate. None changes the app.
 6. **A child's Request pushed** by the same route: built on 2026-12-08,
    checked on the engine with a real store and live on Codex, Claude Code
    and Antigravity parents (the ninth round).
-7. **The chat lines** per event: variants, the owner's choice, then build.
+7. **The chat lines:** built on 2026-12-08 after the owner's choice of
+   variant C (lines only for what the agent received); checked on the real
+   mapping with the scripted connection, the native comparison still open.
 8. **Waiting:** built on 2026-12-08, the `pending` list on every reply
    included (what a push could not carry is named in the next tool reply
    and `task_wait` returns it at once): the call length per provider (Codex 280 s, Claude Code
