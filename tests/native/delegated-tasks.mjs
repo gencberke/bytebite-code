@@ -196,7 +196,13 @@ export async function delegationStates(app, { shot }) {
     new RegExp(`Delegated task ${ids.task} \\(${title}\\) \\[completed\\]:`),
     'the delivery names the task and how it ended'
   )
-  const endLines = await browser.$$('[data-slot="child-work-end-line"]')
+  // The notice's Turn opens with what the child asked, not a message of the user's.
+  const noticeTurn = (await turns(app))[1]
+  assert.equal(await noticeTurn.$('[data-slot="user-message"]').isExisting(), false, 'no user message bubble')
+  observed.askedLine = await noticeTurn.$('[data-slot="child-work-end-line"]').getText()
+  assert.match(observed.askedLine, new RegExp(`${title} asked for approval`))
+  assert.doesNotMatch(await noticeTurn.getText(), /task_status|request_id/, 'and no ids')
+  const endLines = await (await turns(app))[2].$$('[data-slot="child-work-end-line"]')
   assert.equal(endLines.length, 1, 'one end line opens the delivery Turn')
   observed.endLine = await endLines[0].getText()
   assert.match(observed.endLine, new RegExp(title))
@@ -229,7 +235,7 @@ export async function delegationStates(app, { shot }) {
     'no second delivery after the relaunch'
   )
   // The relaunch opened a new driver session.
-  assert.equal((await app.browser.$$('[data-slot="child-work-end-line"]')).length, 1)
+  assert.equal((await (await turns(app))[2].$$('[data-slot="child-work-end-line"]')).length, 1)
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the child stays off the sidebar after the relaunch')
   observed.afterRelaunch = { deliveries: (await deliveries(app)).length, turns: (await turns(app)).length }
   await app.capture('delegation-after-relaunch')
