@@ -88,6 +88,9 @@ Built:
   restart; see the [as-built notes](#result-delivery).
 - The parent's Stop reaching its delegated tasks and their descendants
   (GEN-69 slice 5); see the [as-built notes](#delegated-task-lifecycle).
+- A later task on the same child (GEN-69): the owning parent's message to
+  its child whose task has settled starts a new task there, the child's
+  conversation kept; see the [as-built notes](#sendmessage).
 - The owner's answers of 2026-12-07 (GEN-69 slices 6 and 9, in part): the
   task tools `task_status` and `task_cancel`, with acknowledgement by
   `task_status` ([as built](#taskstatus-and-taskcancel)); depth 1 and
@@ -381,13 +384,20 @@ Rules:
 - The recipient's provider receives the literal text only; the sender is the
   app's record, shown to the user (T3: `senderThreadId` is message metadata,
   and the ACP adapter sends `text`). Inferred: the recipient's agent knows who
-  wrote only if the text says so.
+  wrote only if the text says so. One message differs (D-79): a running
+  child's message steered into its own parent's working Turn rides the
+  [push](#result-delivery), so the parent's agent reads it as the app's
+  text naming the task, not as the user's guidance.
 - A message from the owning parent's agent to its own delegated child whose
   task has settled starts a new delegated task on the same child Session: a new
   child entry under the sender's working Turn and a delivery of its own; the
   earlier task's result does not change (T3 `t3_thread_send`: "A send to a
-  finished child thread starts a fresh task"). While the task runs, such a
-  message is ordinary input and the task stays the same. A message from anyone
+  finished child thread starts a fresh task"). The child keeps its
+  conversation, so the message is the whole brief and nothing is briefed
+  again; both tool descriptions say so. While the task runs, such a
+  message is ordinary input and the task stays the same: steered, it is read
+  in the task's Turn; queued, it runs as the child's next Turn and the task
+  ends with the reply to it. A message from anyone
   else, or the user typing in the child, is ordinary work in the child Session.
 
 As built (GEN-301 slice 2; `crates/sphyrna-engine/src/agent_messages.rs`),
@@ -438,9 +448,44 @@ where the rules above leave a detail open:
   so its earlier receipts replay as before, and a `request_id` reused for
   another tool is a `request_conflict`. A replayed steer reports the steer's
   status as it stands at the replay, without waiting.
-- **Not built yet:** `task_id`, a message from the owning parent to its
-  settled child starting a new delegated task, which needs the delegated
-  task records of slices 3 and 4.
+- **A running child's message to its parent** (GEN-69, D-79;
+  `child_message`). When the caller is the child of a running task and the
+  target is that task's parent, a steered message reaches the parent's
+  provider as the app's own text, by the route a pushed result takes on
+  that provider (Codex `thread/inject_items`, Claude Code a synthetic
+  `next` frame), so it cuts nothing the parent's agent is writing:
+  `[ByteBite Code] A task you delegated sent you a message while it works.
+  This is not a message from the user.`, then `Delegated task <id>
+  (<title>) says:`, the message, and `The task is still running and its
+  result comes when it ends. To reply, call send_message with session_id
+  <child>. Go on with your work.` A message over 4,000 bytes is cut as a
+  pushed result is, its line naming `read_session` for the whole. The
+  chat records the child's own words as an agent's steer, with its
+  outcome and sender, as before. A child is never told its parent's id:
+  `send_message` takes `parent` as the `session_id` of the Session that
+  delegated the caller's task, and refuses it as `invalid_request` for a
+  caller that is no delegated child; the child's introduction names it
+  ([what an agent is told](#what-an-agent-is-told-about-where-it-runs)).
+  Not changed: the permission ceiling (a
+  child working at a narrower level than its parent is refused, as any
+  such sender), and a message that queues because the parent's Turn takes
+  no steering, which starts a Turn with the literal text.
+- **A new task on a settled child** (GEN-69; `follow_up_task`). The
+  message that starts a Turn on the caller's own child, while no task of
+  that child runs, commits the task with that Turn: the task record, its
+  child entry in the caller's working Turn and the child's lineage, which
+  from then names this task. The task takes the child's title, the earlier
+  task's role and workspace, and the model and work modes the started Turn
+  runs with; its brief is the message as sent. `task_id` names it in the
+  reply and in a replayed receipt. The delegation limits are checked at
+  entry and at commit, as for `delegate`: at the limit the call is
+  `limit_reached` and nothing is sent. Only a started Turn opens a task: a
+  message that steers or queues into work the child does for someone else
+  (the user typed there, another agent wrote to it) is ordinary input with
+  no `task_id`, since no Turn would be the task's own, and one held for an
+  older runtime's background tasks is queued the same way. The parent's
+  chat then holds one entry per task; each opens the same child Session,
+  whose history holds every task's Turns.
 
 ### `task_status` and `task_cancel`
 
@@ -708,7 +753,7 @@ New error codes: `session_archived`, `not_steerable`, `task_not_found`,
 | State | Trigger | Result |
 | --- | --- | --- |
 | (none) | `delegate` admitted | The task, child Session, first Turn and message, child entry and receipt commit together; the child's Turn starts; the parent's Turn goes on. |
-| running | The child's Turn ends and it owes nothing | Settle from that Turn (completed, failed or interrupted) and hand the outcome to [result delivery](#result-delivery) in the same commit. |
+| running | The child's Turn ends and it owes nothing | Settle from that Turn (completed, failed or interrupted) and hand the outcome to [result delivery](#result-delivery) in the same commit. A message its parent's agent queued behind the Turn is owed while the queue is not held: the task settles from the Turn that message starts. |
 | running | The child's Turn ends while tasks it delegated run | Stays running (T3 `waiting_for_children`). Their results reach the child as its own deliveries; the end of the Turn that has nothing left owed settles it. |
 | running | A Request opens in the child or a descendant | Waiting. It shows in the parent's chat and in the child Session; answering either answers the one Request and returns the task to running. |
 | running or waiting | The parent's Stop | The Stop reaches every running task of the parent Session and their descendants: each active Turn is interrupted and each queue held, as the user's Stop does, and each task ends cancelled with no delivery (T3 `stopDelegatedTasks`, `cancelledAppOwnedTask`). Settled tasks keep their results. |
@@ -1623,7 +1668,9 @@ Codex, cached after the first request). The text depends on the caller
   another agent delegated to you. That agent, not a person, reads only
   your final message, as your report: give the result first, then what
   you checked and what you did not, and leave out how you got there. If
-  you cannot go on without a decision, ask instead of guessing."
+  you cannot go on without a decision, ask instead of guessing. If the
+  task asks you to report on the way, `send_message` with session_id
+  "parent" reaches that agent while it works."
 
 It travels as the `instructions` of the endpoint's `initialize` answer,
 which Claude Code, Codex and OpenCode put before the model (observed

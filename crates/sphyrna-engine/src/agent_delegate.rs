@@ -7,7 +7,7 @@
 //! (T3 `taskPrompt`); nothing of the parent's history is copied.
 use super::agent_calls::{endpoint_error, invalid};
 use super::agent_credentials::{CallerScope, TokenHash};
-use super::agent_session_start::{Plan, Started, caller_request_id};
+use super::agent_session_start::{Started, caller_request_id};
 use super::agent_task_wait::WaitHold;
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State, id};
@@ -36,6 +36,21 @@ pub(super) struct Delegation {
     /// A waiting `delegate`'s place, recorded open in the commit that
     /// starts the task, so no push of its result comes first.
     pub(super) hold: Option<WaitHold>,
+}
+
+impl Delegation {
+    /// A later task on a child Session that keeps its context: the message
+    /// is the whole brief, in the role and workspace of the child's
+    /// `earlier` task.
+    pub(super) fn follow_up(message: &str, earlier: Option<&DelegatedTask>) -> Self {
+        Self {
+            prompt: message.to_string(),
+            brief: message.to_string(),
+            role: earlier.and_then(|task| task.role),
+            isolation: earlier.map(|task| task.isolation).unwrap_or_default(),
+            hold: None,
+        }
+    }
 }
 
 impl Engine {
@@ -153,12 +168,15 @@ impl Engine {
     }
 }
 
-/// The child's lineage, its entry in the caller's working Turn, its task
-/// and the receipt, for the commit that starts the child Session `started`.
+/// The child's lineage, its entry in the caller's working Turn
+/// `caller_turn`, its task and the receipt, for the commit that starts the
+/// child's Turn `started`: the first of a new child Session, or a later
+/// one of a child whose earlier task has settled.
 pub(super) fn delegated_parts(
     state: &State,
     scope: &CallerScope,
-    plan: &Plan,
+    caller_turn: &str,
+    title: &str,
     delegation: Delegation,
     started: &AgentStart,
     timestamp: f64,
@@ -179,7 +197,7 @@ pub(super) fn delegated_parts(
         completed: false,
         id: id(),
         session_id: scope.session_id.clone(),
-        turn_id: plan.caller_turn.clone(),
+        turn_id: caller_turn.to_string(),
         kind: ItemKind::Subagent,
         text: String::new(),
         created_at_ms: timestamp,
@@ -192,7 +210,7 @@ pub(super) fn delegated_parts(
             provider_instance: Some(started.provider_instance.clone()),
             provider: Some(started.provider.clone()),
             state: SubagentState::Running,
-            title: plan.title.clone(),
+            title: title.to_string(),
             role: delegation.role.map(|role| role_name(role).to_string()),
             brief: super::subagents::entry_brief(delegation.brief),
             model: Some(started.model.clone()),
@@ -214,7 +232,7 @@ pub(super) fn delegated_parts(
     let task = DelegatedTask {
         id: task_id.clone(),
         parent_session_id: scope.session_id.clone(),
-        origin_turn_id: plan.caller_turn.clone(),
+        origin_turn_id: caller_turn.to_string(),
         entry_item_id: entry.id.clone(),
         child_session_id: started.session_id.clone(),
         child_turn_id: started.turn_id.clone(),
@@ -225,7 +243,7 @@ pub(super) fn delegated_parts(
             .map(|lineage| lineage.task_id.clone()),
         brief: delegation.prompt,
         role: delegation.role,
-        title: plan.title.clone(),
+        title: title.to_string(),
         provider_instance: started.provider_instance.clone(),
         provider: started.provider.clone(),
         model: started.model.clone(),

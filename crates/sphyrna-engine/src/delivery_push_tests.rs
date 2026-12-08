@@ -5,6 +5,7 @@
 //! `task_wait` covering the task returns it instead, and a parent whose
 //! Turn takes no steering is left as before.
 use super::agent_delegate_tests::delegate_call;
+use super::agent_messages_tests::send_call;
 use super::*;
 use crate::delegated_tasks::{DelegatedTask, DeliveryState};
 use sphyrna_contracts::agent_calls::{
@@ -1120,4 +1121,107 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
     );
     fixture.script.release("hold:child");
     fixture.script.release("hold:parent");
+}
+
+/// A running child's message to its parent rides the push: the parent's
+/// provider receives the app's own text naming the task, in the working
+/// Turn, while the chat records the child's words as an agent's steer.
+/// The same words from a Session that is not the parent's running child
+/// arrive as they were written.
+#[tokio::test]
+async fn a_running_childs_message_reaches_its_parent_as_the_apps_marked_text() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let child = fixture.script.token("hold:child");
+
+    // The child is never told its parent's id: it names it `parent`.
+    let sent = fixture
+        .send(
+            &child,
+            send_call("parent", "Halfway: two of four done.", None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.session_id, parent);
+    assert_eq!(sent.steer, Some(SteerStatus::Applied));
+    assert_eq!(
+        fixture.pushes(),
+        [format!(
+            "[ByteBite Code] A task you delegated sent you a message while it works. This is \
+             not a message from the user.\nDelegated task {} (Child) says:\nHalfway: two of \
+             four done.\nThe task is still running and its result comes when it ends. To \
+             reply, call send_message with session_id {}. Go on with your work.",
+            task.task_id, task.session_id
+        )]
+    );
+    let notice = fixture
+        .saved_items(&parent)
+        .into_iter()
+        .find(|item| item.id == sent.message_id)
+        .expect("the steer's notice");
+    assert!(notice.text.ends_with("Halfway: two of four done."));
+    assert!(!notice.text.contains("[ByteBite Code]"));
+    assert_eq!(
+        notice.sender_session_id.as_deref(),
+        Some(task.session_id.as_str())
+    );
+
+    let (_, other) = fixture.session("hold:other").await;
+    let plain = fixture
+        .send(
+            &other,
+            send_call(&parent, "Halfway: two of four done.", None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain.steer, Some(SteerStatus::Applied));
+    assert_eq!(fixture.pushes()[1], "Halfway: two of four done.");
+    assert_eq!(
+        *fixture.script.app_composed_steers.lock().unwrap(),
+        [true, false]
+    );
+    let refused = fixture
+        .send(&other, send_call("parent", "Anyone there?", None))
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("has a parent"),
+        "{refused:?}"
+    );
+}
+
+/// A child's long message is pushed as its head and tail, with where the
+/// whole of it is read.
+#[tokio::test]
+async fn a_long_message_from_a_child_is_pushed_shortened() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:steerable parent").await;
+    fixture.steerable(&parent).await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let child = fixture.script.token("hold:child");
+    let long = format!("start {} end", "x".repeat(6_000));
+
+    fixture
+        .send(&child, send_call(&parent, &long, None))
+        .await
+        .unwrap();
+    let pushed = &fixture.pushes()[0];
+    assert!(pushed.len() < 4_700, "{}", pushed.len());
+    assert!(pushed.contains("says:\nstart xxx"));
+    assert!(pushed.contains(&format!(
+        "bytes left out. read_session with session_id {} shows all of it.]",
+        task.session_id
+    )));
+    assert!(pushed.contains("xxx end\nThe task is still running"));
 }

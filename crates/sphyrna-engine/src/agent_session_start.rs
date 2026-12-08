@@ -378,8 +378,15 @@ impl Engine {
                 Started::Session(reply),
             ),
             Some(delegation) => {
-                let (lineage, entry, task, delegated) =
-                    delegated_parts(&state, scope, &plan, delegation, &reply, timestamp)?;
+                let (lineage, entry, task, delegated) = delegated_parts(
+                    &state,
+                    scope,
+                    &plan.caller_turn,
+                    &plan.title,
+                    delegation,
+                    &reply,
+                    timestamp,
+                )?;
                 summary.delegated_by = Some(lineage);
                 changes.push(entry);
                 tasks.push(task);

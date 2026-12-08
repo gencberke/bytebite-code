@@ -13,7 +13,7 @@ use super::{Engine, State};
 const MAIN: &str = "You are working inside ByteBite Code, a desktop app in which a user directs coding agents on several providers. These tools let you hand work to other agents: `delegate` starts a child Session on any provider. A child's result reaches you by itself, in this Turn or as your next message, so do not poll or sleep for it. Text that starts with [ByteBite Code] comes from the app, not from the user.";
 
 /// A Session started for a delegated task.
-const CHILD: &str = "You are working inside ByteBite Code on a task another agent delegated to you. That agent, not a person, reads only your final message, as your report: give the result first, then what you checked and what you did not, and leave out how you got there. If you cannot go on without a decision, ask instead of guessing.";
+const CHILD: &str = "You are working inside ByteBite Code on a task another agent delegated to you. That agent, not a person, reads only your final message, as your report: give the result first, then what you checked and what you did not, and leave out how you got there. If you cannot go on without a decision, ask instead of guessing. If the task asks you to report on the way, `send_message` with session_id \"parent\" reaches that agent while it works.";
 
 /// The introduction for `session_id`'s agent.
 pub(super) fn introduction(state: &State, session_id: &str) -> &'static str {

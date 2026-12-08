@@ -6,14 +6,18 @@
 //! engine lock, so messages to one Session commit in one order and each
 //! appears once. A started Turn first makes the version check the user's
 //! Send makes, off the lock, and is decided again once it returns. An
-//! agent's message never releases a held queue.
+//! agent's message never releases a held queue. A Turn the owning parent's
+//! agent starts on its own child whose task has settled is a new delegated
+//! task on that child Session (GEN-69).
 use super::admission::{AdmissionPath, CheckedStart, Obstacle};
 use super::agent_calls::{
     caller_interaction, caller_level, caller_not_active, endpoint_error, invalid, permission_level,
     session_not_found, wider, working_turn,
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
+use super::agent_delegate::{Delegation, delegated_parts};
 use super::agent_session_start::{caller_request_id, provider_unavailable};
+use super::delegated_tasks::{self, DelegatedTask};
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::steering::{SteerInput, SteerTarget, notice_status};
 use super::{
@@ -24,7 +28,7 @@ use sha2::{Digest, Sha256};
 use sphyrna_contracts::agent_calls::{
     AGENT_MESSAGE_CHARACTERS, AGENT_WAIT_MAX_SECONDS, AgentAdmissionReason, AgentCall,
     AgentCallError, AgentCallFailure, AgentDelivery, AgentErrorCode, AgentSend, AgentSendMode,
-    SendMessageCall,
+    AgentStart, SendMessageCall,
 };
 use sphyrna_contracts::{
     CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, InteractionMode, SteerStatus,
@@ -35,6 +39,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast::{Receiver, error::RecvError};
+
+/// The `session_id` by which a delegated child names its parent Session,
+/// whose id it is never told.
+const PARENT: &str = "parent";
 
 /// Why a message waits that background tasks of an older runtime hold.
 const BACKGROUND_HOLD: &str = "Waiting for the Session's background tasks to end";
@@ -64,6 +72,8 @@ struct Prepared {
     changes: Vec<EntityUpdate>,
     effect: Option<Effect>,
     reply: AgentSend,
+    /// The delegated task a started Turn on the caller's own child opens.
+    task: Option<DelegatedTask>,
 }
 
 impl Engine {
@@ -97,7 +107,7 @@ impl Engine {
         &self,
         scope: &CallerScope,
         hash: &TokenHash,
-        send: SendMessageCall,
+        mut send: SendMessageCall,
     ) -> Result<AgentSend, AgentCallFailure> {
         if send.message.trim().is_empty() {
             return Err(invalid("Give the message some text."));
@@ -120,9 +130,16 @@ impl Engine {
             {
                 return Ok(replay);
             }
+            if send.session_id == PARENT {
+                send.session_id = parent_of(&state, scope)?;
+            }
             let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
             if disposition != Disposition::Start {
                 return self.commit_message(&mut state, scope, &send, digest, disposition);
+            }
+            // A Turn started on the caller's own settled child is a task.
+            if settled_child_of(&state, scope, &send.session_id) {
+                self.check_delegation_limits(&mut state, scope)?;
             }
             let session = &state.sessions[&send.session_id];
             let provider_instance = session.summary.provider_instance.clone();
@@ -352,7 +369,7 @@ impl Engine {
                 turn_id: turn.id.clone(),
                 provider_instance: session.summary.provider_instance.clone(),
             },
-            SteerInput::Draft(send.message.clone(), vec![]),
+            child_message(state, scope, send),
         );
         if !receipt.accepted {
             // Chosen as steerable under this hold of the lock, so only a
@@ -380,6 +397,7 @@ impl Engine {
                 task_id: None,
                 replayed: false,
             },
+            task: None,
         })
     }
 
@@ -478,6 +496,7 @@ impl Engine {
                 task_id: None,
                 replayed: false,
             },
+            task: None,
         })
     }
 
@@ -609,6 +628,12 @@ impl Engine {
             _ => return Err(endpoint_error()),
         };
         let message_id = attribute_item(&mut changes, &scope.session_id)?;
+        let task = if settled_child_of(state, scope, &send.session_id) {
+            self.check_delegation_limits(state, scope)?;
+            Some(self.follow_up_task(state, scope, send, &admission.caller_turn, &mut changes)?)
+        } else {
+            None
+        };
         let started = Prepared {
             changes,
             effect: Some(effect),
@@ -620,11 +645,83 @@ impl Engine {
                 steer: None,
                 steer_reason: None,
                 held: None,
-                task_id: None,
+                task_id: task.as_ref().map(|task| task.id.clone()),
                 replayed: false,
             },
+            task,
         };
         self.commit(state, scope, send, digest, started, Some(prepared))
+    }
+
+    /// The delegated task of the Turn `changes` starts on the caller's own
+    /// child, whose earlier task has settled: its child entry in the
+    /// caller's working Turn joins the changes and the child's lineage
+    /// names it. The child keeps its conversation, so the message is the
+    /// whole brief; the role and workspace are the earlier task's.
+    fn follow_up_task(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        send: &SendMessageCall,
+        caller_turn: &str,
+        changes: &mut Vec<EntityUpdate>,
+    ) -> Result<DelegatedTask, AgentCallFailure> {
+        let child = &state.sessions[&send.session_id];
+        let Some(turn) = changes.iter().find_map(|change| match change {
+            EntityUpdate::TurnChanged { turn, .. } => Some(turn),
+            _ => None,
+        }) else {
+            return Err(endpoint_error());
+        };
+        let started = AgentStart {
+            session_id: send.session_id.clone(),
+            turn_id: turn.id.clone(),
+            provider_instance: child.summary.provider_instance.clone(),
+            provider: child.summary.provider.clone(),
+            model: turn.model_selection.model.clone(),
+            effort: turn.model_selection.effort.clone(),
+            runtime_mode: turn
+                .work_modes
+                .as_ref()
+                .map(|modes| modes.runtime_mode.clone()),
+            interaction_mode: turn.work_modes.as_ref().map(|modes| modes.interaction_mode),
+            replayed: false,
+        };
+        let earlier = match child
+            .summary
+            .delegated_by
+            .as_ref()
+            .zip(state.store.as_ref())
+            .map(|(lineage, store)| delegated_tasks::by_id(&store.connection, &lineage.task_id))
+        {
+            Some(Ok(earlier)) => earlier,
+            Some(Err(error)) => {
+                self.fail_storage_read(state, &error);
+                return Err(endpoint_error());
+            }
+            None => None,
+        };
+        let child = &state.sessions[&send.session_id];
+        let (lineage, entry, task, _) = delegated_parts(
+            state,
+            scope,
+            caller_turn,
+            &child.summary.title,
+            Delegation::follow_up(&send.message, earlier.as_ref()),
+            &started,
+            turn.started_at_ms,
+        )?;
+        let Some(summary) = changes.iter_mut().find_map(|change| match change {
+            EntityUpdate::SessionChanged { session } if session.id == send.session_id => {
+                Some(session)
+            }
+            _ => None,
+        }) else {
+            return Err(endpoint_error());
+        };
+        summary.delegated_by = Some(lineage);
+        changes.push(entry);
+        Ok(task)
     }
 
     /// The message's changes and its receipt in one transaction, then its
@@ -642,6 +739,7 @@ impl Engine {
             changes,
             effect,
             reply,
+            task,
         } = prepared;
         let payload = serde_json::to_string(&reply).map_err(|_| endpoint_error())?;
         let record =
@@ -656,7 +754,7 @@ impl Engine {
                 });
         let records = AgentRecords {
             request: record,
-            tasks: vec![],
+            tasks: task.into_iter().collect(),
         };
         if !self.transition_recording(state, changes, None, true, Some(&records)) {
             return Err(endpoint_error());
@@ -748,6 +846,56 @@ impl Engine {
 /// departing from T3 Code, which checks the live caller only for another
 /// thread): a runtime and its credential outlive the Turn, so an idle
 /// Session's leftover process could otherwise start work the user stopped.
+/// The Session that delegated the caller's task, for a message addressed
+/// to [`PARENT`].
+fn parent_of(state: &State, scope: &CallerScope) -> Result<String, AgentCallFailure> {
+    state
+        .sessions
+        .get(&scope.session_id)
+        .and_then(|session| session.summary.delegated_by.as_ref())
+        .map(|lineage| lineage.parent_session_id.clone())
+        .ok_or_else(|| {
+            invalid("Only a delegated task's Session has a parent. Give the Session's id.")
+        })
+}
+
+/// The steer a message goes in as. One a running child sends its own
+/// parent is the app's text for the provider, naming the task it comes
+/// from (D-79); any other is the literal text, as the user's steer is.
+fn child_message(state: &State, scope: &CallerScope, send: &SendMessageCall) -> SteerInput {
+    let text = send.message.clone();
+    let task = state
+        .running_tasks
+        .id_of_child(&scope.session_id)
+        .zip(state.running_tasks.task_of_child(&scope.session_id))
+        .filter(|(_, task)| task.parent == send.session_id)
+        .zip(state.sessions.get(&scope.session_id));
+    match task {
+        Some(((task_id, _), child)) => SteerInput::ChildMessage {
+            provider_text: super::delivery_push::child_message_text(
+                task_id,
+                &child.summary.title,
+                &scope.session_id,
+                &text,
+            ),
+            text,
+        },
+        None => SteerInput::Draft(text, vec![]),
+    }
+}
+
+/// Whether `target` is the caller's own delegated child with no task
+/// running: a Turn the caller's message starts there is a new task.
+fn settled_child_of(state: &State, scope: &CallerScope, target: &str) -> bool {
+    state.sessions.get(target).is_some_and(|session| {
+        session
+            .summary
+            .delegated_by
+            .as_ref()
+            .is_some_and(|lineage| lineage.parent_session_id == scope.session_id)
+    }) && !state.running_tasks.of_child(target)
+}
+
 fn fence(state: &State, scope: &CallerScope) -> Result<String, AgentCallFailure> {
     working_turn(state, &scope.session_id).map(|turn| turn.id)
 }

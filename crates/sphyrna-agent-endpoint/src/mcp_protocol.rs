@@ -249,7 +249,7 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send a message to any Session: auto steers its working Turn, starts a Turn or queues it.",
+            "description": "Send a message to any Session: auto steers its working Turn, starts a Turn or queues it. Sent to your own child whose task ended, it starts a new task there, with the child's context kept, and returns its task_id.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -264,7 +264,7 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Hand a brief to a new child Session you own. Only the brief reaches it. wait: true returns its result in this call (one task); for several at once, delegate each without it, then call task_wait. A result you have not read comes to you as a message.",
+            "description": "Hand a brief to a new child Session you own. Only the brief reaches it. wait: true returns its result in this call (one task); for several at once, delegate each without it, then call task_wait. A result you have not read comes to you as a message. To follow up with a child that ended, send_message it: it keeps its context.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

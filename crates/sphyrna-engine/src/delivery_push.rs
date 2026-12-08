@@ -30,6 +30,7 @@ const LEAD: &str = "[ByteBite Code] A task you delegated has ended. This is not 
 const LEAD_SEVERAL: &str = "[ByteBite Code] Tasks you delegated have ended. This is not a message from the user. Go on with your work.";
 
 /// A pushed result longer than this many bytes is shortened.
+const MESSAGE_LEAD: &str = "[ByteBite Code] A task you delegated sent you a message while it works. This is not a message from the user.";
 const PUSHED_RESULT_BYTES: usize = 4_000;
 /// The bytes of a shortened result's start and end that are pushed.
 const PUSHED_HEAD_BYTES: usize = 3_000;
@@ -57,22 +58,51 @@ fn push_text(tasks: &[DelegatedTask], possible_repeat: bool) -> String {
 /// the store already cut keeps the delivery Turn's pointer to the child.
 pub(super) fn shortened(task: &DelegatedTask) -> DelegatedTask {
     let mut task = task.clone();
-    let Some(result) = task.result.as_deref() else {
-        return task;
-    };
-    if task.result_truncated || result.len() <= PUSHED_RESULT_BYTES {
+    if task.result_truncated {
         return task;
     }
-    let head = head_end(result, PUSHED_HEAD_BYTES);
-    let tail = tail_start(result, result.len() - PUSHED_TAIL_BYTES);
-    let left_out = tail - head;
-    task.result = Some(format!(
-        "{}\n[... {left_out} bytes left out. task_status with task_id {} returns the whole result.]\n{}",
-        &result[..head],
-        task.id,
-        &result[tail..],
-    ));
+    let whole = format!(
+        "task_status with task_id {} returns the whole result.",
+        task.id
+    );
+    if let Some(cut) = task
+        .result
+        .as_deref()
+        .and_then(|result| cut(result, &whole))
+    {
+        task.result = Some(cut);
+    }
     task
+}
+
+/// `text` longer than [`PUSHED_RESULT_BYTES`] as its first and last bytes
+/// around a line that names what was left out and, with `whole`, where
+/// all of it is read.
+fn cut(text: &str, whole: &str) -> Option<String> {
+    if text.len() <= PUSHED_RESULT_BYTES {
+        return None;
+    }
+    let head = head_end(text, PUSHED_HEAD_BYTES);
+    let tail = tail_start(text, text.len() - PUSHED_TAIL_BYTES);
+    let left_out = tail - head;
+    Some(format!(
+        "{}\n[... {left_out} bytes left out. {whole}]\n{}",
+        &text[..head],
+        &text[tail..],
+    ))
+}
+
+/// What a parent's provider receives for a message its running child
+/// `child` sent it (D-79): the app's own text naming the task, the message
+/// cut as a pushed result is, and how to reply.
+pub(super) fn child_message_text(task_id: &str, title: &str, child: &str, message: &str) -> String {
+    let whole = format!("read_session with session_id {child} shows all of it.");
+    let message = cut(message, &whole).unwrap_or_else(|| message.to_string());
+    format!(
+        "{MESSAGE_LEAD}\nDelegated task {task_id} ({title}) says:\n{message}\nThe task is still \
+         running and its result comes when it ends. To reply, call send_message with session_id \
+         {child}. Go on with your work."
+    )
 }
 
 /// Where a head of at most `limit` bytes ends: at the last line break

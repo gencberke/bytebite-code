@@ -1827,3 +1827,7 @@ result, and proposed that an agent know where it runs:
   the notice so the agent answers in one call. A push does not count as
   read: `task_wait` still returns the Request, since an agent that waits
   before it reads the push would otherwise hold its own child.
+- **The further steps accepted with the findings are built** on the engine:
+  a message to one's own child whose task ended starts a new task there
+  with the child's context kept, and a running child's message to its
+  parent rides the push as the app's own text naming the task.

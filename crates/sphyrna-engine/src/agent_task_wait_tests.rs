@@ -5,11 +5,12 @@
 //! Request it was shown is not reported twice, and the caller's Stop ends
 //! the wait with nothing read.
 use super::agent_delegate_tests::delegate_call;
+use super::agent_messages_tests::send_call;
 use super::*;
 use crate::delegated_tasks::{DeliveryState, TaskState};
 use sphyrna_contracts::agent_calls::{
-    AgentAnswer, AgentQuestionAnswer, AgentTaskAnswer, AgentTaskDelivery, AgentTaskStatus,
-    AgentTaskWait, DelegateCall, TaskAnswerCall, TaskWaitCall,
+    AgentAnswer, AgentDelivery, AgentQuestionAnswer, AgentSendMode, AgentTaskAnswer,
+    AgentTaskDelivery, AgentTaskStatus, AgentTaskWait, DelegateCall, TaskAnswerCall, TaskWaitCall,
 };
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
@@ -510,5 +511,137 @@ async fn a_childs_question_ends_a_waiting_delegate() {
     );
     let ended = fixture.task_wait(&token, None, 10).await.unwrap();
     assert_eq!(ended.tasks[0].result.as_deref(), Some("tested engine"));
+    fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// A parent's message to its own child whose task has ended starts a new
+/// task on that child Session: its own entry in the parent's working Turn,
+/// its own result returned by `task_wait`, and the earlier task unchanged.
+/// A message to a Session that is not the caller's child starts no task.
+#[tokio::test]
+async fn a_message_to_ones_own_settled_child_starts_a_new_task_on_it() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let first = fixture
+        .delegate(&token, titled("first brief", "Child"))
+        .await
+        .unwrap();
+    let ended = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!(
+        ended.tasks[0].result.as_deref(),
+        Some("reply to first brief")
+    );
+
+    let sent = fixture
+        .send(&token, send_call(&first.session_id, "hold:second", None))
+        .await
+        .unwrap();
+    assert_eq!(sent.delivery, AgentDelivery::Started);
+    let second = sent.task_id.clone().expect("a new task");
+    assert_ne!(second, first.task_id);
+    fixture.received_all(&["hold:second"]).await;
+    let running = fixture.task_wait(&token, None, 1).await.unwrap();
+    assert_eq!((running.timed_out, running.running), (true, 1));
+    assert_eq!(running.tasks[0].task_id, second);
+
+    let (waited, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:second");
+    });
+    let waited = waited.unwrap();
+    assert_eq!(
+        (
+            waited.tasks[0].task_id.as_str(),
+            waited.tasks[0].status,
+            waited.tasks[0].result.as_deref()
+        ),
+        (
+            second.as_str(),
+            AgentTaskStatus::Completed,
+            Some("reply to hold:second")
+        )
+    );
+    let stored = fixture.tasks(&parent);
+    assert_eq!(stored.len(), 2);
+    assert_eq!(
+        (
+            stored[0].result.as_deref(),
+            stored[1].child_session_id.as_str(),
+            stored[1].child_turn_id.as_str(),
+            stored[1].brief.as_str()
+        ),
+        (
+            Some("reply to first brief"),
+            first.session_id.as_str(),
+            sent.turn_id.as_deref().unwrap(),
+            "hold:second"
+        )
+    );
+    let entries = fixture.entries(&parent);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(
+        (
+            entries[1].1.task_id.as_deref(),
+            entries[1].1.child_session_id.as_deref(),
+            entries[1].1.state,
+            entries[1].1.result.as_deref()
+        ),
+        (
+            Some(second.as_str()),
+            Some(first.session_id.as_str()),
+            SubagentState::Completed,
+            Some("reply to hold:second")
+        )
+    );
+
+    // A Session the caller started but did not delegate to takes a message
+    // as ordinary work.
+    let other = fixture.start("other");
+    fixture.settled(&other, 0).await;
+    let plain = fixture
+        .send(&token, send_call(&other, "more", None))
+        .await
+        .unwrap();
+    assert_eq!(
+        (plain.delivery, plain.task_id),
+        (AgentDelivery::Started, None)
+    );
+    fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// A message the parent queues behind its running child's Turn belongs to
+/// the task: the task ends with the reply to that message, not with the
+/// Turn before it.
+#[tokio::test]
+async fn a_task_ends_with_the_reply_to_what_its_parent_queued_behind_it() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    let queued = fixture
+        .send(
+            &token,
+            send_call(&task.session_id, "and this", Some(AgentSendMode::Queue)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (queued.delivery, queued.task_id),
+        (AgentDelivery::Queued, None)
+    );
+
+    let (waited, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:child");
+    });
+    let waited = waited.unwrap();
+    assert_eq!(
+        (waited.tasks[0].status, waited.tasks[0].result.as_deref()),
+        (AgentTaskStatus::Completed, Some("reply to and this"))
+    );
+    assert_eq!(fixture.tasks(&parent).len(), 1);
     fixture.ends_with_nothing_owed(&parent).await;
 }

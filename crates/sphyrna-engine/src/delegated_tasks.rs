@@ -829,21 +829,25 @@ impl Engine {
         let Some(session) = state.sessions.get(child) else {
             return Ok(());
         };
-        if session.summary.delegated_by.is_none()
-            || !state.running_tasks.of_child(child)
+        let Some(lineage) = &session.summary.delegated_by else {
+            return Ok(());
+        };
+        if !state.running_tasks.of_child(child)
             || session.summary.latest_turn_status.is_active()
             || state.deleting_sessions.contains(child)
             || Self::storage_failed(state)
         {
             return Ok(());
         }
-        // A result delivery of its own waiting to start is work it owes.
+        // Work it owes: a result delivery of its own waiting to start, and
+        // a message its parent's agent queued behind its Turn, whose reply
+        // is the task's result.
         let queue = &session.summary.queue;
         if !queue.paused
-            && queue
-                .entries
-                .iter()
-                .any(|entry| entry.delegated_task_ids.is_some())
+            && queue.entries.iter().any(|entry| {
+                entry.delegated_task_ids.is_some()
+                    || entry.sender_session_id.as_ref() == Some(&lineage.parent_session_id)
+            })
         {
             return Ok(());
         }

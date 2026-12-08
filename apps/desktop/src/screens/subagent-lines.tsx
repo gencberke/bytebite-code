@@ -223,7 +223,8 @@ export function ChildRequestLine({ senderSessionId, notice }: { senderSessionId:
   const list = useContext(SessionSubagents)
   const id = useSyncExternalStore(
     list.subscribe,
-    () => list.entries().find((item) => delegatedChild(item)?.sessionId === senderSessionId)?.id
+    // The latest entry: a child given a later task has one entry per task.
+    () => list.entries().findLast((item) => delegatedChild(item)?.sessionId === senderSessionId)?.id
   )
   const item = useSubagent(id)
   const child = item && childWorkView(item, { providerName })

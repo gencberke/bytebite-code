@@ -882,10 +882,19 @@ comparison above. Each gets its rules in the spec with its slice.
   `task_wait` and `task_status` carries `activity`, the work the child
   shows now, and `idle_seconds`, so the parent can tell a working child
   from a stuck one without `read_session`.
-- **Reusing a child.** A follow-up to a settled child keeps its context,
-  which is cheaper than briefing a new one; `delegate`'s text can say so.
-- **A child that reports on the way.** A child's `send_message` to its
-  parent can ride the same push, giving progress no native flow offers.
+- **Reusing a child.** Built: a `send_message` to one's own child whose
+  task ended starts a new task on that child Session and returns its
+  `task_id`; the child keeps its context, which is cheaper than briefing a
+  new one, and `delegate`'s and `send_message`'s texts say so. A message
+  queued behind a running child's Turn now belongs to its task: the task
+  ends with the reply to it (before, it ended with the Turn before and the
+  queued message's reply reached nobody).
+- **A child that reports on the way.** Built: a running child's
+  `send_message` steered into its parent's working Turn rides the same
+  push, as the app's text naming the task, giving progress no native flow
+  offers. A child at a narrower permission level than its parent is still
+  refused by the ceiling every sender meets, and a message that has to
+  queue starts a Turn with the literal text.
 - **Results by size.** Built: a result over 4,000 bytes is pushed as its
   first 3,000 and last 1,000 bytes around a line that names what was left
   out, and `task_status` returns the whole of it.
