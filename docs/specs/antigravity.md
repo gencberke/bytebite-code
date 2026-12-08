@@ -84,7 +84,7 @@ different settings reuses the process.
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval and a running command (observed) |
 | Approvals | yes | `session/request_permission` with allow once and deny (observed) |
 | Questions | yes | A form `elicitation/create` request from the `ask_question` tool, sent because the client offers form elicitation (observed with 1.5.20). Without that capability the agent writes the question into the chat and ends the Turn (observed) |
-| Steering a running Turn | no | ACP has no message for input during a running prompt |
+| Input into a running Turn | the app's own input only | A second `session/prompt` steers the running Turn (agy's documentation; observed with 1.5.25): see [input into a running Turn](#input-into-a-running-turn). The `steering` capability, which offers the user's steer, stays off until the owner asks for it |
 | Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
 | Fork | no | Not offered by the agent |
 | Compaction | yes | The prompt `/compact`; `end_turn` without message text is a completed compaction, a reply is a failed one ([compaction](idle-compaction.md), GEN-73; scripted) |
@@ -158,6 +158,40 @@ Checks never start a Turn, write a transcript or start a login.
 During `session/load`, the agent replays saved history as updates before it
 replies. The adapter drops every update that arrives before the load reply.
 
+### Input into a running Turn
+
+ACP v1 names no message for input during a running prompt, but agy defines
+one: "Sending a prompt while a turn runs steers that turn instead of
+starting a new one." The adapter uses it for input the app composes, a
+delegated task's pushed result
+([session delegation](session-delegation.md#result-delivery), D-79). All of
+it was observed live with agy 1.5.25
+([findings](../reference/m2-subagent-flow-findings.md#eighth-round-antigravitys-push-at-its-edges-verified-live)).
+
+- **Ready.** A Turn takes input from its first `session/update` on; a
+  compaction Turn never does.
+- **Sending.** The input is written as one more `session/prompt` for the
+  same session, at most one at a time.
+- **Taken.** The prompt the Turn ran under answers `end_turn` within
+  milliseconds while the new one stays open: the input is applied and the
+  Turn goes on under the new prompt. That early `end_turn` is a hand-over,
+  not the Turn's end: no notice, no settled tool call, no cancelled
+  request. A running command or subagent is not cut, and an answer being
+  written is finished first; the model reads the input at its next step.
+- **Refused.** The new prompt answers an error while the Turn's own still
+  runs, as it does whenever a permission request or a question is open
+  ("the running prompt is waiting for a permission or question answer").
+  The input is refused with the agent's message and the Turn goes on as it
+  was.
+- **Unconfirmed.** Neither arrives within 5 seconds. The prompt stays
+  tracked, so a later hand-over still moves the Turn to it.
+- **The end.** The Turn ends with the response to the last prompt it was
+  handed to, by every rule of the table above. Stop sends `session/cancel`
+  as before, and that prompt answers `cancelled`.
+- **Usage.** Each prompt's result counts only the model requests that
+  ended under it, and one that was handed over before any ended states
+  none. The Turn's usage is their sum.
+
 A Turn that ends leaves no tool call running (GEN-302, 2026-12-07). A call
 the agent never ended is settled before the Turn: interrupted when the Turn
 is, as T3 Code shows a stopped command, otherwise unconfirmed, since nothing
@@ -175,7 +209,7 @@ stays declined. A shutdown leaves them to startup recovery.
 | Other tool calls | Tool activity, titled from `title` |
 | `plan`, or `tool_call` / `tool_call_update` named `update_steps` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60). `update_steps` is not shown as a tool item |
 | `usage_update {used, size}` | Latest context usage |
-| Prompt result `usage` | Turn usage. Antigravity counts in Gemini's way (read from T3 Code): cached reads are added to input and thinking to output |
+| Prompt result `usage` | Turn usage, summed over the prompts of a Turn that took input. Antigravity counts in Gemini's way (read from T3 Code): cached reads are added to input and thinking to output |
 | `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md) when that lands |
 | `config_option_update`, `session_info_update` | No item |
 
@@ -195,6 +229,9 @@ Tool text is bounded as for the other adapters.
    text and creates no new conversation.
 7. Checks create no conversation and start no login.
 8. Saved history is readable without launching Antigravity.
+9. A second prompt is written only into a Turn seen running, never after
+   Stop, and never while another one is unsettled. A Turn ends only with
+   the response to the prompt it runs under.
 
 ## Failure modes
 
@@ -215,7 +252,12 @@ process. It covers fragmented lines, string and number request ids, approvals
 answered each way, a question form and a question through the permission
 method, Stop during a pending approval, a pending form and a command (the
 command ending interrupted), exit
-without a result, load replay and a missing conversation on load.
+without a result, load replay and a missing conversation on load. For input
+into a running Turn it covers a prompt the agent takes (the command runs
+on, both prompts' usage is counted, the pushed prompt's response ends the
+Turn), one it refuses, and a Stop after one. The headless live suite
+(`cargo test -p sphyrna-codex --test delegation_live -- --ignored`) runs a
+Codex child's result into a real Antigravity Turn.
 
 Live acceptance needs the owner's word for the model (D-63 covers only Claude
 and Codex models). The owner approved Gemini 4 Hydrogen at low or medium
@@ -245,6 +287,8 @@ signed-out CLI.
   requests with one choice and no free text. The installed `agy` 1.5.20 asks
   through form elicitation, with several questions, multiple choice and an
   own-words answer, so Sphyrna answers forms.
+- T3 Code at the pin sends Antigravity nothing during a running prompt.
+  Sphyrna sends the app's own input as a second prompt (D-79).
 
 ## Open questions
 

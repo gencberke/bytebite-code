@@ -130,9 +130,8 @@ Built:
   working Turn for its children's results and questions and goes on with
   them in that Turn, on every provider; see [as built](#taskwait).
 
-Missing: the pushed delivery on Antigravity and a child's Request pushed
-the same way (D-79; the push is built and reaches Codex, Claude Code and
-OpenCode); a task held open for a child's armed automatic continuation
+Missing: a child's Request pushed the same way (D-79; the push is built
+and reaches all four providers); a task held open for a child's armed automatic continuation
 ([answer 6](#open-questions)); and the presentation of a message's sender
 and of a child Session's parent in its own view (slice 10).
 
@@ -842,6 +841,12 @@ where the rules above leave a detail open:
       does not start it within 5 s, or the result was a failure or a
       Stop, it is withdrawn and left unconfirmed or refused.
     - **OpenCode:** `_session/steering`, read before the next model call.
+    - **Antigravity:** a second `session/prompt`. The prompt the Turn ran
+      under answers `end_turn` at once and the Turn goes on under the new
+      one, whose response ends it; the adapter adds the usage of both.
+      While a permission request or a question is open the agent refuses
+      it, and the entry waits for the delivery Turn
+      ([as built](antigravity.md#input-into-a-running-turn)).
   - **What the history holds.** A notice Item in the working Turn with the
     entry's text ("Delegated task ended: `<title>`") and
     `delegated_task_ids`, generated into TypeScript; its text does not
@@ -867,8 +872,7 @@ where the rules above leave a detail open:
     joins a marked entry.
   - The user cannot steer a delivery entry; a Stop of the parent clears an
     entry being pushed with the rest.
-- **Not built yet:** the push on Antigravity, whose adapter does not
-  offer steering yet; a child's Request pushed the same way; a
+- **Not built yet:** a child's Request pushed the same way; a
   child deleted while its task still runs because it owes work leaves that
   task running.
 
@@ -1199,19 +1203,18 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | Caller (has the endpoint) | Yes | Yes | Yes | Yes (GEN-302 slice 7) |
 | Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Only from a caller in Full access outside Plan, its only mode (D-76); a model offers effort only after a Session reported it (D-74) |
 | A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
-| Result pushed into a working parent Turn | Yes | Yes (`next` frame, marked synthetic) | Not yet: queued | Yes (`_session/steering`) |
-| `send_message` with `steer` | Codex Default Turns that accept guidance | Turns that accept guidance (not Plan) | `not_steerable` | Turns that accept guidance |
-| The user's own steer in the composer | Yes | Not offered (owner, 2026-12-08) | No | Not offered (owner, 2026-12-08) |
+| Result pushed into a working parent Turn | Yes (`thread/inject_items`) | Yes (`next` frame, marked synthetic) | Yes (a second `session/prompt`; refused while a Request is open) | Yes (`_session/steering`) |
+| `send_message` with `steer` | Codex Default Turns that accept guidance | Turns that accept guidance (not Plan) | Turns that accept guidance | Turns that accept guidance |
+| The user's own steer in the composer | Yes | Not offered (owner, 2026-12-08) | Not offered: the capability stays off, as on Claude Code and OpenCode | Not offered (owner, 2026-12-08) |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
 | Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
 | Longest waiting call ([call length](#limits)) | 280 s | 240 s | 170 s | 240 s |
 
-The rows on steering are superseded by
+The push row follows
 [D-79](../decisions.md#d-79-a-childs-events-are-pushed-into-the-parents-working-turn):
-every provider accepts input into a working Turn without cancelling tools
-([findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use),
-verified live on 2026-12-08). The table and the delivery rules are revised
-as each push is built.
+every provider takes the app's input into a working Turn without cancelling
+tools, each built and verified live on 2026-12-08
+([findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)).
 
 A child's own provider subagents show inside the child Session as GEN-68
 shows them; they are not delegated tasks and never reach the parent.

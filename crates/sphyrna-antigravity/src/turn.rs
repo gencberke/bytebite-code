@@ -1,6 +1,7 @@
 use crate::{
     AttachedRuntime,
     request::{self, Normalized, Pending},
+    steering::{self, PushedPrompt},
     subagent::{self, Subagents},
 };
 use serde_json::Value;
@@ -16,7 +17,8 @@ use sphyrna_contracts::{
 use sphyrna_provider::{
     ProviderControl, TurnEnd, TurnRequest,
     execution::PromptReadiness,
-    protocol::{Outcome, ProviderEvent, SteerResult},
+    protocol::{Outcome, ProviderEvent},
+    turn_usage,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -108,6 +110,9 @@ pub(crate) async fn run_turn(
         subagents: Subagents::default(),
         stopping: false,
         compaction: request.compaction,
+        steering_ready: false,
+        pushed: None,
+        counted_usage: None,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
     turn.settle_open_tools(&end);
@@ -155,12 +160,21 @@ struct Turn<'a> {
     /// A compaction Turn (GEN-73): agy reports nothing of its own for
     /// `/compact`, so a prompt that ends without a reply compacted.
     compaction: bool,
+    /// Whether `SteeringReady` was sent: the prompt was seen running.
+    steering_ready: bool,
+    /// A prompt written into this Turn that the agent has not yet taken or
+    /// refused (D-79).
+    pushed: Option<PushedPrompt>,
+    /// The usage of the prompts this Turn has run under so far; each
+    /// prompt's result counts only its own part (observed).
+    counted_usage: Option<TurnUsage>,
 }
 
 enum Event {
     Control(Option<ProviderControl>),
     Frame(Result<Incoming, String>),
     StopDeadline,
+    PushDeadline,
     Monitor,
     ExitDeadline,
 }
@@ -176,7 +190,9 @@ impl Turn<'_> {
     async fn read(
         &mut self,
         connection: &mut Connection,
-        prompt: u64,
+        // The prompt the Turn runs under: its response ends the Turn. A
+        // pushed prompt the agent takes replaces it.
+        mut prompt: u64,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     ) -> Result<Option<TurnEnd>, String> {
         let mut stop_deadline = None;
@@ -185,12 +201,14 @@ impl Turn<'_> {
         let mut monitor = time::interval(Duration::from_millis(200));
         let mut exit_deadline = None;
         loop {
+            let push_deadline = self.pushed.as_ref().and_then(PushedPrompt::deadline);
             let event = tokio::select! {
                 biased;
                 // Controls stay read while stopping, so Quit is not held up
                 // by the Stop limit.
                 control = controls.recv() => Event::Control(control),
                 _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
+                _ = at(push_deadline), if push_deadline.is_some() => Event::PushDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
@@ -207,6 +225,11 @@ impl Turn<'_> {
                 Event::ExitDeadline => return Err("Antigravity ended without a result".into()),
                 // The agent did not confirm the stop; its process tree is ended.
                 Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
+                Event::PushDeadline => {
+                    if let Some(pushed) = &mut self.pushed {
+                        pushed.expire(self.events);
+                    }
+                }
                 Event::Control(control) => match control {
                     Some(ProviderControl::Shutdown) | None => return Ok(None),
                     // Stop was sent and answered every open request; nothing
@@ -233,14 +256,31 @@ impl Turn<'_> {
                             }
                         }
                     }
-                    Some(ProviderControl::Steer { command_id, .. }) => {
-                        let _ = self.events.send(ProviderEvent::SteerResult {
-                            command_id,
-                            result: SteerResult::Rejected {
-                                reason: "Antigravity cannot take input during a running Turn"
-                                    .into(),
-                            },
-                        });
+                    Some(ProviderControl::Steer {
+                        command_id,
+                        text,
+                        skills,
+                        permit,
+                        ..
+                    }) => {
+                        if !self.steering_ready || self.stopping || self.pushed.is_some() {
+                            steering::reject(
+                                self.events,
+                                command_id,
+                                "Antigravity cannot take input into this Turn now",
+                            );
+                        } else {
+                            let text = crate::command_catalog::prompt_text(&text, &skills);
+                            self.pushed = steering::send(
+                                connection,
+                                self.events,
+                                self.session,
+                                command_id,
+                                prompt_blocks(&text, &[]),
+                                permit,
+                            )
+                            .await?;
+                        }
                     }
                     Some(ProviderControl::Answer {
                         reference,
@@ -281,6 +321,22 @@ impl Turn<'_> {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::Frame(Err(error)) => return Err(error),
+                // The agent took the pushed prompt: the one the Turn ran
+                // under ends at once and the Turn goes on under the new one.
+                Event::Frame(Ok(Incoming::Response { id, result }))
+                    if id == prompt
+                        && self.pushed.is_some()
+                        && result
+                            .as_ref()
+                            .is_ok_and(|result| result["stopReason"] == "end_turn") =>
+                {
+                    if let Ok(result) = &result {
+                        self.count_usage(prompt_usage(&result["usage"]));
+                    }
+                    if let Some(pushed) = self.pushed.take() {
+                        prompt = pushed.handed_over(self.events);
+                    }
+                }
                 Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
                     // A child's request still open when the prompt ends has no one left to
                     // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
@@ -291,11 +347,24 @@ impl Turn<'_> {
                     }
                     return self.finish(result).map(Some);
                 }
+                // The pushed prompt answered while the Turn's own still
+                // runs: the agent refused it, and the Turn goes on as it was.
+                Event::Frame(Ok(Incoming::Response { id, result }))
+                    if self
+                        .pushed
+                        .as_ref()
+                        .is_some_and(|pushed| pushed.request() == id) =>
+                {
+                    if let Some(pushed) = self.pushed.take() {
+                        pushed.answered_early(&result, self.events);
+                    }
+                }
                 // A reply to an earlier exchange; nothing waits for it.
                 Event::Frame(Ok(Incoming::Response { .. })) => {}
                 Event::Frame(Ok(Incoming::Notification { method, params })) => {
                     // Updates after a Stop still settle the calls it ended.
                     if method == "session/update" {
+                        self.ready_to_steer();
                         self.update(&params)?;
                     }
                 }
@@ -682,12 +751,32 @@ impl Turn<'_> {
                 .events
                 .send(ProviderEvent::RequestResolved { reference });
         }
+        self.count_usage(prompt_usage(&result["usage"]));
         Ok(TurnEnd {
             cessation_confirmed: true,
             outcome: Outcome::Completed,
-            usage: prompt_usage(&result["usage"]),
+            usage: self.counted_usage.take(),
             retain_runtime: true,
         })
+    }
+
+    /// Add one prompt's usage to the Turn's. A prompt that ended before any
+    /// model request of its own states none, and that part is counted in the
+    /// prompt that took over (observed), so a missing one adds nothing.
+    fn count_usage(&mut self, usage: Option<TurnUsage>) {
+        self.counted_usage = match (self.counted_usage.take(), usage) {
+            (Some(counted), Some(usage)) => turn_usage::summed(Some(counted), Some(usage)),
+            (counted, usage) => counted.or(usage),
+        };
+    }
+
+    /// The first update shows the prompt running: from here a second prompt
+    /// steers it (D-79). Nothing steers into a compaction.
+    fn ready_to_steer(&mut self) {
+        if !self.steering_ready && !self.stopping && !self.compaction {
+            self.steering_ready = true;
+            let _ = self.events.send(ProviderEvent::SteeringReady);
+        }
     }
 }
 
@@ -829,6 +918,9 @@ mod tests {
             subagents: Subagents::default(),
             stopping: false,
             compaction: false,
+            steering_ready: false,
+            pushed: None,
+            counted_usage: None,
         };
 
         // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.

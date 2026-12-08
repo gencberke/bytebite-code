@@ -1818,3 +1818,8 @@ result, and proposed that an agent know where it runs:
   a child's brief: a short text per role, given with the endpoint's
   `initialize` answer and, on Antigravity, with its system prompt. The
   user's steer on Claude Code and OpenCode stays off.
+- **The push is built on all four providers** as of that day, Antigravity
+  last: its second prompt is refused while a Request is open, and the
+  entry then waits for the delivery Turn. The spec's provider table holds
+  them. The capability that offers the user's steer is off on Antigravity
+  as well, until the owner asks for it.

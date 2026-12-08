@@ -20,6 +20,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 sphyrna-agent-endpoint = { path = "../sphyrna-agent-endpoint" }
+sphyrna-antigravity = { path = "../sphyrna-antigravity" }
 sphyrna-claude = { path = "../sphyrna-claude" }
 sphyrna-opencode = { path = "../sphyrna-opencode" }
 libc = "0.2"

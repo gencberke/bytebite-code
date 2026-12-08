@@ -224,9 +224,11 @@ So an adapter that pushes must treat the first prompt's early `end_turn` as
 a hand-over to the pushed prompt, not as the Turn's end, and settle the Turn
 from the last prompt it sent.
 
-**Unknown:** a push while a permission request is open or while a subagent
-runs; a push that arrives as the Turn is ending; usage, which each prompt
-response reports for its own part only.
+The edges were run afterwards (probe A2, the
+[eighth round](#eighth-round-antigravitys-push-at-its-edges-verified-live)):
+an open permission request refuses the prompt, a subagent and a streaming
+answer are not cut, and each prompt's response reports the usage of its own
+part.
 
 ### What an MCP server cannot do
 
@@ -313,7 +315,7 @@ the native behaviour is the standard to match. Measured against it:
 | Codex | Queued as pending input, read before the next model request; the response being written is not cut (source, reported) | `turn/steer`: **cuts the response being written** and samples again | **No** |
 | Claude Code | "between your tool calls"; after the Turn it starts a new Turn | A `next` frame: waits for the tool boundary; during the final answer it stays queued and becomes Claude's next Turn | Yes in timing; the leftover Turn is interrupted today instead of kept |
 | OpenCode | A synthetic inbox item with `delivery: "steer"`, read before the next model call | `_session/steering`, the same inbox and delivery; the answer being written finishes first (`o3`) | Yes |
-| Antigravity | A queued message read at the start of the next invocation (strings, reported) | A second `session/prompt`: the model took a step at once while the command still ran (`a1`) | Unknown; not built |
+| Antigravity | A queued message read at the start of the next invocation (strings, reported) | A second `session/prompt`: the model took a step at once while the command still ran (`a1`); an answer being written finishes first (`a2`) | Yes in timing; built (the eighth round) |
 
 - **Codex, measured** (`c5s`, `c5i`, `c6`): the model was writing a 350-word
   answer when the note arrived.
@@ -424,7 +426,7 @@ reply.
   Turn that first uses the tools. Loading the eleven definitions up front
   would spare that step and cost their tokens in every request; not
   decided.
-- **Not run live:** Antigravity; the shortened push; a child's Request
+- **Not run live:** Antigravity (run in the eighth round); the shortened push; a child's Request
   ending a waiting `delegate`; the role text's effect on what a child
   reports (each child here answered with one word).
 
@@ -472,6 +474,48 @@ Claude Code on Haiku, a tool Turn and a plain Turn:
   message together only when the tool is marked safe to overlap or
   read-only, so several `delegate` calls in one message run in turn
   there.
+
+### Eighth round: Antigravity's push at its edges (verified live)
+
+Probe A2 on 2026-12-08 against `agy acp` 1.5.25 on Gemini 4 Hydrogen at
+medium, one run per case (`agy_a2.py`, traces `a2_*.jsonl`). "Earlier"
+is the prompt the Turn ran under, "pushed" the second `session/prompt`.
+
+| Case | What the agent answered | What happened to the work |
+| --- | --- | --- |
+| A permission request is open | The pushed prompt: error `-32603`, "Can't add this prompt to session …: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again", in the same millisecond. The earlier prompt stayed open | Nothing changed: the request was answered 8 s later, the command ran and the earlier prompt ended the Turn |
+| The model is thinking, no text yet | Earlier: `end_turn` at once, without `usage` | The answer was not cut: the whole essay and its last line came, then one more step that took the note in |
+| The answer is streaming | The same | The same: the stream ran to its end, then the step for the note |
+| 0.35 s after the last tool call ended | Earlier: `end_turn` at once, with `usage` | The final line came, then one more step with the note |
+| A subagent runs a 20 s command | Earlier: `end_turn` at once, with `usage` | The subagent's command ran its 20 s; the main agent acknowledged the note at once and used it in its final line |
+| Two pushed prompts, 4 s apart | The earlier, then the first pushed prompt, each `end_turn` at once as the next arrived | Both notes were read; the last prompt's response ended the Turn |
+| `session/cancel` 5 s after a push | The pushed prompt: `cancelled` | The running command failed as after any cancel |
+
+- **Each prompt's `usage` is its own part.** A prompt handed over before
+  any model request ended under it states none; the requests still running
+  are counted by the prompt that took over. In the 0.35 s case the earlier
+  prompt reported 10,971 input tokens (one request) and the pushed one
+  22,365 with its cached reads (two requests): the Turn's usage is the sum.
+- **The agent echoes nothing** for the pushed prompt (no
+  `user_message_chunk`), and the text after a hand-over continues the
+  message stream, sometimes with a leading blank line.
+- **Not run:** a push at the very instant the Turn ends by itself. By the
+  protocol the pushed prompt then starts as an ordinary prompt and the
+  adapter reads the same two answers, so the Turn goes on under it.
+- **Only 1.5.25 was run.** The adapter accepts agy from 1.5.20; that
+  1.5.15 steers the same way is reported, and 1.4.5 and 1.5.9, which are
+  refused as too old, are reported to lose the session.
+
+Then through the adapter, in the headless suite of the fifth round with
+Antigravity registered beside the three others (full access):
+
+| Parent, child | Case | Turn time | Parent input tokens | The app's call held | What happened |
+| --- | --- | --- | --- | --- | --- |
+| Antigravity, Codex | `delegate` with `wait` | 12.9 s | 27,406 | 5.2 s | The child's Turn took 5.0 s |
+| Antigravity, Codex | Pushed during `sleep 40` | 51.3 s | 57,224 | 0.12 s | Applied; the command ran its 40 s; the notice is in the working Turn; the model acknowledged the result while the command ran and repeated it at the end |
+
+So the push now works through all four real adapters, none cutting the
+running command and none needing a delivery Turn.
 
 ### What native flows let the agent choose
 
@@ -614,7 +658,7 @@ of these that applies, and is recorded in the parent's chat when it happens:
 | Codex | `turn/steer` with the working Turn's id (the adapter has it) | The reply names the Turn | `no active turn`, a Turn mismatch, a review or compaction Turn |
 | OpenCode | `_session/steering` | `outcome: "injected"` | `promptRequired`, an error |
 | Claude Code | A `user` frame on stdin: `priority: "next"`, `isSynthetic`, `client_composed`, a `uuid` | `command_lifecycle` reports `started` for its `uuid` in this Turn | It is still queued when the Turn's `result` arrives: withdrawn with `cancel_async_message`, then queued by the app (probe K4) |
-| Antigravity | A second `session/prompt` | The first prompt answers `end_turn` and the second stays open | The second prompt answers an error; the Turn settles from the last prompt sent |
+| Antigravity | A second `session/prompt` | The prompt the Turn ran under answers `end_turn` and the pushed one stays open; the Turn then ends with the pushed prompt's response | The pushed prompt answers an error while the other still runs (an open permission request or question) |
 
 One capability replaces the Codex-only reading of `steering` for input the
 app composes: the adapter declares that it accepts input into a working
@@ -741,7 +785,7 @@ Run before the slice they gate. None changes the app.
 | O4 (OpenCode) | A cancelled prompt with a steer pending | Open |
 | K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Done: the adapter keeps the same Turn open through it, on the scripted peer and live (the sixth round) |
 | K6 (Claude Code) | A tool call longer than 60 s with `MCP_TOOL_TIMEOUT` set through `--settings` | Done: a 90 s call returned its result (93.8 s Turn) |
-| A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
+| A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Done: the eighth round |
 | R1 (all four) | Each push repeated: one run per provider is all there is | Open; with each adapter's live case |
 | L1 (all four) | A native child's start and first-request cost, against the figures above | Codex done (the fifth round): the app's child starts about 4 s slower; the others open |
 | P3 (plan) | The context cost of the eleven tool definitions per provider | Claude Code done (the seventh round): 2,030 tokens loaded, none while deferred; Codex and OpenCode defer them always |
@@ -767,8 +811,11 @@ Run before the slice they gate. None changes the app.
    for a failed or stopped Turn and for a steer Claude does not start
    within 5 s. As planned: the `next` frame, `--replay-user-messages` or
    the lifecycle alone as its acknowledgement, after K4.
-5. **Antigravity adapter:** the second prompt and the Turn that settles
-   from the last prompt sent, after A2.
+5. **Antigravity adapter:** built on 2026-12-08, checked on the scripted
+   peer and live through the adapter (the eighth round): the second prompt,
+   the hand-over at the earlier prompt's `end_turn`, a refusal that leaves
+   the Turn as it was, the Turn ending with the last prompt's response and
+   the usage of its prompts added.
 6. **A child's Request pushed** by the same route.
 7. **The chat lines** per event: variants, the owner's choice, then build.
 8. **Waiting:** built on 2026-12-08, apart from the `pending` list on
@@ -840,3 +887,5 @@ subagent-only object, is what later work on children builds on.
 - A native child's start time and first-request cost, for comparison.
 - Why the last request of a Codex Turn read nothing from the cache.
 - Orca: not checked out here.
+- Antigravity's push on agy 1.5.20 to 1.5.24, which the adapter also
+  accepts: only 1.5.25 was run.

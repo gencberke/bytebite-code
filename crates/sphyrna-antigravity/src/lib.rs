@@ -6,6 +6,7 @@ mod command_catalog;
 mod compatibility;
 mod permission_mode;
 mod request;
+mod steering;
 mod subagent;
 mod turn;
 
@@ -305,6 +306,9 @@ impl Provider for AntigravityProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
+                // A Turn takes the app's own input (a delegated task's
+                // result, D-79) as a second prompt; the capability, which
+                // offers the user's steer, stays off until the owner asks.
                 ..Default::default()
             },
         }

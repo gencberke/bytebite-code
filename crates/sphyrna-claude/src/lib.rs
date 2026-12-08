@@ -1539,8 +1539,13 @@ async fn read_turn_frames(
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
+                    // Claude states a result's `usage` per turn of a
+                    // streaming-input session (its `modelUsage` and cost are
+                    // running totals), so a Turn that went on into a waiting
+                    // steer's turn sums its results.
                     if continuations > 0 {
-                        final_usage = turn_progress::summed_usage(carried_usage, final_usage);
+                        final_usage =
+                            sphyrna_provider::turn_usage::summed(carried_usage, final_usage);
                     }
                     let end = TurnEnd {
                         cessation_confirmed: true,

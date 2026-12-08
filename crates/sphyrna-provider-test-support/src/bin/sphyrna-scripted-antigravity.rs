@@ -11,6 +11,10 @@
 //! `stop-ignored` (a cancel never answered), `redundant-update`,
 //! `exit-without-result`, `malformed`, `oversized`, `prompt-error`, `silent` or
 //! `quota` (the first prompt ends with `refusal`, as a used-up quota does).
+//! `pushed-prompt` runs a command until a second prompt arrives and hands the
+//! Turn over to it (D-79); the control file `refuse-pushed-prompt` makes it
+//! refuse that prompt instead, and `hold-pushed-prompt` keeps the Turn open
+//! under it until a cancel.
 //! `subagents` runs one child that asks for permission; `subagent-outlives` ends
 //! the prompt while that child's request is still open, and in `nested-launch`
 //! a child launches its own child while the parent's reply streams. `question` asks as
@@ -175,6 +179,13 @@ impl Peer {
             writeln!(log, "{line}").unwrap();
         }
         Some(serde_json::from_str(&line).expect("the app sends JSON lines"))
+    }
+
+    /// Whether the control directory holds the file `name`.
+    fn controlled(&self, name: &str) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|control| control.join(name).exists())
     }
 
     fn violation(&self, what: &str) -> ! {
@@ -596,6 +607,62 @@ impl Peer {
                 notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
                               "status":"failed","rawOutput":"cancelled"}));
                 self.end(id, "cancelled");
+            }
+            // D-79: a prompt sent while this one runs a command steers the
+            // Turn, as agy 1.5.25 does it. This prompt ends at once, the
+            // command goes on, and the pushed prompt's response ends the Turn.
+            "pushed-prompt" => {
+                notify(json!({"sessionUpdate":"tool_call","toolCallId":TOOL,
+                              "title":"Running run_command","kind":"execute","status":"in_progress",
+                              "rawInput":{"CommandLine":"sleep 15"}}));
+                let pushed = loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/prompt" {
+                        break frame;
+                    }
+                };
+                let finish_command = || {
+                    notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                  "status":"completed",
+                                  "rawOutput":{"combinedOutput":"","exitCode":0}}));
+                };
+                // While a request is open the agent refuses the prompt and
+                // the running one goes on.
+                if self.controlled("refuse-pushed-prompt") {
+                    send(
+                        json!({"jsonrpc":"2.0","id":pushed["id"],"error":{"code":-32603,
+                        "message":format!("Can't add this prompt to session {SESSION}: the running \
+                            prompt is waiting for a permission or question answer; answer it or \
+                            send session/cancel, then send this prompt again")}}),
+                    );
+                    finish_command();
+                    notify(text("agent_message_chunk", "Done."));
+                    self.end(id, "end_turn");
+                    return;
+                }
+                self.end(id, "end_turn");
+                notify(text("agent_message_chunk", "Noted."));
+                if self.controlled("hold-pushed-prompt") {
+                    loop {
+                        let Some(frame) = self.receive() else { return };
+                        if frame["method"] == "session/cancel" {
+                            break;
+                        }
+                    }
+                    notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                  "status":"failed","rawOutput":"cancelled"}));
+                    self.end(&pushed["id"], "cancelled");
+                    return;
+                }
+                finish_command();
+                notify(text(
+                    "agent_message_chunk",
+                    &format!(
+                        "Read: {}",
+                        pushed["params"]["prompt"][0]["text"].as_str().unwrap()
+                    ),
+                ));
+                self.end(&pushed["id"], "end_turn");
             }
             "stop-exit-on-cancel" => {
                 let path = self.cwd.join("hello.txt");

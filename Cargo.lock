@@ -3753,6 +3753,7 @@ dependencies = [
  "serde_json",
  "shlex",
  "sphyrna-agent-endpoint",
+ "sphyrna-antigravity",
  "sphyrna-claude",
  "sphyrna-contracts",
  "sphyrna-engine",

@@ -8,10 +8,11 @@ use sphyrna_contracts::{
     ToolActionKind, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
-    Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
+    TurnRequest,
     catalog_cancel::CatalogCancel,
     execution::run_single_turn,
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
@@ -1270,4 +1271,123 @@ async fn a_reply_to_compact_is_a_failed_compaction() {
     assert_eq!(message, "Antigravity did not compact the conversation.");
     assert_eq!(detail.as_deref(), Some("stopReason: end_turn"));
     task.await.unwrap().unwrap();
+}
+
+/// Push app-composed input into the Turn once it is seen running, and
+/// return the agent's receipt for it.
+async fn push(controls: &Controls, events: &mut Events, text: &str) -> SteerResult {
+    until(events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    controls
+        .send(ProviderControl::Steer {
+            command_id: "push".into(),
+            text: text.into(),
+            skills: Default::default(),
+            permit: SteerPermit::default(),
+            app_composed: true,
+        })
+        .unwrap();
+    match until(events, |event| {
+        matches!(event, ProviderEvent::SteerResult { .. })
+    })
+    .await
+    {
+        (_, ProviderEvent::SteerResult { command_id, result }) => {
+            assert_eq!(command_id, "push");
+            result
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn final_usage(events: &[ProviderEvent]) -> (Option<u32>, Option<u32>) {
+    events
+        .iter()
+        .find_map(|event| match event {
+            ProviderEvent::UsageFinalized { usage } => {
+                Some((usage.counts.input_tokens, usage.counts.output_tokens))
+            }
+            _ => None,
+        })
+        .expect("the Turn's usage")
+}
+
+fn prompts(fixture: &Fixture) -> Vec<String> {
+    fixture
+        .received()
+        .iter()
+        .filter(|frame| frame["method"] == "session/prompt")
+        .map(|frame| {
+            frame["params"]["prompt"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// D-79: a second prompt steers the running Turn. The first prompt's early
+/// `end_turn` hands the Turn over; it ends with the pushed prompt's response.
+#[tokio::test]
+async fn a_prompt_pushed_into_a_running_turn_is_taken_without_ending_it() {
+    let fixture = Fixture::new("pushed-prompt");
+    let (controls, mut events, task) = fixture.start();
+    let result = push(&controls, &mut events, "The child reported: 4 tests pass.").await;
+    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        prompts(&fixture),
+        ["Hello", "The child reported: 4 tests pass."]
+    );
+    // The command the first prompt started ran to its end under the second.
+    let (_, command) = work(&events, "tool-1").pop().expect("the command settles");
+    assert_eq!(command.status, WorkStatus::Succeeded);
+    assert_eq!(
+        replies(&events),
+        ["Noted.", "Read: The child reported: 4 tests pass."]
+    );
+    // Each prompt's result counts its own part; the Turn's usage is both.
+    assert_eq!(final_usage(&events), (Some(1000), Some(140)));
+    assert!(!fixture.methods().contains(&"session/cancel".to_owned()));
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn a_pushed_prompt_the_agent_refuses_leaves_the_turn_running_as_it_was() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(fixture.root.join("refuse-pushed-prompt"), "").unwrap();
+    let (controls, mut events, task) = fixture.start();
+    let result = push(&controls, &mut events, "The child reported.").await;
+    assert!(
+        matches!(&result, SteerResult::Rejected { reason }
+            if reason.contains("waiting for a permission or question answer")),
+        "{result:?}"
+    );
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Done."]);
+    assert_eq!(final_usage(&events), (Some(500), Some(70)));
+}
+
+#[tokio::test]
+async fn stop_after_a_pushed_prompt_is_confirmed_by_that_prompt() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(fixture.root.join("hold-pushed-prompt"), "").unwrap();
+    let (controls, mut events, task) = fixture.start();
+    let result = push(&controls, &mut events, "The child reported.").await;
+    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let stopped = std::time::Instant::now();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    // The pushed prompt's `cancelled` ended the Turn, not the Stop limit.
+    assert!(stopped.elapsed() < Duration::from_secs(5));
+    let (_, command) = work(&events, "tool-1").pop().expect("the command settles");
+    assert_eq!(command.status, WorkStatus::Interrupted);
 }

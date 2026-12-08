@@ -6,7 +6,8 @@
 //! way. Nothing here runs unless asked:
 //! `cargo test -p sphyrna-codex --test delegation_live -- --ignored --nocapture <name>`.
 //! The owner's models only: Codex GPT-6 Luna at medium (D-63), Claude Code
-//! Haiku at medium, OpenCode's free DeepSeek at low. No app window, and each
+//! Haiku at medium, OpenCode's free DeepSeek at low, Antigravity Gemini 4
+//! Hydrogen at medium (D-73). No app window, and each
 //! provider runs as a process of its own that this suite starts.
 use async_trait::async_trait;
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
@@ -60,6 +61,7 @@ enum Agent {
     Codex,
     Claude,
     OpenCode,
+    Antigravity,
 }
 
 impl Agent {
@@ -68,6 +70,7 @@ impl Agent {
             Self::Codex => "default",
             Self::Claude => "claude",
             Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -76,6 +79,7 @@ impl Agent {
             Self::Codex => "gpt-6-luna",
             Self::Claude => "haiku",
             Self::OpenCode => "opencode/deepseek-v4.1-flash-free",
+            Self::Antigravity => "gemini-4-hydrogen",
         }
     }
 
@@ -104,7 +108,7 @@ struct Live {
     _root: TempDir,
 }
 
-/// An engine with the three providers, its draft on `parent` in Full
+/// An engine with the four providers, its draft on `parent` in Full
 /// access with the owner's model.
 async fn live(parent: Agent) -> Live {
     let root = TempDir::new().unwrap();
@@ -130,6 +134,14 @@ async fn live(parent: Agent) -> Live {
             "opencode",
             Arc::new(sphyrna_opencode::OpenCodeProvider::installed(
                 sphyrna_opencode::ExecutableSearch::environment(),
+            )),
+        )
+        .unwrap();
+    providers
+        .register(
+            "antigravity",
+            Arc::new(sphyrna_antigravity::AntigravityProvider::installed(
+                sphyrna_antigravity::ExecutableSearch::environment(),
             )),
         )
         .unwrap();
@@ -505,4 +517,24 @@ async fn live_codex_waits_for_a_claude_child() {
 #[ignore = "live: runs real Codex and OpenCode Turns"]
 async fn live_codex_waits_for_an_opencode_child() {
     waiting_delegate("codex>opencode wait", Agent::Codex, Agent::OpenCode).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Antigravity and Codex Turns"]
+async fn live_antigravity_waits_for_a_codex_child() {
+    waiting_delegate("antigravity>codex wait", Agent::Antigravity, Agent::Codex).await;
+}
+
+/// The result enters as a second prompt while the first runs its command
+/// (probes A1 and A2): one Turn, and the command is not cut.
+#[tokio::test]
+#[ignore = "live: runs real Antigravity and Codex Turns"]
+async fn live_antigravity_takes_a_codex_childs_result_in_its_working_turn() {
+    pushed_result(
+        "antigravity>codex push",
+        Agent::Antigravity,
+        Agent::Codex,
+        "sleep 40",
+    )
+    .await;
 }
