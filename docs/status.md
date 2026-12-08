@@ -121,9 +121,17 @@ Use the affected revision and its issue when comparing a changed surface.
   same day are built: a child's line is its title alone, its usage shows
   its model id with its effort, and a parent whose own Turn has ended
   shows a running child as background work; several deliveries in one
-  Turn stack their end lines, the owner's choice of 2026-12-08. All of it
-  waits for the owner In Review, compared only on scripted captures, not
-  native. The next steps are GEN-300 slices 4 to 6. Of step 7, resource
+  Turn stack their end lines, the owner's choice of 2026-12-08. Since D-79
+  (2026-12-08) a child's result, Request and message reach the parent's
+  agent inside its working Turn on all four providers, `delegate` and
+  `task_wait` can wait for a result, a message to one's own settled child
+  starts a new task there, and a child may message its parent whatever
+  their levels; these ran live across providers
+  ([findings](reference/m2-subagent-flow-findings.md)). The chat shows a
+  line only for what the parent's agent received, the owner's variant C,
+  compared natively by `--case delegation-push`. All of it waits for the
+  owner In Review on GEN-69. Not built: `isolation: worktree` and the
+  sender shown on an agent's message. The next steps are GEN-300 slices 4 to 6. Of step 7, resource
   usage and Keep awake ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
   are on `main` since 2026-12-08 with the owner's variant A: the status bar's
   resource popover samples the app's and its providers' processes only while
