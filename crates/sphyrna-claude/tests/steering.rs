@@ -2,17 +2,19 @@
 //! Guidance written into a working Claude Turn (GEN-69, D-79), through the
 //! real adapter against the scripted Claude: a `next` user frame acknowledged
 //! by its `command_lifecycle`, the app's own text marked as not the user's,
-//! and a steer the Turn never read withdrawn so it never runs on its own.
+//! a steer still waiting at the Turn's result read in the turn Claude begins
+//! for it, and one Claude never begins (or a failed Turn's) withdrawn so it
+//! never runs on its own.
 use serde_json::Value;
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_contracts::{ItemKind, ModelSelection, WorkStatus};
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderRuntime, RuntimeGeneration, RuntimeLaunch,
-    SteerPermit, TurnRequest,
+    SteerPermit, TurnEnd, TurnRequest,
     execution::RuntimeActivity,
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use std::{collections::HashSet, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
 struct Fixture {
@@ -62,6 +64,11 @@ impl Fixture {
         std::fs::write(self.root.join("steer-mode"), mode).unwrap();
     }
 
+    /// Touch a control file of the scripted Claude.
+    fn touch(&self, name: &str) {
+        std::fs::write(self.root.join(name), "").unwrap();
+    }
+
     fn journal(&self, name: &str) -> Vec<Value> {
         std::fs::read_to_string(self.root.join(name))
             .unwrap_or_default()
@@ -79,13 +86,15 @@ impl Fixture {
     }
 
     /// Run one Turn on a live runtime, steering it once its long command
-    /// runs. Returns the Turn's end, the steer's result, every event and
-    /// the runtime, still open.
+    /// runs, and pressing Stop once the steer is settled if `stop` is set.
+    /// Returns the Turn's end, the steer's result, every event and the
+    /// runtime, still open.
     async fn steered_turn(
         &self,
         app_composed: bool,
+        stop: bool,
     ) -> (
-        Outcome,
+        TurnEnd,
         SteerResult,
         Vec<ProviderEvent>,
         Box<dyn ProviderRuntime + '_>,
@@ -143,6 +152,9 @@ impl Fixture {
                     ProviderEvent::SteerResult { command_id, result } => {
                         assert_eq!(command_id, "steer-1");
                         let result = result.clone();
+                        if stop {
+                            commands.send(ProviderControl::Interrupt).unwrap();
+                        }
                         seen.push(event);
                         return (result, seen);
                     }
@@ -161,7 +173,7 @@ impl Fixture {
         while let Ok(event) = received.try_recv() {
             seen.push(event);
         }
-        (end.outcome, result, seen, runtime)
+        (end, result, seen, runtime)
     }
 
     /// The runtime, idle, starts nothing for a second and a half: a steer
@@ -176,6 +188,23 @@ impl Fixture {
     }
 }
 
+/// How many distinct items show `text` as a finished reply.
+fn replies(seen: &[ProviderEvent], text: &str) -> usize {
+    seen.iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                item_kind: ItemKind::AssistantMessage,
+                completed: true,
+                reference,
+                text: shown,
+                ..
+            } if shown == text => Some(reference.as_str()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>()
+        .len()
+}
+
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
@@ -188,13 +217,14 @@ impl Drop for Fixture {
 #[tokio::test]
 async fn a_users_steer_is_written_as_next_and_applied_when_claude_takes_it_in() {
     let f = Fixture::new();
-    let (outcome, result, seen, _runtime) = f.steered_turn(false).await;
+    let (end, result, seen, _runtime) = f.steered_turn(false, false).await;
     assert!(matches!(result, SteerResult::Applied), "{result:?}");
-    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
     assert!(
-        seen.iter().any(|event| matches!(event, ProviderEvent::ItemUpdated { item_kind: ItemKind::AssistantMessage, text, .. } if text == "Hello, world.")),
-        "{seen:?}"
+        matches!(end.outcome, Outcome::Completed),
+        "{:?}",
+        end.outcome
     );
+    assert_eq!(replies(&seen, "Hello, world."), 1, "{seen:?}");
     let steers = f.journal("steers.jsonl");
     assert_eq!(steers.len(), 1);
     let steer = &steers[0];
@@ -208,7 +238,7 @@ async fn a_users_steer_is_written_as_next_and_applied_when_claude_takes_it_in() 
 #[tokio::test]
 async fn an_app_composed_steer_is_marked_synthetic_and_client_composed() {
     let f = Fixture::new();
-    let (_, result, _, _runtime) = f.steered_turn(true).await;
+    let (_, result, _, _runtime) = f.steered_turn(true, false).await;
     assert!(matches!(result, SteerResult::Applied), "{result:?}");
     let steer = &f.journal("steers.jsonl")[0];
     assert_eq!(
@@ -223,23 +253,81 @@ async fn an_app_composed_steer_is_marked_synthetic_and_client_composed() {
 async fn a_refused_steer_is_rejected_and_the_turn_completes() {
     let f = Fixture::new();
     f.mode("refuse");
-    let (outcome, result, _, _runtime) = f.steered_turn(false).await;
+    let (end, result, _, _runtime) = f.steered_turn(false, false).await;
     assert!(
         matches!(&result, SteerResult::Rejected { reason } if reason.contains("refused")),
         "{result:?}"
     );
-    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    assert!(
+        matches!(end.outcome, Outcome::Completed),
+        "{:?}",
+        end.outcome
+    );
 }
 
-/// The Turn ends while the steer still waits: it is withdrawn, reported
-/// rejected, the Turn completes, and no Turn of its own ever runs.
+/// The steer arrives as Claude writes its final answer: Claude begins it as
+/// its next turn right after the result. The Turn goes on into that turn
+/// instead of ending: the steer is applied, both replies show once, nothing
+/// is withdrawn or stopped, and the one Turn end carries the later turn's
+/// outcome and both turns' usage.
 #[tokio::test]
-async fn a_steer_the_turn_never_read_is_withdrawn_and_never_runs_on_its_own() {
+async fn a_steer_waiting_at_the_result_is_read_in_the_same_turn() {
     let f = Fixture::new();
     f.mode("late");
-    let (outcome, result, _, mut runtime) = f.steered_turn(false).await;
+    f.touch("steer-continues");
+    let (end, result, seen, mut runtime) = f.steered_turn(false, false).await;
+    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    assert!(
+        matches!(end.outcome, Outcome::Completed),
+        "{:?}",
+        end.outcome
+    );
+    assert_eq!(replies(&seen, "Hello, world."), 1, "{seen:?}");
+    assert_eq!(replies(&seen, "Checked the tests too."), 1, "{seen:?}");
+    let usage = end.usage.expect("the Turn's usage");
+    assert_eq!(
+        (usage.counts.input_tokens, usage.counts.output_tokens),
+        (Some(3 + 5), Some(2 + 4))
+    );
+    assert!(f.journal("withdrawals.jsonl").is_empty());
+    assert!(f.journal("interrupts.jsonl").is_empty());
+    f.stays_idle(&mut runtime).await;
+}
+
+/// Stop during the turn a waiting steer began stops the Turn, as in any Turn.
+#[tokio::test]
+async fn stop_stops_the_turn_a_waiting_steer_began() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-runs-at-once");
+    let (end, result, _, mut runtime) = f.steered_turn(false, true).await;
+    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    assert!(
+        matches!(end.outcome, Outcome::Interrupted),
+        "{:?}",
+        end.outcome
+    );
+    assert!(f.root.join("stray-interrupted").exists());
+    assert_eq!(f.journal("interrupts.jsonl").len(), 1);
+    assert!(f.journal("withdrawals.jsonl").is_empty());
+    f.stays_idle(&mut runtime).await;
+}
+
+/// Claude never begins the waiting steer: after the start limit it is
+/// withdrawn, reported rejected, the Turn completes, and no Turn of its own
+/// ever runs.
+#[tokio::test]
+async fn a_waiting_steer_claude_never_begins_is_withdrawn_after_the_limit() {
+    let f = Fixture::new();
+    f.mode("late");
+    f.touch("steer-never-starts");
+    let (end, result, _, mut runtime) = f.steered_turn(false, false).await;
     assert!(matches!(result, SteerResult::Rejected { .. }), "{result:?}");
-    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    assert!(
+        matches!(end.outcome, Outcome::Completed),
+        "{:?}",
+        end.outcome
+    );
     let steer = f.journal("steers.jsonl")[0]["uuid"].clone();
     assert_eq!(
         f.journal("withdrawals.jsonl"),
@@ -248,20 +336,25 @@ async fn a_steer_the_turn_never_read_is_withdrawn_and_never_runs_on_its_own() {
     f.stays_idle(&mut runtime).await;
 }
 
-/// Claude begins the leftover steer as its own Turn before the withdrawal
-/// reaches it: that Turn is stopped, the steer's delivery is uncertain, and
-/// nothing of it surfaces later.
+/// A failed Turn never goes on into a waiting steer: Claude begins it anyway,
+/// that work is stopped, the steer's delivery is uncertain, and nothing of it
+/// surfaces later.
 #[tokio::test]
-async fn a_leftover_steer_claude_already_began_is_stopped_and_uncertain() {
+async fn a_failed_turn_stops_the_turn_a_waiting_steer_began() {
     let f = Fixture::new();
     f.mode("late");
-    std::fs::write(f.root.join("steer-runs-at-once"), "").unwrap();
-    let (outcome, result, _, mut runtime) = f.steered_turn(false).await;
+    f.touch("steer-result-fails");
+    f.touch("steer-runs-at-once");
+    let (end, result, _, mut runtime) = f.steered_turn(false, false).await;
     assert!(
         matches!(result, SteerResult::Uncertain { .. }),
         "{result:?}"
     );
-    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    assert!(
+        matches!(end.outcome, Outcome::Failed { .. }),
+        "{:?}",
+        end.outcome
+    );
     assert!(f.root.join("stray-interrupted").exists());
     f.stays_idle(&mut runtime).await;
 }

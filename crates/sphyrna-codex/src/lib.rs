@@ -301,6 +301,11 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    /// Inside the tool timeout the app sets on its server entry.
+    fn agent_call_seconds(&self) -> u32 {
+        turn_run::AGENT_TOOL_TIMEOUT_SECONDS - 20
+    }
+
     fn configuration_directory(&self, workspace: &std::path::Path) -> Option<PathBuf> {
         sphyrna_runtime::configuration_directory(
             self.home.as_deref(),

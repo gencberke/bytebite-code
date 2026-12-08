@@ -32,6 +32,11 @@ impl Streams {
         self.root_text_delta = None;
     }
 
+    /// A waiting message began the Turn's next turn: its reply is still to come.
+    pub fn next_turn(&mut self) {
+        self.root_tool_started();
+    }
+
     pub fn finish_root_text(&mut self, reference: &str, text: &str) {
         self.final_root_reply_delivered |= !text.trim().is_empty();
         if self.root_text_delta.as_deref() == Some(reference) {

@@ -11,10 +11,34 @@ use tokio::{sync::mpsc, time::Instant};
 
 const RPC_PREFIX: &str = "sphyrna:steer:";
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a recorded note waits for the Turn's end before it counts as
+/// read by this Turn. A note that reached a Turn already ending is answered
+/// within milliseconds of `turn/completed`, on either side of it (probe C7
+/// in the subagent flow findings).
+const NOTE_GRACE: Duration = Duration::from_secs(1);
 
+/// Input the app sent into the working Turn and has not yet settled.
+///
+/// The user's guidance goes by `turn/steer`, which interrupts the response
+/// Codex is writing and samples again with the guidance: what a user who
+/// steers wants. Text the app composes (a delegated task's result, D-79)
+/// goes by `thread/inject_items` as Codex's own `<subagent_notification>`:
+/// it waits as pending input for the model's next request, cuts nothing,
+/// and keeps the Turn open until it is read, as Codex's own subagent
+/// results do.
 pub(crate) struct PendingSteer {
     command_id: String,
     deadline: Instant,
+    kind: Kind,
+}
+
+enum Kind {
+    Steer,
+    /// `recorded` once Codex answered: the note is pending input of this
+    /// Turn, or history of a Turn that was already ending.
+    Note {
+        recorded: bool,
+    },
 }
 
 impl PendingSteer {
@@ -23,13 +47,37 @@ impl PendingSteer {
     }
 
     pub fn expire(self, events: &mpsc::UnboundedSender<ProviderEvent>) {
-        report(
-            events,
-            self.command_id,
-            SteerResult::Uncertain {
+        let result = match self.kind {
+            // Recorded, and the Turn did not end: it is this Turn's input.
+            Kind::Note { recorded: true } => SteerResult::Applied,
+            Kind::Steer | Kind::Note { recorded: false } => SteerResult::Uncertain {
                 reason: "Codex did not acknowledge the steer before the deadline".into(),
             },
-        );
+        };
+        report(events, self.command_id, result);
+    }
+}
+
+/// The Turn began new work after recording the note, so it had not ended:
+/// the note is this Turn's input.
+pub(crate) fn turn_went_on(
+    message: &Value,
+    thread_id: &str,
+    pending: &mut Option<PendingSteer>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) {
+    if message["method"] == "item/started"
+        && message["params"]["threadId"] == thread_id
+        && matches!(
+            pending,
+            Some(PendingSteer {
+                kind: Kind::Note { recorded: true },
+                ..
+            })
+        )
+    {
+        let pending = pending.take().expect("matched note");
+        report(events, pending.command_id, SteerResult::Applied);
     }
 }
 
@@ -79,6 +127,45 @@ pub(crate) async fn send(
             "input": input,
         },
     });
+    submit(runtime, events, command_id, request, permit, Kind::Steer).await
+}
+
+/// Text the app composed, as the notice Codex writes for its own subagents.
+pub(crate) async fn send_note(
+    runtime: &mut TurnConnection,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+    thread_id: &str,
+    command_id: String,
+    text: &str,
+    permit: SteerPermit,
+) -> Result<Option<PendingSteer>, String> {
+    let request = json!({
+        "id": format!("{RPC_PREFIX}{command_id}"),
+        "method": "thread/inject_items",
+        "params": {
+            "threadId": thread_id,
+            "items": [{
+                "type": "message",
+                "role": "user",
+                "content": [{
+                    "type": "input_text",
+                    "text": format!("<subagent_notification>\n{text}\n</subagent_notification>"),
+                }],
+            }],
+        },
+    });
+    let kind = Kind::Note { recorded: false };
+    submit(runtime, events, command_id, request, permit, kind).await
+}
+
+async fn submit(
+    runtime: &mut TurnConnection,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+    command_id: String,
+    request: Value,
+    permit: SteerPermit,
+    kind: Kind,
+) -> Result<Option<PendingSteer>, String> {
     if serde_json::to_vec(&request).is_ok_and(|bytes| bytes.len() > FRAME_LIMIT) {
         reject(
             events,
@@ -114,6 +201,7 @@ pub(crate) async fn send(
     Ok(Some(PendingSteer {
         command_id,
         deadline: Instant::now() + RECEIPT_TIMEOUT,
+        kind,
     }))
 }
 
@@ -135,6 +223,17 @@ pub(crate) fn handle_response(
         .as_ref()
         .is_none_or(|pending| pending.command_id != command_id)
     {
+        return true;
+    }
+    if let Some(note) = pending.as_mut()
+        && let Kind::Note { recorded } = &mut note.kind
+        && message.get("result").is_some()
+        && message.get("error").is_none()
+    {
+        // No receipt by itself: Codex answers the same for a Turn that was
+        // already ending. The Turn's next move tells them apart.
+        *recorded = true;
+        note.deadline = Instant::now() + NOTE_GRACE;
         return true;
     }
     let pending = pending.take().expect("matched steer");

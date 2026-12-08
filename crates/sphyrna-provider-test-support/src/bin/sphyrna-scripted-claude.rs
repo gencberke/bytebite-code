@@ -28,8 +28,11 @@
 //! user message's `command_lifecycle` and takes a steer in at the command's
 //! end; `steer-mode` holds `refuse` (Claude refuses it) or `late` (the Turn
 //! ends first: `cancel_async_message` withdraws it, else it runs as its own
-//! Turn after about a second, or at once with `steer-runs-at-once`). Steers
-//! are journaled in `steers.jsonl`, withdrawals in `withdrawals.jsonl`.
+//! Turn after about a second; at once to its own result with `steer-continues`;
+//! at once into a long command with `steer-runs-at-once`; never with
+//! `steer-never-starts`). `steer-result-fails` makes the Turn's own result a
+//! failure. Steers are journaled in `steers.jsonl`, withdrawals in
+//! `withdrawals.jsonl`, interrupt requests in `interrupts.jsonl`.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
 //! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
@@ -72,6 +75,8 @@ const APP_TOOLS: [&str; 11] = [
 const TOOL: &str = "tool-1";
 /// The `steer` scenario's long command.
 const STEER_TOOL: &str = "steer-tool";
+/// The reply of the turn a leftover steer begins (`steer-continues`).
+const STEER_REPLY: &str = "Checked the tests too.";
 const RESPONSE: &str = "Hello, world.";
 static STREAM_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -1666,6 +1671,9 @@ impl Peer {
                 let id = frame["request_id"]
                     .as_str()
                     .ok_or("control request missing request_id")?;
+                if self.scenario == Scenario::Steer && frame["request"]["subtype"] == "interrupt" {
+                    append_journal(&self.directory.join("interrupts.jsonl"), &json!({"id": id}))?;
+                }
                 match frame["request"]["subtype"].as_str() {
                     Some("initialize") if !self.initialized => {
                         self.initialized = true;
@@ -1905,21 +1913,51 @@ impl Peer {
                 self.steers_started.push(uuid);
             }
         }
-        text_start(&self.session)?;
-        finish_text(&self.session, &self.options.model)?;
+        if self.directory.join("steer-result-fails").exists() {
+            error_result(&self.session, "Claude stopped after an error", None)?;
+        } else {
+            text_start(&self.session)?;
+            finish_text(&self.session, &self.options.model)?;
+        }
         let prompt = self.prompt.clone().unwrap_or_default();
         for uuid in std::iter::once(prompt).chain(std::mem::take(&mut self.steers_started)) {
             self.lifecycle(&uuid, "completed")?;
         }
         self.finished = true;
         if late && !self.steers_queued.is_empty() {
-            if self.directory.join("steer-runs-at-once").exists() {
+            if self.directory.join("steer-continues").exists() {
+                self.continue_with_steer()?;
+            } else if self.directory.join("steer-runs-at-once").exists() {
                 self.start_stray()?;
-            } else {
+            } else if !self.directory.join("steer-never-starts").exists() {
                 self.late_ticks = Some(100);
             }
         }
         Ok(())
+    }
+
+    /// A leftover steer begins at once as Claude's next turn, as Claude's
+    /// queue does about 10 ms after the result, and runs to its own result.
+    fn continue_with_steer(&mut self) -> Result<(), String> {
+        let uuid = self.steers_queued.remove(0);
+        self.lifecycle(&uuid, "started")?;
+        self.init()?;
+        send(
+            json!({"type":"assistant","uuid":"steer-reply","session_id":self.session,"parent_tool_use_id":null,
+            "message":{"id":"steer-reply","role":"assistant","model":self.options.model,
+                "content":[{"type":"text","text":STEER_REPLY}]}}),
+        )?;
+        send(
+            json!({"type":"result","subtype":"success","uuid":"steer-result","session_id":self.session,
+            "duration_ms":1,"duration_api_ms":1,"num_turns":1,"total_cost_usd":0,
+            "is_error":false,"stop_reason":"end_turn","terminal_reason":"completed",
+            "result":STEER_REPLY,"permission_denials":[],"user_message_uuid":uuid,
+            "usage":{"input_tokens":5,"output_tokens":4,
+                "cache_creation_input_tokens":0,"cache_read_input_tokens":0},
+            "modelUsage":{}}),
+        )?;
+        self.lifecycle(&uuid, "completed")?;
+        publish(&self.directory.join("steer-turn-ran"), "").map_err(|e| e.to_string())
     }
 
     /// A leftover steer starts a Turn of its own, as Claude's queue does.

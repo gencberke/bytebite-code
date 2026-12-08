@@ -7,8 +7,8 @@ use bytes::Bytes;
 use hyper::StatusCode;
 use serde_json::{Value, json};
 use sphyrna_contracts::agent_calls::{
-    AGENT_READ_MAX_LIMIT, AGENT_WAIT_MAX_SECONDS, AGENT_WAITED_TASKS, AgentCall, AgentCallError,
-    AgentCallFailure, AgentErrorCode,
+    AGENT_READ_MAX_LIMIT, AGENT_WAITED_TASKS, AgentCall, AgentCallError, AgentCallFailure,
+    AgentErrorCode,
 };
 
 /// The name providers see for this server.
@@ -56,7 +56,13 @@ pub(crate) async fn respond<H: AgentCallHandler>(
         Ok(reply) => Ok(reply),
     };
     let result = match method {
-        "initialize" => Ok(initialize(&message["params"])),
+        "initialize" => {
+            let introduction = match &answer {
+                Ok(_) => handler.introduction(caller).await,
+                Err(_) => None,
+            };
+            Ok(initialize(&message["params"], introduction))
+        }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
         "tools/call" => Ok(match (tool, answer) {
@@ -131,16 +137,20 @@ fn invalid(message: &str) -> AgentCallError {
     AgentCallError::new(AgentErrorCode::InvalidRequest, message)
 }
 
-fn initialize(params: &Value) -> Value {
+fn initialize(params: &Value, introduction: Option<String>) -> Value {
     let asked = params.get("protocolVersion").and_then(Value::as_str);
     let version = asked
         .filter(|asked| PROTOCOL_VERSIONS.contains(asked))
         .unwrap_or(PROTOCOL_VERSIONS[PROTOCOL_VERSIONS.len() - 1]);
-    json!({
+    let mut result = json!({
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-    })
+    });
+    if let Some(introduction) = introduction {
+        result["instructions"] = Value::String(introduction);
+    }
+    result
 }
 
 /// The tools as the model sees them. Every description and schema is paid
@@ -148,6 +158,9 @@ fn initialize(params: &Value) -> Value {
 fn tools() -> Value {
     let session = json!({ "type": "string", "description": "A Session id." });
     let turn = json!({ "type": "string", "description": "A Turn id; default: the active or latest Turn." });
+    // The cap is the caller's provider's, as capabilities reports it.
+    let timeout =
+        json!({ "type": "integer", "minimum": 1, "description": "Capped; see capabilities." });
     let task = json!({
         "type": "object",
         "properties": { "task_id": { "type": "string", "description": "From delegate." } },
@@ -182,7 +195,7 @@ fn tools() -> Value {
                 "properties": {
                     "session_id": session,
                     "turn_id": turn,
-                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": AGENT_WAIT_MAX_SECONDS },
+                    "timeout_seconds": timeout.clone(),
                 },
                 "required": ["session_id"],
                 "additionalProperties": false,
@@ -233,7 +246,7 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Hand a brief to a new child Session you own. Only the brief reaches it. Call task_wait when you need its result in this Turn; a result you have not read when your Turn ends comes to you as a message.",
+            "description": "Hand a brief to a new child Session you own. Only the brief reaches it. wait: true returns its result in this call (one task); for several at once, delegate each without it, then call task_wait. A result you have not read comes to you as a message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -245,6 +258,7 @@ fn tools() -> Value {
                     "title": { "type": "string" },
                     "role": { "type": "string", "enum": ["implementation", "research", "review", "design", "test", "general"] },
                     "request_id": { "type": "string", "description": "Repeat it to retry without starting twice." },
+                    "wait": { "type": "boolean" },
                 },
                 "required": ["brief"],
                 "additionalProperties": false,
@@ -289,12 +303,13 @@ fn tools() -> Value {
         },
         {
             "name": "task_wait",
-            "description": "Wait for tasks you delegated (default: all running or unread) until one ends or its child asks. Returns ended results, which are then not sent as messages, and new Requests for task_answer. On timed_out call again.",
+            "description": "Wait for tasks you delegated (default: all running or unread) until one ends (all: true, every one) or a child asks. Returns ended results, which are then not sent as messages, and new Requests for task_answer. On timed_out call again.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "task_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": AGENT_WAITED_TASKS },
-                    "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": AGENT_WAIT_MAX_SECONDS },
+                    "timeout_seconds": timeout,
+                    "all": { "type": "boolean" },
                 },
                 "additionalProperties": false,
             },

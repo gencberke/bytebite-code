@@ -1152,6 +1152,26 @@ async fn main() {
                             send(json!({"id":id,"result":{"turnId":turn}})).await;
                         }
                     },
+                    // A note for the working Turn. Codex answers `{}` whether the
+                    // Turn took it as pending input or was already ending.
+                    Some("thread/inject_items")=>{
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        let turn = thread_state.turn.clone();
+                        if dir.join("inject-refuse").exists() {
+                            send(json!({"id":id,"error":{"code":-32600,"message":"scripted inject refused"}})).await;
+                        } else if dir.join("inject-at-end").exists() && thread_state.active {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                            thread_state.active=false;
+                            journal(&dir,"terminal",json!("completed"));
+                            send(json!({"id":id,"result":{}})).await;
+                        } else {
+                            send(json!({"id":id,"result":{}})).await;
+                            if thread_state.active && dir.join("inject-read").exists() {
+                                notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"type":"reasoning","id":"after-note","summary":[],"content":[]}})).await;
+                            }
+                        }
+                    },
                     Some("thread/backgroundTerminals/list") => {
                         let thread = p["threadId"].as_str().unwrap();
                         let thread_state = threads.get_mut(thread).expect("known thread");
@@ -1249,6 +1269,12 @@ async fn main() {
                     if !thread_state.active && !background { continue; }
                     let thread = thread.as_str();
                     let turn = thread_state.turn.as_str();
+                    if thread_state.active && dir.join("finish-turn").exists() {
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                        thread_state.active=false;
+                        journal(&dir,"terminal",json!("completed"));
+                        continue;
+                    }
                     if background {
                         if !thread_state.background_tasks.is_empty() && dir.join("lose-background").exists() {
                             std::process::exit(23);

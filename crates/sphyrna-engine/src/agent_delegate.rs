@@ -8,6 +8,7 @@
 use super::agent_calls::{endpoint_error, invalid};
 use super::agent_credentials::{CallerScope, TokenHash};
 use super::agent_session_start::{Plan, Started, caller_request_id};
+use super::agent_task_wait::WaitHold;
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State, id};
 use sha2::{Digest, Sha256};
@@ -32,6 +33,9 @@ pub(super) struct Delegation {
     brief: String,
     role: Option<AgentTaskRole>,
     isolation: AgentIsolation,
+    /// A waiting `delegate`'s place, recorded open in the commit that
+    /// starts the task, so no push of its result comes first.
+    pub(super) hold: Option<WaitHold>,
 }
 
 impl Engine {
@@ -99,6 +103,7 @@ impl Engine {
         scope: &CallerScope,
         hash: &TokenHash,
         delegate: DelegateCall,
+        hold: Option<WaitHold>,
     ) -> Result<AgentDelegate, AgentCallFailure> {
         if delegate.brief.trim().is_empty() {
             return Err(invalid("Give the task a brief."));
@@ -130,6 +135,7 @@ impl Engine {
             brief: delegate.brief.clone(),
             role: delegate.role,
             isolation,
+            hold,
         };
         let start = StartSessionCall {
             message: delegate.brief,
@@ -247,7 +253,8 @@ pub(super) fn delegated_parts(
         runtime_mode: started.runtime_mode.clone(),
         interaction_mode: started.interaction_mode,
         replayed: false,
-        next: NEXT.into(),
+        task: None,
+        next: Some(NEXT.into()),
     };
     let lineage = DelegatedBy {
         parent_session_id: scope.session_id.clone(),
@@ -282,11 +289,13 @@ fn role_name(role: AgentTaskRole) -> &'static str {
     }
 }
 
-/// The digest of the tool and everything but the `request_id`, with the
-/// default isolation spelled out so leaving it out repeats `shared`.
+/// The digest of the tool and everything but the `request_id` and `wait`,
+/// with the default isolation spelled out so leaving it out repeats
+/// `shared`. A retry that waits, or no longer waits, is the same request.
 fn digest(delegate: &DelegateCall) -> String {
     let call = AgentCall::Delegate(DelegateCall {
         request_id: None,
+        wait: false,
         isolation: Some(delegate.isolation.unwrap_or_default()),
         ..delegate.clone()
     });

@@ -106,6 +106,7 @@ impl CredentialIndex {
                 url,
                 authorization: format!("Bearer {token}"),
                 origin,
+                introduction: String::new(),
             },
             CredentialRegistration {
                 index: Arc::downgrade(self),

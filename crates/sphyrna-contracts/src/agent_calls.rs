@@ -4,8 +4,10 @@
 use crate::{InteractionMode, SteerStatus, TurnStatus};
 use serde::{Deserialize, Serialize};
 
-/// The longest a `wait` call holds before returning, so it ends inside Claude
-/// Code's 60-second tool limit.
+/// The longest a waiting call (`wait`, `task_wait`, a waiting `delegate`)
+/// holds before returning when the caller's provider names no longer hold,
+/// so it ends inside a 60-second tool limit. A provider that holds a tool
+/// call open longer raises it for its callers (`Provider::agent_call_seconds`).
 pub const AGENT_WAIT_MAX_SECONDS: u32 = 50;
 
 /// How many models `capabilities` lists per provider instance before it only
@@ -49,8 +51,12 @@ pub const AGENT_WAITED_TASKS: usize = AGENT_RUNNING_TASKS as usize;
 pub struct TaskWaitCall {
     #[serde(default)]
     pub task_ids: Option<Vec<String>>,
+    /// Above the caller's cap, the cap.
     #[serde(default)]
     pub timeout_seconds: Option<u32>,
+    /// Return once every watched task has ended, not the first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
 }
 
 /// One of the caller's own delegated tasks, by the `task_id` `delegate`
@@ -113,6 +119,7 @@ pub struct WaitCall {
     pub session_id: String,
     #[serde(default)]
     pub turn_id: Option<String>,
+    /// Above the caller's cap, the cap.
     #[serde(default)]
     pub timeout_seconds: Option<u32>,
 }
@@ -231,6 +238,10 @@ pub struct DelegateCall {
     pub isolation: Option<AgentIsolation>,
     #[serde(default)]
     pub request_id: Option<String>,
+    /// Hold the call until the task ends, as `task_wait` on it alone does,
+    /// and return its outcome in the reply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -462,7 +473,8 @@ pub struct AgentSend {
 }
 
 /// The receipt of a `delegate`: the task, its child Session and first Turn,
-/// and the settings they took.
+/// and the settings they took. A waiting `delegate` adds the task as
+/// `task_wait` returns it once it ended or its child asked.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentDelegate {
     pub task_id: String,
@@ -478,8 +490,12 @@ pub struct AgentDelegate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interaction_mode: Option<InteractionMode>,
     pub replayed: bool,
-    /// What the agent does next.
-    pub next: String,
+    /// The task once it ended or asks, from a waiting `delegate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Box<AgentTask>>,
+    /// What the agent does next; absent once the reply carries the result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
 
 /// Where a delegated task stands (session delegation spec, task states).

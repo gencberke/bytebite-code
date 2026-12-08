@@ -3,10 +3,12 @@
 //! which reads the runtime's sockets on a blocking thread); `agent_call` is
 //! the one entry for the answer: it takes the engine lock on a blocking
 //! thread, so the endpoint's async tasks never block on the lock themselves.
-//! `wait` and `task_wait` alone stay on the async runtime between their
-//! reads: each holds a subscription to the engine's events and a timer,
-//! never a thread or the lock, and dropping its future (the endpoint does
-//! when the client goes away) ends it.
+//! `wait`, `task_wait` and a waiting `delegate` alone stay on the async
+//! runtime between their reads: each holds a subscription to the engine's
+//! events and a timer, never a thread or the lock, and dropping its future
+//! (the endpoint does when the client goes away) ends it. Each is capped at
+//! the caller's provider's call length (`Provider::agent_call_seconds`),
+//! read once at its first read.
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::{Engine, State};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -98,14 +100,24 @@ impl Engine {
                 .agent_send_message(credential, send)
                 .await
                 .map(|reply| Some(AgentReply::SendMessage(reply))),
-            // A delegated child starts as `start_session` does.
+            // A delegated child starts as `start_session` does; a waiting
+            // `delegate` then holds the call as `task_wait` on that task.
             Some(AgentCall::Delegate(delegate)) => {
+                let started = tokio::time::Instant::now();
+                let open = delegate.wait.then(|| self.open_wait());
+                let hold = open.as_ref().map(super::agent_task_wait::OpenWait::hold);
                 let (scope, hash) = (credential.scope.clone(), credential.hash);
                 let engine = self.clone();
-                tokio::task::spawn_blocking(move || engine.agent_delegate(&scope, &hash, delegate))
-                    .await
-                    .unwrap_or_else(|_| Err(endpoint_error()))
-                    .map(|reply| Some(AgentReply::Delegate(reply)))
+                let reply = tokio::task::spawn_blocking(move || {
+                    engine.agent_delegate(&scope, &hash, delegate, hold)
+                })
+                .await
+                .unwrap_or_else(|_| Err(endpoint_error()))?;
+                match open {
+                    None => Ok(reply),
+                    Some(open) => self.delegate_wait(credential, reply, open, started).await,
+                }
+                .map(|reply| Some(AgentReply::Delegate(reply)))
             }
             call => {
                 self.locked(credential, move |engine, state, scope| {
@@ -465,25 +477,23 @@ impl Engine {
         credential: &AcceptedCredential,
         wait: WaitCall,
     ) -> Result<AgentWait, AgentCallFailure> {
-        let seconds = wait.timeout_seconds.unwrap_or(AGENT_WAIT_MAX_SECONDS);
-        if !(1..=AGENT_WAIT_MAX_SECONDS).contains(&seconds) {
-            return Err(invalid(format!(
-                "`timeout_seconds` is 1 to {AGENT_WAIT_MAX_SECONDS}."
-            )));
-        }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(u64::from(seconds));
+        check_timeout(wait.timeout_seconds)?;
+        let started = tokio::time::Instant::now();
         let mut events = self.0.updates.subscribe();
         let session_id = wait.session_id.clone();
-        let mut seen = self
+        let (seconds, mut seen) = self
             .locked(credential, move |engine, state, scope| {
                 if wait.session_id == scope.session_id {
                     return Err(invalid(
                         "A Session cannot wait for itself. Name another Session.",
                     ));
                 }
-                engine.waited_turn(state, &wait.session_id, wait.turn_id.as_deref())
+                let seconds = wait_seconds(state, scope, wait.timeout_seconds);
+                let seen = engine.waited_turn(state, &wait.session_id, wait.turn_id.as_deref())?;
+                Ok((seconds, seen))
             })
             .await?;
+        let deadline = started + Duration::from_secs(u64::from(seconds));
         loop {
             if seen.settled {
                 return Ok(seen);
@@ -576,6 +586,33 @@ impl Engine {
         }
         Ok(wait)
     }
+}
+
+/// A waiting call's `timeout_seconds`: at least 1; above the caller's cap it
+/// is clamped, not refused ([`wait_seconds`]).
+pub(super) fn check_timeout(requested: Option<u32>) -> Result<(), AgentCallFailure> {
+    match requested {
+        Some(0) => Err(invalid("`timeout_seconds` is at least 1.")),
+        _ => Ok(()),
+    }
+}
+
+/// The longest the caller's provider holds one tool call open, which caps
+/// every waiting call; the default for an instance no longer registered.
+pub(super) fn call_seconds(state: &State, scope: &CallerScope) -> u32 {
+    state
+        .providers
+        .adapter(&scope.provider_instance)
+        .map_or(AGENT_WAIT_MAX_SECONDS, |provider| {
+            provider.agent_call_seconds()
+        })
+        .max(1)
+}
+
+/// How long a waiting call holds: what it asked for, at most the cap.
+pub(super) fn wait_seconds(state: &State, scope: &CallerScope, requested: Option<u32>) -> u32 {
+    let cap = call_seconds(state, scope);
+    requested.map_or(cap, |seconds| seconds.min(cap))
 }
 
 /// Whether an engine event can end a wait on this Turn: the Turn settling or
@@ -908,7 +945,7 @@ fn capabilities(
             interaction_mode: modes.map(|modes| modes.interaction_mode),
         },
         providers: state.provider_checks.values().map(provider).collect(),
-        wait_max_seconds: AGENT_WAIT_MAX_SECONDS,
+        wait_max_seconds: call_seconds(state, scope),
         delegation,
     })
 }

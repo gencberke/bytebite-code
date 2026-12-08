@@ -72,6 +72,9 @@ struct Script {
     plan_by_default: std::sync::atomic::AtomicBool,
     /// Whether a child's Request notice is held working until released.
     hold_notices: std::sync::atomic::AtomicBool,
+    /// The seconds the peer holds one agent endpoint call open; 0 for the
+    /// default.
+    call_seconds: std::sync::atomic::AtomicU32,
 }
 
 impl Script {
@@ -125,6 +128,17 @@ impl Provider for Peer {
 
     fn runtime_reuse_key(&self, _: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
         Some(RuntimeReuseKey::default())
+    }
+
+    fn agent_call_seconds(&self) -> u32 {
+        match self
+            .0
+            .call_seconds
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            0 => sphyrna_contracts::agent_calls::AGENT_WAIT_MAX_SECONDS,
+            seconds => seconds,
+        }
     }
 
     /// Three runtime modes, one per permission level, and Plan; the second
@@ -947,11 +961,17 @@ async fn wait_on_an_idle_session_returns_at_once_and_refuses_bad_targets() {
     assert_eq!(
         code(
             fixture
-                .wait(&token, wait_call(&target, None, Some(51)))
+                .wait(&token, wait_call(&target, None, Some(0)))
                 .await
         ),
         AgentErrorCode::InvalidRequest
     );
+    // Past the caller's cap is clamped to it, not refused.
+    let clamped = fixture
+        .wait(&token, wait_call(&target, None, Some(10_000)))
+        .await
+        .unwrap();
+    assert!(clamped.settled && !clamped.timed_out);
 }
 
 /// A wait that falls more than the broadcast's capacity behind misses the

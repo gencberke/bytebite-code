@@ -185,6 +185,12 @@ async fn models(
 
 #[async_trait]
 impl Provider for OpenCodeProvider {
+    /// OpenCode held a 240-second tool call on the agent endpoint open
+    /// (verified live), so a waiting call may hold that long.
+    fn agent_call_seconds(&self) -> u32 {
+        240
+    }
+
     /// Model and effort change on a live runtime, and every Turn runs in Full
     /// access, so one launch serves every Turn.
     fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
@@ -527,13 +533,13 @@ impl AttachedRuntime {
             None => {
                 let mut started = self
                     .connection
-                    .new_session(&self.launch.workspace, &servers)
+                    .new_session(&self.launch.workspace, &servers, None)
                     .await;
                 if matches!(started, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
                     servers.clear();
                     started = self
                         .connection
-                        .new_session(&self.launch.workspace, &servers)
+                        .new_session(&self.launch.workspace, &servers, None)
                         .await;
                 }
                 let session = started.map_err(|failure| match failure {

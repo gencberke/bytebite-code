@@ -1,9 +1,11 @@
 //! `task_wait` (GEN-69; the owner's answer of 2026-12-08): the parent's
 //! agent waits inside its working Turn for the tasks it delegated, as a
 //! provider's own subagents hand their result back mid-Turn. The call
-//! returns once a watched task ends or its child asks something this
-//! caller was not told of yet, or at its deadline, capped at 50 s as `wait`
-//! is (D-72); the agent calls it again while work runs. An ended result it
+//! returns once a watched task ends (with `all`, once every one has) or its
+//! child asks something this caller was not told of yet, or at its deadline,
+//! capped at the caller's provider's call length as `wait` is (D-72); the
+//! agent calls it again while work runs. A waiting `delegate` holds its call
+//! the same way on its one task (`delegate_wait`). An ended result it
 //! returns is acknowledged as a `task_status` read is, so no delivery Turn
 //! repeats it; a result nobody read still comes as a queued message. Between
 //! its reads it holds an event subscription and a timer, never the engine
@@ -12,16 +14,18 @@
 //! pushed into the Turn (`delivery_push`): the wait returns it, and a result
 //! being pushed is nothing it reports.
 use super::agent_calls::{
-    RESULT_SLACK, caller_not_active, encoded_size, endpoint_error, invalid, working_turn,
+    RESULT_SLACK, caller_not_active, check_timeout, encoded_size, endpoint_error, invalid,
+    wait_seconds, working_turn,
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope};
 use super::agent_task_requests::unanswered_ids;
+use super::agent_tasks::PUSHING;
 use super::delegated_tasks::{self, DelegatedTask, TaskState};
 use super::{Engine, Inner, State, id};
 use sphyrna_contracts::EngineUpdate;
 use sphyrna_contracts::agent_calls::{
-    AGENT_RESULT_BYTES, AGENT_WAIT_MAX_SECONDS, AGENT_WAITED_TASKS, AgentCallFailure,
-    AgentTaskWait, TaskWaitCall,
+    AGENT_RESULT_BYTES, AGENT_WAITED_TASKS, AgentCallFailure, AgentDelegate, AgentTask,
+    AgentTaskStatus, AgentTaskWait, TaskWaitCall,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +35,13 @@ use tokio::sync::broadcast::error::RecvError;
 
 /// What the agent does next while a watched task runs.
 const NEXT: &str = "Call task_wait again to keep waiting, or end your Turn: a result you have not read comes to you as a message.";
+
+/// What a waiting `delegate` tells the agent when its cap came first.
+const DELEGATE_RUNNING: &str = "It still runs: go on with other work and its result will reach you in this Turn, or call task_wait.";
+
+/// What a waiting `delegate` tells the agent when the child asks first.
+const DELEGATE_ASKS: &str =
+    "Answer its Request with task_answer, then call task_wait for its result.";
 
 /// The room an ended result after the first needs in one reply; one that
 /// would get less waits, unread, for the next call.
@@ -78,8 +89,10 @@ impl OpenTaskWaits {
 
 /// A `task_wait` call's place in [`OpenTaskWaits`], from its first read to
 /// its end by any path, a dropped call included. Its end offers the
-/// parent's Turn the results the wait held back.
-struct OpenWait {
+/// parent's Turn the results the wait held back. A waiting `delegate`
+/// takes its place in the commit that starts the task ([`WaitHold`]), so
+/// no push of that result can come first.
+pub(super) struct OpenWait {
     engine: Weak<Inner>,
     id: String,
     /// Set under the engine lock once the call ended, so a first read that
@@ -87,7 +100,34 @@ struct OpenWait {
     ended: Arc<AtomicBool>,
 }
 
+/// A waiting `delegate`'s place, for the commit that starts its task.
+pub(super) struct WaitHold {
+    id: String,
+    ended: Arc<AtomicBool>,
+}
+
+impl WaitHold {
+    /// Record the waiting `delegate` open on its new task `task_id`.
+    pub(super) fn open(self, state: &mut State, parent: &str, task_id: &str) {
+        OpenWait::open(
+            state,
+            self.id,
+            &self.ended,
+            parent,
+            Some(vec![task_id.to_string()]),
+        );
+    }
+}
+
 impl OpenWait {
+    /// The place a waiting `delegate`'s commit records open.
+    pub(super) fn hold(&self) -> WaitHold {
+        WaitHold {
+            id: self.id.clone(),
+            ended: self.ended.clone(),
+        }
+    }
+
     /// Record the call `id` of `parent` open, unless it already ended.
     fn open(
         state: &mut State,
@@ -131,6 +171,15 @@ impl Drop for OpenWait {
     }
 }
 
+/// What a waiting call watches: the tasks named (`None`: all of the
+/// caller's own), whether it waits for every one to end, and the seconds
+/// it asked to hold, at most the caller's cap.
+struct Watch {
+    ids: Option<Vec<String>>,
+    all: bool,
+    timeout_seconds: Option<u32>,
+}
+
 /// What one read found: the reply once the wait ends, and the children
 /// whose Requests can end it.
 struct Read {
@@ -139,20 +188,23 @@ struct Read {
 }
 
 impl Engine {
-    /// `task_wait`: pin the caller's working Turn, then read whenever an
-    /// event may have ended a watched task, opened a Request or stopped the
-    /// caller, and once more at the deadline.
+    /// A waiting call's place in [`OpenTaskWaits`], not yet recorded.
+    pub(super) fn open_wait(&self) -> OpenWait {
+        OpenWait {
+            engine: Arc::downgrade(&self.0),
+            id: id(),
+            ended: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// `task_wait`: check the call, then hold it ([`Self::wait_for_tasks`]).
     pub(super) async fn agent_task_wait(
         &self,
         credential: &AcceptedCredential,
         call: TaskWaitCall,
     ) -> Result<AgentTaskWait, AgentCallFailure> {
-        let seconds = call.timeout_seconds.unwrap_or(AGENT_WAIT_MAX_SECONDS);
-        if !(1..=AGENT_WAIT_MAX_SECONDS).contains(&seconds) {
-            return Err(invalid(format!(
-                "`timeout_seconds` is 1 to {AGENT_WAIT_MAX_SECONDS}."
-            )));
-        }
+        let started = tokio::time::Instant::now();
+        check_timeout(call.timeout_seconds)?;
         let ids = match call.task_ids {
             None => None,
             Some(ids) => {
@@ -170,24 +222,90 @@ impl Engine {
                 Some(unique)
             }
         };
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(u64::from(seconds));
+        let watch = Watch {
+            ids,
+            all: call.all,
+            timeout_seconds: call.timeout_seconds,
+        };
+        self.wait_for_tasks(credential, self.open_wait(), watch, started)
+            .await
+    }
+
+    /// A waiting `delegate`: hold the call on its one task as `task_wait`
+    /// does from `started`, the call's start. The task's ended state and
+    /// result return in the reply, acknowledged; a Request its child asks
+    /// first returns as `task_wait` reports it; at the cap the task still
+    /// runs and its result comes later as any unread one does.
+    pub(super) async fn delegate_wait(
+        &self,
+        credential: &AcceptedCredential,
+        mut reply: AgentDelegate,
+        open: OpenWait,
+        started: tokio::time::Instant,
+    ) -> Result<AgentDelegate, AgentCallFailure> {
+        let watch = Watch {
+            ids: Some(vec![reply.task_id.clone()]),
+            all: false,
+            timeout_seconds: None,
+        };
+        let waited = self
+            .wait_for_tasks(credential, open, watch, started)
+            .await?;
+        let task = waited
+            .tasks
+            .into_iter()
+            .find(|task| task.task_id == reply.task_id);
+        let ended = |task: &AgentTask| {
+            !matches!(
+                task.status,
+                AgentTaskStatus::Running | AgentTaskStatus::Waiting
+            )
+        };
+        reply.next = match &task {
+            // Left out of a read only while its result is being pushed.
+            None if waited.running == 0 => Some(PUSHING.into()),
+            Some(task) if ended(task) => None,
+            Some(task) if !task.requests.is_empty() => Some(DELEGATE_ASKS.into()),
+            _ => Some(DELEGATE_RUNNING.into()),
+        };
+        reply.task = task
+            .filter(|task| ended(task) || !task.requests.is_empty())
+            .map(Box::new);
+        Ok(reply)
+    }
+
+    /// Hold a waiting call: pin the caller's working Turn, then read
+    /// whenever an event may have ended a watched task, opened a Request or
+    /// stopped the caller, and once more at the deadline, `started` plus
+    /// the caller's cap or less.
+    async fn wait_for_tasks(
+        &self,
+        credential: &AcceptedCredential,
+        open: OpenWait,
+        watch: Watch,
+        started: tokio::time::Instant,
+    ) -> Result<AgentTaskWait, AgentCallFailure> {
+        let Watch {
+            ids,
+            all,
+            timeout_seconds,
+        } = watch;
         // Subscribed before the first read, so no change after it is missed.
         let mut events = self.0.updates.subscribe();
         let watched = ids.clone();
-        let open = OpenWait {
-            engine: Arc::downgrade(&self.0),
-            id: id(),
-            ended: Arc::new(AtomicBool::new(false)),
-        };
         let (wait_id, ended) = (open.id.clone(), open.ended.clone());
-        let (turn_id, mut read) = self
+        let (turn_id, seconds, mut read) = self
             .locked(credential, move |engine, state, scope| {
                 let turn = working_turn(state, &scope.session_id)?.id;
+                // Read once: the cap of the provider the call came from.
+                let seconds = wait_seconds(state, scope, timeout_seconds);
                 OpenWait::open(state, wait_id, &ended, &scope.session_id, watched.clone());
-                let read = engine.task_wait_read(state, scope, &turn, watched.as_deref(), false)?;
-                Ok((turn, read))
+                let read =
+                    engine.task_wait_read(state, scope, &turn, watched.as_deref(), all, false)?;
+                Ok((turn, seconds, read))
             })
             .await?;
+        let deadline = started + Duration::from_secs(u64::from(seconds));
         let caller = credential.scope.session_id.clone();
         loop {
             if let Some(reply) = read.reply.take() {
@@ -204,22 +322,24 @@ impl Engine {
             let (turn_id, watched) = (turn_id.clone(), ids.clone());
             read = self
                 .locked(credential, move |engine, state, scope| {
-                    engine.task_wait_read(state, scope, &turn_id, watched.as_deref(), last)
+                    engine.task_wait_read(state, scope, &turn_id, watched.as_deref(), all, last)
                 })
                 .await?;
         }
     }
 
     /// One read under the lock: nothing while the watched tasks all run
-    /// with nothing new to tell, unless `last`; otherwise the reply, whose
-    /// ended results are acknowledged and whose Requests are reported, in
-    /// this same hold of the lock.
+    /// with nothing new to tell (with `all`, while any runs and none asks),
+    /// unless `last`; otherwise the reply, whose ended results are
+    /// acknowledged and whose Requests are reported, in this same hold of
+    /// the lock.
     fn task_wait_read(
         &self,
         state: &mut State,
         scope: &CallerScope,
         turn_id: &str,
         ids: Option<&[String]>,
+        all: bool,
         last: bool,
     ) -> Result<Read, AgentCallFailure> {
         // The caller's Stop, or its Turn ending, ends the wait unanswered.
@@ -270,8 +390,9 @@ impl Engine {
                 .iter()
                 .any(|id| !reported.contains(id))
         });
-        let found = !ended.is_empty() || !asking.is_empty();
         let still = u32::try_from(asking.len() + quiet.len()).unwrap_or(u32::MAX);
+        // With `all`, an ended result waits, unread, for the rest.
+        let found = !asking.is_empty() || (!all && !ended.is_empty());
         if !found && still > 0 && !last {
             return Ok(Read {
                 reply: None,

@@ -17,14 +17,14 @@ use super::delegated_tasks::{self, DelegatedTask, DeliveryState, TaskState};
 use super::{Engine, State};
 use sphyrna_contracts::Turn;
 use sphyrna_contracts::agent_calls::{
-    AGENT_RESULT_BYTES, AGENT_TEXT_CHARACTERS, AgentCallError, AgentCallFailure, AgentErrorCode,
-    AgentTask, AgentTaskCancel, AgentTaskDelivery, AgentTaskStatus,
+    AGENT_RESULT_BYTES, AgentCallError, AgentCallFailure, AgentErrorCode, AgentTask,
+    AgentTaskCancel, AgentTaskDelivery, AgentTaskStatus,
 };
 use std::collections::HashSet;
 
 /// What a task whose result is being pushed into the caller's Turn answers
 /// in place of the result (GEN-69, D-79).
-const PUSHING: &str = "Its result is being delivered to you in this Turn.";
+pub(super) const PUSHING: &str = "Its result is being delivered to you in this Turn.";
 
 impl Engine {
     /// `task_status`: the task and, once it settled, its outcome. A settled
@@ -121,7 +121,10 @@ impl Engine {
             let room = room
                 .saturating_sub(encoded_size(&reply))
                 .saturating_sub(RESULT_SLACK);
-            let (text, truncated) = cut(result, AGENT_TEXT_CHARACTERS, room);
+            // A result its parent asks for comes whole, as a provider's own
+            // subagent's does: the reply's room bounds it, not the 4,000
+            // characters of a read message (D-79).
+            let (text, truncated) = cut(result, usize::MAX, room);
             reply.result = Some(text);
             reply.result_truncated = truncated || task.result_truncated;
         }

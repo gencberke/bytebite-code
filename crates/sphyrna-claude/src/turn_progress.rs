@@ -166,6 +166,54 @@ pub fn result_usage(result: &Value, fresh: bool, completed: bool) -> Option<Turn
     })
 }
 
+/// The usage of a Turn that went on into a waiting steer's turn. Claude states a result's
+/// `usage` per turn of a streaming-input session (its `modelUsage` and cost are the running
+/// totals), so the Turn's usage is the sum over its results. A count one result lacks leaves
+/// the sum partial.
+pub fn summed_usage(earlier: Option<TurnUsage>, later: Option<TurnUsage>) -> Option<TurnUsage> {
+    let (earlier, later) = match (earlier, later) {
+        (Some(earlier), Some(later)) => (earlier, later),
+        (Some(one), None) | (None, Some(one)) => {
+            return Some(TurnUsage {
+                coverage: TurnUsageCoverage::Partial,
+                ..one
+            });
+        }
+        (None, None) => return None,
+    };
+    let mut whole = earlier.coverage == TurnUsageCoverage::Complete
+        && later.coverage == TurnUsageCoverage::Complete;
+    let mut add = |a: Option<u32>, b: Option<u32>| match (a, b) {
+        (Some(a), Some(b)) => a.checked_add(b),
+        (None, None) => None,
+        (Some(one), None) | (None, Some(one)) => {
+            whole = false;
+            Some(one)
+        }
+    };
+    let (a, b) = (earlier.counts, later.counts);
+    let counts = TokenCounts {
+        input_tokens: add(a.input_tokens, b.input_tokens),
+        output_tokens: add(a.output_tokens, b.output_tokens),
+        cached_input_tokens: add(a.cached_input_tokens, b.cached_input_tokens),
+        cache_creation_input_tokens: add(
+            a.cache_creation_input_tokens,
+            b.cache_creation_input_tokens,
+        ),
+        reasoning_output_tokens: add(a.reasoning_output_tokens, b.reasoning_output_tokens),
+    };
+    let usage = TurnUsage {
+        counts,
+        coverage: if whole {
+            TurnUsageCoverage::Complete
+        } else {
+            TurnUsageCoverage::Partial
+        },
+        ..later
+    };
+    usage.is_valid().then_some(usage)
+}
+
 #[derive(Default)]
 pub struct Tasks {
     current: Option<TurnTasks>,
@@ -342,6 +390,27 @@ mod tests {
     fn settle(usage: &Usage, key: &str, window: u32) -> Option<u32> {
         let result = json!({"modelUsage": {key: {"contextWindow": window}}});
         context(usage.reported_context_window(&result))?.max_tokens
+    }
+
+    #[test]
+    fn a_turn_continued_into_a_steer_sums_its_results_usage() {
+        let first = json!({"usage":{"input_tokens":3,"output_tokens":2,
+            "cache_read_input_tokens":10,"cache_creation_input_tokens":0}});
+        let second = json!({"usage":{"input_tokens":5,"output_tokens":4,
+            "cache_read_input_tokens":20,"cache_creation_input_tokens":1}});
+        let summed = summed_usage(
+            result_usage(&first, true, true),
+            result_usage(&second, true, true),
+        )
+        .unwrap();
+        assert_eq!(summed.counts.input_tokens, Some(13 + 26));
+        assert_eq!(summed.counts.output_tokens, Some(6));
+        assert_eq!(summed.counts.cached_input_tokens, Some(30));
+        assert_eq!(summed.coverage, TurnUsageCoverage::Complete);
+        // A later result without usage leaves only part of the Turn counted.
+        let part = summed_usage(result_usage(&first, true, true), None).unwrap();
+        assert_eq!(part.coverage, TurnUsageCoverage::Partial);
+        assert_eq!(summed_usage(None, None), None);
     }
 
     #[test]

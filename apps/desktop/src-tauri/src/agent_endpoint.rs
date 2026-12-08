@@ -29,6 +29,10 @@ impl AgentCallHandler for EngineCalls {
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         self.0.agent_call(caller, call).await
     }
+
+    async fn introduction(&self, caller: &AcceptedCredential) -> Option<String> {
+        self.0.agent_introduction(caller).await
+    }
 }
 
 impl AgentEndpointHost {

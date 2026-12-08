@@ -8,9 +8,20 @@
 //! `client_composed`, so the model does not take it for the user's words.
 //! Claude reports each such message's fate on stdout as `command_lifecycle`
 //! frames naming that uuid: `queued` at once, `started` when the Turn takes
-//! it in, or `cancelled`, `discarded` or `refused`. A message still waiting
-//! when the Turn ends would start a Turn of its own, so it is withdrawn with
-//! `cancel_async_message` before the Turn is reported ended.
+//! it in, or `cancelled`, `discarded` or `refused`.
+//!
+//! A steer that arrives while Claude writes its final answer stays queued past
+//! the Turn's `result`; about 10 ms later Claude starts it as a new turn of its
+//! own (`started`, its frames, a second `result`), and `cancel_async_message`
+//! by then always loses that race (verified live on 2.1.330). So a successful
+//! result with steers still waiting does not end the Turn: the Turn goes on
+//! into the turn Claude starts for them, as a Codex Turn stays open until its
+//! pending input is read, the steer is applied when it starts, and that turn's
+//! result ends the Turn (or waits again, by the same rule). Results state
+//! `usage` per turn, so the Turn's usage is their sum. If no waiting steer
+//! starts within [`START_LIMIT`], or the result is a failure or an
+//! interruption, the leftovers are withdrawn instead and a turn Claude began
+//! for one anyway is stopped.
 use crate::{command_catalog, runtime::Runtime};
 use serde_json::{Value, json};
 use sphyrna_contracts::SkillSelection;
@@ -26,6 +37,9 @@ use tokio::{
 use uuid::Uuid;
 
 const WITHDRAW_PREFIX: &str = "sphyrna:steer-withdraw:";
+/// How long after a successful result the Turn waits for Claude to start a
+/// steer still waiting as the Turn's next turn.
+pub(crate) const START_LIMIT: Duration = Duration::from_secs(5);
 /// How long the end of a Turn waits for Claude to answer a withdrawal.
 const WITHDRAW_LIMIT: Duration = Duration::from_secs(5);
 /// How long a Turn that a steer started on its own may take to stop, as
@@ -175,13 +189,19 @@ impl Steers {
         }
     }
 
+    /// Steers written and not yet taken in or turned down.
+    pub fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// The Turn ended without settling these steers: the engine settles
     /// them with the Turn.
     pub fn abandon(&mut self) {
         self.pending.clear();
     }
 
-    /// The Turn's result came while steers still waited. Withdraw each, so
+    /// The Turn ended while steers still waited: it failed, was stopped, or
+    /// Claude did not start them within [`START_LIMIT`]. Withdraw each, so
     /// none starts a Turn of its own, and report it: rejected once Claude
     /// confirms the withdrawal, uncertain otherwise. A steer Claude had
     /// already begun as its own Turn is stopped there. False when Claude

@@ -42,4 +42,11 @@ pub trait AgentCallHandler: Send + Sync + 'static {
         caller: &Self::Caller,
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure>;
+
+    /// What the caller's agent is told about where it runs, sent as the
+    /// server's `instructions` when it initializes. Short: the provider
+    /// keeps it in the model's context.
+    async fn introduction(&self, _caller: &Self::Caller) -> Option<String> {
+        None
+    }
 }

@@ -315,6 +315,11 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
 }
 #[async_trait]
 impl Provider for ClaudeProvider {
+    /// Inside the 300 s tool timeout the launch sets (`MCP_TOOL_TIMEOUT`).
+    fn agent_call_seconds(&self) -> u32 {
+        240
+    }
+
     fn configuration_directory(&self, workspace: &std::path::Path) -> Option<PathBuf> {
         sphyrna_runtime::configuration_directory(
             self.home.as_deref(),
@@ -684,7 +689,10 @@ impl Provider for ClaudeProvider {
             mode.tool_restrictions(),
             // Make the native task tools available on models such as Haiku.
             "--settings",
-            r#"{"env":{"CLAUDE_CODE_ENABLE_TODO_TOOLS":"1"}}"#,
+            // Claude Code ends a tool call on an HTTP server after 60 s by
+            // default; a waiting call on the app's tools is held up to
+            // `agent_call_seconds` (verified live: a 90 s call returned).
+            r#"{"env":{"CLAUDE_CODE_ENABLE_TODO_TOOLS":"1","MCP_TOOL_TIMEOUT":"300000"}}"#,
             "--model",
             &request.model_selection.model,
             "--effort",
@@ -1090,7 +1098,8 @@ async fn read_turn(
     let mut result = read_turn_frames(attached, turn, controls, events).await;
     let mut busy = !matches!(&result, Ok(Some(end)) if end.cessation_confirmed);
     match &mut result {
-        // A steer still waiting would start a Turn of its own.
+        // A steer still waiting would start a Turn of its own: the Turn failed, was
+        // stopped, or Claude did not start it as the Turn's next turn in time.
         Ok(Some(end)) if end.cessation_confirmed => {
             if !attached
                 .steers
@@ -1175,10 +1184,19 @@ async fn read_turn_frames(
     let mut monitor = time::interval(Duration::from_millis(200));
     let mut exit_deadline = None;
     let mut compacting = compaction::Compacting::default();
+    // A successful result came while steers still waited: until when Claude may start
+    // one as this Turn's next turn, and the end reported if it does not (D-79).
+    let mut awaiting_steer: Option<(Instant, TurnEnd)> = None;
+    // The turns this Turn went on into, the usage of the results before the latest,
+    // and whether the latest such turn's own `init` is still to come.
+    let mut continuations = 0u32;
+    let mut carried_usage = None;
+    let mut continuation_init = false;
     enum Incoming {
         Control(Option<ProviderControl>),
         Frame(Result<Value, String>),
         Deadline,
+        SteerWait,
         StartupDeadline,
         Monitor,
         ExitDeadline,
@@ -1190,6 +1208,7 @@ async fn read_turn_frames(
             // Stop's deadline (GEN-298, sixth outside review).
             control=controls.recv() => Incoming::Control(control),
             _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
+            _=async {if let Some((d, _))=&awaiting_steer {time::sleep_until(*d).await} else {std::future::pending::<()>().await}}, if awaiting_steer.is_some() => Incoming::SteerWait,
             _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
             frame=async {
                 match first_frame.take() {
@@ -1208,6 +1227,10 @@ async fn read_turn_frames(
                 }
             }
             Incoming::ExitDeadline => {
+                // The Turn's work had ended; its waiting steers cannot be withdrawn now.
+                if let Some((_, end)) = awaiting_steer.take() {
+                    return Ok(Some(end));
+                }
                 if stopping {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
@@ -1220,6 +1243,11 @@ async fn read_turn_frames(
                     | ProviderControl::Answer { .. }
                     | ProviderControl::AnswerQuestion { .. },
                 ) if stopping => {}
+                // The Turn's work had ended: it ends now, and its waiting steers are withdrawn.
+                Some(ProviderControl::Interrupt) if awaiting_steer.is_some() => {
+                    deny_child_requests(rt, &pending, &child_requests).await;
+                    return Ok(awaiting_steer.take().map(|(_, end)| end));
+                }
                 Some(ProviderControl::Interrupt) => {
                     // A child outlives Stop when it runs in the background; its open request
                     // is denied now, since clearing it leaves nothing to deny when Stop settles.
@@ -1297,6 +1325,11 @@ async fn read_turn_frames(
                     }
                 }
             },
+            // Claude did not start the waiting steers: they are withdrawn.
+            Incoming::SteerWait => {
+                deny_child_requests(rt, &pending, &child_requests).await;
+                return Ok(awaiting_steer.take().map(|(_, end)| end));
+            }
             Incoming::Deadline => {
                 return Ok(Some(TurnEnd {
                     retain_runtime: rt.tasks.retire(),
@@ -1311,6 +1344,9 @@ async fn read_turn_frames(
                 let frame = match frame {
                     Ok(v) => v,
                     Err(e) => {
+                        if let Some((_, end)) = awaiting_steer.take() {
+                            return Ok(Some(end));
+                        }
                         if stopping {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
@@ -1323,10 +1359,23 @@ async fn read_turn_frames(
                 }
                 match steers.observe(&frame, events) {
                     steering::Observed::Other => {}
-                    steering::Observed::Settled => continue,
+                    steering::Observed::Settled => {
+                        // Claude turned down the last waiting steer: nothing follows.
+                        if awaiting_steer.is_some() && !steers.waiting() {
+                            deny_child_requests(rt, &pending, &child_requests).await;
+                            return Ok(awaiting_steer.take().map(|(_, end)| end));
+                        }
+                        continue;
+                    }
                     steering::Observed::Started(uuid) => {
                         if let Some(prompt) = &mut prompt {
                             prompt.adopt(uuid);
+                        }
+                        // Claude began a waiting steer as its next turn: the Turn goes on into it.
+                        if awaiting_steer.take().is_some() {
+                            continuations += 1;
+                            continuation_init = true;
+                            streams.next_turn();
                         }
                         continue;
                     }
@@ -1444,14 +1493,15 @@ async fn read_turn_frames(
                             .filter(|_| item_kind == ItemKind::AssistantMessage)
                             .map(str::to_owned)
                             .unwrap_or_else(|| {
-                                format!(
-                                    "claude-result:{}",
-                                    prompt
-                                        .as_ref()
-                                        .map(|p| p.uuid())
-                                        .or_else(|| frame["uuid"].as_str())
-                                        .unwrap_or("continuation")
-                                )
+                                let uuid = prompt
+                                    .as_ref()
+                                    .map(|p| p.uuid())
+                                    .or_else(|| frame["uuid"].as_str())
+                                    .unwrap_or("continuation");
+                                match continuations {
+                                    0 => format!("claude-result:{uuid}"),
+                                    n => format!("claude-result:{uuid}:{n}"),
+                                }
                             });
                         let _ = events.send(ProviderEvent::ItemUpdated {
                             completed: true,
@@ -1485,17 +1535,34 @@ async fn read_turn_frames(
                         final_usage = turn_progress::result_usage(&frame, fresh, completed);
                     }
                     if leading {
-                        for reference in seen {
+                        for reference in seen.drain() {
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
-                    deny_child_requests(rt, &pending, &child_requests).await;
-                    return Ok(Some(TurnEnd {
+                    if continuations > 0 {
+                        final_usage = turn_progress::summed_usage(carried_usage, final_usage);
+                    }
+                    let end = TurnEnd {
                         cessation_confirmed: true,
                         outcome,
                         usage: final_usage,
                         retain_runtime: verified,
-                    }));
+                    };
+                    // A steer still waits: Claude starts it as its next turn at once, and
+                    // the Turn goes on into that turn, as a Codex Turn reads pending input.
+                    if steerable
+                        && !stopping
+                        && matches!(end.outcome, Outcome::Completed)
+                        && steers.waiting()
+                    {
+                        // Replies already settled by this result are not settled again.
+                        submitted.retain(|_, answer| answer.tool_id.is_some());
+                        carried_usage = end.usage;
+                        awaiting_steer = Some((Instant::now() + steering::START_LIMIT, end));
+                        continue;
+                    }
+                    deny_child_requests(rt, &pending, &child_requests).await;
+                    return Ok(Some(end));
                 }
                 let native = &frame["request"];
                 let is_elicitation =
@@ -1555,6 +1622,11 @@ async fn read_turn_frames(
                     ) {
                         let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                         return Err(error);
+                    }
+                    // The turn a waiting steer began opens as any turn does; it is still this Turn.
+                    if saw_init && continuation_init {
+                        continuation_init = false;
+                        continue;
                     }
                     if saw_init {
                         if !permit_user_init {

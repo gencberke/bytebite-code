@@ -20,6 +20,7 @@ pub(super) fn delegate_call(brief: &str) -> DelegateCall {
         role: None,
         isolation: None,
         request_id: None,
+        wait: false,
     }
 }
 
@@ -135,7 +136,13 @@ async fn a_delegated_child_gets_only_its_brief_and_commits_with_its_task_and_ent
     assert_eq!(reviewed.effort, caller_model.effort);
     assert_eq!(reviewed.runtime_mode.as_deref(), Some("edits"));
     assert_eq!(reviewed.interaction_mode, Some(InteractionMode::Default));
-    assert!(!reviewed.replayed && reviewed.next.contains("task_wait"));
+    assert!(
+        !reviewed.replayed
+            && reviewed
+                .next
+                .as_deref()
+                .is_some_and(|next| next.contains("task_wait"))
+    );
 
     // Each child's provider receives its brief and, for a role but
     // `general`, the role line; nothing of the caller's Turn.

@@ -7,7 +7,9 @@
 //! wait returns the result itself). Settling the steer decides the entry
 //! (`steering::settle_item`): applied, it leaves the queue delivered;
 //! refused or uncertain, it stays for the delivery Turn. A provider that
-//! never offers steering never receives a push.
+//! never offers steering never receives a push. A long result is pushed as
+//! its head and tail around a line naming what was left out, which
+//! `task_status` returns; the delivery Turn's text is not shortened so.
 use super::delegated_tasks::{self, DelegatedTask, POSSIBLE_REPEAT, delivery_prompt};
 use super::steering::{SteerInput, SteerTarget};
 use super::{Engine, State, id};
@@ -19,9 +21,17 @@ const LEAD: &str = "[ByteBite Code] A task you delegated has ended. This is not 
 /// The same line for several results.
 const LEAD_SEVERAL: &str = "[ByteBite Code] Tasks you delegated have ended. This is not a message from the user. Go on with your work.";
 
+/// A pushed result longer than this many bytes is shortened.
+const PUSHED_RESULT_BYTES: usize = 4_000;
+/// The bytes of a shortened result's start and end that are pushed.
+const PUSHED_HEAD_BYTES: usize = 3_000;
+const PUSHED_TAIL_BYTES: usize = 1_000;
+/// How far inside a cut a line break is looked for, to cut there instead.
+const LINE_BREAK_REACH: usize = 200;
+
 /// What the provider receives for a pushed delivery entry: the lead line,
 /// the repeat line when an earlier push of it may have arrived, then the
-/// results as the delivery Turn gives them.
+/// results as the delivery Turn gives them, each long one shortened.
 fn push_text(tasks: &[DelegatedTask], possible_repeat: bool) -> String {
     let lead = if tasks.len() == 1 { LEAD } else { LEAD_SEVERAL };
     let repeat = if possible_repeat {
@@ -29,7 +39,60 @@ fn push_text(tasks: &[DelegatedTask], possible_repeat: bool) -> String {
     } else {
         String::new()
     };
-    format!("{lead}\n{repeat}{}", delivery_prompt(tasks))
+    let shortened: Vec<DelegatedTask> = tasks.iter().map(shortened).collect();
+    format!("{lead}\n{repeat}{}", delivery_prompt(&shortened))
+}
+
+/// `task` with a result longer than [`PUSHED_RESULT_BYTES`] cut to its
+/// first and last bytes, on character boundaries and where possible at a
+/// line break, with a line between them naming what was left out. A result
+/// the store already cut keeps the delivery Turn's pointer to the child.
+pub(super) fn shortened(task: &DelegatedTask) -> DelegatedTask {
+    let mut task = task.clone();
+    let Some(result) = task.result.as_deref() else {
+        return task;
+    };
+    if task.result_truncated || result.len() <= PUSHED_RESULT_BYTES {
+        return task;
+    }
+    let head = head_end(result, PUSHED_HEAD_BYTES);
+    let tail = tail_start(result, result.len() - PUSHED_TAIL_BYTES);
+    let left_out = tail - head;
+    task.result = Some(format!(
+        "{}\n[... {left_out} bytes left out. task_status with task_id {} returns the whole result.]\n{}",
+        &result[..head],
+        task.id,
+        &result[tail..],
+    ));
+    task
+}
+
+/// Where a head of at most `limit` bytes ends: at the last line break
+/// shortly before `limit`, else at the character boundary at or below it.
+fn head_end(text: &str, limit: usize) -> usize {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let reach = end.saturating_sub(LINE_BREAK_REACH);
+    text[reach..end].rfind('\n').map_or(end, |at| reach + at)
+}
+
+/// Where a tail starting at or after `from` begins: after the first line
+/// break shortly after `from`, else at the character boundary at or above it.
+fn tail_start(text: &str, from: usize) -> usize {
+    let mut start = from.min(text.len());
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let reach = (start + LINE_BREAK_REACH).min(text.len());
+    let mut reach_end = reach;
+    while !text.is_char_boundary(reach_end) {
+        reach_end -= 1;
+    }
+    text[start..reach_end]
+        .find('\n')
+        .map_or(start, |at| start + at + 1)
 }
 
 impl Engine {

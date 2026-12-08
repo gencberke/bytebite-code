@@ -95,6 +95,7 @@ impl Fixture {
         let call = AgentCall::TaskWait(TaskWaitCall {
             task_ids,
             timeout_seconds: Some(seconds),
+            all: false,
         });
         match self.call(token, call).await {
             Ok(Some(AgentReply::TaskWait(reply))) => reply,
@@ -482,4 +483,262 @@ async fn a_push_cut_by_an_unexpected_restart_is_delivered_again_marked() {
         fixture.pushed_task(&parent, &task.task_id).delivery,
         DeliveryState::Delivered
     );
+}
+
+fn waiting(brief: &str, title: &str) -> DelegateCall {
+    DelegateCall {
+        wait: true,
+        ..titled(brief, title)
+    }
+}
+
+/// A waiting `delegate` holds the call until its child ends and returns the
+/// result, read: nothing is pushed into the steerable Turn and no delivery
+/// Turn follows. A replay of it starts no second child and returns the
+/// result again.
+#[tokio::test]
+async fn a_waiting_delegate_returns_the_result_and_nothing_delivers_it_again() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let call = DelegateCall {
+        request_id: Some("wait-1".into()),
+        ..waiting("hold:child", "Child")
+    };
+    let (reply, ()) = tokio::join!(fixture.delegate(&token, call.clone()), async {
+        fixture.received_all(&["hold:child"]).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:child");
+    });
+    let reply = reply.unwrap();
+    assert_eq!(reply.next, None);
+    let task = reply.task.clone().expect("the ended task");
+    assert_eq!(
+        (
+            task.task_id.as_str(),
+            task.status,
+            task.result.as_deref(),
+            task.delivery
+        ),
+        (
+            reply.task_id.as_str(),
+            AgentTaskStatus::Completed,
+            Some("reply to hold:child"),
+            AgentTaskDelivery::Acknowledged
+        )
+    );
+    assert_eq!(
+        fixture.pushed_task(&parent, &reply.task_id).delivery,
+        DeliveryState::Acknowledged
+    );
+    assert!(fixture.delivery_entries(&parent).is_empty());
+
+    let sessions = fixture.session_count();
+    let replayed = fixture.delegate(&token, call).await.unwrap();
+    assert!(replayed.replayed);
+    assert_eq!(
+        (
+            replayed.task_id.as_str(),
+            replayed.task.and_then(|task| task.result).as_deref()
+        ),
+        (reply.task_id.as_str(), Some("reply to hold:child"))
+    );
+    assert_eq!(fixture.session_count(), sessions);
+    assert_eq!(fixture.tasks(&parent).len(), 1);
+
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+    assert!(fixture.pushes().is_empty());
+}
+
+/// The caller's provider holds a call 1 s: `capabilities` says so, a
+/// waiting `delegate` returns at that cap with its task running, and a
+/// `task_wait` asking for longer is clamped to it. The result is then
+/// pushed into the Turn as any unread one is.
+#[tokio::test]
+async fn a_waiting_delegate_at_its_providers_cap_returns_running_and_the_result_is_pushed() {
+    let (fixture, _store) = checked_fixture().await;
+    fixture
+        .script
+        .call_seconds
+        .store(1, std::sync::atomic::Ordering::Relaxed);
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    assert_eq!(fixture.capabilities(&token).await.wait_max_seconds, 1);
+
+    let started = tokio::time::Instant::now();
+    let reply = fixture
+        .delegate(&token, waiting("hold:child", "Child"))
+        .await
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(reply.task, None);
+    let next = reply.next.unwrap();
+    assert!(
+        next.contains("this Turn") && next.contains("task_wait"),
+        "{next}"
+    );
+
+    let started = tokio::time::Instant::now();
+    let waited = fixture.wait_for_tasks(&token, None, 600).await;
+    assert!(waited.timed_out && waited.running == 1);
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    fixture.script.release("hold:child");
+    fixture
+        .until_task(&parent, &reply.task_id, DeliveryState::Delivered)
+        .await;
+    assert_eq!(
+        fixture.pushes(),
+        [format!(
+            "{LEAD}\n{}",
+            result_of(&reply.task_id, "Child", "hold:child")
+        )]
+    );
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+}
+
+/// A result past 4,000 bytes is pushed as its first and last bytes, cut at
+/// line breaks, around a line naming what was left out; `task_status`
+/// afterwards returns the whole result.
+#[tokio::test]
+async fn a_long_result_is_pushed_as_its_head_and_tail() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let brief: String = (0..120)
+        .map(|line| format!("line {line:03} {}\n", "x".repeat(40)))
+        .collect();
+    let task = fixture
+        .delegate(&token, titled(&brief, "Long"))
+        .await
+        .unwrap();
+    fixture
+        .until_task(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+
+    let result = format!("reply to {brief}");
+    let pushed = fixture.pushes().remove(0);
+    let head_end = result[..3_000].rfind('\n').unwrap();
+    let tail_start = result.len() - 1_000 + result[result.len() - 1_000..].find('\n').unwrap() + 1;
+    let marker = format!(
+        "[... {} bytes left out. task_status with task_id {} returns the whole result.]",
+        tail_start - head_end,
+        task.task_id
+    );
+    assert_eq!(
+        pushed,
+        format!(
+            "{LEAD}\nDelegated task {} (Long) [completed]:\n{}\n{marker}\n{}",
+            task.task_id,
+            &result[..head_end],
+            &result[tail_start..]
+        )
+    );
+    assert!(!pushed.contains("line 060"));
+
+    let status = fixture.task_status(&token, &task.task_id).await.unwrap();
+    assert_eq!(status.delivery, AgentTaskDelivery::Delivered);
+    assert!(!status.result_truncated);
+    assert_eq!(status.result.unwrap(), result);
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+}
+
+/// A result of multi-byte characters with no line break is cut on
+/// character boundaries, and the bytes named left out are exactly those
+/// between head and tail.
+#[test]
+fn a_long_result_without_line_breaks_is_cut_on_character_boundaries() {
+    let result = "é".repeat(3_001);
+    let task = DelegatedTask {
+        result: Some(result.clone()),
+        ..fixture_task()
+    };
+    let pushed = crate::delivery_push::shortened(&task).result.unwrap();
+    let (head, rest) = pushed.split_once("\n[... ").unwrap();
+    let (marker, tail) = rest.split_once(".]\n").unwrap();
+    assert_eq!((head.len(), tail.len()), (3_000, 1_000));
+    let left_out: usize = marker.split(' ').next().unwrap().parse().unwrap();
+    assert_eq!(head.len() + left_out + tail.len(), result.len());
+    assert!(result.starts_with(head) && result.ends_with(tail));
+}
+
+fn fixture_task() -> DelegatedTask {
+    DelegatedTask {
+        id: "task".into(),
+        parent_session_id: "parent".into(),
+        origin_turn_id: "turn".into(),
+        entry_item_id: "entry".into(),
+        child_session_id: "child".into(),
+        child_turn_id: "child-turn".into(),
+        parent_task_id: None,
+        brief: String::new(),
+        role: None,
+        title: "Long".into(),
+        provider_instance: "default".into(),
+        provider: "Peer".into(),
+        model: "model-a".into(),
+        effort: None,
+        runtime_mode: None,
+        interaction_mode: None,
+        isolation: Default::default(),
+        state: crate::delegated_tasks::TaskState::Completed,
+        result: None,
+        result_truncated: false,
+        failure: None,
+        started_at_ms: 0.0,
+        settled_at_ms: None,
+        delivery: DeliveryState::Queued,
+        delivery_entry_id: None,
+    }
+}
+
+/// Each agent is told where it runs, in the endpoint's `initialize` answer
+/// and with its launch: the user's Session that a child's result reaches it
+/// by itself, a delegated child that another agent reads its final message.
+#[tokio::test]
+async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, prompt)| prompt == "hold:child")
+    })
+    .await;
+    let mut told = vec![];
+    for prompt in ["hold:parent", "hold:child"] {
+        let accepted = fixture
+            .engine
+            .accept_agent_credential(&fixture.script.token(prompt), fixture.endpoint.connect())
+            .await
+            .unwrap();
+        told.push(fixture.engine.agent_introduction(&accepted).await.unwrap());
+    }
+    assert!(told[0].contains("a user directs") && told[0].contains("do not poll"));
+    assert!(told[1].contains("another agent delegated") && told[1].contains("your report"));
+    let launched: Vec<String> = fixture
+        .script
+        .grants
+        .lock()
+        .unwrap()
+        .values()
+        .map(|grant| grant.introduction.clone())
+        .collect();
+    assert!(
+        told.iter().all(|text| launched.contains(text)),
+        "{launched:?}"
+    );
+    fixture.script.release("hold:child");
+    fixture.script.release("hold:parent");
 }

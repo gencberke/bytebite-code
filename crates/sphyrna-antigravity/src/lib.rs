@@ -178,6 +178,12 @@ async fn models(
 
 #[async_trait]
 impl Provider for AntigravityProvider {
+    /// Antigravity ends a tool call after 3 minutes (verified), so a waiting
+    /// call on the agent endpoint holds at most 170 seconds.
+    fn agent_call_seconds(&self) -> u32 {
+        170
+    }
+
     fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
         // Model, thinking level and mode all change on a live runtime.
         Mode::selected(launch.work_modes.as_ref(), self.mode).ok()?;
@@ -510,15 +516,27 @@ impl AttachedRuntime {
                 self.session = Some(reference);
             }
             None => {
+                // Antigravity does not read a server's `instructions`, so
+                // the app's introduction joins its system prompt (verified
+                // live in the subagent flow findings). It goes with the
+                // server, whose tools it describes.
+                let introduction = self
+                    .launch
+                    .agent_endpoint
+                    .as_ref()
+                    .filter(|grant| !grant.introduction.is_empty())
+                    .map(|grant| {
+                        serde_json::json!({"antigravity": {"systemPrompt": {"append": grant.introduction}}})
+                    });
                 let mut started = self
                     .connection
-                    .new_session(&self.launch.workspace, &servers)
+                    .new_session(&self.launch.workspace, &servers, introduction.as_ref())
                     .await;
                 if matches!(started, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
                     servers.clear();
                     started = self
                         .connection
-                        .new_session(&self.launch.workspace, &servers)
+                        .new_session(&self.launch.workspace, &servers, None)
                         .await;
                 }
                 let session = started.map_err(|failure| match failure {

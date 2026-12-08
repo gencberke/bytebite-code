@@ -156,19 +156,19 @@ impl Connection {
         })
     }
 
-    /// Open a new session with `servers` as its MCP servers.
+    /// Open a new session with `servers` as its MCP servers and `meta`, an
+    /// agent's own extension of the request, as its `_meta`.
     pub async fn new_session(
         &mut self,
         cwd: &Path,
         servers: &[HttpMcpServer],
+        meta: Option<&Value>,
     ) -> Result<Session, CallFailure> {
-        let reply = self
-            .call(
-                "session/new",
-                json!({"cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)}),
-                SESSION_LIMIT,
-            )
-            .await?;
+        let mut params = json!({"cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)});
+        if let Some(meta) = meta {
+            params["_meta"] = meta.clone();
+        }
+        let reply = self.call("session/new", params, SESSION_LIMIT).await?;
         let id = reply["sessionId"]
             .as_str()
             .filter(|id| !id.is_empty())

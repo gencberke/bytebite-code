@@ -114,6 +114,10 @@ impl AgentCallHandler for Handler {
             },
         })))
     }
+
+    async fn introduction(&self, token: &String) -> Option<String> {
+        (token == SECOND).then(|| "You are session-second.".to_string())
+    }
 }
 
 struct Running {
@@ -674,6 +678,19 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
     let result = &reply.unwrap()["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], "bytebite-code");
+    assert_eq!(result.get("instructions"), None);
+    // Each caller is told where it runs in its own words.
+    let (_, _, reply) = running
+        .rpc(
+            SECOND,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-06-18", "capabilities": {}}}),
+        )
+        .await;
+    assert_eq!(
+        reply.unwrap()["result"]["instructions"],
+        "You are session-second."
+    );
     let (_, _, reply) = running
         .rpc(
             FIRST,
@@ -887,7 +904,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
             tool_call(
                 1,
                 "delegate",
-                json!({"brief": "Review it", "role": "review", "title": "Review", "request_id": "d"}),
+                json!({"brief": "Review it", "role": "review", "title": "Review", "request_id": "d", "wait": true}),
             ),
         )
         .await;
@@ -913,7 +930,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
             tool_call(
                 1,
                 "task_wait",
-                json!({"task_ids": ["k"], "timeout_seconds": 5}),
+                json!({"task_ids": ["k"], "timeout_seconds": 5, "all": true}),
             ),
         )
         .await;
@@ -968,6 +985,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         AgentCall::Delegate(delegate) if delegate.brief == "Review it"
             && delegate.role == Some(AgentTaskRole::Review)
             && delegate.title.as_deref() == Some("Review") && delegate.request_id.as_deref() == Some("d")
+            && delegate.wait
     ));
     assert!(matches!(&calls[3], AgentCall::TaskStatus(task) if task.task_id == "k"));
     assert!(matches!(&calls[4], AgentCall::TaskCancel(task) if task.task_id == "k"));
@@ -1001,6 +1019,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         AgentCall::TaskWait(TaskWaitCall {
             task_ids: Some(vec!["k".into()]),
             timeout_seconds: Some(5),
+            all: true,
         })
     );
 }

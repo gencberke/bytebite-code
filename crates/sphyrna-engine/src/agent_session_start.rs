@@ -228,7 +228,7 @@ impl Engine {
         digest: Option<String>,
         plan: Plan,
         result: AdmissionResult,
-        delegation: Option<Delegation>,
+        mut delegation: Option<Delegation>,
     ) -> Result<Started, AgentCallFailure> {
         let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
         // The Turn fence: the caller's attachment and the very Turn that asked
@@ -369,6 +369,9 @@ impl Engine {
         };
         let mut changes = vec![];
         let mut tasks = vec![];
+        let hold = delegation
+            .as_mut()
+            .and_then(|delegation| delegation.hold.take());
         let (payload, reply) = match delegation {
             None => (
                 serde_json::to_string(&reply).map_err(|_| endpoint_error())?,
@@ -417,6 +420,9 @@ impl Engine {
         };
         if !self.transition_recording(&mut state, changes, None, true, Some(&records)) {
             return Err(endpoint_error());
+        }
+        if let (Some(hold), Started::Delegated(delegated)) = (hold, &reply) {
+            hold.open(&mut state, &scope.session_id, &delegated.task_id);
         }
         let observed = match &result {
             AdmissionResult::Completed(Ok(Some(version))) => Some(version.version.clone()),

@@ -26,9 +26,20 @@ impl Fixture {
         task_ids: Option<Vec<String>>,
         seconds: u32,
     ) -> Result<AgentTaskWait, AgentCallFailure> {
+        self.task_wait_for(token, task_ids, seconds, false).await
+    }
+
+    async fn task_wait_for(
+        &self,
+        token: &str,
+        task_ids: Option<Vec<String>>,
+        seconds: u32,
+        all: bool,
+    ) -> Result<AgentTaskWait, AgentCallFailure> {
         let call = AgentCall::TaskWait(TaskWaitCall {
             task_ids,
             timeout_seconds: Some(seconds),
+            all,
         });
         match self.call(token, call).await {
             Ok(Some(AgentReply::TaskWait(reply))) => Ok(reply),
@@ -386,4 +397,118 @@ async fn the_callers_stop_ends_task_wait_with_nothing_read() {
         AgentErrorCode::CallerNotActive
     );
     assert!(fixture.messages_from_children().is_empty());
+}
+
+/// With `all`, the wait goes on past the first child's end, keeping its
+/// result unread, and returns once the last ends, carrying both.
+#[tokio::test]
+async fn task_wait_for_all_returns_once_the_last_ends_with_every_result() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let first = fixture
+        .delegate(&token, titled("hold:a", "A"))
+        .await
+        .unwrap();
+    let second = fixture
+        .delegate(&token, titled("hold:b", "B"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:a", "hold:b"]).await;
+
+    let (waited, ()) = tokio::join!(fixture.task_wait_for(&token, None, 10, true), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fixture.script.release("hold:a");
+        until(|| {
+            fixture
+                .tasks(&parent)
+                .iter()
+                .any(|task| task.id == first.task_id && task.state == TaskState::Completed)
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let a = fixture
+            .tasks(&parent)
+            .into_iter()
+            .find(|task| task.id == first.task_id)
+            .unwrap();
+        assert_ne!(a.delivery, DeliveryState::Acknowledged, "still unread");
+        fixture.script.release("hold:b");
+    });
+    let waited = waited.unwrap();
+    assert_eq!(
+        (waited.timed_out, waited.running, waited.unread),
+        (false, 0, 0)
+    );
+    let mut results: Vec<_> = waited
+        .tasks
+        .iter()
+        .map(|task| (task.task_id.clone(), task.result.clone(), task.delivery))
+        .collect();
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut expected = vec![
+        (
+            first.task_id.clone(),
+            Some("reply to hold:a".to_string()),
+            AgentTaskDelivery::Acknowledged,
+        ),
+        (
+            second.task_id.clone(),
+            Some("reply to hold:b".to_string()),
+            AgentTaskDelivery::Acknowledged,
+        ),
+    ];
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(results, expected);
+    fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// A child that asks before it ends ends a waiting `delegate` with its
+/// Request, as `task_wait` reports one; answered, `task_wait` returns the
+/// result and nothing is delivered again.
+#[tokio::test]
+async fn a_childs_question_ends_a_waiting_delegate() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let reply = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                wait: true,
+                ..titled("question: which crate", "Crate check")
+            },
+        )
+        .await
+        .unwrap();
+    assert!(reply.next.as_deref().unwrap().contains("task_answer"));
+    let task = reply.task.expect("the asking task");
+    assert_eq!(
+        (task.status, task.requests.len()),
+        (AgentTaskStatus::Waiting, 1)
+    );
+    assert_eq!(
+        task.requests[0].questions[0].prompt,
+        "Which crate should I test?"
+    );
+    let answer = fixture
+        .call(
+            &token,
+            AgentCall::TaskAnswer(TaskAnswerCall {
+                task_id: reply.task_id.clone(),
+                request_id: task.requests[0].request_id.clone(),
+                decision: None,
+                answers: Some(vec![AgentQuestionAnswer {
+                    question_id: "crate".into(),
+                    option_ids: vec!["engine".into()],
+                    text: String::new(),
+                }]),
+            }),
+        )
+        .await;
+    assert!(
+        matches!(answer, Ok(Some(AgentReply::TaskAnswer(_)))),
+        "{answer:?}"
+    );
+    let ended = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert_eq!(ended.tasks[0].result.as_deref(), Some("tested engine"));
+    fixture.ends_with_nothing_owed(&parent).await;
 }

@@ -243,7 +243,9 @@ impl Engine {
                 provider_instance: provider_instance.clone(),
                 generation,
             })
-            .map(|(grant, registration)| {
+            .map(|(mut grant, registration)| {
+                grant.introduction =
+                    super::agent_introduction::introduction(state, &session_id).into();
                 admitted.launch.agent_endpoint = Some(grant);
                 registration
             });

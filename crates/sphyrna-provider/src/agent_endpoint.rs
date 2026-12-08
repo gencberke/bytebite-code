@@ -107,6 +107,10 @@ pub struct AgentEndpointGrant {
     /// The `Authorization` header value: `Bearer <token>`.
     pub authorization: String,
     pub origin: CredentialOrigin,
+    /// What this caller's agent is told about where it runs. The endpoint
+    /// gives it as its `instructions`; an adapter whose provider does not
+    /// read those passes it at launch.
+    pub introduction: String,
 }
 
 impl std::fmt::Debug for AgentEndpointGrant {
@@ -244,6 +248,7 @@ mod tests {
             url: "http://127.0.0.1:1/mcp".into(),
             authorization: format!("Bearer {token}"),
             origin: CredentialOrigin::default(),
+            introduction: String::new(),
         };
         let copy = grant.clone();
         assert_eq!(copy.origin.root_process(), None);

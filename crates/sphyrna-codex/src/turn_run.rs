@@ -27,6 +27,9 @@ use tokio::{
 const USAGE_PREDECESSOR_REQUEST: &str = "sphyrna:latest-turn";
 /// The agent endpoint's entry in a thread's configuration.
 const AGENT_SERVER_KEY: &str = "mcp_servers.bytebite-code";
+/// How long Codex lets one call of the app's tools run. The engine ends a
+/// waiting call before it (`CodexProvider::agent_call_seconds`).
+pub(crate) const AGENT_TOOL_TIMEOUT_SECONDS: u32 = 300;
 pub(crate) const SETTINGS_READ_PREFIX: &str = "sphyrna:thread-settings:";
 
 /// What Codex confirmed while the Turn started.
@@ -208,6 +211,9 @@ pub(crate) async fn attach(
             "url": grant.url,
             "http_headers": {"Authorization": grant.authorization},
             "default_tools_approval_mode": "approve",
+            // A waiting call (`task_wait`, a waiting `delegate`) is held up
+            // to `agent_call_seconds`; Codex's own default is not relied on.
+            "tool_timeout_sec": AGENT_TOOL_TIMEOUT_SECONDS,
         });
     }
     let method = if let Some(reference) = &request.conversation_reference {
@@ -559,6 +565,12 @@ impl TurnLoop<'_> {
             ) {
                 continue;
             }
+            steering::turn_went_on(
+                &message,
+                &self.state.thread_id,
+                &mut self.pending_steer,
+                self.events,
+            );
             if task_item_frame(&message) {
                 self.runtime.tasks.observe(&message);
             }
@@ -684,10 +696,20 @@ impl TurnLoop<'_> {
                 text,
                 skills,
                 permit,
-                ..
+                app_composed,
             }) => {
                 if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
                     steering::reject(self.events, command_id, "Codex cannot steer this Turn now");
+                } else if app_composed {
+                    self.pending_steer = steering::send_note(
+                        self.runtime,
+                        self.events,
+                        &self.state.thread_id,
+                        command_id,
+                        &text,
+                        permit,
+                    )
+                    .await?;
                 } else {
                     self.pending_steer = steering::send(
                         self.runtime,

@@ -163,6 +163,12 @@ pub trait Provider: Send + Sync + 'static {
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         None
     }
+    /// The longest, in seconds and with margin, this provider holds one tool
+    /// call on the app's agent endpoint open: the cap of a waiting call its
+    /// agent makes there (`wait`, `task_wait`, a waiting `delegate`).
+    fn agent_call_seconds(&self) -> u32 {
+        sphyrna_contracts::agent_calls::AGENT_WAIT_MAX_SECONDS
+    }
     /// After a successful admission probe, return the identity of the settings
     /// this adapter fixes at launch. A one-shot adapter has no reuse key.
     fn runtime_reuse_key(&self, _launch: &RuntimeLaunch) -> Option<execution::RuntimeReuseKey> {
