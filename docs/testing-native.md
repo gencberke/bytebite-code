@@ -1404,6 +1404,15 @@ the dialog with Cancel focused, Archive when it ends with its waiting line,
 then the archive once the child's approval is answered, with no delivery; then
 Stop and archive for a second parent, one interrupt to its child and its Turn
 Interrupted.
+`--case delegation-push` keeps the parent's first Turn working after
+`delegate` (`delegate-hold`; `finish-turn` ends it, `inject-read` has the
+parent step after each note) and runs the child on the scripted Claude
+peer's `text` scenario at its parent's level, where `report-parent` has it
+send that text to its parent through `send_message` and reply once
+`release-report` exists. It checks that the report and then the result
+reach the provider inside the working Turn (`delegate-inject` in the
+journal), each as one line of the child in the Turn's work and no message
+bubble, and that no delivery Turn follows when the Turn ends.
 
 `--case opencode` (`tests/native/opencode-app.mjs`,
 [GEN-302](specs/opencode.md)) chooses OpenCode with the scripted OpenCode

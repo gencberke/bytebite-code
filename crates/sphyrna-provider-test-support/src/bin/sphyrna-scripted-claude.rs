@@ -33,6 +33,9 @@
 //! `steer-never-starts`). `steer-result-fails` makes the Turn's own result a
 //! failure. Steers are journaled in `steers.jsonl`, withdrawals in
 //! `withdrawals.jsonl`, interrupt requests in `interrupts.jsonl`.
+//! `text` with a `report-parent` file (GEN-69) first sends that file's text to
+//! the Session's parent through the app's `send_message`, journals the reply
+//! in `agent-calls.jsonl` and replies once `release-report` exists.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
 //! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
@@ -486,6 +489,8 @@ struct Peer {
     agent_server: Option<Value>,
     /// A `compact` compaction held by `hold-compaction` (GEN-73).
     compaction_held: bool,
+    /// A delegated child reported to its parent and waits for `release-report`.
+    report_held: bool,
     /// `steer`: steers queued and not yet taken in, those the Turn took in,
     /// whether the long command's end is due, the ticks before a leftover
     /// runs as its own Turn, and the steer such a stray Turn runs.
@@ -572,6 +577,28 @@ impl Peer {
             return self.ask_app_tool(0).map(|()| true);
         }
         self.call_agent_endpoint().map(|()| true)
+    }
+
+    /// GEN-69: with a `report-parent` file, send its text to this Session's
+    /// parent as a delegated child's agent does, before the Turn's own work.
+    fn report_to_parent(&mut self) -> Result<bool, String> {
+        let Ok(message) = fs::read_to_string(self.directory.join("report-parent")) else {
+            return Ok(false);
+        };
+        let server = self.agent_server.clone().unwrap_or_default();
+        let reply = sphyrna_provider_test_support::agent_endpoint::call(
+            server["url"].as_str().unwrap_or_default(),
+            server["headers"]["Authorization"]
+                .as_str()
+                .unwrap_or_default(),
+            "send_message",
+            json!({"session_id": "parent", "message": message.trim()}),
+        );
+        append_journal(
+            &self.directory.join("agent-calls.jsonl"),
+            &json!({"pid": std::process::id(), "report": reply}),
+        )?;
+        Ok(true)
     }
 
     /// Ask for each of the app's tools in turn; the call follows the last.
@@ -1092,6 +1119,10 @@ impl Peer {
             | Scenario::CatalogFailure
             | Scenario::UsageLimit
             | Scenario::UsageLimitNoReset => {
+                if self.scenario == Scenario::Text && self.report_to_parent()? {
+                    self.report_held = true;
+                    return Ok(true);
+                }
                 text_start(&self.session)?;
                 finish_text(&self.session, &self.options.model)?;
                 if self.directory.join("idle-output").exists() {
@@ -2240,6 +2271,12 @@ impl Peer {
             result(&self.session, &self.options.model, "Request withdrawn")?;
             self.finished = true;
         }
+        if self.report_held && self.directory.join("release-report").exists() {
+            self.report_held = false;
+            text_start(&self.session)?;
+            finish_text(&self.session, &self.options.model)?;
+            self.finished = true;
+        }
         if self.compaction_held
             && !self.stopping
             && self.directory.join("release-compaction").exists()
@@ -2412,6 +2449,7 @@ fn run() -> Result<(), String> {
         descendant: None,
         agent_server: None,
         compaction_held: false,
+        report_held: false,
         steers_queued: Vec::new(),
         steers_started: Vec::new(),
         steer_boundary: false,

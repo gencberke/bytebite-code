@@ -82,6 +82,9 @@ import {
   delegationArchiveComparison,
   delegationArchiveStates,
   delegationComparison,
+  DelegationPushApp,
+  delegationPushComparison,
+  delegationPushStates,
   delegationStates
 } from './delegated-tasks.mjs'
 import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
@@ -912,6 +915,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         (selection === 'm2-parity' ? m2Comparison(app.result.captures) : undefined) ??
         (selection === 'delegation' ? delegationComparison : undefined) ??
         (selection === 'delegation-archive' ? delegationArchiveComparison : undefined) ??
+        (selection === 'delegation-push' ? delegationPushComparison : undefined) ??
         (selection === 'opencode' ? openCodeComparison : undefined) ??
         (selection === 'compaction' ? compactionComparison : undefined) ??
         (selection === 'keep-awake' || selection === 'resources'
@@ -1289,6 +1293,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   for (const [id, states, App] of [
     ['delegation', delegationStates, DelegationApp],
     ['delegation-archive', delegationArchiveStates, DelegationApp],
+    ['delegation-push', delegationPushStates, DelegationPushApp],
     ['opencode', openCodeStates, OpenCodeApp],
     // GEN-73 CP6, GEN-44 KA2 and RU3.
     ['compaction', compactionStates, CompactionApp],

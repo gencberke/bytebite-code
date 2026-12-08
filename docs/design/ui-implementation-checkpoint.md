@@ -302,6 +302,18 @@ plain line left when the child is no longer listed. It has no approved
 reference and waits for the owner on GEN-69; pictures are in
 `artifacts/night-shift/design/gen-69-request-notice/`.
 
+**What the parent's agent received from its child (2026-12-08).** The
+lines a delegated child's report and pushed result leave in its parent's
+working Turn are the pending state
+`session-timeline/child-work:eventLinesReceivedC` at `aa4ad297`, the
+owner's choice C of 2026-12-08. It has no approved reference. Native pairs
+from `--ui-parity --case delegation-push` (2026-12-08) compare it with the
+real app after the report, after the pushed result, and with the settled
+Turn folded and opened: the anatomy, order, marks, type and tones match in
+light and dark. The scripted peers run no tools and report no progress or
+usage, so the app's Turn shows the child's lines alone. It waits for the
+owner on GEN-69.
+
 **Archive with delegated tasks running (2026-12-07).** The choice D-77
 offers when Archive meets running delegated tasks (archive when they end,
 stop and archive, or cancel), the waiting archive and its end have no

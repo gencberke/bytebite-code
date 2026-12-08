@@ -11,7 +11,13 @@ use std::time::Duration;
 /// header value the peer was given. Returns the HTTP status and the JSON
 /// body, or the transport error.
 pub fn capabilities(url: &str, authorization: &str) -> Value {
-    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"capabilities","arguments":{}}});
+    call(url, authorization, "capabilities", json!({}))
+}
+
+/// Call the endpoint's tool `name` with `arguments`, as `capabilities` does
+/// (GEN-69: a delegated child's `send_message` to its parent).
+pub fn call(url: &str, authorization: &str, name: &str, arguments: Value) -> Value {
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}});
     match post(url, authorization, &request.to_string()) {
         Ok((status, body)) => json!({
             "status": status,

@@ -912,6 +912,9 @@ async fn main() {
                                 let arguments = std::fs::read_to_string(dir.join("delegate.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_else(|| json!({"brief":"Write approved.txt."}));
                                 let reply = agent_endpoint::call(&server, "delegate", arguments);
                                 journal(&dir,"delegate-call",json!({"thread":thread,"reply":reply}));
+                                // The Turn goes on working, so what its child sends
+                                // is pushed into it; `finish-turn` ends it.
+                                if dir.join("delegate-hold").exists() { continue; }
                             } else {
                                 journal(&dir,"delegate-prompt",json!({"thread":thread,"turn":turn,"input":p["input"]}));
                             }
@@ -1158,6 +1161,9 @@ async fn main() {
                         let thread = p["threadId"].as_str().unwrap();
                         let thread_state = threads.get_mut(thread).expect("known thread");
                         let turn = thread_state.turn.clone();
+                        if scenario == "delegate" {
+                            journal(&dir,"delegate-inject",json!({"thread":thread,"active":thread_state.active,"items":p["items"]}));
+                        }
                         if dir.join("inject-refuse").exists() {
                             send(json!({"id":id,"error":{"code":-32600,"message":"scripted inject refused"}})).await;
                         } else if dir.join("inject-at-end").exists() && thread_state.active {
@@ -1270,11 +1276,16 @@ async fn main() {
                     let thread = thread.as_str();
                     let turn = thread_state.turn.as_str();
                     if thread_state.active && dir.join("finish-turn").exists() {
+                        if scenario == "delegate" {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
+                        }
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                         thread_state.active=false;
                         journal(&dir,"terminal",json!("completed"));
                         continue;
                     }
+                    // A held `delegate` Turn only waits: it asks for nothing.
+                    if scenario == "delegate" { continue; }
                     if background {
                         if !thread_state.background_tasks.is_empty() && dir.join("lose-background").exists() {
                             std::process::exit(23);

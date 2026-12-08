@@ -49,6 +49,33 @@ export class DelegationApp extends ClaudeApp {
   }
 }
 
+const report = 'Halfway: the folder is readable. Writing the check next.'
+
+/**
+ * The same parent, whose first Turn goes on working after `delegate` until `finish-turn`: what
+ * its child sends meanwhile is pushed into that Turn (D-79). The child, on the scripted Claude's
+ * `text` scenario at its parent's own level, reports to its parent and replies on `release-report`.
+ */
+export class DelegationPushApp extends DelegationApp {
+  constructor(service, binary, run, id) {
+    super(service, binary, run, id)
+    this.environment.SPHYRNA_CLAUDE_SCENARIO = 'text'
+  }
+  async open() {
+    await super.open()
+    // No narrower level: a child below its parent's level may not message it.
+    await writeFile(
+      join(this.control, 'delegate.json'),
+      JSON.stringify({ brief, title, provider_instance: 'claude', model: 'haiku' })
+    )
+    await writeFile(join(this.control, 'delegate-hold'), 'hold\n')
+    // The agent takes a step after each note, which is how the app knows the note was read;
+    // without it a pushed result is delivered again when the Turn ends, marked as a possible repeat.
+    await writeFile(join(this.control, 'inject-read'), 'read\n')
+    await writeFile(join(this.control, 'report-parent'), `${report}\n`)
+  }
+}
+
 /** Waits until the harness is offered and checked, without choosing it. */
 async function harnessReady(browser, name) {
   const trigger = browser.$(modelPickerSelector)
@@ -241,6 +268,79 @@ export async function delegationStates(app, { shot }) {
   await app.capture('delegation-after-relaunch')
 }
 
+/** What the app pushed into the parent's working Turn, as the provider received it. */
+const pushes = async (app) =>
+  (await app.journal())
+    .filter((entry) => entry.stage === 'delegate-inject')
+    .map((entry) => ({ active: entry.value.active, text: inputText(entry.value.items?.[0]?.content) }))
+
+export async function delegationPushStates(app, { shot }) {
+  const observed = {}
+  app.result.observations = observed
+  const { browser } = app
+  await harnessReady(browser, 'Claude')
+  const ids = await delegate(app, 'Have the fixture check delegated to Claude and keep working.')
+  observed.ids = ids
+  const endLines = () => browser.$$('[data-slot="child-work-end-line"]')
+  const lineTexts = async () => {
+    const texts = []
+    for (const line of await endLines()) texts.push(await line.getText())
+    return texts
+  }
+  const turnStatus = async () => (await turns(app))[0].getAttribute('data-turn-status')
+
+  // The child reports on the way: its words reach the parent's agent inside the working Turn and
+  // show as one line of the child's, not as a message of the user's.
+  await until(async () => (await pushes(app)).length === 1, "the child's report was pushed to the provider", 30000)
+  await until(async () => (await lineTexts()).length === 1, "the report's line shows in the working Turn", 30000)
+  observed.reportPush = (await pushes(app))[0]
+  assert.equal(observed.reportPush.active, true, 'the push arrived while the Turn worked')
+  assert.ok(observed.reportPush.text.includes('A task you delegated sent you a message.'), observed.reportPush.text)
+  assert.ok(
+    observed.reportPush.text.includes(`Delegated task ${ids.task} (${title}) says:\n${report}`),
+    observed.reportPush.text
+  )
+  observed.reportLine = (await lineTexts())[0]
+  assert.ok(observed.reportLine.includes(title) && observed.reportLine.includes(`reported: ${report}`))
+  assert.ok(await (await endLines())[0].$('[data-slot="provider-mark"][title="Claude"]').isExisting())
+  assert.equal((await turns(app)).length, 1, 'no Turn of its own for the report')
+  assert.equal(await turnStatus(), 'working')
+  assert.equal((await browser.$$('[data-slot="user-message"]')).length, 1, "only the user's own message")
+  await shot(app, 'delegation-push-reported', { extraRegions })
+
+  // The child ends: its result is pushed into the same Turn and shows as the child's end line.
+  await app.gate('release-report')
+  await until(async () => (await pushes(app)).length === 2, "the child's result was pushed to the provider", 30000)
+  await until(async () => (await lineTexts()).length === 2, 'the end line follows in the working Turn', 30000)
+  observed.resultPush = (await pushes(app))[1]
+  assert.equal(observed.resultPush.active, true)
+  assert.ok(
+    observed.resultPush.text.includes(`Delegated task ${ids.task} (${title}) [completed]`),
+    observed.resultPush.text
+  )
+  observed.linesWorking = await lineTexts()
+  assert.ok(!observed.linesWorking[1].includes('reported'), 'the end line is not a report')
+  assert.ok(observed.linesWorking[1].includes(title))
+  assert.equal(await turnStatus(), 'working')
+  await shot(app, 'delegation-push-working', { extraRegions })
+
+  // The parent's Turn ends: no delivery Turn follows, and the settled Turn folds its work.
+  await app.gate('finish-turn')
+  await until(async () => (await turnStatus()) === 'completed', "the parent's Turn completed", 30000)
+  await stays(
+    async () => (await turns(app)).length === 1 && (await deliveries(app)).length === 0,
+    'a pushed result is not delivered again'
+  )
+  observed.pushesAtEnd = (await pushes(app)).length
+  assert.equal(observed.pushesAtEnd, 2, 'each was pushed once')
+  await shot(app, 'delegation-push-folded', { extraRegions })
+  const bar = browser.$('[data-slot="turn-line"][aria-expanded="false"]')
+  if (await bar.isExisting()) await bar.click()
+  await until(async () => (await lineTexts()).length === 2, 'the opened work keeps both lines')
+  observed.linesSettled = await lineTexts()
+  await shot(app, 'delegation-push-opened', { extraRegions })
+}
+
 const invoke = async (app, command, args) => {
   const [value] = await app.browser.execute(
     async (command, args) => [await window.__TAURI_INTERNALS__.invoke(command, args)],
@@ -357,5 +457,13 @@ const comparison = (pairs) => ({
     labels: pending
   }))
 })
+// One fixture state holds the Turn working, folded and opened; each app capture sits beside it.
+const pushPairs = ['reported', 'working', 'folded', 'opened'].map((state) => ({
+  id: `delegation-push-${state}`,
+  design: [shotName(childWork, 'eventLinesReceivedC'), 'root'],
+  app: [`delegation-push-${state}`, 'center'],
+  labels: pending
+}))
 export const delegationComparison = comparison(delegationPairs)
+export const delegationPushComparison = { fixtures: [[childWork, 'eventLinesReceivedC']], pairs: pushPairs }
 export const delegationArchiveComparison = comparison(archivePairs)
