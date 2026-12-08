@@ -49,6 +49,10 @@ const RESULT_ROOM: usize = 4 * 1024;
 
 /// The open Requests of delegated children each parent's agent was told
 /// of, by `task_wait` or by its notice starting a Turn, by parent Session.
+/// A notice pushed into a working Turn tells nothing here: the agent may
+/// call `task_wait` before it reads the push, and a wait that kept the
+/// Request back would then hold a child that waits for this very agent
+/// (seen live on Claude Code: 240 s).
 /// Kept in memory only: a restart expires every Request.
 #[derive(Default)]
 pub(super) struct ReportedRequests(HashMap<String, HashSet<String>>);
@@ -60,6 +64,13 @@ impl ReportedRequests {
             .entry(parent.to_string())
             .or_default()
             .insert(request_id.to_string());
+    }
+
+    /// Whether `parent`'s agent was told of the Request `request_id`.
+    pub(super) fn told(&self, parent: &str, request_id: &str) -> bool {
+        self.0
+            .get(parent)
+            .is_some_and(|told| told.contains(request_id))
     }
 }
 

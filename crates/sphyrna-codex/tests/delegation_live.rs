@@ -538,3 +538,57 @@ async fn live_antigravity_takes_a_codex_childs_result_in_its_working_turn() {
     )
     .await;
 }
+
+/// A child in Manual asks for approval while its parent works: the notice
+/// is pushed into the parent's working Turn with the Request itself, and
+/// the parent's agent allows it with `task_answer`, without a notice Turn.
+async fn pushed_request(label: &str, parent: Agent, child: Agent) {
+    let live = live(parent).await;
+    let session = live
+        .run(&format!(
+            "Do these in order. (1) Call the bytebite-code delegate tool once, without wait, with {}, permission_level \"manual\" and the brief \"Create a new file named kiwi.txt that contains the text KIWI-5, then reply with exactly: KIWI-5\". (2) Run this shell command once: `sleep 30`. (3) Call task_wait for the task's result and reply with the code word it returned and nothing else. If the app tells you something about the task meanwhile, act on it.",
+            child.target()
+        ))
+        .await;
+    let saved = live.report(label, &session);
+    assert!(reply(&saved).contains("KIWI-5"), "{}", reply(&saved));
+    assert_eq!(saved.turns.len(), 1, "the notice needs no Turn of its own");
+    assert!(
+        saved
+            .items
+            .iter()
+            .any(|item| item.kind == ItemKind::Notice && item.child_request.is_some()),
+        "the pushed notice is in the working Turn"
+    );
+    assert!(
+        live.calls
+            .1
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(call, _)| call.starts_with("TaskAnswer")),
+        "the parent's agent answered"
+    );
+    live.close().await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Codex and Claude Code Turns"]
+async fn live_codex_is_pushed_its_claude_childs_approval_and_allows_it() {
+    pushed_request("codex>claude asks", Agent::Codex, Agent::Claude).await;
+}
+
+/// The child is on Claude Code in each case: its Manual mode asks before it
+/// writes a file, where Codex's narrower mode writes inside the workspace
+/// unasked.
+#[tokio::test]
+#[ignore = "live: runs real Claude Code Turns"]
+async fn live_claude_is_pushed_its_claude_childs_approval_and_allows_it() {
+    pushed_request("claude>claude asks", Agent::Claude, Agent::Claude).await;
+}
+
+#[tokio::test]
+#[ignore = "live: runs real Antigravity and Claude Code Turns"]
+async fn live_antigravity_is_pushed_its_claude_childs_approval_and_allows_it() {
+    pushed_request("antigravity>claude asks", Agent::Antigravity, Agent::Claude).await;
+}

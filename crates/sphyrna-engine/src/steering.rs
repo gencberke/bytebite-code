@@ -17,6 +17,12 @@ pub(super) enum SteerInput {
         entry_id: String,
         text: String,
     },
+    /// A child's Request notice, pushed by the engine the same way: the
+    /// queued notice `entry_id`, and what the provider receives.
+    ChildRequest {
+        entry_id: String,
+        text: String,
+    },
 }
 
 pub(super) struct SteerTarget {
@@ -114,10 +120,35 @@ impl Engine {
             return None;
         }
         // A pushed delivery shows its entry's notice and gives the provider
-        // the results; every other steer gives the provider what it shows.
+        // the results, and a pushed Request notice shows who asked and gives
+        // the provider the Request; every other steer gives the provider
+        // what it shows.
         let mut pushed: Option<(String, Option<Box<[String]>>)> = None;
+        let mut child_request = None;
         let (text, skills, queue_message_id, sender_session_id) = match input {
             SteerInput::Draft(text, skills) => (text, skills, None, None),
+            SteerInput::ChildRequest { entry_id, text } => {
+                let Some((entry, notice)) = session
+                    .summary
+                    .queue
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == entry_id && entry.child_request_id.is_some())
+                    .and_then(|entry| Some((entry, entry.child_request.clone()?)))
+                else {
+                    receipt.error = Some("Queued message not found or already dispatched".into());
+                    return None;
+                };
+                pushed = Some((text, None));
+                let line = super::child_request_notices::visible_line(&notice);
+                child_request = Some(notice);
+                (
+                    line,
+                    vec![],
+                    Some(entry_id),
+                    entry.sender_session_id.clone(),
+                )
+            }
             SteerInput::Delivery { entry_id, text } => {
                 let Some(entry) = session
                     .summary
@@ -221,14 +252,16 @@ impl Engine {
             reason: None,
         };
         let timestamp = now();
-        // Only a pushed delivery is the app's own text (D-79).
+        // Only a push is the app's own text (D-79).
         let app_composed = pushed.is_some();
         let (provider_text, delegated_task_ids) = match pushed {
             Some((text, task_ids)) => (text, task_ids),
             None => (steer.text.clone(), None),
         };
+        // A push's notice stays as it is shown; a steer's records its outcome.
+        let shown_as_is = app_composed;
         let item = Item {
-            child_request: None,
+            child_request,
             skills: (!skills.is_empty()).then(|| skills.clone()),
             id: item_id,
             session_id: session_id.clone(),
@@ -236,7 +269,7 @@ impl Engine {
             position,
             completed: true,
             kind: ItemKind::Notice,
-            text: if delegated_task_ids.is_some() {
+            text: if shown_as_is {
                 steer.text.clone()
             } else {
                 notice_text(&steer)
@@ -404,11 +437,13 @@ impl Engine {
                 return;
             }
         };
-        let refused_push = settled.pushed
-            && summary
-                .latest_steer
-                .as_ref()
-                .is_some_and(|steer| steer.status == SteerStatus::Rejected);
+        let status = summary.latest_steer.as_ref().map(|steer| steer.status);
+        // A Turn whose provider refused a push, or never confirmed one, is
+        // offered no other: a provider that does not answer would otherwise
+        // be pushed the same entry again and again.
+        let unconfirmed_push = settled.pushed
+            && matches!(status, Some(SteerStatus::Rejected | SteerStatus::Uncertain));
+
         let records = super::history_store::AgentRecords {
             request: None,
             tasks,
@@ -428,9 +463,8 @@ impl Engine {
         ) {
             state.update_live(session_id, |live| {
                 live.steer_permit = None;
-                // A Turn that refused a push is not offered another one:
-                // its results wait for the delivery Turn.
-                if refused_push {
+                // What it was pushed waits for a Turn of its own.
+                if unconfirmed_push {
                     live.refused_push_turn = Some(turn_id.to_string());
                 }
             });
@@ -470,7 +504,7 @@ pub(super) fn notice_status(text: &str) -> Option<SteerStatus> {
 /// A steer's notice as its outcome records it.
 pub(super) struct SettledSteer {
     pub item: Item,
-    /// Whether it was a pushed delivery.
+    /// Whether the engine pushed it: a delivery or a child's Request notice.
     pub pushed: bool,
     /// The entry an applied push delivered and the tasks it carried.
     pub delivered: Option<(String, Vec<String>)>,
@@ -481,7 +515,10 @@ pub(super) struct SettledSteer {
 /// (GEN-69, D-79) keeps its notice as it is shown: applied, its entry
 /// leaves the queue delivered; refused, it stays for the delivery Turn;
 /// uncertain, it stays too, marked as a possible repeat, since the agent
-/// would otherwise never be sure to have its results.
+/// would otherwise never be sure to have its results. A pushed Request
+/// notice leaves the queue only when applied; kept, it starts its own
+/// Turn later if the Request is still open then, unmarked, since asking
+/// an open question again does no harm.
 pub(super) fn settle_item(
     connection: &rusqlite::Connection,
     summary: &mut SessionSummary,
@@ -503,6 +540,24 @@ pub(super) fn settle_item(
         SteerResult::Rejected { reason } => (SteerStatus::Rejected, Some(reason)),
         SteerResult::Uncertain { reason } => (SteerStatus::Uncertain, Some(reason)),
     };
+    if item.child_request.is_some() {
+        let entry = steer.queue_message_id.as_ref().and_then(|id| {
+            summary
+                .queue
+                .entries
+                .iter()
+                .position(|entry| &entry.id == id)
+        });
+        // An entry already gone was answered or withdrawn meanwhile.
+        if let (SteerStatus::Applied, Some(index)) = (steer.status, entry) {
+            summary.queue.entries.remove(index);
+        }
+        return Ok(SettledSteer {
+            item,
+            pushed: true,
+            delivered: None,
+        });
+    }
     let pushed = item.delegated_task_ids.is_some();
     let mut delivered = None;
     if pushed {

@@ -53,7 +53,7 @@ impl Fixture {
     }
 
     /// The child's first open Request, once it asks.
-    async fn asks(&self, child: &str) -> String {
+    pub(super) async fn asks(&self, child: &str) -> String {
         until(|| {
             !self
                 .engine

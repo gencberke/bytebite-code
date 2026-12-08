@@ -1,16 +1,24 @@
-//! Pushed result deliveries (GEN-69, D-79): a delegated task's result
-//! reaches its parent's working Turn at the agent's next step instead of
-//! waiting for the Turn to end. The engine steers the parent's queued
-//! delivery entry into the Turn, as the user steers a queued message, when
-//! the Turn accepts steering, no other steer of the Session is submitting
-//! and no open `task_wait` of the parent covers a task in the entry (that
-//! wait returns the result itself). Settling the steer decides the entry
-//! (`steering::settle_item`): applied, it leaves the queue delivered;
-//! refused or uncertain, it stays for the delivery Turn. A provider that
-//! never offers steering never receives a push. A long result is pushed as
-//! its head and tail around a line naming what was left out, which
-//! `task_status` returns; the delivery Turn's text is not shortened so.
-use super::delegated_tasks::{self, DelegatedTask, POSSIBLE_REPEAT, delivery_prompt};
+//! Pushes into a parent's working Turn (GEN-69, D-79): a delegated task's
+//! result, or the notice that its child asks, reaches the parent's agent
+//! at its next step instead of waiting for the Turn to end. The engine
+//! steers the parent's first queued delivery entry or Request notice into
+//! the Turn, as the user steers a queued message, when the Turn accepts
+//! steering, no other steer of the Session is submitting, the parent waits
+//! on no Request of its own and no open `task_wait` of the parent covers
+//! the entry's task (that wait returns it itself). Settling the steer
+//! decides the entry (`steering::settle_item`): applied, it leaves the
+//! queue; refused or uncertain, it stays for a Turn of its own, and that
+//! Turn is offered no other push. A provider that never offers steering
+//! never receives one. A long result is pushed as its head and tail around
+//! a line naming what was left out, which `task_status` returns; the
+//! delivery Turn's text is not shortened so. A Request is pushed as
+//! `task_status` lists it; a `task_wait` still lists it once, since the
+//! agent may wait before it reads the push.
+use super::agent_task_requests::{listed_for, unanswered_requests};
+use super::child_request_notices;
+use super::delegated_tasks::{
+    self, DelegatedTask, POSSIBLE_REPEAT, delivery_prompt, running_of_child,
+};
 use super::steering::{SteerInput, SteerTarget};
 use super::{Engine, State, id};
 use sphyrna_contracts::{CommandReceipt, SteerStatus, TurnStatus};
@@ -95,11 +103,27 @@ fn tail_start(text: &str, from: usize) -> usize {
         .map_or(start, |at| start + at + 1)
 }
 
+/// The queued entry a push would carry.
+enum Pushable {
+    Results {
+        entry_id: String,
+        possible_repeat: bool,
+        tasks: Vec<DelegatedTask>,
+    },
+    Request {
+        entry_id: String,
+        task: Box<DelegatedTask>,
+        text: String,
+    },
+}
+
 impl Engine {
-    /// Push `parent`'s first delivery entry into its working Turn when the
-    /// Turn takes it now; nothing otherwise. Called after a settlement
-    /// queued a result, when the Turn becomes steerable, when a steer of
-    /// the Session settles and when a `task_wait` of the parent ends.
+    /// Push `parent`'s first delivery entry or Request notice into its
+    /// working Turn when the Turn takes it now; nothing otherwise. Called
+    /// after a settlement queued a result or a child's Request queued its
+    /// notice, when the Turn becomes steerable, when a steer of the Session
+    /// settles, when a Request of the parent's own is answered and when a
+    /// `task_wait` of the parent ends.
     pub(super) fn push_deliveries(&self, state: &mut State, parent: &str) {
         if state.closing || Self::storage_failed(state) || state.deleting_sessions.contains(parent)
         {
@@ -127,18 +151,39 @@ impl Engine {
                 .live(parent)
                 .and_then(|live| live.refused_push_turn.as_deref())
                 == Some(turn.id.as_str())
+            // An agent waiting for an answer takes no step until it has
+            // one, and Antigravity refuses input meanwhile: the push goes
+            // once the Request is answered.
+            || unanswered_requests(state, parent) > 0
         {
             return;
         }
         let mut found = None;
         for entry in &summary.queue.entries {
-            let Some(task_ids) = &entry.delegated_task_ids else {
-                continue;
+            let pushable = match (&entry.delegated_task_ids, &entry.child_request_id) {
+                (Some(task_ids), _) => {
+                    delegated_tasks::queued_in(state, &entry.id, task_ids).map(|tasks| {
+                        (!tasks.is_empty()).then(|| Pushable::Results {
+                            entry_id: entry.id.clone(),
+                            possible_repeat: entry.possible_repeat == Some(true),
+                            tasks,
+                        })
+                    })
+                }
+                // A Request a `task_wait` already listed in this Session
+                // keeps its notice for after the Turn.
+                (None, Some(request_id))
+                    if child_request_notices::still_open(state, parent, entry)
+                        && !state.reported_requests.told(parent, request_id) =>
+                {
+                    self.pushable_request(state, summary, turn.work_modes.as_ref(), entry)
+                }
+                _ => Ok(None),
             };
-            match delegated_tasks::queued_in(state, &entry.id, task_ids) {
-                Ok(tasks) if tasks.is_empty() => {}
-                Ok(tasks) => {
-                    found = Some((entry.id.clone(), entry.possible_repeat == Some(true), tasks));
+            match pushable {
+                Ok(None) => {}
+                Ok(found_entry) => {
+                    found = found_entry;
                     break;
                 }
                 Err(error) => {
@@ -147,10 +192,16 @@ impl Engine {
                 }
             }
         }
-        let Some((entry_id, possible_repeat, tasks)) = found else {
+        let Some(found) = found else {
             return;
         };
-        if state.open_task_waits.cover(parent, &tasks) {
+        let covered = match &found {
+            Pushable::Results { tasks, .. } => state.open_task_waits.cover(parent, tasks),
+            Pushable::Request { task, .. } => state
+                .open_task_waits
+                .cover(parent, std::slice::from_ref(task.as_ref())),
+        };
+        if covered {
             return;
         }
         let target = SteerTarget {
@@ -169,18 +220,20 @@ impl Engine {
             archive_blocker: None,
         };
         let mut changes = vec![];
-        let effect = self.steer(
-            state,
-            &mut receipt,
-            &mut changes,
-            target,
-            SteerInput::Delivery {
+        let input = match found {
+            Pushable::Results {
+                entry_id,
+                possible_repeat,
+                tasks,
+            } => SteerInput::Delivery {
                 entry_id,
                 text: push_text(&tasks, possible_repeat),
             },
-        );
+            Pushable::Request { entry_id, text, .. } => SteerInput::ChildRequest { entry_id, text },
+        };
+        let effect = self.steer(state, &mut receipt, &mut changes, target, input);
         // A Turn the steer checks refuse (its runtime gone, an update under
-        // way) keeps the entry for the delivery Turn.
+        // way) keeps the entry for a Turn of its own.
         if !receipt.accepted {
             return;
         }
@@ -189,5 +242,35 @@ impl Engine {
         {
             self.execute(state, effect, None);
         }
+    }
+
+    /// The push of the queued Request notice `entry`, with its Request as
+    /// `task_status` lists it for the parent's working Turn.
+    fn pushable_request(
+        &self,
+        state: &State,
+        summary: &sphyrna_contracts::SessionSummary,
+        modes: Option<&sphyrna_contracts::WorkModes>,
+        entry: &sphyrna_contracts::QueuedMessage,
+    ) -> Result<Option<Pushable>, String> {
+        let (Some(request_id), Some(child)) = (&entry.child_request_id, &entry.sender_session_id)
+        else {
+            return Ok(None);
+        };
+        let Some(request) = child_request_notices::open_request(state, child, request_id) else {
+            return Ok(None);
+        };
+        let Some(store) = state.store.as_ref() else {
+            return Ok(None);
+        };
+        let Some(task) = running_of_child(&store.connection, child)? else {
+            return Ok(None);
+        };
+        let listed = listed_for(state, &summary.provider_instance, modes, request);
+        Ok(Some(Pushable::Request {
+            entry_id: entry.id.clone(),
+            text: child_request_notices::push_text(&task, &listed, &entry.text),
+            task: Box::new(task),
+        }))
     }
 }

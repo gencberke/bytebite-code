@@ -345,6 +345,19 @@ pub(super) fn open_requests(
     listed
 }
 
+/// A child's open Request as `task_status` lists it for a parent whose
+/// working Turn runs in `modes` on `provider_instance`: what its pushed
+/// notice carries, so the agent can answer without reading it first.
+pub(super) fn listed_for(
+    state: &State,
+    provider_instance: &str,
+    modes: Option<&WorkModes>,
+    request: &ApprovalRequest,
+) -> AgentTaskRequest {
+    let allow = caller_level(state, provider_instance, modes) == Some(PermissionLevel::FullAccess);
+    listed_request(request, allow)
+}
+
 fn listed_request(request: &ApprovalRequest, allow: bool) -> AgentTaskRequest {
     let label = |text: &str| cut(text, LABEL_CHARACTERS, LABEL_BYTES).0;
     let offers = |kind| {

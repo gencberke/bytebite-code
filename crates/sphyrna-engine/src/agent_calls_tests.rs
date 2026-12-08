@@ -33,6 +33,12 @@ const REFUSING: &str = "hold:steerable-refusing";
 /// A steerable prompt starting with this takes each steer and applies the
 /// oldest one it has not answered whenever `Script::answer_steer` is called.
 const DEFERRED: &str = "hold:steerable-deferred";
+/// A steerable prompt starting with this takes each steer and reports it
+/// unconfirmed while the Turn still works.
+const UNSURE: &str = "hold:steerable-unsure";
+/// A prompt starting with this asks as `hold:asking` does, in a Turn that
+/// takes steering.
+const ASKING_STEERABLE: &str = "hold:asking-steerable";
 /// A prompt starting with this replies `partial work`, then fails.
 const FAIL: &str = "fail:";
 /// A held prompt starting with this first reports a running read of
@@ -314,7 +320,7 @@ impl ProviderRuntime for Connection {
             .lock()
             .unwrap()
             .push((self.generation, request.text.clone()));
-        if request.text.starts_with(STEERABLE) {
+        if request.text.starts_with(STEERABLE) || request.text.starts_with(ASKING_STEERABLE) {
             let _ = events.send(ProviderEvent::SteeringReady);
         }
         if request.text.starts_with(ASKING) {
@@ -448,6 +454,10 @@ impl ProviderRuntime for Connection {
                             let result = if request.text.starts_with(REFUSING) {
                                 sphyrna_provider::protocol::SteerResult::Rejected {
                                     reason: "no active turn".into(),
+                                }
+                            } else if request.text.starts_with(UNSURE) {
+                                sphyrna_provider::protocol::SteerResult::Uncertain {
+                                    reason: "no answer in time".into(),
                                 }
                             } else {
                                 sphyrna_provider::protocol::SteerResult::Applied

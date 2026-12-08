@@ -8,14 +8,17 @@
 //! message does: behind a working Turn and in a held queue, which it never
 //! releases. It leaves the queue unstarted once the Request is answered or
 //! withdrawn or the task ends, and its start checks that again. A Stop and
-//! an archive clear it, as they do an owed result; it is neither edited
-//! nor steered.
+//! an archive clear it, as they do an owed result; the user neither edits
+//! nor steers it. A working parent Turn that takes steering is pushed it
+//! instead (`delivery_push`, D-79), with the Request as `task_status` lists
+//! it, so the agent answers with one call.
 use super::agent_calls::cut;
 use super::agent_session_start::CHILD_REQUEST_RECEIPTS;
 use super::agent_task_requests::unanswered;
 use super::delegated_tasks::{DelegatedTask, running_of_child};
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::{Engine, State, id, now};
+use sphyrna_contracts::agent_calls::AgentTaskRequest;
 use sphyrna_contracts::{
     ApprovalRequest, ChildRequestKind, ChildRequestNotice, CommandReceipt, EntityUpdate,
     QueuedMessage,
@@ -24,6 +27,13 @@ use sphyrna_contracts::{
 /// What a notice says of the Request, at most.
 const ASKS_CHARACTERS: usize = 200;
 const ASKS_BYTES: usize = 800;
+
+/// The line that leads a pushed notice, so that no provider takes it for
+/// the user's words.
+const PUSH_LEAD: &str = "[ByteBite Code] A task you delegated is waiting for an answer. This is not a message from the user.";
+/// A pushed notice carries the Request itself up to this many bytes; a
+/// longer one points to `task_status`, as the queued notice does.
+const PUSHED_REQUEST_BYTES: usize = 6_000;
 
 /// What a committed change may owe a parent: a notice for a Request its
 /// child opened, or the removal of a notice whose Request or task a change
@@ -34,6 +44,9 @@ pub(super) struct NoticeChanges {
     asked: Vec<(String, String)>,
     /// Parents whose queued notices may have gone stale.
     parents: Vec<String>,
+    /// Sessions a Request of their own stopped waiting in: a push held
+    /// back for it may go now.
+    answered: Vec<String>,
 }
 
 impl NoticeChanges {
@@ -47,6 +60,9 @@ impl NoticeChanges {
                     session_id,
                     request,
                 } => {
+                    if !unanswered(request) && !found.answered.contains(session_id) {
+                        found.answered.push(session_id.clone());
+                    }
                     let Some(task) = state.running_tasks.task_of_child(session_id) else {
                         continue;
                     };
@@ -95,8 +111,52 @@ pub(super) fn still_open(state: &State, parent: &str, entry: &QueuedMessage) -> 
         && open_request(state, child, request_id).is_some()
 }
 
+/// What the provider receives for a pushed notice: the lead line, then the
+/// Request as `task_status` lists it and how to answer it. A Request too
+/// long for that goes as the queued notice's own line, `queued`, which
+/// points to `task_status`.
+pub(super) fn push_text(task: &DelegatedTask, listed: &AgentTaskRequest, queued: &str) -> String {
+    let request = serde_json::to_string(listed).unwrap_or_default();
+    if request.is_empty() || request.len() > PUSHED_REQUEST_BYTES {
+        return format!("{PUSH_LEAD}\n{queued}");
+    }
+    // The arguments are spelled out: an agent whose provider loads the tool
+    // only when it is first used would otherwise guess them (seen live).
+    let how = if !listed.questions.is_empty() {
+        "answers, one object per question with its question_id and its option_ids, or text where the question takes free text".to_string()
+    } else {
+        let decisions: Vec<String> = listed
+            .decisions
+            .iter()
+            .filter_map(|decision| serde_json::to_string(decision).ok())
+            .collect();
+        format!("decision {}", decisions.join(" or "))
+    };
+    let answer = if listed.questions.is_empty() && listed.decisions.is_empty() {
+        "Only the user can answer this one; it is shown to them. Go on with your work.".to_string()
+    } else {
+        format!(
+            "Answering it is yours: call task_answer with task_id {}, request_id {} and {how}. If you cannot decide it, leave it to the user, who sees it too. Then go on with your work.",
+            task.id, listed.request_id
+        )
+    };
+    format!(
+        "{PUSH_LEAD}\nDelegated task {} ({}) asks:\n{request}\n{answer}",
+        task.id, task.title
+    )
+}
+
+/// What the parent's history shows for a pushed notice: the task and what
+/// its child asked, in the words the queue tray uses.
+pub(super) fn visible_line(notice: &ChildRequestNotice) -> String {
+    match notice.kind {
+        ChildRequestKind::Approval => format!("{} asked for approval", notice.task_title),
+        ChildRequestKind::Question => format!("{} asked a question", notice.task_title),
+    }
+}
+
 /// The child's Request `request_id` while it is open and unanswered.
-fn open_request<'a>(
+pub(super) fn open_request<'a>(
     state: &'a State,
     child: &str,
     request_id: &str,
@@ -159,6 +219,9 @@ impl Engine {
         }
         for (child, request) in &notices.asked {
             self.tell_parent(state, child, request);
+        }
+        for session in &notices.answered {
+            self.push_deliveries(state, session);
         }
     }
 
@@ -306,10 +369,12 @@ impl Engine {
             }),
             tasks: vec![],
         };
-        if self.transition_recording(state, changes, None, true, Some(&records))
-            && let Some(effect) = effect
-        {
-            self.execute(state, effect, None);
+        if self.transition_recording(state, changes, None, true, Some(&records)) {
+            if let Some(effect) = effect {
+                self.execute(state, effect, None);
+            }
+            // A working parent Turn that takes steering gets it now.
+            self.push_deliveries(state, &parent);
         }
     }
 }

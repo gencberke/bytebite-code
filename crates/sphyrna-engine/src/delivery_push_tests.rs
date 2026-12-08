@@ -485,11 +485,278 @@ async fn a_push_cut_by_an_unexpected_restart_is_delivered_again_marked() {
     );
 }
 
+/// A provider that answers a push as unconfirmed while its Turn still
+/// works, as an adapter's receipt deadline does: the entry is marked and
+/// kept, and that Turn is pushed nothing more, neither this entry again nor
+/// a later result. After it each is given in a delivery Turn, the first
+/// marked as a possible repeat.
+#[tokio::test]
+async fn an_unconfirmed_push_is_not_repeated_in_the_turn_that_left_it_open() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable-unsure parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let first = fixture
+        .delegate(&token, titled("hold:first", "First"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:first"]).await;
+    fixture.script.release("hold:first");
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Uncertain)).await;
+    until(|| fixture.delivery_entries(&parent)[0].possible_repeat == Some(true)).await;
+
+    let second = fixture
+        .delegate(&token, titled("hold:second", "Second"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:second"]).await;
+    fixture.script.release("hold:second");
+    fixture
+        .until_task(&parent, &second.task_id, DeliveryState::Queued)
+        .await;
+    assert_eq!(fixture.pushes().len(), 1);
+
+    fixture.script.release(prompt);
+    until(|| fixture.delivery_turn_prompts().len() == 2).await;
+    let prompts = fixture.delivery_turn_prompts();
+    assert!(
+        prompts[0].starts_with(REPEAT) && prompts[0].contains(&first.task_id),
+        "{prompts:?}"
+    );
+    assert!(
+        !prompts[1].starts_with(REPEAT) && prompts[1].contains(&second.task_id),
+        "{prompts:?}"
+    );
+    assert_eq!(fixture.pushes().len(), 1);
+}
+
+/// A parent waiting on a Request of its own takes no step until it is
+/// answered, and Antigravity refuses input meanwhile: the result waits in
+/// the queue and is pushed as soon as the user answers.
+#[tokio::test]
+async fn a_push_waits_for_the_parents_own_request_to_be_answered() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:asking-steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let request = fixture.asks(&parent).await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:child");
+    fixture
+        .until_task(&parent, &task.task_id, DeliveryState::Queued)
+        .await;
+    assert!(fixture.pushes().is_empty());
+
+    let answered = fixture.engine.dispatch(Command::AnswerRequest {
+        command_id: id(),
+        session_id: parent.clone(),
+        request_id: request,
+        option_id: "allow".into(),
+    });
+    assert!(answered.accepted, "{answered:?}");
+    fixture
+        .until_task(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+    assert_eq!(fixture.pushes().len(), 1);
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+}
+
+const ASKS_LEAD: &str = "[ByteBite Code] A task you delegated is waiting for an answer. This is not a message from the user.";
+
+impl Fixture {
+    fn request_notices(&self, parent: &str) -> Vec<QueuedMessage> {
+        self.delivery_entries(parent)
+            .into_iter()
+            .filter(|entry| entry.child_request_id.is_some())
+            .collect()
+    }
+
+    /// The Turns a queued Request notice started.
+    fn notice_turns(&self) -> usize {
+        self.script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, prompt)| prompt.starts_with("Your delegated task "))
+            .count()
+    }
+}
+
+/// A child asks while its parent works in a steerable Turn: the notice is
+/// steered into that Turn with the Request as `task_status` lists it, so
+/// the agent answers with one `task_answer`; the history shows who asked;
+/// the notice leaves the queue, and no notice Turn follows the parent's.
+#[tokio::test]
+async fn a_childs_request_is_pushed_into_the_working_turn_with_what_answers_it() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let task = fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+    let request = fixture.asks(&task.session_id).await;
+    fixture.until_pushes(1).await;
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Applied)).await;
+
+    let pushed = fixture.pushes().remove(0);
+    let lines: Vec<&str> = pushed.lines().collect();
+    assert_eq!(lines.len(), 4, "{pushed}");
+    assert_eq!(lines[0], ASKS_LEAD);
+    assert_eq!(
+        lines[1],
+        format!("Delegated task {} (Crate check) asks:", task.task_id)
+    );
+    let listed: serde_json::Value = serde_json::from_str(lines[2]).unwrap();
+    assert_eq!(listed["request_id"], request.as_str());
+    assert_eq!(listed["kind"], "question");
+    assert_eq!(
+        listed["questions"][0]["prompt"],
+        "Which crate should I test?"
+    );
+    assert_eq!(listed["questions"][0]["options"][0]["option_id"], "engine");
+    assert_eq!(
+        lines[3],
+        format!(
+            "Answering it is yours: call task_answer with task_id {}, request_id {request} and \
+             answers, one object per question with its question_id and its option_ids, or text \
+             where the question takes free text. If you cannot decide it, leave it to the user, \
+             who sees it too. Then go on with your work.",
+            task.task_id
+        )
+    );
+    assert_eq!(
+        fixture
+            .script
+            .app_composed_steers
+            .lock()
+            .unwrap()
+            .as_slice(),
+        [true]
+    );
+    assert!(fixture.request_notices(&parent).is_empty());
+    let notice = fixture
+        .saved_items(&parent)
+        .into_iter()
+        .find(|item| item.kind == ItemKind::Notice && item.child_request.is_some())
+        .expect("the push's notice");
+    assert_eq!(notice.text, "Crate check asked a question");
+    assert_eq!(
+        notice.sender_session_id.as_deref(),
+        Some(task.session_id.as_str())
+    );
+
+    // The agent may wait before it reads the push: a wait still lists the
+    // Request, at once, so the child is never held by a wait for it.
+    let waited = fixture
+        .wait_for_tasks(&token, Some(vec![task.task_id.clone()]), 5)
+        .await;
+    assert!(!waited.timed_out, "{waited:?}");
+    assert_eq!(waited.tasks[0].requests.len(), 1, "{waited:?}");
+
+    // The parent's agent answers from its working Turn; the child goes on,
+    // and its result is pushed into the same Turn.
+    let answer = fixture
+        .call(
+            &token,
+            AgentCall::TaskAnswer(sphyrna_contracts::agent_calls::TaskAnswerCall {
+                task_id: task.task_id.clone(),
+                request_id: request,
+                decision: None,
+                answers: Some(vec![sphyrna_contracts::agent_calls::AgentQuestionAnswer {
+                    question_id: "crate".into(),
+                    option_ids: vec!["engine".into()],
+                    text: String::new(),
+                }]),
+            }),
+        )
+        .await;
+    assert!(
+        matches!(answer, Ok(Some(AgentReply::TaskAnswer(_)))),
+        "{answer:?}"
+    );
+    fixture
+        .until_task(&parent, &task.task_id, DeliveryState::Delivered)
+        .await;
+    assert_eq!(fixture.pushes().len(), 2);
+    assert!(fixture.pushes()[1].contains("tested engine"));
+    fixture.ends_without_delivery_turn(&parent, prompt).await;
+    assert_eq!(fixture.notice_turns(), 0);
+}
+
+/// A provider that refuses the notice leaves it queued for a Turn of its
+/// own, as before the push existed, and that Turn is pushed nothing more.
+#[tokio::test]
+async fn a_refused_request_push_keeps_its_notice_for_a_turn_of_its_own() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable-refusing parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let task = fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+    fixture.asks(&task.session_id).await;
+    until(|| fixture.latest_steer_status(&parent) == Some(SteerStatus::Rejected)).await;
+    assert_eq!(fixture.pushes().len(), 1);
+    assert_eq!(fixture.request_notices(&parent).len(), 1);
+
+    // A wait in this Turn still lists the Request.
+    let waited = fixture
+        .wait_for_tasks(&token, Some(vec![task.task_id.clone()]), 5)
+        .await;
+    assert_eq!(waited.tasks[0].requests.len(), 1, "{waited:?}");
+
+    fixture.script.release(prompt);
+    until(|| fixture.notice_turns() == 1).await;
+    assert_eq!(fixture.pushes().len(), 1);
+    assert!(fixture.request_notices(&parent).is_empty());
+}
+
 fn waiting(brief: &str, title: &str) -> DelegateCall {
     DelegateCall {
         wait: true,
         ..titled(brief, title)
     }
+}
+
+/// A Request a waiting call returned was told to the agent there: its
+/// notice is not pushed into that Turn as well, and stays queued in case
+/// the agent ends the Turn without answering. The waiting `delegate` is
+/// open from the commit that starts its child, so the child asks into it.
+#[tokio::test]
+async fn a_request_a_waiting_call_returned_is_not_pushed_as_well() {
+    let (fixture, _store) = checked_fixture().await;
+    let prompt = "hold:steerable parent";
+    let (parent, token) = fixture.session(prompt).await;
+    fixture.steerable(&parent).await;
+    let reply = fixture
+        .delegate(&token, waiting("hold:asking child", "Asking child"))
+        .await
+        .unwrap();
+    let task = reply.task.expect("the asking task");
+    assert_eq!(task.requests.len(), 1, "{task:?}");
+    until(|| {
+        !fixture
+            .engine
+            .0
+            .lock_state()
+            .unwrap()
+            .open_task_waits
+            .open_for(&parent)
+    })
+    .await;
+    until(|| fixture.request_notices(&parent).len() == 1).await;
+    // Every trigger of a push has passed: the wait's end and the notice.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(fixture.pushes().is_empty());
+    assert_eq!(fixture.latest_steer_status(&parent), None);
 }
 
 /// A waiting `delegate` holds the call until its child ends and returns the
@@ -693,6 +960,45 @@ fn fixture_task() -> DelegatedTask {
         delivery: DeliveryState::Queued,
         delivery_entry_id: None,
     }
+}
+
+/// A pushed approval names the decisions the agent may make, one the agent
+/// may not decide says so, and one too long to carry goes as the queued
+/// notice's line, which points to `task_status`.
+#[test]
+fn a_pushed_approval_says_how_to_answer_or_that_only_the_user_can() {
+    use crate::child_request_notices::push_text;
+    use sphyrna_contracts::agent_calls::{AgentDecision, AgentRequestKind, AgentTaskRequest};
+    let task = fixture_task();
+    let mut listed = AgentTaskRequest {
+        request_id: "request".into(),
+        kind: AgentRequestKind::Approval,
+        title: "Run this command?".into(),
+        subject: "cargo test".into(),
+        reason: String::new(),
+        details: String::new(),
+        decisions: vec![AgentDecision::Allow, AgentDecision::Deny],
+        questions: vec![],
+    };
+    let text = push_text(&task, &listed, "queued line");
+    assert!(
+        text.contains(
+            "call task_answer with task_id task, request_id request and decision \"allow\" or \"deny\"."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\"subject\":\"cargo test\""), "{text}");
+
+    listed.decisions.clear();
+    let text = push_text(&task, &listed, "queued line");
+    assert!(text.ends_with(
+        "Only the user can answer this one; it is shown to them. Go on with your work."
+    ));
+    assert!(!text.contains("task_answer"), "{text}");
+
+    listed.details = "x".repeat(7_000);
+    let text = push_text(&task, &listed, "queued line");
+    assert_eq!(text, format!("{ASKS_LEAD}\nqueued line"));
 }
 
 /// Each agent is told where it runs, in the endpoint's `initialize` answer

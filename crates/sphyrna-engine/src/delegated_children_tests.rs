@@ -224,7 +224,9 @@ async fn an_idle_parent_whose_child_asks_reads_waiting() {
     fixture.delegate(&token, asking("Child")).await.unwrap();
     until(|| fixture.child_requests(&parent).is_some()).await;
     fixture.script.release("hold:parent");
-    fixture.settled(&parent, 0).await;
+    // The Request's notice starts the parent's next Turn as its own ends,
+    // so the parent is idle for good once that Turn has ended.
+    fixture.settled(&parent, 1).await;
     let (_, reader) = fixture.session("hold:reader").await;
     let read = fixture
         .read(

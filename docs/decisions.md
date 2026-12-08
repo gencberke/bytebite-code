@@ -1823,3 +1823,7 @@ result, and proposed that an agent know where it runs:
   entry then waits for the delivery Turn. The spec's provider table holds
   them. The capability that offers the user's steer is off on Antigravity
   as well, until the owner asks for it.
+- **A child's Request is pushed** as decided, with the Request itself in
+  the notice so the agent answers in one call. A push does not count as
+  read: `task_wait` still returns the Request, since an agent that waits
+  before it reads the push would otherwise hold its own child.

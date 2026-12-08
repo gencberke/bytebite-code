@@ -123,15 +123,15 @@ Built:
   composite, with Open Session; a delegated child is off the sidebar while
   its parent is active (D-77). See the [as-built notes](#how-a-child-appears-in-the-parent-chat).
 - The parent's agent told when its child asks (GEN-69, the owner's answer
-  of 2026-12-08): one queued message per Request, the child as its sender;
-  see [as built](#telling-the-parents-agent-its-child-asks).
+  of 2026-12-08): one notice per Request, the child as its sender, pushed
+  into the parent's working Turn with the Request itself (D-79) or else
+  queued; see [as built](#telling-the-parents-agent-its-child-asks).
 - `task_wait` (GEN-69, the owner's answer of 2026-12-08 to
   [question 8](#open-questions)): the parent's agent waits inside its
   working Turn for its children's results and questions and goes on with
   them in that Turn, on every provider; see [as built](#taskwait).
 
-Missing: a child's Request pushed the same way (D-79; the push is built
-and reaches all four providers); a task held open for a child's armed automatic continuation
+Missing: a task held open for a child's armed automatic continuation
 ([answer 6](#open-questions)); and the presentation of a message's sender
 and of a child Session's parent in its own view (slice 10).
 
@@ -619,10 +619,14 @@ Rules:
   listed it or once its [notice](#telling-the-parents-agent-its-child-asks)
   started a Turn of the parent. A Request listed and answered drops its
   queued notice, as any answer does; one listed and left unanswered keeps
-  its notice, since the agent may end its Turn without answering. The
-  notice waits behind the working Turn and is never steered, so it never
-  reaches the Turn that was shown the Request, and a `task_wait` in the
-  Turn the notice starts does not report it again.
+  its notice, since the agent may end its Turn without answering. A
+  Request a wait listed is not pushed into that Session's Turn as well,
+  and a `task_wait` in the Turn the notice starts does not report it
+  again. A pushed notice does not count as told: the agent may call
+  `task_wait` before it reads the push, so the wait lists the Request once
+  more and returns at once, and a child is never held by a wait of the
+  agent it is asking (seen live on Claude Code, where a wait that kept
+  the Request back held both for 240 s).
 - **The caller.** Like `task_cancel` and `task_answer` it needs the caller's
   working Turn (`caller_not_active`), checked at entry and at every read,
   under the lock that acknowledges. The caller's Stop, or its Turn ending
@@ -717,9 +721,10 @@ When a task settles, its outcome goes to the parent's agent once:
    agent waits for its task with [`task_wait`](#taskwait) in its working
    Turn and gets the result there, or reads it through `task_status`; the
    delivery is acknowledged and nothing else happens.
-2. **Pushed** (D-79; built in the engine, and taken by Codex, Claude Code
-   and OpenCode). If the parent's Turn is working and accepts steering,
-   and no `task_wait` of the parent's agent is open on that task, the
+2. **Pushed** (D-79; built in the engine, and taken by all four
+   providers). If the parent's Turn is working and accepts steering, the
+   parent waits on no Request of its own, and no `task_wait` of the
+   parent's agent is open on that task, the
    engine steers the task's queued delivery entry into that Turn: the
    agent reads it at its next step, and no running tool is cancelled
    ([findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)).
@@ -863,18 +868,28 @@ where the rules above leave a detail open:
     no result, acknowledges nothing and says "Its result is being delivered
     to you in this Turn."; `task_wait` reports nothing of it; a task that
     settles meanwhile takes a new entry, pushed after this one settles.
+  - **Held back while the parent asks.** A parent with an open, unanswered
+    Request of its own is pushed nothing: its agent takes no step until
+    the answer, and Antigravity refuses input meanwhile. The push goes as
+    soon as the Request is answered.
   - **Applied:** the entry leaves the queue and its tasks are delivered in
-    one commit. **Refused:** the entry stays for the delivery Turn, and
-    that Turn is offered no further push. **Unconfirmed** (the Turn ended
-    or the app stopped before the provider answered): the entry stays,
-    marked `possible_repeat`, and its delivery, pushed or as a Turn, begins
-    with "This may repeat a result you already received."; no later result
-    joins a marked entry.
+    one commit. **Refused:** the entry stays for the delivery Turn.
+    **Unconfirmed** (the provider did not answer in time, or the Turn ended
+    or the app stopped before it did): the entry stays, marked
+    `possible_repeat`, and its delivery, as a Turn of its own or pushed
+    into a later Turn, begins with "This may repeat a result you already
+    received."; no later result joins a marked entry.
+    A Turn whose push was refused or left unconfirmed is offered no other
+    push: a provider that does not answer would otherwise be pushed the
+    same entry every few seconds.
   - The user cannot steer a delivery entry; a Stop of the parent clears an
     entry being pushed with the rest.
-- **Not built yet:** a child's Request pushed the same way; a
-  child deleted while its task still runs because it owes work leaves that
-  task running.
+- **A child's Request is pushed by the same route**
+  ([telling the parent's agent](#telling-the-parents-agent-its-child-asks)):
+  the queue's first delivery entry or open Request notice goes first, one
+  push at a time.
+- **Not built yet:** a child deleted while its task still runs because it
+  owes work leaves that task running.
 
 ## How a child appears in the parent chat
 
@@ -989,20 +1004,44 @@ As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
   its start checks the same again, and a stale one leaves then and the
   queue goes on. Quit and an unexpected restart expire the Request, so the
   next launch drops the notice and keeps its receipt.
-- **Waits as an agent's message does.** Behind a working parent Turn it
-  waits in the queue, never steered, also on Codex; in a held queue it
-  stays held and never releases it; in an idle parent it starts at once.
+- **Pushed into a working Turn** (D-79). When the parent's Turn works,
+  takes steering and the parent waits on no Request of its own, the notice
+  is steered into that Turn at once, by the rules of a
+  [pushed result](#result-delivery): one push at a time, applied it leaves
+  the queue, refused or unconfirmed it stays and that Turn is offered no
+  other push. The provider receives, behind the line "[ByteBite Code] A
+  task you delegated is waiting for an answer. This is not a message from
+  the user.", "Delegated task `<task id>` (`<title>`) asks:", the Request
+  as `task_status` lists it in one line of JSON, and how to answer:
+  "Answering it is yours: call task_answer with task_id `<id>`,
+  request_id `<id>` and" the argument spelled out (`decision "allow" or
+  "deny"` as far as the agent may decide, or `answers` with their shape),
+  "If you cannot decide it, leave it to the user, who sees it too. Then go
+  on with your work." An approval the agent may not decide says "Only the
+  user can answer this one; it is shown to them." A Request over 6,000
+  bytes goes as the queued notice's own line, which points to
+  `task_status`. So an agent answers with one call, and no Turn is spent
+  on the notice. The history keeps a notice Item in the working Turn,
+  "`<title>` asked a question" or "asked for approval", with
+  `child_request` and the child as its sender; drawn as a plain notice
+  until the child's line for it is designed. A kept notice starts its own
+  Turn later only if the Request is still open then, unmarked: asking an
+  open question again does no harm.
+- **Otherwise it waits as an agent's message does.** Behind a working
+  parent Turn that takes no steering it waits in the queue; in a held
+  queue it stays held and never releases it; in an idle parent it starts
+  at once.
   Nothing is queued for a parent waiting to be archived once its tasks
   end, an archived one, or an idle one no message could start; the Request
   is still shown and counted on the parent.
 - **Cleared as a delivery is.** The parent's Stop clears it with the
   deliveries owed; archiving takes it with the archive's commit, and it
-  does not block the archive as a queued message does. It cannot be edited
-  or steered, also from the queued row (`child_request_id` on the queued
+  does not block the archive as a queued message does. The user can
+  neither edit nor steer it, also from the queued row (`child_request_id` on the queued
   entry, generated into TypeScript).
 - **Inside a waiting Turn.** A `task_wait` open in the parent's working
-  Turn returns the Request at once, and the notice stays queued behind
-  that Turn: answered there, it leaves the queue; left unanswered, it
+  Turn returns the Request at once, and the notice is not pushed but
+  stays queued behind that Turn: answered there, it leaves the queue; left unanswered, it
   starts its Turn after, where `task_wait` does not report the Request
   again ([`task_wait`](#taskwait)).
 - **Notifications.** The child's Request notifies once and opens
@@ -1230,7 +1269,7 @@ shows them; they are not delegated tasks and never reach the parent.
 | Child's provider fails to start | The child's first Turn fails as any Turn; the task settles failed and is delivered. |
 | Child's runtime dies | Turn interrupted per the lifecycle; task interrupted and delivered. |
 | Steer of a delivery or message rejected | A delivery falls back to the queue; a message reports `rejected`. |
-| Steer acknowledgement lost | `uncertain`: a message is not sent again; a pushed delivery stays queued marked as a possible repeat and says so when it is delivered (D-79). |
+| Steer acknowledgement lost | `uncertain`: a message is not sent again; a pushed delivery stays queued marked as a possible repeat and says so when it is delivered, a pushed Request notice stays queued unmarked, and that Turn is pushed nothing more (D-79). |
 | Parent unavailable when the task settles | Disposed (deleted parent) or queued held (stopped or quit parent); the result stays on the entry and in the child. |
 | Storage write fails | As any engine write: the change is not reported, and the call answers `endpoint_error`. |
 | Endpoint unreachable | Tool error from the provider; the chat goes on (built). |
@@ -1254,7 +1293,9 @@ shows them; they are not delegated tasks and never reach the parent.
 - Concurrent messages to one Session commit in one order and each appears once
   in its history.
 - An agent's message never releases a held queue.
-- A child's open Request is told to its parent's agent at most once.
+- A child's open Request queues one notice for its parent's agent, also
+  across a restart, and a waiting call never keeps back a Request the
+  agent has not been shown in a tool reply.
 - No call mutates an archived Session or a Session wider than its caller.
 - An agent allows an approval only once and only at full access outside
   Plan, and one Request takes one answer.

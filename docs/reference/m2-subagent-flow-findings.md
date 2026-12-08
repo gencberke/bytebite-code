@@ -517,6 +517,39 @@ Antigravity registered beside the three others (full access):
 So the push now works through all four real adapters, none cutting the
 running command and none needing a delivery Turn.
 
+### Ninth round: a child's Request pushed to its parent (verified live)
+
+Built on 2026-12-08 and run in the headless suite, the child a Claude Code
+Session in Manual asked to create a file (its Manual mode asks before a
+write; Codex's narrower mode writes inside the workspace unasked, and
+Claude Code runs `echo` without asking). The parent was told to delegate
+without `wait`, run `sleep 30`, then `task_wait` for the result.
+
+| Parent | Turn time | What happened |
+| --- | --- | --- |
+| Codex | 49.5 s | The notice was read when `sleep 30` ended, as Codex reads pending input; one `task_answer` with `decision: allow`, no `task_status` first; the child's result was pushed into the same Turn; one Turn |
+| Antigravity | 41.7 s | The notice was read while `sleep 30` still ran; one `task_answer`; the child ended in 20 s; one Turn |
+| Claude Code, first build | 251.6 s | Claude Code's shell refused the bare `sleep 30`, so the agent called `task_wait` at once, before it had read the push. The wait kept the Request back as already told and held both for its whole 240 s |
+| Claude Code, corrected | 13.9 s, then 13.3 s | The wait returned the Request at once; one `task_answer`; one Turn. In the first of these the agent guessed a wrong argument name and called twice; with the arguments spelled out in the notice it called once |
+
+- **A push is not proof the agent read it.** On Claude Code the frame is
+  read at the next tool boundary and on Codex before the next model
+  request, so a tool call already issued runs first. A `task_wait` must
+  therefore list an open Request whatever was pushed, or the child waits
+  for an agent that waits for the child. Results had no such hole: a
+  result being pushed leaves the wait with nothing to watch, and it
+  returns at once.
+- **The notice carries the Request** as `task_status` lists it, and names
+  the arguments of `task_answer`. An agent whose provider loads that tool
+  only at first use otherwise guesses them.
+- **Two rules came with it.** A parent waiting on a Request of its own is
+  pushed nothing until it is answered (its agent takes no step, and
+  Antigravity refuses input then). A Turn whose push the provider left
+  unconfirmed is offered no other: an adapter's 5 s receipt deadline
+  would otherwise push the same entry again every 5 s.
+- **Not run:** a question (the three cases were approvals); OpenCode as
+  the parent.
+
 ### What native flows let the agent choose
 
 - **Foreground or background at the call.** Claude Code's `Agent` call
@@ -816,7 +849,9 @@ Run before the slice they gate. None changes the app.
    the hand-over at the earlier prompt's `end_turn`, a refusal that leaves
    the Turn as it was, the Turn ending with the last prompt's response and
    the usage of its prompts added.
-6. **A child's Request pushed** by the same route.
+6. **A child's Request pushed** by the same route: built on 2026-12-08,
+   checked on the engine with a real store and live on Codex, Claude Code
+   and Antigravity parents (the ninth round).
 7. **The chat lines** per event: variants, the owner's choice, then build.
 8. **Waiting:** built on 2026-12-08, apart from the `pending` list on
    every reply: the call length per provider (Codex 280 s, Claude Code
