@@ -8,8 +8,10 @@
 //! Turn and owes nothing (no task of its own running, no result delivery
 //! of its own queued and not held). Its settlement, its child entry and its
 //! delivery entry in the parent's queue commit together, so a restart
-//! neither loses nor repeats a result. The entry starts a delivery Turn in
-//! queue order; that start records each task in it delivered. An entry that
+//! neither loses nor repeats a result. A parent's working Turn that takes
+//! steering receives the entry pushed (`delivery_push`); otherwise the
+//! entry starts a delivery Turn in queue order; that start records each
+//! task in it delivered. An entry that
 //! leaves the queue unstarted (the user removes it, the parent is stopped or
 //! deleted) disposes its tasks in the same commit. The parent's agent
 //! reading a settled result through `task_status` first acknowledges it:
@@ -625,13 +627,17 @@ pub(super) fn delivery_prompt(tasks: &[DelegatedTask]) -> String {
         .join("\n\n")
 }
 
-/// The tasks a queued delivery entry still carries, marked delivered for
-/// the commit that starts its Turn, and that Turn's provider input.
-pub(super) fn start_delivery(
+/// The line that leads the results of a delivery entry whose push may
+/// have reached the agent already (GEN-69, D-79).
+pub(super) const POSSIBLE_REPEAT: &str = "This may repeat a result you already received.";
+
+/// The tasks of `task_ids` that ride in the queued delivery entry
+/// `entry_id`.
+pub(super) fn queued_in(
     state: &State,
     entry_id: &str,
     task_ids: &[String],
-) -> Result<(String, Vec<DelegatedTask>), String> {
+) -> Result<Vec<DelegatedTask>, String> {
     let connection = &state
         .store
         .as_ref()
@@ -646,14 +652,58 @@ pub(super) fn start_delivery(
             tasks.push(task);
         }
     }
+    Ok(tasks)
+}
+
+/// The tasks a queued delivery entry still carries, marked delivered for
+/// the commit that starts its Turn, and that Turn's provider input, led by
+/// [`POSSIBLE_REPEAT`] when a push of the entry may have reached the agent.
+pub(super) fn start_delivery(
+    state: &State,
+    entry_id: &str,
+    task_ids: &[String],
+    possible_repeat: bool,
+) -> Result<(String, Vec<DelegatedTask>), String> {
+    let mut tasks = queued_in(state, entry_id, task_ids)?;
     if tasks.is_empty() {
         return Err("The delegated task results could not be found".into());
     }
-    let prompt = delivery_prompt(&tasks);
+    let mut prompt = delivery_prompt(&tasks);
+    if possible_repeat {
+        prompt = format!("{POSSIBLE_REPEAT}\n{prompt}");
+    }
     for task in &mut tasks {
         task.delivery = DeliveryState::Delivered;
     }
     Ok((prompt, tasks))
+}
+
+/// The tasks of the delivery entry `entry_id` an applied push delivered,
+/// marked delivered for the commit that takes the entry out of the queue.
+pub(super) fn pushed(
+    state: &State,
+    entry_id: &str,
+    task_ids: &[String],
+) -> Result<Vec<DelegatedTask>, String> {
+    let mut tasks = queued_in(state, entry_id, task_ids)?;
+    for task in &mut tasks {
+        task.delivery = DeliveryState::Delivered;
+    }
+    Ok(tasks)
+}
+
+/// Whether `task`'s result is being pushed into its parent's working Turn
+/// now: its delivery entry is the one the parent's steer still submits.
+pub(super) fn being_pushed(state: &State, task: &DelegatedTask) -> bool {
+    task.delivery == DeliveryState::Queued
+        && task.delivery_entry_id.as_deref().is_some_and(|entry_id| {
+            state
+                .sessions
+                .get(&task.parent_session_id)
+                .is_some_and(|parent| {
+                    super::steering::pending_queue_message(&parent.summary, entry_id)
+                })
+        })
 }
 
 /// Deliveries a change ends unstarted, to commit with it: a delivery entry
@@ -899,6 +949,7 @@ impl Engine {
                 self.schedule_queue(state, parent.clone());
             }
             self.archive_after_tasks_end(state, &parent);
+            self.push_deliveries(state, &parent);
         }
         Ok(())
     }
@@ -1010,12 +1061,18 @@ impl Engine {
             .connection;
         let mut summary = session.summary.clone();
         summary.queue = sphyrna_queue::without_stale_pause(&summary.queue);
-        let entry_id = match summary
-            .queue
-            .entries
-            .iter_mut()
-            .find(|entry| entry.delegated_task_ids.is_some())
-        {
+        // An entry being pushed, or one a push may have delivered, takes no
+        // other result: a result joining it would be lost or mislabelled.
+        let pushing = summary
+            .latest_steer
+            .as_ref()
+            .filter(|steer| steer.status == sphyrna_contracts::SteerStatus::Submitting)
+            .and_then(|steer| steer.queue_message_id.clone());
+        let entry_id = match summary.queue.entries.iter_mut().find(|entry| {
+            entry.delegated_task_ids.is_some()
+                && pushing.as_ref() != Some(&entry.id)
+                && entry.possible_repeat != Some(true)
+        }) {
             // Results that settle before the entry starts ride in it.
             Some(entry) => {
                 let task_ids = entry.delegated_task_ids.get_or_insert_default();
@@ -1051,6 +1108,7 @@ impl Engine {
                     .and_then(|(modes, catalog)| catalog.label(modes))
                     .unwrap_or_else(|| latest.runtime_mode.clone());
                 let mut entry = QueuedMessage {
+                    possible_repeat: None,
                     child_request: None,
                     skills: None,
                     id: id(),

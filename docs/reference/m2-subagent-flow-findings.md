@@ -494,7 +494,10 @@ Run before the slice they gate. None changes the app.
 ## Slices
 
 1. **The probes above**, results into this document.
-2. **Engine: the push.** The capability, the `pushing` state, the claim and
+2. **Engine: the push.** Built on 2026-12-08 (`delivery_push.rs`; the
+   [spec](../specs/session-delegation.md#result-delivery) holds it as
+   built); checked on the engine with a real store and a scripted peer,
+   not yet in a live Codex Turn through the app. As planned: The capability, the `pushing` state, the claim and
    settle rules, the race with `task_wait`, restart. Codex first, since its
    steer path exists (the plan's slice 6). Checked on the engine with a
    real store and the scripted Codex peer, then one live case.
@@ -510,10 +513,11 @@ Run before the slice they gate. None changes the app.
 9. **Start latency**, only if L1 shows a child starts noticeably slower
    than a native one.
 
-## Ideas to weigh next
+## Further steps the owner accepted
 
-Not agreed; each follows from a child being a full Session and from the
-comparison above.
+Accepted by the owner on 2026-12-08 ("all fine"), to be built after the
+push; each follows from a child being a full Session and from the
+comparison above. Each gets its rules in the spec with its slice.
 
 - **A foreground `delegate`.** `delegate` then `task_wait` costs the parent
   two model steps where a native foreground subagent costs one. A `wait`

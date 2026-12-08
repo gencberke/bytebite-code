@@ -84,6 +84,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             }
             queue = without_stale_pause(&queue);
             queue.entries.push(QueuedMessage {
+                possible_repeat: None,
                 child_request: None,
                 skills: (!skills.is_empty()).then_some(skills),
                 background_task_id: None,

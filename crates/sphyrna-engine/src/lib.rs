@@ -19,6 +19,7 @@ mod continuation;
 mod default_runtime_mode;
 mod delegated_children;
 mod delegated_tasks;
+mod delivery_push;
 mod directory_identity;
 mod draft;
 mod editor;
@@ -225,6 +226,9 @@ struct State {
     /// The children's Requests each parent's agent was told of in this run,
     /// by `task_wait` or by its notice starting a Turn (GEN-69).
     reported_requests: agent_task_wait::ReportedRequests,
+    /// The `task_wait` calls open now; a result one covers is not pushed
+    /// into the caller's Turn (GEN-69, D-79).
+    open_task_waits: agent_task_wait::OpenTaskWaits,
 
     // Per-Session data: saved Session state and its display order.
     sessions: HashMap<String, SessionState>,
@@ -992,6 +996,7 @@ impl Engine {
             archive_after_tasks: HashSet::new(),
             running_tasks: Default::default(),
             reported_requests: Default::default(),
+            open_task_waits: Default::default(),
             archive_sweep: None,
             #[cfg(test)]
             archive_clock_offset_ms: 0.0,
@@ -4154,7 +4159,7 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
                 .and_then(|live| live.steer_permit.as_ref())
                 .is_some_and(sphyrna_provider::SteerPermit::revoke_before_submit);
         if revoked {
-            let item = steering::settle_item(
+            let settled = steering::settle_item(
                 &state
                     .store
                     .as_ref()
@@ -4167,7 +4172,7 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
             )?;
             changes.push(EntityUpdate::ItemChanged {
                 session_id: summary.id.clone(),
-                item,
+                item: settled.item,
             });
         }
         if revoked || changed || (!summary.queue.entries.is_empty() && !summary.queue.paused) {

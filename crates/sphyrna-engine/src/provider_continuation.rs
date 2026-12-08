@@ -39,6 +39,7 @@ pub(super) fn enqueue(
     // provider still offers, so the queue never holds the entry for a mode
     // no longer supported.
     let mut entry = QueuedMessage {
+        possible_repeat: None,
         child_request: None,
         skills: None,
         id: id(),
@@ -192,6 +193,7 @@ impl Engine {
             ..verified.clone()
         };
         let item = Item {
+            delegated_task_ids: None,
             child_request: None,
             skills: None,
             position: first_item,

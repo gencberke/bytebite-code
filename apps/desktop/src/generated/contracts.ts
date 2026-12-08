@@ -386,7 +386,13 @@ childRequestId?: string,
 /**
  * What the reader is shown of that notice in place of its text (GEN-69).
  */
-childRequest?: ChildRequestNotice, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
+childRequest?: ChildRequestNotice, 
+/**
+ * A delivery entry whose results were pushed into a working Turn
+ * without the provider confirming it (GEN-69, D-79): the Turn it starts
+ * tells the agent it may have read them already.
+ */
+possibleRepeat?: boolean, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
 
 export type TaskStatus = "pending" | "inProgress" | "completed";
 
@@ -521,7 +527,12 @@ childRequest?: ChildRequestNotice,
 /**
  * Present on a compaction Turn's compaction notice (GEN-73).
  */
-compaction?: Compaction, };
+compaction?: Compaction, 
+/**
+ * The delegated tasks whose results this notice pushed into its
+ * working Turn (GEN-69, D-79). Boxed, which keeps an Item update small.
+ */
+delegatedTaskIds?: Array<string>, };
 
 export type Session = { providerConfigHome?: string, nextModelSelection?: ModelSelection, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
@@ -715,7 +726,11 @@ childRequest?: ChildRequestNotice,
 /**
  * Present on a compaction notice (GEN-73).
  */
-compaction?: Compaction, };
+compaction?: Compaction, 
+/**
+ * The delegated tasks whose results a pushed notice delivered (GEN-69).
+ */
+delegatedTaskIds?: Array<string>, };
 
 export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, 
 /**

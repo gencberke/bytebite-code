@@ -108,6 +108,7 @@ pub(super) fn new_notice(
     timestamp: f64,
 ) -> Item {
     Item {
+        delegated_task_ids: None,
         child_request: None,
         attachments: None,
         skills: None,
@@ -266,6 +267,7 @@ pub(super) fn waiting_message(
     runtime_mode: String,
 ) -> QueuedMessage {
     QueuedMessage {
+        possible_repeat: None,
         child_request: None,
         skills: (!skills.is_empty()).then_some(skills),
         background_task_id: None,

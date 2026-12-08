@@ -165,6 +165,7 @@ pub(super) fn delegated_parts(
     let position = u32::try_from(parent.next_item).map_err(|_| endpoint_error())?;
     let task_id = id();
     let entry = Item {
+        delegated_task_ids: None,
         child_request: None,
         attachments: None,
         skills: None,

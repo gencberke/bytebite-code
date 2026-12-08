@@ -28,6 +28,11 @@ const HOLD: &str = "hold:";
 const STEERABLE: &str = "hold:steerable";
 /// A steerable prompt starting with this takes each steer and never answers.
 const SILENT: &str = "hold:steerable-silent";
+/// A steerable prompt starting with this refuses each steer.
+const REFUSING: &str = "hold:steerable-refusing";
+/// A steerable prompt starting with this takes each steer and applies the
+/// oldest one it has not answered whenever `Script::answer_steer` is called.
+const DEFERRED: &str = "hold:steerable-deferred";
 /// A prompt starting with this replies `partial work`, then fails.
 const FAIL: &str = "fail:";
 /// A held prompt starting with this first reports a running read of
@@ -80,6 +85,11 @@ impl Script {
     /// Let the held Turn of `prompt` complete.
     fn release(&self, prompt: &str) {
         self.release_of(prompt).notify_one();
+    }
+
+    /// Let the `DEFERRED` Turn of `prompt` apply its oldest unanswered steer.
+    fn answer_steer(&self, prompt: &str) {
+        self.release_of(&format!("{prompt}#steer")).notify_one();
     }
 
     /// The credential of the attachment that received `prompt`.
@@ -391,9 +401,18 @@ impl ProviderRuntime for Connection {
                     .load(std::sync::atomic::Ordering::Relaxed))
         {
             let release = self.script.release_of(&request.text);
+            let answer = self.script.release_of(&format!("{}#steer", request.text));
+            let mut unanswered = std::collections::VecDeque::new();
             loop {
                 tokio::select! {
                     _ = release.notified() => break,
+                    _ = answer.notified(), if !unanswered.is_empty() => {
+                        let command_id = unanswered.pop_front().unwrap();
+                        let _ = events.send(ProviderEvent::SteerResult {
+                            command_id,
+                            result: sphyrna_provider::protocol::SteerResult::Applied,
+                        });
+                    }
                     control = controls.recv() => match control {
                         Some(ProviderControl::Interrupt) | None => {
                             return Ok(Some(Outcome::Interrupted.into()));
@@ -405,10 +424,18 @@ impl ProviderRuntime for Connection {
                             if request.text.starts_with(SILENT) {
                                 continue;
                             }
-                            let _ = events.send(ProviderEvent::SteerResult {
-                                command_id,
-                                result: sphyrna_provider::protocol::SteerResult::Applied,
-                            });
+                            if request.text.starts_with(DEFERRED) {
+                                unanswered.push_back(command_id);
+                                continue;
+                            }
+                            let result = if request.text.starts_with(REFUSING) {
+                                sphyrna_provider::protocol::SteerResult::Rejected {
+                                    reason: "no active turn".into(),
+                                }
+                            } else {
+                                sphyrna_provider::protocol::SteerResult::Applied
+                            };
+                            let _ = events.send(ProviderEvent::SteerResult { command_id, result });
                         }
                         Some(ProviderControl::Answer { reference, option_id, permit })
                             if permit.try_submit() =>
@@ -1949,3 +1976,6 @@ mod child_request_notices_tests;
 
 #[path = "agent_task_wait_tests.rs"]
 mod agent_task_wait_tests;
+
+#[path = "delivery_push_tests.rs"]
+mod delivery_push_tests;

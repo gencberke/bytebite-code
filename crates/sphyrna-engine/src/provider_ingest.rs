@@ -147,11 +147,15 @@ impl Engine {
                         &mut state,
                         EntityUpdate::SessionChanged { session: summary },
                     );
+                    // A result queued before the Turn took steering goes now.
+                    self.push_deliveries(&mut state, session_id);
                 }
                 return;
             }
             ProviderEvent::SteerResult { command_id, result } => {
                 self.settle_steer(&mut state, session_id, turn_id, command_id, result.clone());
+                // Another result may wait for its turn to be pushed.
+                self.push_deliveries(&mut state, session_id);
                 return;
             }
             ProviderEvent::UsageLimitsUpdated { plan, windows } => {
@@ -1006,6 +1010,7 @@ fn referenced_item(
             child_item_id: item.child_item_id.clone(),
             sender_session_id: item.sender_session_id.clone(),
             compaction: item.compaction.clone(),
+            delegated_task_ids: item.delegated_task_ids.clone(),
         }));
     }
     let Some(saved) = saved else { return Ok(None) };
@@ -1033,6 +1038,7 @@ fn referenced_item(
         child_item_id: saved.child_item_id.clone(),
         sender_session_id: saved.sender_session_id.clone(),
         compaction: saved.compaction.clone(),
+        delegated_task_ids: saved.delegated_task_ids.clone().map(Vec::into_boxed_slice),
     }))
 }
 /// The most of an Item's live content a credential completed by the next
@@ -1223,6 +1229,7 @@ fn new_item(
     provider_reference: Option<String>,
 ) -> Result<Item, String> {
     Ok(Item {
+        delegated_task_ids: None,
         child_request: None,
         skills: None,
         attachments: None,

@@ -470,11 +470,16 @@ impl Engine {
             head.delegated_task_ids.as_deref(),
         ) {
             (Some(id), _) => super::provider_continuation::queued_prompt(&state, &session_id, id),
-            (None, Some(tasks)) => super::delegated_tasks::start_delivery(&state, &entry_id, tasks)
-                .map(|(prompt, tasks)| {
-                    delivered = tasks;
-                    prompt
-                }),
+            (None, Some(tasks)) => super::delegated_tasks::start_delivery(
+                &state,
+                &entry_id,
+                tasks,
+                head.possible_repeat == Some(true),
+            )
+            .map(|(prompt, tasks)| {
+                delivered = tasks;
+                prompt
+            }),
             (None, None) => Ok(String::new()),
         };
         let continuation = match prompt {

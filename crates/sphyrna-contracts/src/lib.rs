@@ -155,6 +155,12 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub child_request: Option<ChildRequestNotice>,
+    /// A delivery entry whose results were pushed into a working Turn
+    /// without the provider confirming it (GEN-69, D-79): the Turn it starts
+    /// tells the agent it may have read them already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub possible_repeat: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<MessageAttachment>>,
@@ -485,6 +491,11 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub compaction: Option<Compaction>,
+    /// The delegated tasks whose results this notice pushed into its
+    /// working Turn (GEN-69, D-79). Boxed, which keeps an Item update small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub delegated_task_ids: Option<Box<[String]>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

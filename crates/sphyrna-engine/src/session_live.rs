@@ -20,6 +20,9 @@ pub(super) struct SessionLive {
     pub(super) subagents: HashMap<String, super::subagents::LiveChild>,
     /// Orders the index's changes to `subagents`, to forget the oldest settled children first.
     pub(super) subagent_clock: u64,
+    /// The working Turn that refused a pushed delivery (GEN-69): no other
+    /// push is offered to it.
+    pub(super) refused_push_turn: Option<String>,
 }
 
 impl SessionLive {

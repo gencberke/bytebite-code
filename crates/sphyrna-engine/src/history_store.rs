@@ -61,6 +61,7 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         child_item_id: item.child_item_id.clone(),
         sender_session_id: item.sender_session_id.clone(),
         compaction: item.compaction.clone(),
+        delegated_task_ids: item.delegated_task_ids.clone(),
         work: item.work.as_ref().map(|work| WorkItem {
             title: work.title.clone(),
             status: work.status,
@@ -1433,6 +1434,7 @@ mod tests {
             settled_at_ms: Some(2.0),
         };
         let item = |position: u32, kind: ItemKind, text: &str| Item {
+            delegated_task_ids: None,
             child_request: None,
             attachments: None,
             skills: None,

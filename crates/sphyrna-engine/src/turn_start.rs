@@ -138,6 +138,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = item.unwrap_or_else(|| Item {
+            delegated_task_ids: None,
             child_request: new.child_request,
             skills: (!new.skills.is_empty()).then(|| new.skills.clone()),
             attachments: new.attachment_summaries,

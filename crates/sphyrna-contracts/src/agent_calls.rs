@@ -534,7 +534,8 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub result_truncated: bool,
     pub delivery: AgentTaskDelivery,
-    /// What the agent does next, while the task runs.
+    /// What the agent does next, while the task runs or its result is
+    /// being pushed into the caller's Turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
 }

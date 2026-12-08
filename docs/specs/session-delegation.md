@@ -130,8 +130,9 @@ Built:
   working Turn for its children's results and questions and goes on with
   them in that Turn, on every provider; see [as built](#taskwait).
 
-Missing: the steered delivery to a working Codex parent (plan slice 6,
-after probe P2); a task held open for a child's armed automatic continuation
+Missing: the pushed delivery on Claude Code, Antigravity and OpenCode and
+a child's Request pushed the same way (D-79; the engine's push is built and
+reaches Codex); a task held open for a child's armed automatic continuation
 ([answer 6](#open-questions)); and the presentation of a message's sender
 and of a child Session's parent in its own view (slice 10).
 
@@ -694,16 +695,16 @@ When a task settles, its outcome goes to the parent's agent once:
    agent waits for its task with [`task_wait`](#taskwait) in its working
    Turn and gets the result there, or reads it through `task_status`; the
    delivery is acknowledged and nothing else happens.
-2. **Steered** (not built; plan slice 6 after probe P2). If the parent's
-   Turn is working on a provider that steers
-   without interrupting tools (Codex), and the parent's agent has no `wait`
-   open on that child's Turn, the outcome is steered into that Turn (T3
-   `Orchestrator.ts` steers a delivery when `supportsActiveSteering` and not
-   `activeSteeringInterruptsTools`). An applied steer delivers it; a rejected
-   or uncertain one falls back to the queue below. The open-`wait` condition,
-   which must also cover an open `task_wait`, keeps one result from
-   arriving twice in one Turn; T3 Code reaches the same
-   end with its `settled_only` wake policy for a blocking delegation.
+2. **Pushed** (D-79; built in the engine, with Codex the one provider that
+   takes it today). If the parent's Turn is working and accepts steering,
+   and no `task_wait` of the parent's agent is open on that task, the
+   engine steers the task's queued delivery entry into that Turn: the
+   agent reads it at its next step, and no running tool is cancelled
+   ([findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)).
+   An applied push delivers it; a refused or unconfirmed one leaves it to
+   the queue below. A wait that covers the task returns it instead, so one
+   Turn never holds a result twice (T3 Code reaches the same end with its
+   `settled_only` wake policy).
 3. **Queued.** Otherwise, the fallback for a result nobody read, the
    outcome joins one queued entry at the end of the parent's queue, as a background task's end does. Results of several tasks
    that settle before that entry starts ride in the same entry (T3
@@ -788,7 +789,40 @@ where the rules above leave a detail open:
   changed: the task leaves the entry, whose visible text then names the
   rest, and an entry left with none leaves the queue, in one commit. The
   queue starts its next entry if it can.
-- **Not built yet:** the steered delivery (slice 6, after probe P2); a
+- **Pushed** (D-79; `crates/sphyrna-engine/src/delivery_push.rs`): a
+  result still joins a delivery entry when its task settles; the push then
+  steers that entry, with the steer's durable receipt
+  ([steer](session-continuation.md#steer-an-active-turn)).
+  - **When.** After a settlement queued a result, when the Turn begins to
+    accept steering, when the provider answers a steer and when a
+    `task_wait` of the parent ends; never into a compaction Turn, and one
+    steer of a Session at a time. A paused or held queue does not hold a
+    push, since the Turn it enters is working.
+  - **What the provider receives.** "[ByteBite Code] A task you delegated
+    has ended. This is not a message from the user. Go on with your work."
+    ("Tasks you delegated have ended." for several), then the delivery
+    Turn's form above.
+  - **What the history holds.** A notice Item in the working Turn with the
+    entry's text ("Delegated task ended: `<title>`") and
+    `delegated_task_ids`, generated into TypeScript; its text does not
+    change with the outcome. The UI draws it as a plain notice until the
+    child's end line is designed.
+  - **While it is submitting** `task_status` answers the task's state with
+    no result, acknowledges nothing and says "Its result is being delivered
+    to you in this Turn."; `task_wait` reports nothing of it; a task that
+    settles meanwhile takes a new entry, pushed after this one settles.
+  - **Applied:** the entry leaves the queue and its tasks are delivered in
+    one commit. **Refused:** the entry stays for the delivery Turn, and
+    that Turn is offered no further push. **Unconfirmed** (the Turn ended
+    or the app stopped before the provider answered): the entry stays,
+    marked `possible_repeat`, and its delivery, pushed or as a Turn, begins
+    with "This may repeat a result you already received."; no later result
+    joins a marked entry.
+  - The user cannot steer a delivery entry; a Stop of the parent clears an
+    entry being pushed with the rest.
+- **Not built yet:** the push on Claude Code, Antigravity and OpenCode,
+  whose adapters do not offer steering yet; a child's Request pushed the
+  same way; a
   child deleted while its task still runs because it owes work leaves that
   task running.
 
@@ -1106,7 +1140,7 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | Caller (has the endpoint) | Yes | Yes | Yes | Yes (GEN-302 slice 7) |
 | Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Only from a caller in Full access outside Plan, its only mode (D-76); a model offers effort only after a Session reported it (D-74) |
 | A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
-| Result steered into a working parent Turn | Yes (`steering`) | No: queued | No: queued | No: queued |
+| Result pushed into a working parent Turn | Yes (built) | Not yet: queued | Not yet: queued | Not yet: queued |
 | `send_message` with `steer` | Codex Default Turns that accept guidance | `not_steerable` | `not_steerable` | `not_steerable` |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
 | Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
@@ -1133,7 +1167,7 @@ shows them; they are not delegated tasks and never reach the parent.
 | Child's provider fails to start | The child's first Turn fails as any Turn; the task settles failed and is delivered. |
 | Child's runtime dies | Turn interrupted per the lifecycle; task interrupted and delivered. |
 | Steer of a delivery or message rejected | A delivery falls back to the queue; a message reports `rejected`. |
-| Steer acknowledgement lost | `uncertain`: a message is not sent again; a delivery falls back to the queue, so the parent may see an uncertain result twice. Inferred risk; T3 Code was not traced for it. |
+| Steer acknowledgement lost | `uncertain`: a message is not sent again; a pushed delivery stays queued marked as a possible repeat and says so when it is delivered (D-79). |
 | Parent unavailable when the task settles | Disposed (deleted parent) or queued held (stopped or quit parent); the result stays on the entry and in the child. |
 | Storage write fails | As any engine write: the change is not reported, and the call answers `endpoint_error`. |
 | Endpoint unreachable | Tool error from the provider; the chat goes on (built). |
@@ -1147,9 +1181,10 @@ shows them; they are not delegated tasks and never reach the parent.
   its parent's Turn at the call, nor with an effort its model does not offer.
 - The child's first message is the brief exactly as sent (with the role line
   when given); no other text of the parent reaches the child's provider.
-- Each settled task ends its delivery exactly once: delivered, acknowledged or
+- Each settled task ends its delivery once: delivered, acknowledged or
   disposed, also across Quit and restart, and also when several tasks settle
-  together.
+  together. One Turn never receives a result twice; a push the provider
+  did not confirm is delivered once more, saying it may repeat (D-79).
 - A settled task's result and state never change.
 - The parent's Stop leaves no delegated descendant with an active Turn and
   delivers none of their results.

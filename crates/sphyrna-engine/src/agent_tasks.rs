@@ -22,6 +22,10 @@ use sphyrna_contracts::agent_calls::{
 };
 use std::collections::HashSet;
 
+/// What a task whose result is being pushed into the caller's Turn answers
+/// in place of the result (GEN-69, D-79).
+const PUSHING: &str = "Its result is being delivered to you in this Turn.";
+
 impl Engine {
     /// `task_status`: the task and, once it settled, its outcome. A settled
     /// result whose delivery has not started is acknowledged in the same
@@ -48,7 +52,9 @@ impl Engine {
     /// One task as `task_status` and `task_wait` report it, within `room`
     /// bytes, with its open Requests but those `shown` names. A settled
     /// result whose delivery has not started is acknowledged in the same
-    /// hold of the lock: returning it is its delivery.
+    /// hold of the lock: returning it is its delivery. A result being
+    /// pushed into the caller's Turn is neither returned nor acknowledged,
+    /// so one Turn never holds it twice.
     pub(super) fn task_reply(
         &self,
         state: &mut State,
@@ -58,13 +64,17 @@ impl Engine {
         shown: &HashSet<String>,
         next: Option<String>,
     ) -> Result<AgentTask, AgentCallFailure> {
-        let task = match self.acknowledge_delivery(state, task) {
-            Ok(Some(task)) => task,
-            Ok(None) => return Err(endpoint_error()),
-            Err(error) => {
-                self.fail_storage_read(state, &error);
-                return Err(endpoint_error());
-            }
+        let pushing = delegated_tasks::being_pushed(state, &task);
+        let task = match pushing {
+            true => task,
+            false => match self.acknowledge_delivery(state, task) {
+                Ok(Some(task)) => task,
+                Ok(None) => return Err(endpoint_error()),
+                Err(error) => {
+                    self.fail_storage_read(state, &error);
+                    return Err(endpoint_error());
+                }
+            },
         };
         // A Request whose answer is submitting is not the caller's to
         // answer: it counts neither for `waiting` nor in `open_requests`,
@@ -91,7 +101,7 @@ impl Engine {
             result: None,
             result_truncated: false,
             delivery: delivery(task.delivery),
-            next,
+            next: if pushing { Some(PUSHING.into()) } else { next },
         };
         // A running task has no result yet, so its Requests take the room
         // a settled one's result would.
@@ -107,7 +117,7 @@ impl Engine {
                 shown,
             );
         }
-        if let Some(result) = &task.result {
+        if let Some(result) = task.result.as_ref().filter(|_| !pushing) {
             let room = room
                 .saturating_sub(encoded_size(&reply))
                 .saturating_sub(RESULT_SLACK);

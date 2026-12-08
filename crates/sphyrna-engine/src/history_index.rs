@@ -709,6 +709,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         child_item_id: item.child_item_id.clone(),
         sender_session_id: item.sender_session_id.clone(),
         compaction: item.compaction.clone(),
+        delegated_task_ids: item.delegated_task_ids.as_deref().map(<[String]>::to_vec),
     };
     let kind = json(&item.kind)?;
     tx.execute(

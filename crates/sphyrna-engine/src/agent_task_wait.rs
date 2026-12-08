@@ -8,20 +8,24 @@
 //! repeats it; a result nobody read still comes as a queued message. Between
 //! its reads it holds an event subscription and a timer, never the engine
 //! lock; the caller's Stop, its Turn ending or a dropped connection ends it
-//! with nothing acknowledged.
+//! with nothing acknowledged. While it is open, no result it covers is
+//! pushed into the Turn (`delivery_push`): the wait returns it, and a result
+//! being pushed is nothing it reports.
 use super::agent_calls::{
     RESULT_SLACK, caller_not_active, encoded_size, endpoint_error, invalid, working_turn,
 };
 use super::agent_credentials::{AcceptedCredential, CallerScope};
 use super::agent_task_requests::unanswered_ids;
-use super::delegated_tasks::{self, TaskState};
-use super::{Engine, State};
+use super::delegated_tasks::{self, DelegatedTask, TaskState};
+use super::{Engine, Inner, State, id};
 use sphyrna_contracts::EngineUpdate;
 use sphyrna_contracts::agent_calls::{
     AGENT_RESULT_BYTES, AGENT_WAIT_MAX_SECONDS, AGENT_WAITED_TASKS, AgentCallFailure,
     AgentTaskWait, TaskWaitCall,
 };
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -45,6 +49,85 @@ impl ReportedRequests {
             .entry(parent.to_string())
             .or_default()
             .insert(request_id.to_string());
+    }
+}
+
+/// The `task_wait` calls open now, by call: the parent Session and the
+/// tasks it watches, `None` for all of its own. Kept in memory: a restart
+/// ends every call.
+#[derive(Default)]
+pub(super) struct OpenTaskWaits(HashMap<String, (String, Option<Vec<String>>)>);
+
+impl OpenTaskWaits {
+    /// Whether a wait of `parent` is open.
+    #[cfg(test)]
+    pub(super) fn open_for(&self, parent: &str) -> bool {
+        self.0.values().any(|(session, _)| session == parent)
+    }
+
+    /// Whether an open wait of `parent` covers any of `tasks`.
+    pub(super) fn cover(&self, parent: &str, tasks: &[DelegatedTask]) -> bool {
+        self.0.values().any(|(session, watched)| {
+            session == parent
+                && watched
+                    .as_ref()
+                    .is_none_or(|watched| tasks.iter().any(|task| watched.contains(&task.id)))
+        })
+    }
+}
+
+/// A `task_wait` call's place in [`OpenTaskWaits`], from its first read to
+/// its end by any path, a dropped call included. Its end offers the
+/// parent's Turn the results the wait held back.
+struct OpenWait {
+    engine: Weak<Inner>,
+    id: String,
+    /// Set under the engine lock once the call ended, so a first read that
+    /// runs after it registers nothing.
+    ended: Arc<AtomicBool>,
+}
+
+impl OpenWait {
+    /// Record the call `id` of `parent` open, unless it already ended.
+    fn open(
+        state: &mut State,
+        id: String,
+        ended: &AtomicBool,
+        parent: &str,
+        watched: Option<Vec<String>>,
+    ) {
+        if !ended.load(Ordering::SeqCst) {
+            state
+                .open_task_waits
+                .0
+                .insert(id, (parent.to_string(), watched));
+        }
+    }
+}
+
+impl Drop for OpenWait {
+    fn drop(&mut self) {
+        let (engine, id, ended) = (self.engine.clone(), self.id.clone(), self.ended.clone());
+        // The engine lock is not taken on an async worker.
+        let close = move || {
+            let Some(inner) = engine.upgrade() else {
+                return;
+            };
+            let engine = Engine(inner);
+            let Ok(mut state) = engine.0.lock_state() else {
+                return;
+            };
+            ended.store(true, Ordering::SeqCst);
+            if let Some((parent, _)) = state.open_task_waits.0.remove(&id) {
+                engine.push_deliveries(&mut state, &parent);
+            }
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn_blocking(close);
+            }
+            Err(_) => close(),
+        }
     }
 }
 
@@ -91,9 +174,16 @@ impl Engine {
         // Subscribed before the first read, so no change after it is missed.
         let mut events = self.0.updates.subscribe();
         let watched = ids.clone();
+        let open = OpenWait {
+            engine: Arc::downgrade(&self.0),
+            id: id(),
+            ended: Arc::new(AtomicBool::new(false)),
+        };
+        let (wait_id, ended) = (open.id.clone(), open.ended.clone());
         let (turn_id, mut read) = self
             .locked(credential, move |engine, state, scope| {
                 let turn = working_turn(state, &scope.session_id)?.id;
+                OpenWait::open(state, wait_id, &ended, &scope.session_id, watched.clone());
                 let read = engine.task_wait_read(state, scope, &turn, watched.as_deref(), false)?;
                 Ok((turn, read))
             })
@@ -157,6 +247,11 @@ impl Engine {
                 }
             }
         };
+        // A result being pushed into this Turn is nothing to report.
+        let tasks: Vec<_> = tasks
+            .into_iter()
+            .filter(|task| !delegated_tasks::being_pushed(state, task))
+            .collect();
         let children = tasks
             .iter()
             .map(|task| task.child_session_id.clone())

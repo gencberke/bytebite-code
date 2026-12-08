@@ -11,6 +11,12 @@ pub(super) enum SteerInput {
     /// Typed guidance with its resolved Skills.
     Draft(String, Vec<SkillSelection>),
     Queued(String),
+    /// A delivery entry's results, pushed by the engine itself (GEN-69,
+    /// D-79): the entry `entry_id`, and what the provider receives.
+    Delivery {
+        entry_id: String,
+        text: String,
+    },
 }
 
 pub(super) struct SteerTarget {
@@ -107,8 +113,28 @@ impl Engine {
             receipt.error = Some("Wait for the current steering request to settle".into());
             return None;
         }
+        // A pushed delivery shows its entry's notice and gives the provider
+        // the results; every other steer gives the provider what it shows.
+        let mut pushed: Option<(String, Option<Box<[String]>>)> = None;
         let (text, skills, queue_message_id, sender_session_id) = match input {
             SteerInput::Draft(text, skills) => (text, skills, None, None),
+            SteerInput::Delivery { entry_id, text } => {
+                let Some(entry) = session
+                    .summary
+                    .queue
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == entry_id && entry.delegated_task_ids.is_some())
+                else {
+                    receipt.error = Some("Queued message not found or already dispatched".into());
+                    return None;
+                };
+                pushed = Some((
+                    text,
+                    entry.delegated_task_ids.clone().map(Vec::into_boxed_slice),
+                ));
+                (entry.text.clone(), vec![], Some(entry_id), None)
+            }
             SteerInput::Queued(message_id) => {
                 let Some(entry) = session
                     .summary
@@ -195,6 +221,10 @@ impl Engine {
             reason: None,
         };
         let timestamp = now();
+        let (provider_text, delegated_task_ids) = match pushed {
+            Some((text, task_ids)) => (text, task_ids),
+            None => (steer.text.clone(), None),
+        };
         let item = Item {
             child_request: None,
             skills: (!skills.is_empty()).then(|| skills.clone()),
@@ -204,7 +234,11 @@ impl Engine {
             position,
             completed: true,
             kind: ItemKind::Notice,
-            text: notice_text(&steer),
+            text: if delegated_task_ids.is_some() {
+                steer.text.clone()
+            } else {
+                notice_text(&steer)
+            },
             created_at_ms: timestamp,
             attachments: None,
             provider_reference: None,
@@ -213,10 +247,11 @@ impl Engine {
             child_item_id: None,
             sender_session_id,
             compaction: None,
+            delegated_task_ids,
         };
         let control = ProviderControl::Steer {
             command_id: steer.command_id.clone(),
-            text: steer.text.clone(),
+            text: provider_text,
             skills,
             permit: SteerPermit::default(),
         };
@@ -343,31 +378,59 @@ impl Engine {
             return;
         }
         let mut summary = session.summary.clone();
-        let item = state
+        let settled = state
             .store
             .as_ref()
             .ok_or("History is unavailable".into())
-            .and_then(|store| settle_item(&store.connection, &mut summary, result));
-        let item = match item {
-            Ok(item) => item,
+            .and_then(|store| settle_item(&store.connection, &mut summary, result))
+            .and_then(|settled| {
+                // An applied push delivers its entry's tasks in the commit
+                // that takes the entry out of the queue.
+                let tasks = match &settled.delivered {
+                    Some((entry_id, task_ids)) => {
+                        super::delegated_tasks::pushed(state, entry_id, task_ids)?
+                    }
+                    None => vec![],
+                };
+                Ok((settled, tasks))
+            });
+        let (settled, tasks) = match settled {
+            Ok(settled) => settled,
             Err(error) => {
                 self.fail_storage_read(state, &error);
                 return;
             }
         };
-        if self.transition(
+        let refused_push = settled.pushed
+            && summary
+                .latest_steer
+                .as_ref()
+                .is_some_and(|steer| steer.status == SteerStatus::Rejected);
+        let records = super::history_store::AgentRecords {
+            request: None,
+            tasks,
+        };
+        if self.transition_recording(
             state,
             vec![
                 EntityUpdate::ItemChanged {
                     session_id: session_id.into(),
-                    item,
+                    item: settled.item,
                 },
                 EntityUpdate::SessionChanged { session: summary },
             ],
             None,
             true,
+            Some(&records),
         ) {
-            state.update_live(session_id, |live| live.steer_permit = None);
+            state.update_live(session_id, |live| {
+                live.steer_permit = None;
+                // A Turn that refused a push is not offered another one:
+                // its results wait for the delivery Turn.
+                if refused_push {
+                    live.refused_push_turn = Some(turn_id.to_string());
+                }
+            });
         }
     }
 }
@@ -401,11 +464,26 @@ pub(super) fn notice_status(text: &str) -> Option<SteerStatus> {
     })
 }
 
+/// A steer's notice as its outcome records it.
+pub(super) struct SettledSteer {
+    pub item: Item,
+    /// Whether it was a pushed delivery.
+    pub pushed: bool,
+    /// The entry an applied push delivered and the tasks it carried.
+    pub delivered: Option<(String, Vec<String>)>,
+}
+
+/// Record a steer's outcome on the Session and its notice. A steered
+/// queued message leaves the queue unless refused. A pushed delivery
+/// (GEN-69, D-79) keeps its notice as it is shown: applied, its entry
+/// leaves the queue delivered; refused, it stays for the delivery Turn;
+/// uncertain, it stays too, marked as a possible repeat, since the agent
+/// would otherwise never be sure to have its results.
 pub(super) fn settle_item(
     connection: &rusqlite::Connection,
     summary: &mut SessionSummary,
     result: SteerResult,
-) -> Result<Item, String> {
+) -> Result<SettledSteer, String> {
     let steer = summary
         .latest_steer
         .as_mut()
@@ -422,6 +500,32 @@ pub(super) fn settle_item(
         SteerResult::Rejected { reason } => (SteerStatus::Rejected, Some(reason)),
         SteerResult::Uncertain { reason } => (SteerStatus::Uncertain, Some(reason)),
     };
+    let pushed = item.delegated_task_ids.is_some();
+    let mut delivered = None;
+    if pushed {
+        let entry = steer.queue_message_id.as_ref().and_then(|id| {
+            summary
+                .queue
+                .entries
+                .iter()
+                .position(|entry| &entry.id == id)
+        });
+        match (steer.status, entry) {
+            (SteerStatus::Applied, Some(index)) => {
+                let entry = summary.queue.entries.remove(index);
+                delivered = Some((entry.id, entry.delegated_task_ids.unwrap_or_default()));
+            }
+            (SteerStatus::Uncertain, Some(index)) => {
+                summary.queue.entries[index].possible_repeat = Some(true);
+            }
+            _ => {}
+        }
+        return Ok(SettledSteer {
+            item,
+            pushed,
+            delivered,
+        });
+    }
     if steer.status != SteerStatus::Rejected
         && let Some(id) = &steer.queue_message_id
     {
@@ -430,7 +534,11 @@ pub(super) fn settle_item(
         summary.queue.entries.retain(|entry| &entry.id != id);
     }
     item.text = notice_text(steer);
-    Ok(item)
+    Ok(SettledSteer {
+        item,
+        pushed,
+        delivered,
+    })
 }
 
 pub(super) fn recover_steer(
@@ -445,7 +553,7 @@ pub(super) fn recover_steer(
     {
         return Ok(None);
     }
-    let item = settle_item(
+    let settled = settle_item(
         connection,
         summary,
         SteerResult::Uncertain {
@@ -454,6 +562,6 @@ pub(super) fn recover_steer(
     )?;
     Ok(Some(EntityUpdate::ItemChanged {
         session_id: summary.id.clone(),
-        item,
+        item: settled.item,
     }))
 }
