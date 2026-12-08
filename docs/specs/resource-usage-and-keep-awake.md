@@ -2,8 +2,8 @@
 
 Status: draft; no open question for the owner. Both are built on `main`
 (2026-12-08) with the owner's variant A for the resource popover's states and
-for a refused assertion: KA1, RU1 and RU2 pass; KA2 and RU3 (native) have not
-run, and the wired readouts wait for the owner's look
+for a refused assertion: KA1, RU1, RU2 and the native KA2 and RU3 pass, and
+the wired readouts wait for the owner's look
 ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
 
 Sources: inventory rows X16 and R7, [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements),
@@ -162,13 +162,24 @@ assertions` names it. It does not keep the display on.
 | RU1 | Attribution | Engine (`resource_usage_tests.rs`): a scripted Claude runtime on a real process in its own launchd coalition is its Session's row while quiet and has none once released; on fixed readings, a Session's row includes a command it started, two Codex Sessions share one runtime row, a provider check counts in the total only and each process counts once. A shared Codex runtime on real processes is not exercised. |
 | RU2 | Baselines and watching | Engine: the first sample has memory and no CPU; the second has CPU; no sampling without a watcher; each watch starts a generation; on fixed readings, a reused PID gets no CPU from the old baseline and an interval over 30 s is discarded. The window's watch, its samples and variant A's states: `apps/desktop/tests/resource-usage.test.tsx` on the scripted connection. |
 | KA1 | Mode policy | Host unit tests of the policy beside `window_close.rs`'s (`keep_awake.rs`, with a fake assertion layer): no value means off; On holds; Agent follows the working set by the definition above, including a waiting Turn and excluding a background task; Off releases; a refusal fails once and the next change retries; a mode change never holds two; Quit releases and no later change acquires. One case takes the real IOKit assertion and checks that `pmset -g assertions` lists it while held and not after release. |
-| KA2 | Native | Scripted provider in the assembled app: pick Agent, start a Turn, the cup shows active and `pmset -g assertions` lists the app's assertion; the Turn settles and it is gone; pick On and close the window, still listed; Quit, gone. One case; the `pmset` reading supports the visible state, never replaces it. |
-| RU3 | Native | The resource popover lists a running scripted Claude Session with memory, then CPU on the next sample, and opens it. Light and dark. |
+| KA2 | Native | Scripted provider in the assembled app: pick Agent, start a Turn, the cup shows active and `pmset -g assertions` lists the app's assertion; the Turn settles and it is gone; pick On and close the window, still listed; Off, gone; Quit, gone; the relaunch holds the saved On again. One case; the `pmset` reading supports the visible state, never replaces it. Passed 2026-12-08. |
+| RU3 | Native | The resource popover lists a running scripted Claude Session with memory, then CPU on the next sample, and opens it. Light and dark. Passed 2026-12-08. |
 
 Engine cases are the `resource_usage` tests of the engine library; KA1 beside
-`window_close.rs`'s tests; KA2 and RU3 as native cases in the foundation suite.
+`window_close.rs`'s tests; KA2 and RU3 are the native cases `keep-awake` and
+`resources` of the UI parity runner (`tests/native/keep-awake-and-resources.mjs`).
 No live provider case is needed: attribution depends on process ownership, not
 on a model.
+
+RU3 also answered two points on the built acceptance app (2026-12-08). Closing
+the popover stops sampling, and so does hiding the window: WKWebView fires
+`visibilitychange` with `document.hidden` true when the app hides and again
+when it shows, and on reopening or showing again the readout restarts with a
+first sample without CPU, the start of a new watch. Started by the WebDriver
+harness (not by launchd), the app counts only its own process: the popover says
+"This window's own processes are not counted." and its WebContent helper is
+left out. Whether a launchd-started app counts its WebContent helper remains
+unobserved on the built app.
 
 ## Probes needed before building
 

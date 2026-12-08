@@ -1413,6 +1413,37 @@ without `session/cancel`, a follow-up that loads the conversation in a new
 process, and the Providers row. Each case writes pending fixture pairs in
 light and dark.
 
+## Compaction, Keep awake and resources
+
+`pnpm test:native --built --ui-parity --case compaction`
+(`tests/native/idle-compaction.mjs`, CP6 of [GEN-73](specs/idle-compaction.md#verification))
+runs the scripted Claude peer's `compact` scenario, whose ordinary replies
+report 241,240 tokens of context and whose `/compact` is held by
+`hold-compaction` until `release-compaction` or an interrupt. It checks Settings
+→ General's "Compact idle sessions" (When you return by default, Never), a
+`/compact` from the slash menu with its notice running and completed, then
+makes the Session stale by moving its latest Turn's saved settle time back 71
+minutes in the case's store while the app is quit. After the relaunch a message
+waits in the queue tray (Send now offered, the sidebar row not working) behind
+the running notice, which completes as "Context compacted before sending"
+before the message's own Turn; a second stale pass chooses Send now once Claude
+compacts, which sends one interrupt, shows "Skipped compaction to send a queued
+message" and runs the message.
+
+`--case keep-awake` and `--case resources`
+(`tests/native/keep-awake-and-resources.mjs`, KA2 and RU3 of
+[GEN-44](specs/resource-usage-and-keep-awake.md#verification)) run on the
+scripted Claude `approval` scenario, whose Turn works until its approval is
+answered. `keep-awake` picks Agent, On and Off from the cup's menu and reads
+the cup's state beside `pmset -g assertions`: Agent held while the Turn works
+and released when it settles, On held with the window closed (needs
+Accessibility access, recorded when missing), Off and Quit releasing, and the
+relaunch holding the saved On. `resources` reads the popover's first sample
+(memory, no CPU) and the next (CPU), records whether closing the popover and
+hiding the window stop sampling (a new watch's first sample shows again) and
+the page's `visibilitychange` events, then opens the Session from its row.
+Each case writes its fixture pairs in light and dark.
+
 ## Provider work modes
 
 `SPHYRNA_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`

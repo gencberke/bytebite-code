@@ -2,8 +2,8 @@
 
 Status: draft; slices 1 to 4 built, owner review pending ([GEN-73](https://linear.app/gencberke/issue/GEN-73)): manual
 compaction on Codex, Claude Code and Antigravity, the notice in every state, When you return on
-all three, and the setting. Before the cache expires (slice 5) and the native and live cases
-(slice 6) are not built; see the [build outline](#build-outline). Until slice 5 the setting
+all three, and the setting. Before the cache expires (slice 5) is not built; of slice 6, the
+native case CP6 and the live Codex case CPL1 are built; see the [build outline](#build-outline). Until slice 5 the setting
 offers When you return and Never only.
 
 Sources: inventory row O17, [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
@@ -210,7 +210,7 @@ the provider still works.
 | CP3 | When you return | Engine: a stale Session over the floor places a compaction Turn and queues the message in one transaction; a held queue, a staged fork return (with fork), a pending Request, a running task, a delegated child, the setting Never and a `/compact` message each prevent it; below the floor or fresh nothing happens. |
 | CP4 | Before the cache expires | Engine with a controlled clock: a completed Turn sets a timer two minutes before expiry; a new Turn, the setting and archive drop it; a due timer racing a Send starts once; restart drops it; one compaction per completed Turn. |
 | CP5 | Silence | Engine and app source tests: an automatic compaction changes no unread mark, preview, last activity or working state; a failed one does. |
-| CP6 | Native flow | Scripted Claude in the assembled app: a message to a stale Session waits in the queue tray while the compaction notice runs and completes, then follows; Send now skips it. Light and dark. |
+| CP6 | Native flow | Scripted Claude in the assembled app (`pnpm test:native --built --ui-parity --case compaction`, `tests/native/idle-compaction.mjs`): the setting's row and both choices; `/compact` from the slash menu, its notice running and completed; a message to a stale Session waits in the queue tray (Send now offered, the sidebar row not working) while the compaction notice runs and completes, then follows; on a second stale pass Send now interrupts the running compaction once and the message follows. Light and dark pairs. Passed 2026-12-08. |
 | CPL1 | Live Codex | GPT-6 Luna at medium (D-63): `/compact` from the slash menu in the app, then a follow-up that recalls an earlier word. |
 | CPL2 | Live Claude Code | Haiku 5.5 at medium: the same, with tokens shown. |
 | CPL3 | Live Antigravity | Gemini 4 Hydrogen at medium (D-73): the same. |
@@ -220,9 +220,16 @@ crate, since a stale Session is made by moving its latest Turn's settle time
 back in live state); scripted adapter cases are beside each adapter's existing
 suites (`work_modes.rs` for Codex, `process.rs` for Claude and Antigravity);
 the app's mapping in `apps/desktop/tests/compaction.test.tsx`,
-`queue-tray.test.tsx` and `tests/app/session-notifications.test.mjs`. CP6 goes
-as a native case in the Claude suite. The 200,000-token floor and stale times
-are exercised with reported usage, not real long conversations.
+`queue-tray.test.tsx` and `tests/app/session-notifications.test.mjs`. CP6 is
+the native case `compaction` of the UI parity runner. The 200,000-token floor
+and stale times are exercised with reported usage, not real long
+conversations: the scripted Claude peer's `compact` scenario reports 241,240
+tokens of context for every ordinary reply, and the case makes a Session stale
+as the engine suite does, by moving its latest Turn's saved settle time back 71
+minutes while the app is quit, then relaunching. A Send now chosen before the
+compaction reaches Claude (its runtime still launching) closes that runtime and
+writes no `/compact`; the case waits for Claude to compact so its Send now
+exercises the interrupt. CPL1 is `pnpm test:codex:live --case CPL1`.
 
 ## Probes needed before building
 
@@ -269,7 +276,9 @@ are exercised with reported usage, not real long conversations.
    Until then the option is not offered, and a value saved earlier behaves
    and shows as When you return.
 6. **Native and live cases** CP6, CPL1–CPL3 and
-   [testing-native](../testing-native.md). Not built.
+   [testing-native](../testing-native.md). CP6 and CPL1 built (2026-12-08);
+   CPL2 and CPL3 not run (the owner's rule for that night: no live Claude or
+   Antigravity).
 
 ## Decisions made here
 
