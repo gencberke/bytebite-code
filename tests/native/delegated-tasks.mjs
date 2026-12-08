@@ -94,9 +94,27 @@ const sidebarRows = (app) =>
 const rowState = (app, id) => app.browser.$(`[data-session-row-id="${id}"]`).getAttribute('data-session-state')
 const childApproval = (app, child) => app.browser.$(`[data-request-session-id="${child}"]`)
 const turns = (app) => app.browser.$$('[data-turn-status]')
-const deliveries = async (app) =>
-  (await app.journal()).filter((entry) => entry.stage === 'delegate-prompt').map((entry) => entry.value)
 const inputText = (input) => (input ?? []).map((part) => part.text ?? '').join('\n')
+const laterPrompts = async (app) =>
+  (await app.journal()).filter((entry) => entry.stage === 'delegate-prompt').map((entry) => entry.value)
+/** The results the parent's agent received; the notice that its child asks is not one. */
+const deliveries = async (app) =>
+  (await laterPrompts(app)).filter((entry) => inputText(entry.input).startsWith('Delegated task '))
+/** The parent's agent is told once that its child asks, in a Turn of its own that must settle. */
+async function awaitRequestNotice(app, count = 1) {
+  await until(
+    async () =>
+      (await laterPrompts(app)).filter((entry) => inputText(entry.input).startsWith('Your delegated task ')).length ===
+      count,
+    "the parent's agent was told that its child asks",
+    30000
+  )
+  await until(async () => {
+    const all = await turns(app)
+    for (const turn of all) if ((await turn.getAttribute('data-turn-status')) !== 'completed') return false
+    return all.length >= 2
+  }, "the notice's Turn completed in the parent")
+}
 
 /** Holds `check` true for `ms`: an absence can only be watched for a bounded time. */
 async function stays(check, description, ms = 3000) {
@@ -136,6 +154,7 @@ export async function delegationStates(app, { shot }) {
 
   // The child asks; the parent waits for the user and shows the child's own Request.
   const card = await awaitChildApproval(app, ids)
+  await awaitRequestNotice(app)
   await until(async () => /awaiting approval/.test(await line.getText()), 'the line waits for approval')
   observed.lineWaiting = await line.getText()
   observed.parentRowWaiting = await rowState(app, ids.parent)
@@ -153,7 +172,7 @@ export async function delegationStates(app, { shot }) {
   await card.$('button[aria-label="Allow once"]').click()
   await until(
     async () =>
-      (await turns(app)).length === 2 && (await (await turns(app))[1].getAttribute('data-turn-status')) === 'completed',
+      (await turns(app)).length === 3 && (await (await turns(app))[2].getAttribute('data-turn-status')) === 'completed',
     'the delivery Turn completed in the parent',
     30000
   )
@@ -193,9 +212,9 @@ export async function delegationStates(app, { shot }) {
   await app.close()
   await app.open()
   await app.selectSession(ids.parent, { expand: false })
-  await until(async () => (await turns(app)).length === 2, 'the parent reopens with its two Turns')
+  await until(async () => (await turns(app)).length === 3, 'the parent reopens with its three Turns')
   await stays(
-    async () => (await turns(app)).length === 2 && (await deliveries(app)).length === 1,
+    async () => (await turns(app)).length === 3 && (await deliveries(app)).length === 1,
     'no second delivery after the relaunch'
   )
   // The relaunch opened a new driver session.
@@ -236,6 +255,7 @@ export async function delegationArchiveStates(app, { shot, openMenu }) {
   const first = await delegate(app, 'Have the fixture check delegated to Claude.')
   observed.first = first
   await awaitChildApproval(app, first)
+  await awaitRequestNotice(app)
   const dialog = await archiveFromMenu(app, openMenu, first.parent)
   const text = await dialog.getText()
   observed.dialog = text
@@ -280,6 +300,7 @@ export async function delegationArchiveStates(app, { shot, openMenu }) {
   const second = await delegate(app, 'Have the fixture check delegated to Claude again.')
   observed.second = second
   await awaitChildApproval(app, second)
+  await awaitRequestNotice(app, 2)
   const again = await archiveFromMenu(app, openMenu, second.parent)
   await again.$('button=Stop and archive').click()
   await again.waitForDisplayed({ reverse: true })
