@@ -127,11 +127,17 @@ the app, which is why its research and the owner's choice came first. Steps 3
 and 7 depend on nothing else and can move.
 Of step 7, resource usage and Keep awake
 ([GEN-44](https://linear.app/gencberke/issue/GEN-44)) were built on
-2026-12-08 with the owner's variant A; their native cases and the owner's look
-remain. Compaction ([GEN-73](https://linear.app/gencberke/issue/GEN-73)) has
+2026-12-08 with the owner's variant A; their native cases passed and the
+owner's look remains. Compaction ([GEN-73](https://linear.app/gencberke/issue/GEN-73)) has
 slices 1 to 4 built on 2026-12-08: `/compact` on Codex, Claude Code and
 Antigravity and When you return on all three, without a Compact/Keep choice
-(D-78); Before the cache expires, OpenCode, native and live cases remain.
+(D-78); its native case and a live Codex run passed the same day. Before the
+cache expires is not offered until Claude Code's cache lifetime is proven on
+the stream the app reads, OpenCode Sessions are not compacted, and the live
+Claude Code and Antigravity cases remain.
+Fork ([GEN-67](https://linear.app/gencberke/issue/GEN-67)) is left until after
+the M2 delivery by the owner's word on 2026-12-08, because it is not a small
+change; its spec and pending design variants stay.
 The Activity view, Session archive and window close were delivered before this
 order was written.
 
