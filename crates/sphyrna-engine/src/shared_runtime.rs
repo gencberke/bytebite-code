@@ -230,7 +230,14 @@ fn start(
         provider_instance: instance.clone(),
         generation,
         startup_directory: attachment.workspace.clone(),
-        runtime_registry: attachment.runtime_registry.clone(),
+        // Its jobs are the instance's shared runtime in the resource readout (GEN-44).
+        runtime_registry: attachment.runtime_registry.as_ref().map(|_| {
+            Arc::new(
+                super::StoreRuntimeRegistry::new(engine.clone(), instance.clone()).serving(
+                    super::resource_usage::JobOwner::SharedRuntime(instance.clone()),
+                ),
+            ) as Arc<dyn sphyrna_provider::RuntimeRegistry>
+        }),
     };
     let (status, current) = watch::channel(Status::Opening);
     let (shutdown, close) = oneshot::channel();

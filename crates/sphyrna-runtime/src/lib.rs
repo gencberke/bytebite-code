@@ -6,6 +6,7 @@ mod executable_search;
 mod jsonl_transport;
 mod probe;
 mod process_policy;
+pub mod process_usage;
 pub mod provider_installation;
 mod shell_path;
 mod sign_in;

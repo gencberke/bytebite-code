@@ -14,6 +14,7 @@ mod keep_awake;
 mod limit_recovery;
 mod local_errors;
 mod provider_commands;
+mod resource_usage;
 mod session_archive;
 mod session_view;
 mod turn_progress;
@@ -30,6 +31,7 @@ pub use keep_awake::*;
 pub use limit_recovery::*;
 pub use local_errors::*;
 pub use provider_commands::*;
+pub use resource_usage::*;
 pub use session_archive::*;
 pub use session_view::*;
 pub use turn_progress::*;
@@ -1009,6 +1011,10 @@ pub enum EngineUpdate {
     WorktreeRemoval {
         outcome: WorktreeRemovalOutcome,
     },
+    /// A resource sample, published only while something watches (GEN-44).
+    ResourceUsageChanged {
+        sample: Box<ResourceUsageSample>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -1102,6 +1108,12 @@ pub enum Command {
     /// Something shows plan usage limits (`watching`) or nothing does any more: the
     /// limits are read again every five minutes only while something shows them.
     WatchUsageLimits {
+        command_id: String,
+        watching: bool,
+    },
+    /// The status bar's resource readout shows (`watching`) or nothing does any
+    /// more: the engine samples only meanwhile (GEN-44).
+    WatchResourceUsage {
         command_id: String,
         watching: bool,
     },
@@ -1347,6 +1359,7 @@ impl Command {
             | Self::CancelProviderSignIn { command_id, .. }
             | Self::RefreshUsageLimits { command_id, .. }
             | Self::WatchUsageLimits { command_id, .. }
+            | Self::WatchResourceUsage { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
             | Self::SetProviderUpdateChecks { command_id, .. }
@@ -1430,6 +1443,7 @@ impl Command {
             | Self::CancelProviderSignIn { .. }
             | Self::RefreshUsageLimits { .. }
             | Self::WatchUsageLimits { .. }
+            | Self::WatchResourceUsage { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }
@@ -1891,6 +1905,11 @@ pub fn typescript() -> String {
         UsageLimitsUnavailable::decl(&config),
         UsageLimitsReport::decl(&config),
         ProviderUsageLimits::decl(&config),
+        ResourceFigures::decl(&config),
+        ResourceRowSession::decl(&config),
+        ResourceUsageRow::decl(&config),
+        ResourceCoverage::decl(&config),
+        ResourceUsageSample::decl(&config),
         ProviderCommandKind::decl(&config),
         ProviderCommandSource::decl(&config),
         ProviderCommand::decl(&config),

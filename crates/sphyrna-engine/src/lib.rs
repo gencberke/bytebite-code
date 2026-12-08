@@ -51,6 +51,7 @@ mod provider_sign_in;
 mod question;
 mod queue;
 mod reported_model_options;
+mod resource_usage;
 mod restart_continuation;
 mod session_archive;
 mod session_live;
@@ -197,6 +198,8 @@ struct State {
     provider_checks: BTreeMap<String, ProviderCheck>,
     maintenance: provider_maintenance::Maintenance,
     usage: usage_limits::UsageLimits,
+    /// Owned jobs and the sampler while the resource readout shows (GEN-44).
+    resource_usage: resource_usage::ResourceUsage,
     command_catalogs: command_catalog::CommandCatalogs,
     usage_history: usage_history::TranscriptCache,
     draft: Option<DraftState>,
@@ -278,6 +281,7 @@ impl State {
             job.abort();
         }
         self.usage.stop();
+        self.resource_usage.stop();
         self.command_catalogs.stop();
     }
     fn cancel_provider_check(&mut self, instance: &str) {
@@ -636,6 +640,8 @@ struct StoreRuntimeRegistry {
     provider_instance: String,
     pending: Mutex<HashSet<String>>,
     provider_update: bool,
+    /// Whose work its jobs are, for the resource readout (GEN-44).
+    owner: resource_usage::JobOwner,
 }
 impl StoreRuntimeRegistry {
     fn new(inner: Weak<Inner>, provider_instance: String) -> Self {
@@ -644,7 +650,13 @@ impl StoreRuntimeRegistry {
             provider_instance,
             pending: Mutex::new(HashSet::new()),
             provider_update: false,
+            owner: resource_usage::JobOwner::App,
         }
+    }
+    /// The jobs it records are the work of `owner`.
+    fn serving(mut self, owner: resource_usage::JobOwner) -> Self {
+        self.owner = owner;
+        self
     }
     /// Report a refused discovery, probe or installer as an update result.
     fn for_update(inner: Weak<Inner>, provider_instance: String) -> Self {
@@ -671,8 +683,15 @@ impl StoreRuntimeRegistry {
 }
 impl RuntimeRegistry for StoreRuntimeRegistry {
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
-        self.update(true, |store| {
-            store.store_runtime(id, token, &self.provider_instance)
+        let coalition = sphyrna_runtime::process_usage::recorded_coalition(token);
+        self.update(true, |state| {
+            state
+                .store
+                .as_mut()
+                .ok_or("History is unavailable".to_string())
+                .and_then(|store| store.store_runtime(id, token, &self.provider_instance))?;
+            state.resource_usage.record_job(id, coalition, &self.owner);
+            Ok(())
         })?;
         self.pending
             .lock()
@@ -681,8 +700,13 @@ impl RuntimeRegistry for StoreRuntimeRegistry {
         Ok(())
     }
     fn remove(&self, id: &str) -> Result<(), String> {
-        self.update(false, |store| {
-            store.remove_runtime(id, &self.provider_instance)
+        self.update(false, |state| {
+            state.resource_usage.forget_job(id);
+            state
+                .store
+                .as_mut()
+                .ok_or("History is unavailable".to_string())
+                .and_then(|store| store.remove_runtime(id, &self.provider_instance))
         })?;
         self.pending
             .lock()
@@ -705,7 +729,7 @@ impl StoreRuntimeRegistry {
     fn update(
         &self,
         gated: bool,
-        operation: impl FnOnce(&mut HistoryStore) -> Result<(), String>,
+        operation: impl FnOnce(&mut State) -> Result<(), String>,
     ) -> Result<(), String> {
         let inner = self
             .inner
@@ -715,11 +739,7 @@ impl StoreRuntimeRegistry {
         if gated {
             self.require_start(&state)?;
         }
-        let result = state
-            .store
-            .as_mut()
-            .ok_or("History is unavailable".to_string())
-            .and_then(operation);
+        let result = operation(&mut state);
         if let Err(error) = &result {
             Engine(inner.clone()).fail_storage(&mut state, error);
         }
@@ -924,6 +944,7 @@ impl Engine {
             provider_checks,
             maintenance: provider_maintenance::Maintenance::default(),
             usage: usage_limits::UsageLimits::default(),
+            resource_usage: Default::default(),
             command_catalogs: command_catalog::CommandCatalogs::default(),
             usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
@@ -2234,6 +2255,9 @@ impl Engine {
                 }
                 Command::WatchUsageLimits { watching, .. } => {
                     self.watch_usage_limits(&mut state, &mut receipt, watching);
+                }
+                Command::WatchResourceUsage { watching, .. } => {
+                    self.watch_resource_usage(&mut state, &mut receipt, watching);
                 }
                 Command::RecheckProvider {
                     provider_instance, ..

@@ -423,6 +423,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_sign_in` | Running a provider's own sign-in for an instance, its cancel and the recheck after it | providers, checks, maintenance, recovery state, closing | sign-in runs |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
+| `resource_usage` | Owned jobs by coalition and the work they serve (a Session's runtime, a shared runtime, the rest), and the sampler that runs only while the readout is watched: the plan is copied under the lock, processes are read on a blocking thread, samples are published under the lock | Sessions, runtimes, provider checks, closing | its jobs, watch, generation and sampler |
 | `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |
 | `provider_runtime` | Attaching and replacing runtimes, supervising Turn execution and process loss, applying idle expiry and the quiet cap | Sessions, runtimes, provider launch identity | Session runtimes, finishing jobs |
 | `provider_continuation` | Admission of Claude-initiated Turns and preparation of Codex task continuations | Session tasks, attachment generation, Turn and queue state | active Turn and attachment after durable admission |
@@ -467,6 +468,7 @@ its public entry and the modules listed after it.
 | `history` | Bounded read-only projections of saved Session history |
 | `turn_progress` | Turn tasks and provider-reported usage |
 | `usage_limits` | Provider plan usage windows and their snapshot entry |
+| `keep_awake`, `resource_usage` | Keep awake's mode and the host's status; resource samples, their rows and coverage |
 | `usage_history` | The usage history query and its token, cost and source totals |
 | `workspace_changes` | The workspace Changes snapshot and file changes |
 | `workspace_files` | Workspace folder pages and file reads for the side panel |
@@ -500,6 +502,7 @@ its public entry and the modules listed after it.
 | `jsonl_transport` | Reading and writing bounded JSON lines, including stdout draining for live runtimes with no Turn |
 | `stderr_tail` | A bounded tail of a process's stderr, with agent endpoint credentials removed |
 | `connection_owner` | Whether a named process holds a loopback TCP connection, for the agent endpoint's origin check |
+| `process_usage` | One pass over this user's processes reading CPU time and physical footprint of those in owned coalitions, the app's own processes, an owned record's coalition and the power state that paces sampling |
 | `provider_installation` | Which installer owns a provider's executable |
 | `sign_in` | Running a sign-in command as an owned job until it exits, is canceled or times out |
 | `bin/bytebite-code-launcher` | The launcher binary for owned jobs |

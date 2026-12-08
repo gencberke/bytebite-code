@@ -225,6 +225,16 @@ impl Engine {
         let generation = admitted.launch.generation;
         state.turn_changes.bind_generation(&turn.id, generation);
         let provider_instance = admitted.launch.provider_instance.clone();
+        // The jobs this runtime starts are this Session's in the resource readout (GEN-44).
+        if admitted.launch.runtime_registry.is_some() {
+            admitted.launch.runtime_registry = Some(Arc::new(
+                super::StoreRuntimeRegistry::new(
+                    Arc::downgrade(&self.0),
+                    provider_instance.clone(),
+                )
+                .serving(super::resource_usage::JobOwner::Session(session_id.clone())),
+            ));
+        }
         let agent_credential = self
             .0
             .agent_credentials
