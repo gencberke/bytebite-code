@@ -1141,6 +1141,7 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
 | Result pushed into a working parent Turn | Yes | Yes (`next` frame, marked synthetic) | Not yet: queued | Yes (`_session/steering`) |
 | `send_message` with `steer` | Codex Default Turns that accept guidance | Turns that accept guidance (not Plan) | `not_steerable` | Turns that accept guidance |
+| The user's own steer in the composer | Yes | Not offered (owner, 2026-12-08) | No | Not offered (owner, 2026-12-08) |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
 | Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
 | Longest tool call | Long (observed 100 s) | 60 s | 3 min | Not measured |

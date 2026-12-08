@@ -302,6 +302,89 @@ Run after the owner's decisions, with a stub MCP server offering
   Turn as the delivery Turn would save the repeat and is the next step for
   this adapter.
 
+### Fourth round: does a push disturb the agent's own work? (verified live)
+
+The owner's concern of 2026-12-08: a report that lands in the middle of
+the agent's own thought, with no say in it, can make that thought noisy;
+the native behaviour is the standard to match. Measured against it:
+
+| Provider | Its own subagent's result enters | The app's push today | Same as native? |
+| --- | --- | --- | --- |
+| Codex | Queued as pending input, read before the next model request; the response being written is not cut (source, reported) | `turn/steer`: **cuts the response being written** and samples again | **No** |
+| Claude Code | "between your tool calls"; after the Turn it starts a new Turn | A `next` frame: waits for the tool boundary; during the final answer it stays queued and becomes Claude's next Turn | Yes in timing; the leftover Turn is interrupted today instead of kept |
+| OpenCode | A synthetic inbox item with `delivery: "steer"`, read before the next model call | `_session/steering`, the same inbox and delivery; the answer being written finishes first (`o3`) | Yes |
+| Antigravity | A queued message read at the start of the next invocation (strings, reported) | A second `session/prompt`: the model took a step at once while the command still ran (`a1`) | Unknown; not built |
+
+- **Codex, measured** (`c5s`, `c5i`, `c6`): the model was writing a 350-word
+  answer when the note arrived.
+  - `turn/steer`: the answer in progress was dropped after 99 output
+    tokens and written again from the start; the note counted as a user
+    message.
+  - `thread/inject_items` with the same text: the answer finished
+    untouched, then the Turn took one more step that read the note. The
+    Turn did not end with the note unread.
+  - `thread/inject_items` with a user-role item wrapped as Codex's own
+    `<subagent_notification>`, during a shell command: the command
+    finished, the next step used the note, and no `userMessage` Item
+    appeared in the Turn.
+  So on Codex the push must move from `turn/steer` to
+  `thread/inject_items`: it is what Codex does for its own subagents, it
+  never cuts the agent's output, and the Turn stays open until the note is
+  read. Its answer `{}` is no receipt by itself: the adapter reports the
+  push applied when the answer arrives while the Turn runs, and unconfirmed
+  when the Turn's end arrived first (the item is then in the history for
+  the next Turn, so the marked repeat is true).
+- **No push enters mid-thought on any provider once Codex moves**: each
+  waits for the step in progress to end. What remains of the concern is
+  *what* arrives and *whether the agent asked for it*, below.
+
+### What native flows let the agent choose
+
+- **Foreground or background at the call.** Claude Code's `Agent` call
+  runs in the foreground unless asked otherwise: the result is the call's
+  own tool result, at the place in the context where the agent asked for
+  it. Only a background child's result arrives later as a notification.
+  Codex and OpenCode always start a child in the background; Codex then
+  offers `wait_agent`.
+- **So the place of a result follows the agent's own choice**, and that is
+  what the app should mirror: `delegate` that waits (the accepted
+  foreground `delegate`) puts the result where it was asked for; a child
+  left in the background reports by a push at the next step, as natively.
+- **Size.** Codex cuts a child's final message to about 1,000 tokens in the
+  notification; Claude Code gives the final text. The app pushes up to
+  16,000 bytes. A long report pushed unasked is the likeliest source of
+  noise, so the accepted "results by size" step matters more than it
+  looked: push the head and a pointer, and let the agent read the rest
+  when it wants it.
+
+### Telling an agent where it runs (verified live)
+
+The owner's idea of 2026-12-08: give the agent a short awareness of
+running inside ByteBite Code and of its role there (a main Session, a
+delegated child, later a side chat), kept small. A stub MCP server
+returned an `instructions` text in its `initialize` result naming the app,
+a role and a code word; each model was asked, without tools, what its
+instructions say.
+
+| Provider | Channel | Reached the model |
+| --- | --- | --- |
+| Claude Code | MCP `initialize.instructions` of the app's endpoint | Yes: app, role and word repeated |
+| Codex | The same | Yes |
+| OpenCode | The same | Yes |
+| Antigravity | The same | No |
+| Antigravity | `session/new` `_meta.antigravity.systemPrompt.append` | Yes |
+
+So one text, issued by the endpoint per credential (the endpoint already
+knows which Session calls) and by `systemPrompt.append` on Antigravity,
+reaches every provider's model as instructions, with no change to the
+user's message or the brief. It can say: the app's name; the Session's
+role; for a child, that another agent reads its final message as the
+report (owner's decision 5, without a line in the brief); how results and
+questions arrive ("a result reaches you at your next step; end your Turn
+when you only wait"), which T3 Code also puts in shared instructions
+(`orchestrationInstructions.ts`, reported). The text is read once when the
+provider connects, and its cost per Turn was not measured.
+
 ## T3 Code at the pin
 
 Reported from `Orchestrator.ts`, `ProviderContinuationService.ts`,
@@ -510,7 +593,10 @@ Run before the slice they gate. None changes the app.
 | `c2`, `w1` | A push to a parent blocked in an MCP call; OpenCode's longest call | Done |
 | `k3` | The real result and question texts on Claude Code | Done |
 | `c3`, `o3`, `k4a`, `k4b` | `thread/inject_items`; a push during the final answer on OpenCode and Claude Code; `cancel_async_message` | Done |
-| C4 (Codex) | A steer during the final answer: what the cut costs; a repeated `clientUserMessageId` | Open |
+| `c5s`, `c5i`, `c6` | `turn/steer` against `thread/inject_items` while the model writes | Done: move the push to `inject_items` |
+| instructions | MCP `instructions` and Antigravity's `systemPrompt.append` reach the model | Done |
+| C7 (Codex) | `inject_items` as the Turn ends: the order of its answer and `turn/completed` | Open; with the adapter change |
+| I2 (all four) | The awareness text's cost per Turn, and that it changes a child's and a parent's behaviour as meant | Open; before it is built |
 | O4 (OpenCode) | A cancelled prompt with a steer pending | Open |
 | K5 (Claude Code) | The leftover steer's own Turn adopted as the delivery Turn, through the adapter | Open; next step for this adapter |
 | A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
