@@ -114,7 +114,7 @@ permission rules in its configuration, and its default rules never ask
 
 | App mode | OpenCode behavior |
 | --- | --- |
-| Full access (the only mode) | Native mode `build`, launched without any rules of the app's: OpenCode's own policy and the user's own rules apply, and OpenCode itself enforces the user's denials. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
+| Full access (the only mode; its control opens a popover describing it, not a menu with nothing to choose) | Native mode `build`, launched without any rules of the app's: OpenCode's own policy and the user's own rules apply, and OpenCode itself enforces the user's denials. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
 
 The app offers no Plan for OpenCode: its catalog does not support Plan, so
 the engine refuses Plan for it as for any provider without it. The launch

@@ -8,7 +8,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import type { RuntimeModeView } from './composer-view'
 
@@ -59,35 +61,48 @@ export function RuntimeModePicker({
     ? `Plan is active. ${current.label} is saved for execution after Plan.`
     : 'Applies to the next message. Active and queued messages keep their permissions.'
 
-  const trigger = (
-    <DropdownMenuTrigger asChild>
-      <Button
-        disabled={disabled}
-        variant="ghost"
-        size="xs"
-        // The icon-only trigger names the mode in its tooltip instead.
-        title={iconOnly ? undefined : note}
-        aria-label={`Permissions: ${label}`}
-        // Marks a mode that grants more access, for a track that sets its chips' color itself.
-        data-warning={(!effectiveLabel && current.warning) || undefined}
-        className={cn('max-w-40', !effectiveLabel && current.warning && 'text-status-warning')}
-      >
-        <CurrentIcon />
-        {iconOnly ? null : <span className="truncate">{label}</span>}
-      </Button>
-    </DropdownMenuTrigger>
+  const button = (
+    <Button
+      disabled={disabled}
+      variant="ghost"
+      size="xs"
+      // The icon-only trigger names the mode in its tooltip instead.
+      title={iconOnly ? undefined : note}
+      aria-label={`Permissions: ${label}`}
+      // Marks a mode that grants more access, for a track that sets its chips' color itself.
+      data-warning={(!effectiveLabel && current.warning) || undefined}
+      className={cn('max-w-40', !effectiveLabel && current.warning && 'text-status-warning')}
+    >
+      <CurrentIcon />
+      {iconOnly ? null : <span className="truncate">{label}</span>}
+    </Button>
   )
+  const named = (trigger: ReactNode) =>
+    iconOnly ? (
+      <Tooltip>
+        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+        <TooltipContent side="top">{label}</TooltipContent>
+      </Tooltip>
+    ) : (
+      trigger
+    )
+
+  // Nothing to choose: the one mode as its row reads, in a popover, so no empty menu is announced.
+  if (only)
+    return (
+      <Popover defaultOpen={defaultOpen} modal={false}>
+        {named(<PopoverTrigger asChild>{button}</PopoverTrigger>)}
+        <PopoverContent side="top" align="start" className="p-1" onFocusOutside={defaultOpen ? stayOpen : undefined}>
+          <div className="menu-item items-start py-1.5">
+            <ModeRow mode={current} />
+          </div>
+        </PopoverContent>
+      </Popover>
+    )
 
   return (
     <DropdownMenu defaultOpen={defaultOpen} modal={false}>
-      {iconOnly ? (
-        <Tooltip>
-          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-          <TooltipContent side="top">{label}</TooltipContent>
-        </Tooltip>
-      ) : (
-        trigger
-      )}
+      {named(<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>)}
       <DropdownMenuContent
         side="top"
         align="start"
@@ -99,20 +114,13 @@ export function RuntimeModePicker({
             Plan is active. {current.label} is saved for execution. Choose a permission mode to leave Plan.
           </DropdownMenuLabel>
         )}
-        {only ? (
-          // Nothing to choose: the one mode as its row reads, with no check and no action.
-          <div className="menu-item items-start py-1.5">
-            <ModeRow mode={current} />
-          </div>
-        ) : (
-          <DropdownMenuRadioGroup value={current.id} onValueChange={onModeChange}>
-            {modes.map((mode) => (
-              <DropdownMenuRadioItem key={mode.id} value={mode.id} className="items-start py-1.5">
-                <ModeRow mode={mode} />
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        )}
+        <DropdownMenuRadioGroup value={current.id} onValueChange={onModeChange}>
+          {modes.map((mode) => (
+            <DropdownMenuRadioItem key={mode.id} value={mode.id} className="items-start py-1.5">
+              <ModeRow mode={mode} />
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )

@@ -37,7 +37,7 @@ export class OpenCodeApp extends CodexApp {
 const turns = (app) => app.browser.$$('[data-turn-status]')
 const lastTurn = async (app) => (await turns(app)).at(-1)?.getAttribute('data-turn-status')
 
-export async function openCodeStates(app, { shot, openMenu }) {
+export async function openCodeStates(app, { shot }) {
   const observed = {}
   app.result.observations = observed
   const { browser } = app
@@ -70,16 +70,13 @@ export async function openCodeStates(app, { shot, openMenu }) {
   assert.equal(observed.permissions, 'Permissions: Full access', 'OpenCode runs in Full access')
   assert.equal(await browser.$('button=Plan').isExisting(), false, 'no Plan control')
   await shot(app, 'opencode-composer-idle', { extraRegions })
-  // The driver's click only focuses a menu trigger; openMenu opens it as a keyboard user does.
-  await openMenu(app, 'button[aria-label^="Permissions:"]')
-  const menu = browser.$('[role="menu"][data-state="open"]')
+  // The one mode opens as a popover that describes it: no menu without items is announced.
+  await permissions.click()
+  const menu = browser.$('[data-slot="popover-content"][data-state="open"]')
+  await menu.waitForDisplayed()
   observed.modeMenu = await menu.getText()
   assert.match(observed.modeMenu, /Full access/)
-  assert.equal(
-    (await browser.$$('[role="menu"][data-state="open"] [role="menuitemradio"]')).length,
-    0,
-    'the one mode offers no choice'
-  )
+  assert.equal(await browser.$('[role="menu"][data-state="open"]').isExisting(), false, 'the one mode offers no menu')
   await shot(app, 'opencode-mode-menu', { keepFocus: true, extraRegions })
   await browser.keys('Escape')
   await menu.waitForDisplayed({ reverse: true })
