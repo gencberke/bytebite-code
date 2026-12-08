@@ -1,6 +1,6 @@
-// Fixture support: the status bar with its readouts wired to local state. By default it is the bar
-// the app shows today: Settings and the provider usage readout. `planned` adds the M2 readouts
-// drawn for GEN-44 (resource usage, Keep awake), which the app does not have yet.
+// Fixture support: the status bar with its readouts wired to local state. By default it is
+// Settings and the provider usage readout; `planned` adds the M2 readouts of GEN-44 (resource
+// usage, Keep awake), which the app's bar shows when its host reports them.
 import { useState } from 'react'
 import { KeepAwakeMenu } from './keep-awake-menu'
 import { ProviderUsageIndicator } from './provider-usage-indicator'
@@ -22,8 +22,6 @@ export type StatusBarDemoProps = {
   planned?: boolean
   /** Pending (GEN-44): the system refused Keep awake's assertion, with this reason. */
   keepAwakeFailure?: string
-  /** Pending (GEN-44): the resource popover's shared runtime as a row (A) or a group (C). */
-  sharedRuntime?: 'row' | 'group'
 }
 
 export function StatusBarDemo({
@@ -35,8 +33,7 @@ export function StatusBarDemo({
   resourcesOpen,
   keepAwakeOpen,
   planned = false,
-  keepAwakeFailure,
-  sharedRuntime
+  keepAwakeFailure
 }: StatusBarDemoProps) {
   const [mode, setMode] = useState<KeepAwakeMode>(initialMode)
   // A refused assertion holds nothing, whatever the mode asks for.
@@ -46,12 +43,7 @@ export function StatusBarDemo({
       <ProviderUsageIndicator usage={usage} onRefresh={() => undefined} defaultOpen={usageOpen} />
       {planned ? (
         <>
-          <ResourceUsageIndicator
-            usage={resources}
-            onOpenSession={() => undefined}
-            defaultOpen={resourcesOpen}
-            sharedRuntime={sharedRuntime}
-          />
+          <ResourceUsageIndicator usage={resources} onOpenSession={() => undefined} defaultOpen={resourcesOpen} />
           <KeepAwakeMenu
             keepAwake={{ mode, active, failure: keepAwakeFailure }}
             onModeChange={setMode}

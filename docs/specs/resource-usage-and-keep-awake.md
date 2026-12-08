@@ -1,9 +1,10 @@
 # Resource usage and Keep awake
 
-Status: draft; no open question for the owner. Keep awake is built on `main`
-(2026-12-08) with the owner's variant A for a refused assertion: KA1 passes, KA2
-(native) has not run, and the wired cup waits for the owner's look. Resource
-usage is not built yet ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
+Status: draft; no open question for the owner. Both are built on `main`
+(2026-12-08) with the owner's variant A for the resource popover's states and
+for a refused assertion: KA1, RU1 and RU2 pass; KA2 and RU3 (native) have not
+run, and the wired readouts wait for the owner's look
+([GEN-44](https://linear.app/gencberke/issue/GEN-44))
 
 Sources: inventory rows X16 and R7, [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
@@ -37,10 +38,10 @@ blocking a sleep the user asks for.
 
 | Entity | Identity and fields |
 | --- | --- |
-| Owned process set | Every process in a kernel coalition the app owns: the app's own (the host, and WebKit's helpers if they share it, Probe R1) and each provider runtime's and short-lived job's private launchd coalition, which the runtime layer already enumerates (`crates/sphyrna-runtime/src/lib.rs:197`). |
+| Owned process set | Every process in a kernel coalition the app owns: the app's own (the host and WebKit's helpers, which share it when launchd started the app, Probe R1) and each provider runtime's and short-lived job's private launchd coalition. Each job's record in the runtime registry names its coalition once its root started; the engine keeps those records with the work each serves. Started any other way, as from a terminal, the app counts only its own process. |
 | Process identity | PID, unique id and PID version, as the runtime layer reads them (`lib.rs:58`). A PID that is reused gets a new identity. |
 | Sample | Taken by the engine: time, a generation that starts each time watching starts, a sequence within it, the total, one row per Session attachment on its own runtime, one row per shared runtime, and the coverage (`complete`, or `partial` with how many processes could not be read). |
-| Row | Session id, title and provider (or, for a shared runtime, the provider instance and the Sessions attached to it), CPU and memory. CPU is absent until a second reading exists for each of its processes. |
+| Row | Provider instance and provider, whether the runtime is shared, the Session (or, for a shared runtime, the Sessions attached to it) with titles, CPU and memory. A process's CPU is absent until its second reading; a row's CPU sums its processes that have one and is absent when none has. |
 | Keep awake mode | Setting `general.keepAwake`: `on`, `agent` or `off`. No value or one that does not decode means `off`. |
 | Keep awake state | Held by the host: `held` (an assertion is acquired), `inactive` (none is needed), or `failed` with the system's reason. At most one assertion exists. |
 
@@ -70,11 +71,11 @@ checks, title generation and slash-menu reads count in the total only.
 | --- | --- | --- |
 | Not watched | The status bar's resource tooltip or popover opens | The UI sends `WatchResourceUsage { watching: true }`. The engine starts a generation, samples at once (memory now, CPU absent) and again after the interval, then publishes each sample. |
 | Watched | Interval passes | Sample and publish. The interval is 1 s, 5 s on battery, and 15 s in Low Power Mode or a serious or critical thermal state, as in T3 Code. |
-| Watched | The last tooltip or popover closes, or the window hides | `watching: false`; the engine stops its timer. Nothing samples while nothing shows the readout. |
+| Watched | The last tooltip or popover closes, or the window hides | `watching: false`; the engine stops its sampler. Nothing samples while nothing shows the readout. The window counts its tooltip and popover and follows `document.hidden`. |
 | Watched | A runtime starts or ends, or a Session attaches or detaches | The next sample reflects it; a new process has no CPU until its second reading. |
 | Watched | A process cannot be read (it exited mid-pass, permission) | It is left out of that sample; the coverage says partial with the count. |
 | Watched | The whole pass fails | The sample says so with the reason; the previous figures are not shown as current. The next interval tries again. |
-| Any | A row is chosen | Its Session opens. A shared-runtime row opens nothing (design decides). |
+| Any | A row is chosen | Its Session opens and the popover closes. A shared-runtime row naming several Sessions opens nothing (variant A). |
 
 ### Keep awake
 
@@ -110,9 +111,10 @@ assertions` names it. It does not keep the display on.
 - `WatchResourceUsage { commandId, watching }`, always accepted, as
   `WatchUsageLimits` is (`crates/sphyrna-contracts/src/lib.rs:984`). Several
   watchers count once; the UI sends one watch per window.
-- `ResourceUsageChanged { generation, sequence, sampledAtMs, total, rows,
-  coverage, error? }`. The UI ignores a sample from an older generation or with
-  a lower sequence.
+- `ResourceUsageChanged { sample: { generation, sequence, sampledAtMs, total,
+  rows, coverage, windowCounted, error? } }`, an update that is not part of the
+  snapshot. The UI ignores a sample from an older generation or with a lower
+  sequence.
 - The mode is saved with the existing settings command. The host reads it at
   startup and applies each saved change it observes on the engine's update
   stream, which it already subscribes to (`apps/desktop/src-tauri/src/main.rs:465`).
@@ -157,33 +159,35 @@ assertions` names it. It does not keep the display on.
 
 | Id | Scenario | Evidence |
 | --- | --- | --- |
-| RU1 | Attribution | Engine suite with scripted Claude and Codex runtimes on real processes: a Claude Session's row includes a child command it starts; two Codex Sessions share one runtime row; the total covers each process once; a released runtime has no row. |
-| RU2 | Baselines and watching | Engine: the first sample has memory and no CPU; the second has CPU; no sampling without a watcher; a reused PID gets no CPU from the old baseline; an interval over 30 s is discarded. |
+| RU1 | Attribution | Engine (`resource_usage_tests.rs`): a scripted Claude runtime on a real process in its own launchd coalition is its Session's row while quiet and has none once released; on fixed readings, a Session's row includes a command it started, two Codex Sessions share one runtime row, a provider check counts in the total only and each process counts once. A shared Codex runtime on real processes is not exercised. |
+| RU2 | Baselines and watching | Engine: the first sample has memory and no CPU; the second has CPU; no sampling without a watcher; each watch starts a generation; on fixed readings, a reused PID gets no CPU from the old baseline and an interval over 30 s is discarded. The window's watch, its samples and variant A's states: `apps/desktop/tests/resource-usage.test.tsx` on the scripted connection. |
 | KA1 | Mode policy | Host unit tests of the policy beside `window_close.rs`'s (`keep_awake.rs`, with a fake assertion layer): no value means off; On holds; Agent follows the working set by the definition above, including a waiting Turn and excluding a background task; Off releases; a refusal fails once and the next change retries; a mode change never holds two; Quit releases and no later change acquires. One case takes the real IOKit assertion and checks that `pmset -g assertions` lists it while held and not after release. |
 | KA2 | Native | Scripted provider in the assembled app: pick Agent, start a Turn, the cup shows active and `pmset -g assertions` lists the app's assertion; the Turn settles and it is gone; pick On and close the window, still listed; Quit, gone. One case; the `pmset` reading supports the visible state, never replaces it. |
 | RU3 | Native | The resource popover lists a running scripted Claude Session with memory, then CPU on the next sample, and opens it. Light and dark. |
 
-Engine cases go in a new `sphyrna-engine::resource_usage` target; KA1 beside
+Engine cases are the `resource_usage` tests of the engine library; KA1 beside
 `window_close.rs`'s tests; KA2 and RU3 as native cases in the foundation suite.
 No live provider case is needed: attribution depends on process ownership, not
 on a model.
 
 ## Probes needed before building
 
-- **R1, host measurement:** whether WebKit's helper processes for the app's
-  window (content, GPU and networking) share the app's resource coalition, so
-  the total can include them. If they do not, the total covers the host and
-  owned runtimes, and the popover says the window's own processes are not
-  included. No provider probe is needed.
+- **R1, host measurement (answered 2026-12-08):** XPC helpers launched for an
+  app share its resource coalition: on this Mac Finder's coalition held its
+  `com.apple.WebKit.Networking` helper. So the total counts the app's whole
+  coalition when launchd started the app (its parent is PID 1). Started any
+  other way, the coalition is its parent's, so only the app's own process
+  counts and the popover says the window's own processes are not counted. Not
+  yet seen on the built app's own WebContent helper (native).
 
 ## What is visible
 
 | Surface | Covered by | Needs |
 | --- | --- | --- |
-| Speedometer icon with "Resources · CPU 14% · 1.2 GB" tooltip | Approved concept, fixture `status-bar/status-bar:working` and `resourcesOpen` (`components/status-bar/resource-usage-indicator.tsx`, planned, not in the app's bar today). | Nothing new for the measured state. |
-| Resource popover with Session rows | `status-bar/status-bar:resourcesOpen` (totals, rows with mark, title, CPU, memory; a row opens its Session) and `idle` ("No session is running a provider process."). | **New states**: first sample (memory shown, CPU not yet), a shared Codex runtime row naming several Sessions, partial coverage, read failure, and the note when the window's own processes are not counted (Probe R1). |
+| Speedometer icon with "Resources · CPU 14% · 1.2 GB" tooltip | Approved concept, fixture `status-bar/status-bar:working` and `resourcesOpen` (`components/status-bar/resource-usage-indicator.tsx`, in the app's bar since 2026-12-08). | Nothing new for the measured state. |
+| Resource popover with Session rows | `status-bar/status-bar:resourcesOpen` (totals, rows with mark, title, CPU, memory; a row opens its Session) and `idle` ("No session is running a provider process."). | First sample, shared Codex runtime, partial coverage, read failure and the uncounted window: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:resources*A`). Wired in the app's bar; waits for the owner's look. |
 | Keep awake cup and menu | Approved concept, fixture `status-bar/status-bar:keepAwakeOpen` and `working` (`components/status-bar/keep-awake-menu.tsx`): On, Agent, Off with their descriptions, "Mode · Active/Inactive", the active dot. | Acquisition failed: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:keepAwakeFailedA`, `keepAwakeFailedAOpen`). Wired in the app's bar; waits for the owner's look. |
-| Status bar in the app | The real bar shows Settings, provider updates and usage limits today (`screens/session-screen.tsx:362`). | Wiring only: both controls join the bar as the fixture places them. |
+| Status bar in the app | The real bar shows Settings, provider updates, usage limits, resources and Keep awake (`screens/status-bar-readouts.tsx`). | Done 2026-12-08: both controls joined the bar as the fixture places them. |
 
 ## Build outline
 
@@ -192,11 +196,10 @@ on a model.
    bar. Built 2026-12-08, the failed state as the owner's variant A.
 2. **Resource sampling (RU1, RU2).** Runtime root identities reported to the
    engine, coalition enumeration, footprint and CPU deltas, rows by
-   attachment, `WatchResourceUsage` and the event. Nothing visible. Can start
-   without the owner; Probe R1 decides one line of the total.
+   attachment, `WatchResourceUsage` and the event. Built 2026-12-08 from the
+   runtime registry's records rather than new adapter reports.
 3. **Resource readout in the app (RU3).** Wire the icon and popover to the
-   samples. The measured and idle states are drawn; the new states wait for
-   design.
+   samples. Built 2026-12-08 with the owner's variant A.
 4. **Native cases** KA2 and RU3, and the owning-doc updates
    ([settings storage](settings-storage.md#defined-keys) for the key,
    [surfaces](../design/surfaces.md), [testing-native](../testing-native.md)).
@@ -212,6 +215,16 @@ Routine choices:
 - Process identity is the runtime layer's PID, unique id and PID version,
   stronger than T3 Code's PID and start time.
 - Agent mode releases at once when work ends, with no grace period.
+- One pass lists this user's processes once and asks each for its coalition,
+  reading time and footprint only for owned ones; the engine lock is held only
+  to copy the plan and to publish. Measured 2026-12-08 on a debug build: about
+  0.2 ms per pass over some 760 processes, and 0.04 ms for the power state.
+- Built on the lead's choice (2026-12-08), for the owner's information: a
+  row's CPU sums its processes that have a second reading, so a new command
+  does not hide its Session's CPU; rows follow the sidebar's order, then
+  shared runtimes; a shared runtime with no attached Session is a row with no
+  names; before the first sample of a watch (a few milliseconds) the popover
+  shows only its header.
 - The assertion keeps the system from idle sleep, not the display.
 - The mode is applied by the host from the saved setting, as the close
   preference `general.keepRunning` already is.
@@ -247,5 +260,6 @@ information):
 
 ## Open questions
 
-None for the owner. Keep awake starts Off (D-71). The new popover and cup
-states above need design before they ship.
+None for the owner. Keep awake starts Off (D-71). The owner chose variant A
+for the new popover and cup states on 2026-12-08; the wired result waits for
+the owner's look.

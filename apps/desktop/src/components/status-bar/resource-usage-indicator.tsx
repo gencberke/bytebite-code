@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { SpeedometerLatencySpeedIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -6,23 +7,21 @@ import { StatusBarIcon } from './status-bar'
 import type { ResourceUsageView } from './status-bar-view'
 
 type ResourceUsageIndicatorProps = {
-  usage: ResourceUsageView
+  /** Undefined until the first sample of a watch arrives. */
+  usage: ResourceUsageView | undefined
   onOpenSession: (sessionId: string) => void
+  /** Held while the tooltip or the popover shows, so the app measures only meanwhile; returns the release. */
+  onWatch?: () => () => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
-  /**
-   * Pending (GEN-44): how a runtime several Sessions share is drawn. `row` (variant A): one row
-   * naming its Sessions that opens nothing. `group` (variant C): its figures on a heading, and
-   * each of its Sessions a row of its own that opens it, with no figures, since use is not split.
-   */
-  sharedRuntime?: 'row' | 'group'
 }
 
 /** CPU before a second reading exists: never 0% (GEN-44). */
 const notMeasured = '—'
 
 /** The readout's figures for its icon: `CPU · memory`, or that the read failed. */
-function summary(usage: ResourceUsageView) {
+function summary(usage: ResourceUsageView | undefined) {
+  if (!usage) return { label: 'Resource usage', tooltip: 'Resources' }
   if (usage.readError) return { label: 'Resource usage could not be read', tooltip: 'Resources · Could not read' }
   if (usage.cpuLabel === undefined)
     return {
@@ -56,8 +55,8 @@ function Figures({ cpuLabel, memoryLabel }: { cpuLabel?: string; memoryLabel: st
  * The quiet lines under the rows (pending, GEN-44, variant A): the first sample, a partial read
  * and the window's own processes left out of the total.
  */
-function notes(usage: ResourceUsageView) {
-  if (usage.readError) return []
+function notes(usage: ResourceUsageView | undefined) {
+  if (!usage || usage.readError) return []
   return [
     usage.cpuLabel === undefined ? 'CPU shows after the next reading.' : undefined,
     usage.unreadProcesses
@@ -69,23 +68,27 @@ function notes(usage: ResourceUsageView) {
 
 /**
  * A CPU icon in the status bar; its tooltip reads `CPU · memory`, the popover breaks it down per
- * session. Pending (GEN-44, variant A): CPU waits for a second reading as a dash, a runtime several
- * Sessions share is one row naming them that opens nothing, a partial read and an uncounted window
- * are quiet notes under the rows, and a failed read replaces the rows with its reason.
+ * session (GEN-44, variant A, the owner's choice of 2026-12-08): CPU waits for a second reading as
+ * a dash, a runtime several Sessions share is one row naming them that opens nothing, a partial
+ * read and an uncounted window are quiet notes under the rows, and a failed read replaces the rows
+ * with its reason. Choosing a Session's row opens it and closes the popover.
  */
-export function ResourceUsageIndicator({
-  usage,
-  onOpenSession,
-  defaultOpen,
-  sharedRuntime = 'row'
-}: ResourceUsageIndicatorProps) {
+export function ResourceUsageIndicator({ usage, onOpenSession, onWatch, defaultOpen }: ResourceUsageIndicatorProps) {
+  const [open, setOpen] = useState(defaultOpen ?? false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+  const showing = open || tooltipOpen
+  useEffect(() => (showing ? onWatch?.() : undefined), [showing, onWatch])
   const { label, tooltip } = summary(usage)
-  const runtimes = usage.runtimes ?? []
+  const runtimes = usage?.runtimes ?? []
   const footer = notes(usage)
+  const choose = (sessionId: string) => {
+    setOpen(false)
+    onOpenSession(sessionId)
+  }
   return (
-    <Popover defaultOpen={defaultOpen}>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <StatusBarIcon label={label} tooltip={tooltip}>
+        <StatusBarIcon label={label} tooltip={tooltip} onTooltipOpenChange={setTooltipOpen}>
           <SpeedometerLatencySpeedIcon />
         </StatusBarIcon>
       </PopoverTrigger>
@@ -97,14 +100,16 @@ export function ResourceUsageIndicator({
       >
         <div className="flex items-baseline justify-between gap-3 px-3 pt-3 pb-1">
           <span className="font-medium text-muted-foreground">Resources</span>
-          {usage.readError ? null : (
+          {!usage || usage.readError ? null : (
             // The first sample names only what it has; the note below says when CPU follows.
             <span className="text-muted-foreground tabular-nums">
               {usage.cpuLabel === undefined ? usage.memoryLabel : `CPU ${usage.cpuLabel} · ${usage.memoryLabel}`}
             </span>
           )}
         </div>
-        {usage.readError ? (
+        {!usage ? (
+          <div className="pb-2" />
+        ) : usage.readError ? (
           <div role="status" className="flex flex-col gap-0.5 px-3 pt-1 pb-3">
             <p className="text-foreground">Could not read resource use. Trying again shortly.</p>
             <p className="text-muted-foreground">{usage.readError}</p>
@@ -115,46 +120,25 @@ export function ResourceUsageIndicator({
           <ul className="flex flex-col p-1">
             {usage.sessions.map((session) => (
               <li key={session.id}>
-                <RowButton variant="menu" onClick={() => onOpenSession(session.id)} className="text-xs">
+                <RowButton variant="menu" onClick={() => choose(session.id)} className="text-xs">
                   <ProviderMark provider={session.provider} />
                   <span className="min-w-0 flex-1 truncate text-foreground">{session.title}</span>
                   <Figures cpuLabel={session.cpuLabel} memoryLabel={session.memoryLabel} />
                 </RowButton>
               </li>
             ))}
-            {runtimes.map((runtime) =>
-              sharedRuntime === 'group' ? (
-                <li key={runtime.id} className="flex flex-col">
-                  <div className="flex min-h-control-sm items-center gap-2 px-2 text-muted-foreground">
-                    <ProviderMark provider={runtime.provider} />
-                    <span className="min-w-0 flex-1 truncate">
-                      {runtime.provider.name} · shared by {runtime.sessions.length}
-                    </span>
-                    <Figures cpuLabel={runtime.cpuLabel} memoryLabel={runtime.memoryLabel} />
-                  </div>
-                  <ul className="flex flex-col">
-                    {runtime.sessions.map((session) => (
-                      <li key={session.id}>
-                        <RowButton variant="menu" onClick={() => onOpenSession(session.id)} className="pl-8 text-xs">
-                          <span className="min-w-0 flex-1 truncate text-foreground">{session.title}</span>
-                        </RowButton>
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ) : (
-                <li key={runtime.id} className="flex items-start gap-2 rounded-md px-2 py-1.5">
-                  <ProviderMark provider={runtime.provider} className="mt-0.5" />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-foreground">{runtime.provider.name} runtime</span>
-                    <span className="truncate text-muted-foreground">
-                      {runtime.sessions.map((session) => session.title).join(', ')}
-                    </span>
+            {runtimes.map((runtime) => (
+              <li key={runtime.id} className="flex items-start gap-2 rounded-md px-2 py-1.5">
+                <ProviderMark provider={runtime.provider} className="mt-0.5" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-foreground">{runtime.provider.name} runtime</span>
+                  <span className="truncate text-muted-foreground">
+                    {runtime.sessions.map((session) => session.title).join(', ')}
                   </span>
-                  <Figures cpuLabel={runtime.cpuLabel} memoryLabel={runtime.memoryLabel} />
-                </li>
-              )
-            )}
+                </span>
+                <Figures cpuLabel={runtime.cpuLabel} memoryLabel={runtime.memoryLabel} />
+              </li>
+            ))}
           </ul>
         )}
         {footer.length ? (

@@ -20,6 +20,7 @@ import { RealUsageHistory } from './usage-history-source'
 import { createRealSessionArchive } from './session-archive-source'
 import { RealSessionCheckouts } from './session-checkouts-source'
 import { RealKeepAwake } from './keep-awake-source'
+import { RealResourceUsage } from './resource-usage-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 import { SessionNotifications } from '@/app/session-notifications'
 import { tauriNotificationHost } from './notification-host'
@@ -164,6 +165,7 @@ export function createRealSessionSource(): SessionSource & {
     switch: (request) => invoke('switch_branch', { request })
   }
   const keepAwake = new RealKeepAwake(submit)
+  const resourceUsage = new RealResourceUsage(submit, () => crypto.randomUUID())
   const worktrees: WorktreeSource = {
     read: () => invoke('read_worktrees'),
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
@@ -179,6 +181,7 @@ export function createRealSessionSource(): SessionSource & {
     worktrees,
     sessionCheckouts,
     keepAwake,
+    resourceUsage,
     settings: settingsStore.settings,
     firstRun: settingsStore.firstRun,
     settingsStore,
@@ -253,6 +256,7 @@ export function createRealSessionSource(): SessionSource & {
           sessionArchive.event(event)
           sessionCheckouts.event(event)
           notifications.event(event)
+          resourceUsage.event(event)
         },
         () => {
           synchronizeSettings = true
@@ -294,6 +298,7 @@ export function createRealSessionSource(): SessionSource & {
           sessionArchive.close()
           sessionCheckouts.close()
           keepAwake.close()
+          resourceUsage.close()
         }
       }
     }

@@ -123,7 +123,13 @@ Use the affected revision and its issue when comparing a changed surface.
   shows a running child as background work; several deliveries in one
   Turn stack their end lines, the owner's choice of 2026-12-08. All of it
   waits for the owner In Review, compared only on scripted captures, not
-  native. The next steps are GEN-300 slices 4 to 6. The other M2 specs are
+  native. The next steps are GEN-300 slices 4 to 6. Of step 7, resource
+  usage and Keep awake ([GEN-44](https://linear.app/gencberke/issue/GEN-44))
+  are on `main` since 2026-12-08 with the owner's variant A: the status bar's
+  resource popover samples the app's and its providers' processes only while
+  shown, and the cup keeps the Mac awake On, while an agent works, or Off.
+  Checked on engine, host and scripted-connection tests; native cases and the
+  owner's look remain. The other M2 specs are
   still drafts in the [spec index](specs/README.md), revised when their
   issue starts.
 - Claude Code sign-outs ([GEN-298](https://linear.app/gencberke/issue/GEN-298)):

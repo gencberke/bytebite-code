@@ -125,6 +125,10 @@ Steps 2 to 4 need no new foundation and help as soon as several Sessions run.
 Step 5 carries the largest technical risk, the interface between an agent and
 the app, which is why its research and the owner's choice came first. Steps 3
 and 7 depend on nothing else and can move.
+Of step 7, resource usage and Keep awake
+([GEN-44](https://linear.app/gencberke/issue/GEN-44)) were built on
+2026-12-08 with the owner's variant A; their native cases and the owner's look
+remain.
 The Activity view, Session archive and window close were delivered before this
 order was written.
 

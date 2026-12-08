@@ -423,17 +423,13 @@ expand the implementation scope above.
   awake's On/Agent/Off menu follows the approved concept; Agent is active only
   while a Turn runs. Both are assigned to M2 (D-39); implementation/spec gaps are tracked as [GEN-44](https://linear.app/gencberke/issue/GEN-44).
   The popover's first sample, shared Codex runtime, partial, failed and
-  uncounted-window states and Keep awake's refused assertion are pending
-  variants for the owner, none built (`status-bar/resource-keep-awake-states`):
-  A shows the first sample's memory with CPU as a dash until the next
-  reading, the shared runtime as one row naming its Sessions, the other
-  states as notes under the rows; B puts the states in the header and groups
-  the shared runtime's Sessions as rows that open; C is A with B's group. The
-  drawing agent recommends A, the 2026-12-07 design review C; the owner
-  chooses. Keep awake refused: a warning mark in the dot's place with the
-  reason under the menu header, variant A, the owner's choice of 2026-12-08;
-  the app's bar shows the cup, wired to the host, waiting for the owner's
-  look.
+  uncounted-window states and Keep awake's refused assertion follow variant
+  A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states`):
+  the first sample's memory with CPU as a dash until the next reading, the
+  shared runtime as one row naming its Sessions that opens nothing, the other
+  states as notes under the rows; a refused assertion puts a warning mark in
+  the dot's place with the reason under the menu header. The app's bar shows
+  both, wired to the engine and the host, waiting for the owner's look.
 
 ## Fixture entry points
 
