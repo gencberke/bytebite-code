@@ -559,3 +559,69 @@ async fn the_ninth_running_task_of_a_tree_waits_for_one_to_end() {
     }
     fixture.script.release("hold:parent");
 }
+
+/// A child its delegate call gave no title takes its generated title: its
+/// own Session, its task (`task_status` reads it) and its line in the
+/// parent name it alike, saved (GEN-69). A child given a title keeps it.
+#[tokio::test]
+async fn a_childs_generated_title_names_its_task_and_its_line() {
+    let (fixture, _store) = checked_fixture().await;
+    let receipt = fixture.engine.dispatch(Command::SaveSetting {
+        command_id: id(),
+        setting: Setting {
+            key: TITLE_MODEL_SETTING_KEY.into(),
+            value: serde_json::json!({
+                "providerInstance": "default", "model": "model-a", "effort": "low"
+            }),
+        },
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let (parent, token) = fixture.session("hold:parent").await;
+    let untitled = fixture
+        .delegate(&token, delegate_call("hold:named:Crate review"))
+        .await
+        .unwrap();
+    let titled = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                title: Some("Given".into()),
+                ..delegate_call("hold:named:Not this")
+            },
+        )
+        .await
+        .unwrap();
+    let title_of = |task_id: &str| {
+        fixture
+            .tasks(&parent)
+            .into_iter()
+            .find(|task| task.id == task_id)
+            .unwrap()
+            .title
+    };
+    until(|| title_of(&untitled.task_id) == "Crate review").await;
+    let line = |child: &str| {
+        fixture
+            .entries(&parent)
+            .into_iter()
+            .find(|(_, entry)| entry.child_session_id.as_deref() == Some(child))
+            .unwrap()
+            .1
+            .title
+    };
+    assert_eq!(line(&untitled.session_id), "Crate review");
+    assert_eq!(
+        fixture
+            .engine
+            .read_session_control(&untitled.session_id)
+            .unwrap()
+            .summary
+            .title,
+        "Crate review"
+    );
+    assert_eq!(title_of(&titled.task_id), "Given");
+    assert_eq!(line(&titled.session_id), "Given");
+    fixture.script.release("hold:named:Crate review");
+    fixture.script.release("hold:named:Not this");
+    fixture.script.release("hold:parent");
+}

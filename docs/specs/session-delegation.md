@@ -277,8 +277,10 @@ where the rules above leave a detail open:
 - **The start** is `start_session`'s path: the same settings, admission,
   refusals and Turn fence at entry and at commit; the child's first message
   is the brief with its role line, and its title, when not given, is
-  generated as for `start_session`. A brief over 120,000 characters or a
-  title over 512 is `invalid_request`.
+  generated as for `start_session`. A generated title also names its task
+  (`task_status`) and its child entry, in the commit that titles the child
+  Session; until it arrives they carry the brief's first 64 characters. A brief
+  over 120,000 characters or a title over 512 is `invalid_request`.
 - **`isolation: worktree`** is `invalid_request` until the worktree slice
   (slice 8, after probe P1) builds it.
 - **The child entry** carries the brief without its role line and the role

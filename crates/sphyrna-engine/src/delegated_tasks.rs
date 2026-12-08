@@ -890,21 +890,18 @@ impl Engine {
         Ok(())
     }
 
-    /// The parent's child entry showing the settled task.
-    fn settled_entry(
-        &self,
-        state: &State,
-        task: &DelegatedTask,
-    ) -> Result<Option<EntityUpdate>, String> {
+    /// The parent's child entry of `task`, live or as saved; none while its
+    /// parent is gone.
+    fn entry_item(state: &State, task: &DelegatedTask) -> Result<Option<Item>, String> {
         let Some(session) = state.sessions.get(&task.parent_session_id) else {
             return Ok(None);
         };
-        let mut item: Item = match session
+        match session
             .items
             .get(&task.entry_item_id)
             .and_then(|index| session.detail.items.get(*index))
         {
-            Some(item) => item.clone(),
+            Some(item) => Ok(Some(item.clone())),
             None => history_canonical::item(
                 &state
                     .store
@@ -912,7 +909,50 @@ impl Engine {
                     .ok_or("History is unavailable")?
                     .connection,
                 &task.entry_item_id,
-            )?,
+            )
+            .map(Some),
+        }
+    }
+
+    /// The task `task_id` and its child entry named `title`, the child
+    /// Session's generated title, when the delegate call gave none (GEN-69):
+    /// `task_status`, the parent's line and its end line then name the child
+    /// as its own Session does. Nothing when the task already has it.
+    pub(super) fn retitled_task(
+        state: &State,
+        task_id: &str,
+        title: &str,
+    ) -> Result<Option<(DelegatedTask, Option<EntityUpdate>)>, String> {
+        let connection = &state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .connection;
+        let Some(mut task) = by_id(connection, task_id)? else {
+            return Ok(None);
+        };
+        if task.title == title {
+            return Ok(None);
+        }
+        title.clone_into(&mut task.title);
+        let entry = Self::entry_item(state, &task)?.and_then(|mut item| {
+            item.subagent.as_mut()?.title = title.to_string();
+            Some(EntityUpdate::ItemChanged {
+                session_id: task.parent_session_id.clone(),
+                item,
+            })
+        });
+        Ok(Some((task, entry)))
+    }
+
+    /// The parent's child entry showing the settled task.
+    fn settled_entry(
+        &self,
+        state: &State,
+        task: &DelegatedTask,
+    ) -> Result<Option<EntityUpdate>, String> {
+        let Some(mut item) = Self::entry_item(state, task)? else {
+            return Ok(None);
         };
         let Some(entry) = item.subagent.as_mut() else {
             return Ok(None);

@@ -1,3 +1,4 @@
+use super::history_store::AgentRecords;
 use super::local_errors::{ErrorProvider, LocalError};
 use super::{Engine, State, StoreRuntimeRegistry, draft, id};
 use sphyrna_contracts::{
@@ -165,12 +166,34 @@ impl Engine {
                 if session.summary.title != title {
                     let mut summary = session.summary.clone();
                     summary.title = title.into();
-                    engine.transition(
-                        &mut state,
-                        vec![EntityUpdate::SessionChanged { session: summary }],
-                        None,
-                        true,
-                    );
+                    // A delegated child titled here was given no title by its
+                    // delegate call: its task and its line take this one.
+                    let task = match summary
+                        .delegated_by
+                        .as_ref()
+                        .map(|lineage| Engine::retitled_task(&state, &lineage.task_id, title))
+                    {
+                        Some(Err(error)) => {
+                            engine.fail_storage_read(&mut state, &error);
+                            return;
+                        }
+                        Some(Ok(task)) => task,
+                        None => None,
+                    };
+                    let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
+                    let tasks = match task {
+                        Some((task, entry)) => {
+                            changes.extend(entry);
+                            vec![task]
+                        }
+                        None => vec![],
+                    };
+                    let records = AgentRecords {
+                        request: None,
+                        tasks,
+                    };
+                    let agent = (!records.tasks.is_empty()).then_some(&records);
+                    engine.transition_recording(&mut state, changes, None, true, agent);
                 }
             }
         });

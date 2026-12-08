@@ -171,13 +171,21 @@ impl Provider for Peer {
     }
 
     /// Records that a title generation started and never finishes, so its
-    /// job stays with its Session.
+    /// job stays with its Session; a first message naming its title with
+    /// `named:` is titled so at once.
     async fn generate_title(
         &self,
         request: sphyrna_provider::title::TitleRequest,
     ) -> Result<String, String> {
+        let named = request
+            .first_message
+            .split_once("named:")
+            .map(|(_, title)| title.to_string());
         self.0.titles.lock().unwrap().push(request.first_message);
-        std::future::pending().await
+        match named {
+            Some(title) => Ok(title),
+            None => std::future::pending().await,
+        }
     }
 
     async fn inspect(
