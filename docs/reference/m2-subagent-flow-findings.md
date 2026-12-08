@@ -351,6 +351,45 @@ the native behaviour is the standard to match. Measured against it:
   waits for the step in progress to end. What remains of the concern is
   *what* arrives and *whether the agent asked for it*, below.
 
+### Fifth round: the built flow against Codex's own subagent (verified live)
+
+Run on 2026-12-08 through the engine and the real Codex adapter with no
+app window (`crates/sphyrna-codex/tests/delegation_live.rs`, ignored
+unless asked for): parent and child on Codex, GPT-6 Luna at medium, each
+child's task "Reply with exactly: `<word>`". Token counts are the parent
+Turn's, from Codex's thread counters; a first request is about 18,500
+input tokens, so the requests are inferred from the input total.
+
+| Case | Parent Turns | Input tokens (cached) | Output | Turn time | The app's calls held |
+| --- | --- | --- | --- | --- | --- |
+| Codex's own subagent (spawn, wait, reply), two runs | 1 | 54,421 (51,712); 54,420 (35,840) | 75; 74 | 9.0 s; 10.1 s | none |
+| `delegate` with `wait`, two runs | 1 | 55,422 (36,224); 74,280 (61,440) | 83; 89 | 14.7 s; 12.2 s | `delegate` 4.1 s; 4.0 s |
+| `delegate`, a 60 s shell command, result pushed meanwhile | 1 | 74,809 (55,168) | 323 | 42.8 s | `delegate` 0.15 s |
+| Two `delegate` calls, one `task_wait` with `all` | 1 | 75,045 (45,696) | 144 | 14.3 s | 0.16 s, 0.09 s, `task_wait` 3.3 s |
+
+- **Tokens: level with native.** A waiting `delegate` cost the parent
+  three model requests in one run, as Codex's own spawn, wait and reply
+  do, and four in the other: the model first looked the tool up (it said
+  so in the pushed case). Codex's lookup of a server's tools is the one
+  extra step seen; whether the app's entry can spare it is not
+  established.
+- **Time: 2 to 6 s slower**, and the difference is the child's start: the
+  waiting `delegate` was held 4.0 to 4.1 s for a child whose whole answer
+  is one word, since a child is a full Session (a thread started, its
+  settings confirmed). This is the L1 question, now measured on Codex.
+- **The push through the real adapter:** the result entered the working
+  Turn by `thread/inject_items` and was reported applied; the notice Item
+  is inside that Turn, the reply used the result, and no delivery Turn
+  followed. The Turn ended 42.8 s in although the command sleeps 60 s:
+  Codex hands a long command back to the model after its own yield time
+  (inferred from the timing; a push that cut the command would have
+  ended the Turn near 20 s, and probe `c6` showed no cut).
+- **Two children cost one wait:** both results came back from one
+  `task_wait` held 3.3 s.
+- **Not run live:** Claude Code, OpenCode and Antigravity through their
+  adapters; a child on another provider than its parent; the shortened
+  push; the role text's effect on what a child reports.
+
 ### What native flows let the agent choose
 
 - **Foreground or background at the call.** Claude Code's `Agent` call
@@ -621,7 +660,7 @@ Run before the slice they gate. None changes the app.
 | K6 (Claude Code) | A tool call longer than 60 s with `MCP_TOOL_TIMEOUT` set through `--settings` | Done: a 90 s call returned its result (93.8 s Turn) |
 | A2 (Antigravity) | A push during an open permission request, during a subagent, and at the Turn's end | Open; before slice 5 |
 | R1 (all four) | Each push repeated: one run per provider is all there is | Open; with each adapter's live case |
-| L1 (all four) | A native child's start and first-request cost, against the figures above | Open; only if start cost matters |
+| L1 (all four) | A native child's start and first-request cost, against the figures above | Codex done (the fifth round): the app's child starts about 4 s slower; the others open |
 | P3 (plan) | The context cost of the eleven tool definitions per provider | As in the plan |
 
 ## Slices
@@ -630,7 +669,8 @@ Run before the slice they gate. None changes the app.
 2. **Engine: the push.** Built on 2026-12-08 (`delivery_push.rs`; the
    [spec](../specs/session-delegation.md#result-delivery) holds it as
    built); checked on the engine with a real store and a scripted peer,
-   not yet in a live Codex Turn through the app. As planned: The capability, the `pushing` state, the claim and
+   and live on the real Codex through the engine, with no app window (the
+   fifth round). As planned: The capability, the `pushing` state, the claim and
    settle rules, the race with `task_wait`, restart. Codex first, since its
    steer path exists (the plan's slice 6). Checked on the engine with a
    real store and the scripted Codex peer, then one live case.
