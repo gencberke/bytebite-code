@@ -94,6 +94,12 @@ const sidebarRows = (app) =>
 const rowState = (app, id) => app.browser.$(`[data-session-row-id="${id}"]`).getAttribute('data-session-state')
 const childApproval = (app, child) => app.browser.$(`[data-request-session-id="${child}"]`)
 const turns = (app) => app.browser.$$('[data-turn-status]')
+/** Read-only: where the parent's timeline rests, and how far its end is. */
+const historyScroll = (app) =>
+  app.browser.execute(() => {
+    const element = document.querySelector('[data-slot="history-scroll"]')
+    return element && { top: element.scrollTop, maximum: element.scrollHeight - element.clientHeight }
+  })
 const inputText = (input) => (input ?? []).map((part) => part.text ?? '').join('\n')
 const laterPrompts = async (app) =>
   (await app.journal()).filter((entry) => entry.stage === 'delegate-prompt').map((entry) => entry.value)
@@ -161,10 +167,14 @@ export async function delegationStates(app, { shot }) {
   assert.equal(observed.parentRowWaiting, 'needs-approval', "the parent's row waits on the child's Request")
   assert.ok(!(await sidebarRows(app)).includes(ids.child), 'the child is not in the sidebar')
   assert.equal(await exists(join(app.workspace, 'approved.txt')), false, 'nothing written before the answer')
+  // The driver scrolls the line into view when the followed end hides it: that is the reader
+  // scrolling up, which releases following until the view reaches the end again (GEN-69).
+  observed.scrollBeforeLine = await historyScroll(app)
   await line.$('button').click()
   // Re-queried each time: the detail re-mounts when the child settles.
   const panel = () => browser.$('[data-slot="child-work-panel"]')
   await panel().waitForDisplayed()
+  observed.scrollAfterLine = await historyScroll(app)
   await shot(app, 'delegation-child-approval', { extraRegions })
 
   // Answered from the parent, the answer is the child's own; the child finishes and its result
@@ -176,6 +186,7 @@ export async function delegationStates(app, { shot }) {
     'the delivery Turn completed in the parent',
     30000
   )
+  observed.scrollAfterDelivery = await historyScroll(app)
   assert.equal(await exists(join(app.workspace, 'approved.txt')), true, 'the child wrote its file once allowed')
   const delivered = await deliveries(app)
   observed.deliveryInput = delivered.map((entry) => inputText(entry.input))
