@@ -131,7 +131,9 @@ Of step 7, resource usage and Keep awake
 owner's look remains. Compaction ([GEN-73](https://linear.app/gencberke/issue/GEN-73)) has
 slices 1 to 4 built on 2026-12-08: `/compact` on Codex, Claude Code and
 Antigravity and When you return on all three, without a Compact/Keep choice
-(D-78); its native case and a live Codex run passed the same day. Before the
+(D-78); its native case and a live Codex run passed the same day. A running
+compaction always finishes since the owner's decision of the same day, which
+removed Send now; the native case is not rerun since. Before the
 cache expires is not offered until Claude Code's cache lifetime is proven on
 the stream the app reads, OpenCode Sessions are not compacted, and the live
 Claude Code and Antigravity cases remain.
