@@ -270,7 +270,7 @@ export async function delegationArchiveStates(app, { shot, openMenu }) {
   const dialog = await archiveFromMenu(app, openMenu, first.parent)
   const text = await dialog.getText()
   observed.dialog = text
-  assert.match(text, /This session has a delegated task running\./)
+  assert.match(text, /This Session has a delegated task running\./)
   assert.match(text, new RegExp(title))
   assert.match(text, /not sent/i, 'results are not sent either way')
   await until(

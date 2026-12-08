@@ -190,7 +190,7 @@ export function ChildWorkPanel({
           <ChildWorkMeta child={child} elapsed={elapsed} className="text-muted-foreground" />
           {onOpenSession ? (
             <Button variant="outline" size="xs" onClick={onOpenSession}>
-              <ArrowCurvedRightIcon aria-hidden="true" className="size-3.5" />
+              <ArrowCurvedRightIcon aria-hidden="true" />
               {childWorkWording.openSessionLabel}
             </Button>
           ) : null}
