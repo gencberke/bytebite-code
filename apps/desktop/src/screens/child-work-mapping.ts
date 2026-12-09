@@ -69,6 +69,28 @@ export function delegatedChild(item: HistoryItem) {
 }
 
 /**
+ * The task a successful `delegate` call started, read from its result (GEN-69): the child's own
+ * line stands for that call, so the call leaves no row of its own and children delegated one
+ * after another share one header, as T3 Code hides a delegation whose task has a child card.
+ * A failed call, or one whose result names no task, keeps its row. Each provider titles the call
+ * its own way (`mcp__bytebite-code__delegate`, `bytebite-code.delegate`), so it is known by name.
+ */
+export function delegatedTaskOf(item: HistoryItem): string | undefined {
+  const work = item.work
+  if (work?.status !== 'succeeded' || !work.output.complete) return undefined
+  const name = `${work.action?.target ?? ''} ${work.title.preview}`.toLowerCase()
+  if (!name.includes('delegate')) return undefined
+  const output = work.output.preview.trim()
+  if (!output.startsWith('{') || !output.includes('"task_id"')) return undefined
+  try {
+    const taskId = (JSON.parse(output) as { task_id?: unknown }).task_id
+    return typeof taskId === 'string' ? taskId : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * The notice of a result pushed into a working Turn (GEN-69, D-79): its tasks' end lines stand in
  * the work where the agent received it (the owner's choice C of 2026-12-08), not below it.
  */

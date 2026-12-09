@@ -167,7 +167,11 @@ The user:
 
 - Sees each delegated child as one line in the parent's Turn, with the child's
   provider mark, title and state, and opens its detail in the side panel's
-  Subagents tab, with Open Session to go to the child Session itself.
+  Subagents tab, with Open Session to go to the child Session itself. The
+  line stands for the `delegate` call that started the child, which leaves no
+  row of its own, so children delegated one after another share one "N
+  subagents" header, as T3 Code does (D-50). A call that started no child,
+  or failed, keeps its row.
 - Answers a child's approval or question in the parent's chat, or in the child
   Session; it is one Request, and the first answer, the user's or the
   parent's agent's, wins.

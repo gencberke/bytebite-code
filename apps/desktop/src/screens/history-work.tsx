@@ -23,7 +23,7 @@ import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { isSteerItem } from './steer-mapping'
-import { childRunning, pushedRequest, pushedResult } from './child-work-mapping'
+import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
 import { DelegatedEndLines, SubagentLines } from './subagent-lines'
 
 const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
@@ -499,6 +499,7 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
+  const childTasks = new Set(rows.flatMap((item) => (item.subagent?.taskId ? [item.subagent.taskId] : [])))
   let adjacentTools = false
   let adjacentChildren = false
   for (const item of rows) {
@@ -506,6 +507,10 @@ function WorkRows({
     // lists itself, so a malformed self-reference cannot loop.
     if (item.childItemId !== owner.childItemId || item.id === owner.childItemId) continue
     if (gaps.has(item.id)) adjacentTools = adjacentChildren = false
+    // The child's line stands for the `delegate` call that started it, so children delegated one
+    // after another still share one header.
+    const delegated = delegatedTaskOf(item)
+    if (delegated && childTasks.has(delegated)) continue
     // Children launched together share one header, as a tool run's calls do. A settled Turn's
     // running child stays below the folded work instead (`KeptSubagents`).
     if (item.kind === 'subagent') {

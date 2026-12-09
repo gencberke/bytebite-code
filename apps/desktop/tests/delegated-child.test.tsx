@@ -694,3 +694,69 @@ test("what a parent's agent received from its delegated child shows as the child
   assert.equal(bubbles.length, 1, "only another Session's steer reads as a message")
   assert.match(bubbles[0]!, /From another Session\./)
 })
+
+test('children delegated one after another share one header, their delegate calls standing behind their lines', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const parent = engine.addSession('parent', {
+    status: 'working',
+    summary: { title: 'Release review', workspace: '/projects/queue', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(parent.id)!
+  // The parent's agent calls `delegate` once per child, so each child's line follows its call.
+  const delegateCall = (id: string, position: number, status: 'succeeded' | 'failed', output: string) =>
+    historyItem(parent.id, turn.id, id, position, {
+      kind: 'tool',
+      work: {
+        title: textValue(`${id}-title`, 'mcp__bytebite-code__delegate'),
+        status,
+        output: textValue(`${id}-output`, output),
+        outputDroppedBytes: 0,
+        changeCount: 0,
+        action: { kind: 'mcp', target: 'bytebite-code.delegate' }
+      }
+    })
+  const child = (id: string, position: number, taskId: string, title: string) =>
+    historyItem(parent.id, turn.id, id, position, {
+      kind: 'subagent',
+      subagent: {
+        origin: 'delegated',
+        taskId,
+        childSessionId: `${id}-session`,
+        providerInstance: 'default',
+        provider: 'Codex',
+        state: 'running',
+        title,
+        background: false,
+        startedAtMs: Date.now() - 60_000,
+        unreported: []
+      }
+    })
+  const started = (taskId: string) =>
+    JSON.stringify({ provider: 'Codex', session_id: `${taskId}-session`, task_id: taskId, turn_id: 'turn' })
+  engine.items.set(turn.id, [
+    delegateCall('call-a', 1, 'succeeded', started('task-a')),
+    child('child-a', 2, 'task-a', 'Engine review'),
+    delegateCall('call-b', 3, 'succeeded', started('task-b')),
+    child('child-b', 4, 'task-b', 'UI review'),
+    delegateCall('call-c', 5, 'failed', 'No such provider instance')
+  ])
+  engine.changeTurn({ ...turn, itemCount: 6 })
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(parent.id)
+    for (let step = 0; step < 4; step++) await settle()
+  })
+
+  const work = ui.container.querySelector('[data-slot="turn-work"]')!
+  const groups = work.querySelectorAll('[data-slot="child-work-group"]')
+  assert.equal(groups.length, 1, 'the delegated children share one header')
+  assert.match(groups[0]!.textContent!, /2 subagents/)
+  assert.equal(work.querySelectorAll('[data-slot="child-work-row"]').length, 2, 'each child keeps its own line')
+  const calls = [...work.querySelectorAll('[data-item-id]')].map((call) => call.getAttribute('data-item-id'))
+  assert.deepEqual(calls, ['call-c'], 'a call that started no child keeps its row; the others stand behind their lines')
+})
