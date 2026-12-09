@@ -38,6 +38,9 @@ pub(super) struct CallerScope {
 struct Entry {
     scope: CallerScope,
     origin: CredentialOrigin,
+    /// Whether a refusal for its origin has been logged; one entry tells the
+    /// user, and a client retrying with it cannot push the rest out of the log.
+    refusal_logged: bool,
 }
 
 /// Where the bound endpoint listens.
@@ -98,6 +101,7 @@ impl CredentialIndex {
             Entry {
                 scope,
                 origin: origin.clone(),
+                refusal_logged: false,
             },
         );
         drop(index);
@@ -152,6 +156,15 @@ impl CredentialIndex {
             .map(|accepted| accepted.scope)
     }
 
+    /// Whether this is the first refusal of the live credential with this
+    /// hash for its origin, marking it so the next one is not.
+    pub(super) fn first_origin_refusal(&self, hash: &TokenHash) -> bool {
+        self.lock()
+            .entries
+            .get_mut(hash)
+            .is_some_and(|entry| !std::mem::replace(&mut entry.refusal_logged, true))
+    }
+
     /// Quit: revoke every credential and issue no more.
     pub(super) fn close(&self) {
         let mut index = self.lock();
@@ -181,6 +194,10 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
+    pub(super) fn hash(&self) -> TokenHash {
+        self.hash
+    }
+
     /// Accept the credential if its runtime's root process holds the
     /// connection from `client`. This reads that process's sockets, a
     /// handful of blocking system calls: never call it on an async worker.

@@ -540,14 +540,33 @@ async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_no
     engine.shutdown().await;
 }
 
+/// The refusal is logged once for the credential, in the local error log's
+/// own words, and an accepted request logs nothing.
 #[tokio::test(start_paused = true)]
 async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
     // Its own listener, so no other test's connection is accepted in between.
     let endpoint = TestEndpoint::bind();
     let workspace = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let log = ErrorLog::start(data.path()).unwrap();
     let script = Arc::new(Script::default());
-    let engine = engine_with(workspace.path(), Arc::new(Peer(script.clone())), false);
+    let engine = Engine::initialize(
+        workspace.path().to_path_buf(),
+        ProviderRegistry::new("default", Arc::new(Peer(script.clone()))).unwrap(),
+        HistoryStore::memory(),
+        None,
+        None,
+        Some(log.clone()),
+    );
     engine.set_agent_endpoint(endpoint.url.clone());
+    let refusals = || {
+        log.flush().unwrap();
+        log.read()
+            .unwrap()
+            .content
+            .matches("[host.agent_credential]")
+            .count()
+    };
     let session = start(&engine, "first");
     completed(&engine, &session, 0).await;
     let grant = script.launch("first").1.unwrap();
@@ -560,14 +579,26 @@ async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
         Ok(Some(AgentReply::Capabilities(reply))) if reply.caller.session_id == session
     ));
 
-    // Another process presenting the same live credential gets a plain 401.
+    assert_eq!(refusals(), 0);
+
+    // Another process presenting the same live credential gets a plain 401,
+    // each time, and the log says so once.
     let (foreign, _other) = endpoint.connect_from_another_process();
+    for _ in 0..2 {
+        assert!(
+            engine
+                .accept_agent_credential(credential, foreign)
+                .await
+                .is_none()
+        );
+    }
+    assert_eq!(refusals(), 1);
+    let view = log.read().unwrap().content;
     assert!(
-        engine
-            .accept_agent_credential(credential, foreign)
-            .await
-            .is_none()
+        view.contains("could not trace to that agent, so it was refused"),
+        "{view}"
     );
+    assert!(!view.contains(credential), "{view}");
     engine.shutdown().await;
 }
 

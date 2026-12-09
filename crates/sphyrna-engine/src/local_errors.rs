@@ -53,6 +53,9 @@ pub enum LocalError {
     HostOperation,
     /// The agent endpoint could not listen; agents get no app tools this run.
     AgentEndpoint,
+    /// A live agent credential came from a process the app could not trace to
+    /// the runtime it was issued to, and was refused. Recorded once per credential.
+    AgentCredentialRefused,
     StorageOpen,
     StorageRead,
     StorageWrite,
@@ -81,6 +84,10 @@ impl LocalError {
             Self::AgentEndpoint => (
                 "host.agent_endpoint",
                 "Agents in your Sessions cannot reach ByteBite Code until the app is relaunched.",
+            ),
+            Self::AgentCredentialRefused => (
+                "host.agent_credential",
+                "A request for an agent's ByteBite Code tools came from a process the app could not trace to that agent, so it was refused. If an agent cannot use these tools, check how its provider is launched.",
             ),
             Self::StorageOpen => (
                 "storage.open",

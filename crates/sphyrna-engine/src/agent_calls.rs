@@ -10,7 +10,7 @@
 //! the caller's provider's call length (`Provider::agent_call_seconds`),
 //! read once at its first read.
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
-use super::{Engine, State};
+use super::{Engine, LocalError, State};
 use rusqlite::{Connection, OptionalExtension, params};
 use sphyrna_contracts::agent_calls::{
     AGENT_LISTED_MODELS, AGENT_READ_LIMIT, AGENT_READ_MAX_LIMIT, AGENT_RESULT_BYTES,
@@ -53,17 +53,22 @@ impl Engine {
     /// token is a live credential presented on a connection its runtime's
     /// root process holds. `client` is the connection's peer address. It
     /// takes no engine lock, and the socket lookup runs on a blocking
-    /// thread. `None` is the same `401` as any other bad credential.
+    /// thread. `None` is the same `401` as any other bad credential. A live
+    /// credential refused for its origin is logged, once per credential.
     pub async fn accept_agent_credential(
         &self,
         token: &str,
         client: SocketAddr,
     ) -> Option<AcceptedCredential> {
         let candidate = self.0.agent_credentials.candidate(token)?;
-        tokio::task::spawn_blocking(move || candidate.accept(client))
+        let hash = candidate.hash();
+        let accepted = tokio::task::spawn_blocking(move || candidate.accept(client))
             .await
-            .ok()
-            .flatten()
+            .ok()?;
+        if accepted.is_none() && self.0.agent_credentials.first_origin_refusal(&hash) {
+            self.record_local_error(LocalError::AgentCredentialRefused);
+        }
+        accepted
     }
 
     /// Answer a request whose credential the gate accepted. `None` asks only

@@ -20,7 +20,11 @@ application start after local data has been located, storage open/read/write,
 previous provider work recovery, passive provider checks, a check that found
 the provider's CLI signed out (its own `provider.signed_out` category, GEN-298),
 provider preflight, failed Turns and title jobs, unexpected desktop command
-failure, editor launch, and Workspace Changes reads. An interrupted Turn, declined user request or ordinary input
+failure, editor launch, Workspace Changes reads, an agent endpoint that could
+not listen, and a live agent credential refused because the request came from
+a process the app could not trace to its runtime (`host.agent_credential`,
+once per credential, so a client retrying with it cannot push other entries
+out of the bounded log; [Session credential](session-delegation.md#session-credential)). An interrupted Turn, declined user request or ordinary input
 validation uses its existing feedback.
 
 The writer accepts only typed categories. Session IDs, custom instance names,

@@ -1494,8 +1494,10 @@ the app's own data.
   small tree well under 0.1 ms. It runs per request rather than per
   connection because a closed connection's client address can be taken by
   another process. A refusal is the same `401` with no detail as any other
-  bad credential, and nothing is logged: no existing local error kind
-  describes it truthfully. Processes below the root are accepted so that a
+  bad credential. A live credential refused for its origin is written to the
+  [local error log](local-error-log.md) as `host.agent_credential`, the first
+  time only for that credential, with no Session, process or token in it; a
+  checking thread that failed logs nothing. Processes below the root are accepted so that a
   provider started through a wrapper that does not `exec` it (an npm shim,
   a shell script, a helper process) still reaches its tools; a shell command
   the agent runs is such a process too, and it could already act as the

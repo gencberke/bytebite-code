@@ -468,10 +468,12 @@ Session, durable, with `replayed`.
   caught it except in an Item's first delta. Every adapter removes it per
   frame, and none joins frames that could hold one (Codex joins only
   leading whitespace to reasoning); the lead chose this trade for this pass.
-- **Open findings:** a live credential refused for its origin is not logged,
-  because the only endpoint kind in the local error log describes a bind
-  failure that relaunching fixes; logging it needs a new local error kind,
-  the lead's call.
+- **Resolved (2026-12-09):** a live credential refused for its origin was
+  not logged, because the only endpoint kind in the local error log
+  describes a bind failure that relaunching fixes. The gate now records a
+  new kind, `host.agent_credential`, once per credential, shown through the
+  log's existing text view
+  (`a_credential_is_refused_on_a_connection_its_runtime_does_not_hold`).
 - **Resolved (2026-12-09):** seen while testing item 7, a background child's
   request that opens before the next Turn's `init` became a Request that
   expired when that Turn ended, and the scripted Claude received no denial.
