@@ -1152,7 +1152,7 @@ async fn a_session_in_a_new_worktree_runs_opencode_in_the_worktree() {
     assert_ne!(worktree, project_root);
     assert_eq!(summary.workspace, binding.path);
     // The process runs in the worktree, not in the Project's folder.
-    assert_eq!(fixture.acp_folders(), [worktree.clone()]);
+    assert_eq!(fixture.acp_folders(), std::slice::from_ref(&worktree));
     // And OpenCode opens its conversation there.
     let opened = fixture
         .received()
