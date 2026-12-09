@@ -10,9 +10,18 @@ import { until } from './codex-app.mjs'
 export async function firstRun(app) {
   let { browser } = app
   const origin = await browser.getUrl()
+  // The embedded driver answers a navigation before the new document loads (as codex-app's
+  // reload says), so wait until the replaced document is gone before looking anything up.
   const optIn = async () => {
-    await browser.execute(() => sessionStorage.setItem('__SPHYRNA_FIRST_RUN__', '1'))
+    await browser.execute(() => {
+      sessionStorage.setItem('__SPHYRNA_FIRST_RUN__', '1')
+      window.__sphyrnaReplacedDocument = true
+    })
     await browser.url(origin)
+    await until(
+      () => browser.execute(() => window.__sphyrnaReplacedDocument !== true),
+      'the opted-in document replaced the old one'
+    )
   }
   const shot = async (name) => {
     // Occluded WebKit can pause finite transitions at their previous visual state.
@@ -72,7 +81,10 @@ export async function firstRun(app) {
     await optIn()
     await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     assert.equal(await browser.$('[data-slot="onboarding"]').isExisting(), false, 'no first run after finishing')
-    assert.equal(await browser.execute(() => document.documentElement.classList.contains('dark')), true)
+    await until(
+      () => browser.execute(() => document.documentElement.classList.contains('dark')),
+      'the saved Dark theme applied after relaunch'
+    )
     await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
