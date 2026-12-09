@@ -142,6 +142,8 @@ the M2 delivery by the owner's word on 2026-12-08, because it is not a small
 change; its spec and pending design variants stay.
 The Activity view, Session archive and window close were delivered before this
 order was written.
+Step 8 closed on 2026-12-09 with the 0.2.16 release; [status](status.md) lists
+its checks and what stayed open.
 
 ## M1 delivery order
 

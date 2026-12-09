@@ -1,14 +1,15 @@
 # Status
 
-Updated: 2026-12-07. Start here for the current product and checkout.
+Updated: 2026-12-09. Start here for the current product and checkout.
 [Linear](https://linear.app/gencberke/project/sphyrna-e25be85fa014) holds package
 progress, owner reviews and dependencies.
 
 ## Where things stand
 
 ByteBite Code is the shipping app name ([D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
-The repository version is 0.2.16. The consolidated app connects Codex,
-Claude Code and Antigravity Sessions, streaming, tools, permission choices,
+The repository version is 0.2.16, the M2 release, installed on the owner's
+Mac on 2026-12-09. The consolidated app connects Codex,
+Claude Code, Antigravity and OpenCode Sessions, streaming, tools, permission choices,
 Stop, queues, durable history, restart and resume, Projects and managed
 workspaces.
 History pages preserve the reader's place. The workspace Changes panel reads
@@ -22,6 +23,30 @@ Use the affected revision and its issue when comparing a changed surface.
 
 ## Now and next
 
+- M2 was delivered as 0.2.16 on 2026-12-09: the signed package built from
+  `ca9de4cd` (tag `v0.2.16`) is installed as `/Applications/ByteBite Code.app`,
+  and the owner's store moved from schema 12 to 16 with its Sessions kept.
+  On the release tree `pnpm check --quick` passed 15 of 15
+  (`artifacts/check/latest-quick.json`); the full check's native run on
+  `9d766839`, one test line earlier, left only the two cases that need a
+  person (folder chooser and attachment picker); the nine M2 native cases
+  (`m2-parity`, `limit-recovery`, `delegation`, `delegation-archive`,
+  `delegation-push`, `opencode`, `compaction`, `keep-awake`, `resources`)
+  passed. Live on the same code: Claude Code CL1 to CL7 on a separate
+  sign-in, Codex L1 to L6 with CPL1 and DL1, the agent endpoint's call on
+  Claude Code, Codex and OpenCode, OpenCode's five engine Turns, and eight
+  cross-provider delegation cases. Not run on this tree: every live
+  Antigravity case (its weekly quota was spent; the scripted suite passed,
+  and its quota message arrives as reply text that ends the Turn normally,
+  the undetected case [limit recovery](specs/limit-recovery.md) names), the
+  live work-mode cases ([GEN-189](https://linear.app/gencberke/issue/GEN-189)),
+  the live Claude Code compaction case, and the outside review planned for
+  acceptance, which the owner dropped when its quota ran out. Open after the
+  release: fork ([GEN-67](https://linear.app/gencberke/issue/GEN-67)),
+  a worktree for a delegated child and the sender on an agent's message
+  (GEN-69), compaction before the cache expires (GEN-73), OpenCode's
+  unbuilt scripted native cases ([plan](plans/opencode-adapter.md)), and the
+  owner's look at the delegated child's surfaces on GEN-69.
 - M1 installed-app acceptance across both providers closed on 2026-11-29
   ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). The archived
   [M1 plan](archive/m1-closeout-2026-12-07.md) records its technical order and check routes.
