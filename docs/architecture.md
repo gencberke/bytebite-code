@@ -357,16 +357,16 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
 | `sphyrna-provider`  | The adapter trait, capabilities and adapter event vocabulary. | contracts |
 | `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
-| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup only) |
+| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; what agents ask through the agent endpoint and delegated tasks; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup and the resource readout's process reads) |
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
-| `sphyrna-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the tool definitions. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
+| `sphyrna-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the definitions of its eleven tools, with GEN-301's and GEN-69's. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
 | `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations, and what the ACP adapters share above the wire (prompt blocks, streamed replies, tool call items, Request bookkeeping). It names no agent. | contracts, provider, runtime |
 | adapter crates | `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity` and `sphyrna-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `sphyrna-acp` (GEN-302). | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
-Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude and Antigravity adapters and supplies the
+Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude, Antigravity and OpenCode adapters and supplies the
 factory for named profiles, which exist for Codex and Claude. The engine owns profile revisions and binds each Session to
 its provider instance and native configuration directory. The runtime passes the selected
 profile's home to each child and uses the same resolved executable search path for
@@ -398,9 +398,18 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
 | `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
-| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, the origin check against the runtime's root process, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
-| `agent_calls` | `Engine::agent_call`, the one place a credential is accepted (with the attachment-generation check) and a call answered, on a blocking thread | sessions, runtimes, provider checks, closing | nothing |
-| `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
+| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, the origin check against the runtime's root process and the processes below it (`sphyrna-runtime`'s `connection_owner`), the first origin refusal per credential for the local error log, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
+| `agent_calls` | The endpoint's gate (`Engine::accept_agent_credential`, the origin lookup on a blocking thread) and `Engine::agent_call`, the one entry for every answer: the attachment-generation check under the lock on a blocking thread, `capabilities`, `read_session`, `wait` and `stop_session` (the user's Stop command), and handing the other tools to their modules. `wait` holds only an event subscription and a timer between its reads | sessions, runtimes, provider checks, closing, store | nothing |
+| `agent_session_start` | `start_session`: its own admission with explicit inputs, inheriting and never widening the caller's settings, the version check off the lock, and the Session, first Turn, creator and receipt committed only while the caller's Turn still works; `delegate` starts its child through it | providers, provider checks | nothing; proposes changes |
+| `agent_messages` | `send_message`: steered, started or queued in one hold of the lock with the ceiling and receipt, the sender recorded on the Item or queued entry; a message from a parent to its settled child starts a new delegated task | sessions, running tasks, recovery state, deletion reservations, closing, the updating gate, store | nothing; proposes changes |
+| `agent_delegate` | `delegate`: the delegation limits and the task, child Session, first Turn, child entry and receipt in one transaction | delegation limits, and what `agent_session_start` reads | nothing; proposes changes |
+| `agent_tasks`, `agent_task_requests` | `task_status` and `task_cancel` for the caller's own tasks, reading a result acknowledging its delivery; `task_answer` answering a child's Request through the user's answer path, allowing an approval only at full access outside Plan | sessions, store | nothing; proposes changes |
+| `agent_task_wait` | `task_wait` and a waiting `delegate`: an event subscription and a timer between reads, capped at the caller's provider's call length; the open waits and the child Requests each parent's agent was told of | store, open task waits | open task waits, reported Requests |
+| `agent_pending`, `agent_introduction` | What else waits for the caller's agent, named in each reply, and the text that tells an agent where it runs | sessions, running tasks, reported Requests | nothing |
+| `delegated_tasks` | The delegated task record, the running tasks in memory, settlement from the child's last Turn, result delivery in the parent's queue, disposal, and archiving a parent once its tasks end | sessions, running tasks, deletion reservations, providers, store | the delivery hold and archive-after-tasks; running tasks follow its commits in `transition` |
+| `delegated_children`, `child_request_notices`, `delivery_push` | A delegated child in its parent: the entry's live progress and the child's Requests counted on the parent; the notice telling the parent's agent its child asks; pushing a result or notice into the parent's working Turn as a steer | sessions, running tasks, open task waits, reported Requests, deletion reservations, closing, store | nothing; unsaved progress through `transition`, queue changes and steers proposed |
+| `subagents` | A provider's own subagents as `subagent` Items under the launching Turn, with a live index from the adapter's child reference per runtime generation (GEN-68); delegated children reuse the entry | sessions, store, closing | the Session's live child index |
+| `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation, limit continuation, queue head or an agent's start does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, deletion reservations, recovery state | nothing; proposes changes |
@@ -481,7 +490,7 @@ its public entry and the modules listed after it.
 | --- | --- |
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
 | `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close |
-| `agent_endpoint` | The agent endpoint grant a launch carries, the root process its credential is accepted from, and the credential scrubbing every adapter applies to provider text |
+| `agent_endpoint` | The agent endpoint grant a launch carries (address, credential and the introduction for a provider that does not read the server's), the server and tool names an adapter matches an approval against, the root process its credential is accepted from or its withdrawal, and the credential scrubbing every adapter applies to provider text |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `background_task` | Background task controls (Stop, output reads), their channel and the events adapters report |
 | `sign_in` | Running a provider's own sign-in in an instance's configuration directory |
@@ -501,7 +510,7 @@ its public entry and the modules listed after it.
 | `probe` | Running an owned, bounded noninteractive probe |
 | `jsonl_transport` | Reading and writing bounded JSON lines, including stdout draining for live runtimes with no Turn |
 | `stderr_tail` | A bounded tail of a process's stderr, with agent endpoint credentials removed |
-| `connection_owner` | Whether a named process holds a loopback TCP connection, for the agent endpoint's origin check |
+| `connection_owner` | Whether a named process, or one below it in a bounded walk, holds a loopback TCP connection, for the agent endpoint's origin check |
 | `process_usage` | One pass over this user's processes reading CPU time and physical footprint of those in owned coalitions, the app's own processes, an owned record's coalition and the power state that paces sampling |
 | `provider_installation` | Which installer owns a provider's executable |
 | `sign_in` | Running a sign-in command as an owned job until it exits, is canceled or times out |
@@ -555,10 +564,10 @@ its public entry and the modules listed after it.
 
 | Module | Owns |
 | --- | --- |
-| `lib.rs` | `AgentCallHandler`, the one place each request's credential and call go |
+| `lib.rs` | `AgentCallHandler`, the one place each request's credential and call go, with the introduction sent on `initialize` and what else waits for the caller |
 | `listener` | `AgentEndpoint`: binding `127.0.0.1` on an OS-chosen port, serving, and closing with every open connection |
 | `request_checks` | `Host`, `Origin`, path, method and body-size refusals, the bearer credential and the `401` |
-| `mcp_protocol` | JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`, notifications, and the tool definitions |
+| `mcp_protocol` | JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`, notifications, and the definitions of the eleven tools |
 
 **`sphyrna-acp`** (the Agent Client Protocol client; no agent's names)
 
@@ -606,6 +615,7 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | `PeerCommand`, the commands sent to a scripted peer |
+| `agent_endpoint` | A scripted peer's real HTTP MCP call to the agent endpoint with the header it was given |
 | `process` | `ProcessProvider`, a provider that runs a peer process |
 | `liveness` | Shared process-liveness probes for test assertions |
 | `bin/sphyrna-fake-provider` | The scripted fake provider |
@@ -638,7 +648,7 @@ values; the engine owns observation, commit and execution.
 
 | Module | Owns |
 | --- | --- |
-| `agent_endpoint` | Binding the agent endpoint as the engine starts, answering it through `Engine::agent_call`, closing it when Quit begins |
+| `agent_endpoint` | Binding the agent endpoint as the engine starts, its gate and answers through `Engine::accept_agent_credential` and `Engine::agent_call`, closing it when Quit begins, and logging a failed bind or serve |
 | `main.rs` | Starting the engine, the Tauri commands the renderer calls, and quit with its stop limit |
 | `named_provider` | Creating a Codex or Claude provider from a provider profile |
 | `background_worker` | Running blocking command work; a failed worker returns the command's fixed text, never panic or cancellation text |

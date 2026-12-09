@@ -90,10 +90,12 @@ The composer follows the Session continuation state.
 When an attachment opens, `thread/start`, or the cold `thread/resume` that
 opens it, carries the app's [agent endpoint](session-delegation.md#agent-endpoint)
 in its per-thread `config` under the one key `mcp_servers.bytebite-code`: `url`,
-`http_headers.Authorization` with the attachment's own credential, and
+`http_headers.Authorization` with the attachment's own credential,
 `default_tools_approval_mode = "approve"`, so the app's tools run without a
 Request in Read only, Accept edits and Full access (verified live on
-2026-12-07). The user's own servers stay. A reused attachment sends nothing
+2026-12-07), and `tool_timeout_sec = 300`, so a waiting call (`wait`,
+`task_wait`, a waiting `delegate`), which the endpoint holds at most 280 s
+for Codex, is not cut by Codex's own default. The user's own servers stay. A reused attachment sends nothing
 new; the bare `thread/resume` that reads settings keeps the loaded thread's
 server. The title thread gets none. The adapter names the app-server process
 as the credential's origin before sending it, and removes anything shaped like

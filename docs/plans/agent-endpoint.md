@@ -251,6 +251,20 @@ Nothing here opens a window.
 6. **Docs.** Architecture crate table and module maps, the provider specs'
    Interface sections (they now say `mcpServers: []` and list no endpoint),
    the glossary term for the endpoint, the spec set to `agreed`.
+   Done on 2026-12-09, docs only, each line checked against the source.
+   The [architecture](../architecture.md) engine map gains the delegation
+   and message modules (`agent_session_start`, `agent_messages`,
+   `agent_delegate`, `agent_tasks`, `agent_task_requests`,
+   `agent_task_wait`, `agent_pending`, `agent_introduction`,
+   `delegated_tasks`, `delegated_children`, `child_request_notices`,
+   `delivery_push`, `subagents`); the gate, the descendant walk and the
+   eleven tools are named; the engine's `sphyrna-runtime` edge also serves
+   the resource readout, and the host registers OpenCode too. The four
+   provider specs already carried the endpoint (none still said
+   `mcpServers: []`); each gains its waiting-call length, and Antigravity
+   the introduction sent on `session/new`. The glossary gains Agent
+   endpoint; Agent message is no longer Proposed. The
+   [spec](../specs/session-delegation.md) was already `agreed`.
 
 ## Risks
 
@@ -490,4 +504,4 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-Slice 5, live evidence through the headless engine driver.
+Slice 5, live evidence through the headless engine driver; slice 6 is done.

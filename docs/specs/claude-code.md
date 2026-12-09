@@ -41,7 +41,11 @@ non-interactive mode with newline-delimited JSON on stdin and stdout:
   The credential is never an argument, an environment value or a file, the
   adapter scrubs it from everything Claude Code prints, and control replies
   are never logged whole. In Plan mode Claude Code asks for the endpoint's
-  tools despite the rule, and the adapter allows exactly those itself.
+  tools despite the rule, and the adapter allows exactly those itself;
+- `--settings` setting `MCP_TOOL_TIMEOUT` to 300 s (with
+  `CLAUDE_CODE_ENABLE_TODO_TOOLS`), since Claude Code ends a call to an HTTP
+  server after 60 s by default and the endpoint holds a waiting call
+  (`wait`, `task_wait`, a waiting `delegate`) up to 240 s for Claude Code.
 
 Each launch first sends an `initialize` control request and verifies the reply
 before the first user message is written. A ready attachment serves compatible

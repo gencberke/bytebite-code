@@ -289,6 +289,9 @@ tools as the other providers' do
 - **End.** The credential ends with the attachment, including a Stop that
   closes the process while children work (D-76): the closing process is
   refused at once, and the next Turn's `session/load` carries a new one.
+- **Call length.** OpenCode held a 240-second call open (observed live), so
+  the endpoint holds a waiting call (`wait`, `task_wait`, a waiting
+  `delegate`) at most 240 s for an OpenCode Session.
 - **Credential text** that OpenCode echoes in a reply, an error or its
   stderr is removed by the shared ACP client and stderr tail before it
   becomes an event or saved detail.

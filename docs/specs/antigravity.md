@@ -60,7 +60,10 @@ workspace. Every launch:
    replacement runtime; `mcpServers` holds the app's
    [agent endpoint](session-delegation.md#agent-endpoint) as an HTTP server
    with the attachment's credential header when the endpoint is running, and
-   is empty otherwise;
+   is empty otherwise; a `session/new` with the endpoint also carries the
+   app's [introduction](session-delegation.md#what-an-agent-is-told-about-where-it-runs)
+   as `_meta.antigravity.systemPrompt.append`, since Antigravity does not read
+   the server's `instructions`;
 4. applies the Turn's model, thinking level and mode with
    `session/set_config_option`, and waits for each reply to report the
    requested value before the prompt is written.
@@ -69,6 +72,8 @@ The user's normal Antigravity setup (skills, MCP servers, settings) is loaded.
 A permission request for one of the endpoint's own tools
 (`mcp_bytebite-code_<tool>`) is allowed once without a Request in every mode,
 and the adapter scrubs the credential from everything the agent prints.
+Antigravity ends a tool call after 3 minutes, so the endpoint holds a
+waiting call (`wait`, `task_wait`, a waiting `delegate`) at most 170 s.
 The adapter passes no `--dangerously-skip-permissions` flag.
 
 A ready runtime serves compatible Turns of the same Session under the

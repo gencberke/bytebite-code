@@ -98,6 +98,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 
 | Term | Meaning |
 | ---- | ------- |
+| Agent endpoint | The app's one local MCP server, `bytebite-code`, through which an agent in a Session calls the app's tools (`start_session`, `send_message`, `delegate` and the rest) on every provider. Each attachment gets its own Session credential, and the endpoint takes the calling Session from it alone. [Session delegation](specs/session-delegation.md#agent-endpoint) (D-72); T3 Code: orchestrator MCP server. |
 | Bot | A proposed persistent agent with its own role and history, able to remember previous work, perform tasks such as research and review, use the computer, and be active or idle. Sessions can mention bots by name and communicate with them; bots can communicate with sessions and create sessions. Detailed lifecycle and design remain open; “Bot” is a provisional name. |
 
 ## Work history
@@ -122,7 +123,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Child      | A subagent as its parent Session records it: title, state, progress, result and its own activity, under the Turn that launched it, shown there as one compact line that opens its detail in the side panel's Subagents tab. Provider-native or delegated ([provider subagents](specs/provider-subagents.md); T3 Code: subagent node). |
 | Delegated task | Work an agent hands to a child Session through the app's `delegate` tool: a brief, a child Session on a chosen provider and model, and an outcome owed once to the parent's agent, which follows and cancels it with `task_status` and `task_cancel`. Only a Session the user started delegates. [Session delegation](specs/session-delegation.md); T3 Code: app-owned subagent task. |
 | Result delivery | The single transfer of a settled delegated task's outcome to its parent's agent: queued as a delivery Turn (steered into a working Turn later), acknowledged by a `task_status` read, or disposed. [Session delegation](specs/session-delegation.md#result-delivery). |
-| Agent message | Proposed. A message one Session's agent sends to another Session through `send_message`; the recipient shows its sender. [Session delegation](specs/session-delegation.md#messages-between-sessions). T3 Code: thread send. |
+| Agent message | A message one Session's agent sends to any Session, its own included, through `send_message`; the recipient's history or queue records which Session sent it. [Session delegation](specs/session-delegation.md#messages-between-sessions). T3 Code: thread send. |
 
 ## Journey development
 
