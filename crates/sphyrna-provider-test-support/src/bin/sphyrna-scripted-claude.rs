@@ -1841,6 +1841,16 @@ impl Peer {
                             control_response(id, json!({"output":output,"total_bytes":size}))?;
                         }
                     }
+                    // The app reads a finished child's final output as it does a background
+                    // command's; without an answer here the peer exited and lost what came next.
+                    Some("get_task_output") if self.scenario == Scenario::Subagents => {
+                        let output = match frame["request"]["task_id"].as_str() {
+                            Some("task-a") => "The reader stops at line 88.",
+                            Some("task-b") => "Two pause tests are flaky.",
+                            _ => return Err("output read for an unknown child task".into()),
+                        };
+                        control_response(id, json!({"output":output,"total_bytes":output.len()}))?;
+                    }
                     Some("stop_task") if self.directory.join("background-tasks").exists() => {
                         assert_eq!(frame["request"]["task_id"], "background-1");
                         self.turn_wire(json!({"event":"task-stop","id":id}))?;

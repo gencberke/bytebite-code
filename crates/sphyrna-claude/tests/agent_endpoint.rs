@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
-use sphyrna_contracts::{Command, InteractionMode, TurnStatus, WorkModes};
+use sphyrna_contracts::{Command, InteractionMode, RequestStatus, TurnStatus, WorkModes};
 use sphyrna_engine::{AcceptedCredential, Engine};
 use std::{net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
@@ -451,6 +451,8 @@ async fn a_credential_claude_echoes_never_reaches_history_or_failure_detail() {
 /// In Plan, a background child of an earlier Turn asking for the app's tool
 /// before the next Turn's `init` is not allowed by the adapter: that Turn's
 /// mode and workspace are not verified yet (GEN-300, outside review item 7).
+/// The Request expires with that Turn, and Claude is told so: the child gets a
+/// denial and waits on nothing.
 #[tokio::test]
 async fn plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified() {
     let fixture = Fixture::scripted("subagents");
@@ -476,19 +478,26 @@ async fn plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified()
     // Turn 2: the background child asks for the app's tool before `init`.
     fixture.follow(&session, "next");
     fixture.settled(&session, 1, SCRIPTED).await;
+    // The Turn's end denies it to Claude; an answer that never comes is a failure,
+    // not a pass (it once was: the scripted peer had exited before reading it).
+    wait(SCRIPTED, || {
+        !fixture.journal("child-agent-tool.jsonl").is_empty()
+    })
+    .await;
     let answers: Vec<_> = fixture
         .journal("child-agent-tool.jsonl")
         .into_iter()
         .map(|response| response["response"]["behavior"].clone())
         .collect();
-    assert!(!answers.contains(&json!("allow")), "{answers:?}");
-    // It was shown as a normal approval of the child's instead.
+    assert_eq!(answers, [json!("deny")]);
+    // It was shown as a normal approval of the child's instead, and expired with the Turn.
     let detail = fixture.engine.detail(&session).unwrap().session;
     assert!(
         detail.requests.iter().any(|request| request
             .title
             .contains("mcp__bytebite-code__capabilities")
-            && request.child_item_id.is_some()),
+            && request.child_item_id.is_some()
+            && request.status == RequestStatus::Expired),
         "{:?}",
         detail.requests
     );

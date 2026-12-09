@@ -471,10 +471,20 @@ Session, durable, with `replayed`.
 - **Open findings:** a live credential refused for its origin is not logged,
   because the only endpoint kind in the local error log describes a bind
   failure that relaunching fixes; logging it needs a new local error kind,
-  the lead's call. Seen while testing item 7: a background child's request
-  that opens before the next Turn's `init` becomes a Request that expires
-  when that Turn ends, and the scripted Claude received no denial for it
-  within two seconds; not investigated.
+  the lead's call.
+- **Resolved (2026-12-09):** seen while testing item 7, a background child's
+  request that opens before the next Turn's `init` became a Request that
+  expired when that Turn ended, and the scripted Claude received no denial.
+  The adapter behaves as specified: it holds the request as the child's,
+  and the Turn's end denies it to Claude ("The parent Turn ended before this
+  request was answered") while the engine expires the Request, so neither the
+  user nor Claude is left waiting. The denial was lost because the scripted
+  Claude's `subagents` scenario had no answer for the engine's read of the
+  finished child's final output (`get_task_output` for `task-b`) and exited,
+  so the denial met a closed pipe and the test passed on an empty journal.
+  The scripted peer now answers that read, and
+  `plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified`
+  waits for the denial and checks the Request expired.
 
 ## Next step
 
