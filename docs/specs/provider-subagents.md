@@ -334,7 +334,12 @@ governs appearance; the owner settled the flow on 2026-12-06:
 - **Badge colors:** the green dot is for a completed child only. A stopped,
   ended-unreported or lost child has a neutral dot; its label stays `done`.
 - **Group header mark:** a group's header carries its children's harness mark,
-  not the robot glyph.
+  not the robot glyph. Since 2026-12-09 (owner) it stacks one mark per child,
+  up to five: the first child's in front with the group's state badge, each
+  next one behind it with only its left edge showing (`stack-cutout`).
+- **Line height** (owner, 2026-12-09): a subagent's line, a group's header and
+  a child's end line are one step taller than a transcript line
+  (`control-md`), so a child reads apart from the tool calls around it.
 - **No separate Stop:** the owner asked to remove the separate Stop and make it
   work as in the providers' native agents. A subagent has no Stop in the timeline, the Subagents tab or the
   popover, background-carried children included; it stops through its parent's

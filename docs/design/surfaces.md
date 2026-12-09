@@ -86,7 +86,8 @@ it opens the side panel's single Subagents tab on its detail (brief, work,
 result, what its provider does not report; no Stop of its own, as in the
 providers' apps), with Back to the
 `Active · N` / `Done · N` list. Children launched together share one header
-with their counts; a child that outlives its Turn stays in view under the
+with their counts and a stack of their marks, up to five; subagent lines
+stand a step taller than transcript lines; a child that outlives its Turn stays in view under the
 folded Turn as a subagent line, never as a background task. The Session
 popover counts the subagents next to Changes and opens the tab; one running
 after its Turn lights the popover trigger. A child's

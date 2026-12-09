@@ -33,6 +33,15 @@ import { useFold } from './timeline-detail'
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 
 /**
+ * A subagent's line stands a step taller than a transcript line (owner, 2026-12-09), so a child
+ * reads apart from the tool calls around it and is an easier target.
+ */
+const lineClass = 'min-h-control-md'
+
+/** The most marks a group's header stacks: one per child, up to five (owner, 2026-12-09). */
+const STACKED_MARKS = 5
+
+/**
  * The leading subagent icon (GEN-308): the provider's monochrome harness mark (RobotIcon where
  * there is none) with a small state badge at its bottom-right corner, cut out of the mark so it
  * reads on any surface. Completed is green; a child that stopped, ended unreported or was lost
@@ -248,7 +257,8 @@ export function ChildWorkRow({
         data-current={selected || undefined}
         onClick={onSelect}
         className={cn(
-          'group/child min-h-control-sm min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
+          'group/child min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
+          lineClass,
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
@@ -292,6 +302,29 @@ function groupBadge(children: Pick<ChildWorkView, 'state'>[]): ChildWorkBadge {
 }
 
 /**
+ * A group's header mark (owner, 2026-12-09): one harness mark per child, up to five, the first
+ * child's in front with the group's state badge and each next one behind it, only its left edge
+ * showing, so the header says how many ran and on which providers.
+ */
+export function ChildWorkStack({ marks, state }: { marks: ReactNode[]; state: ChildWorkBadge }) {
+  const [front, ...behind] = marks.slice(0, STACKED_MARKS)
+  return (
+    <span data-slot="child-work-stack" data-count={behind.length + 1} className="flex shrink-0 items-center">
+      {[...behind].reverse().map((mark, index) => (
+        <span
+          key={index}
+          aria-hidden="true"
+          className="stack-cutout -mr-2 flex size-4 shrink-0 items-center justify-center"
+        >
+          {mark ?? <RobotIcon className="size-3.5 shrink-0" />}
+        </span>
+      ))}
+      <ChildWorkMark state={state} providerMark={front} />
+    </span>
+  )
+}
+
+/**
  * Adjacent subagents launched together, under one header: "3 subagents" with 4-state counts,
  * each child a compact row on the rail below that opens in the right side panel on click.
  */
@@ -311,9 +344,8 @@ export function ChildWorkGroup({
   const badge = groupBadge(children)
   return (
     <div data-slot="child-work-group" className="flex flex-col">
-      <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)}>
-        {/* The group's children run on one provider: its harness mark (owner, 2026-12-06). */}
-        <ChildWorkMark state={badge} providerMark={items[0]?.providerMark} />
+      <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)} className={lineClass}>
+        <ChildWorkStack marks={items.map((item) => item.providerMark)} state={badge} />
         <span className={cn('shrink-0', live && 'text-chat-foreground')}>{childWorkGroupSummary(children)}</span>
         {counts ? <span className="min-w-0 truncate text-xs">· {counts}</span> : null}
       </DisclosureRow>
@@ -384,7 +416,8 @@ export function ChildWorkEndLine({
         data-current={selected || undefined}
         onClick={onSelect}
         className={cn(
-          'group/child min-h-control-sm min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
+          'group/child min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
+          lineClass,
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >

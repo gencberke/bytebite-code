@@ -849,6 +849,14 @@
   mask-image: radial-gradient(circle at calc(100% - 1px) calc(100% - 1px), transparent 5px, #000 5.5px);
 }
 
+/*
+ * A mark behind the next one in a subagent group's stack: the mark in front, 8px to its right,
+ * is cut out of it with a 1px gap, so only its left edge shows, on any surface.
+ */
+@utility stack-cutout {
+  mask-image: radial-gradient(circle at calc(50% + 8px) 50%, transparent 9px, #000 9.5px);
+}
+
 /* Hover, focus, pressed and disabled feedback of any interactive element. */
 @utility transition-control {
   transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, scale;
