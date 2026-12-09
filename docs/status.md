@@ -26,6 +26,11 @@ Use the affected revision and its issue when comparing a changed surface.
 - M2 was delivered as 0.2.16 on 2026-12-09: the signed package built from
   `ca9de4cd` (tag `v0.2.16`) is installed as `/Applications/ByteBite Code.app`,
   and the owner's store moved from schema 12 to 16 with its Sessions kept.
+  The same day the owner had `c4ff0122` installed over it, still numbered
+  0.2.16 by the owner's word (no new version): children delegated one after
+  another share one group, whose header stacks their marks, and subagent
+  lines stand a step taller. The app and store before it are in
+  `ByteBite Code Backups/pre-0.2.16-grouping-20261209-182602`.
   On the release tree `pnpm check --quick` passed 15 of 15
   (`artifacts/check/latest-quick.json`); the full check's native run on
   `9d766839`, one test line earlier, left only the two cases that need a
