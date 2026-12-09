@@ -510,6 +510,29 @@ windows: run only the named ones, after saying so.
    subagent, with Stop while it runs. They also settle the live unknowns in
    P4. None was run for this plan.
 
+   State on 2026-12-09, read from `tests/native`: one scripted native case
+   is built, `opencode` in `ui-parity.mjs` (`openCodeStates` in
+   `opencode-app.mjs`, the peer's `subagent-stop` scenario). It chooses
+   OpenCode, checks the model picker and that Full access is the one mode
+   with no Plan, sends a Turn whose subagent is shown working, Stops it
+   (the Turn ends Interrupted, the process is closed with no
+   `session/cancel`, the subagent shows done), sends a follow-up that loads
+   the conversation in a new process and completes, and shows the
+   Providers row, with four design pairs. The lead ran `--ui-parity --case
+   opencode` on 2026-12-09 at `364b0137`: passed. Against OC1–OC5:
+   - OC5 is built in part: the subagent is shown and stopped, but no case
+     opens its detail.
+   - OC2 (a question answered on one card) is not built.
+   - OC1 (an edit approval answered Allow once), OC3 (Stop during an
+     approval) and OC4 (a denial ending the Turn) are not built, and since
+     D-76 do not occur as written: in Full access, OpenCode's only mode,
+     the adapter answers every request that offers Allow once itself, as
+     every observed request does, so no approval card reaches the user
+     (only a request without that option would be shown, which the peer
+     does not script). Stop with a question pending is covered only by the engine
+     case `stop_during_a_question_cancels_its_request_without_an_answer`.
+   No native case was added in this pass; the gap stays open here.
+
 ### Scripted peer cases (`sphyrna-scripted-opencode`)
 
 As Antigravity's, plus OpenCode's own: fragmented lines; number request ids;
@@ -877,8 +900,9 @@ and slice 5 followed with Turn usage and the Stop fix, and slice 4b with
 OpenCode's subagents. The owner's D-76 (Full access only, Stop ending
 children, background children holding the runtime, a dimmer mark) followed
 the same day. Slice 6, the slash menu's list, and slice 7, the agent
-endpoint, followed. Next: slice 8's remaining capability answers and slice
-9's native cases, then review.
+endpoint, followed. Slice 8's capability answers were completed on
+2026-12-09. Next: slice 9's missing native cases (see its state), then
+review.
 Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 
