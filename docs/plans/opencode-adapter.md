@@ -464,6 +464,37 @@ windows: run only the named ones, after saying so.
 
    Usage-limit resume needs no words on screen (decision B): the specs
    record that Resume is not offered for OpenCode Sessions.
+
+   Done on 2026-12-09. Each answer is now in its owning spec and in the
+   [OpenCode spec](../specs/opencode.md#capabilities)'s capability table,
+   checked against the source:
+   - Worktrees: written into
+     [session worktrees](../specs/session-worktrees.md#invariants)
+     (invariant 9). New case
+     `a_session_in_a_new_worktree_runs_opencode_in_the_worktree` in
+     `sphyrna-opencode::engine_sessions`: a Project in Git, a new worktree
+     from `main`, one Turn on the scripted peer; `opencode acp` is started
+     in the worktree (its folder recorded by the test's wrapper), and
+     `session/new` names it as `cwd`, not the Project's folder. Passed
+     through the engine runner, and failed with the engine's
+     `launch.workspace = workspace` in `session_worktrees.rs` removed
+     (the process then started in the Project's folder); restored.
+   - Notifications: a line in [notifications](../specs/notifications.md#invariants)
+     that the rules read no provider (the desktop rules name none), and
+     that OpenCode, which reports no Turn limit (`limit: None` in
+     `turn.rs`), notifies a quota error as a failure.
+   - Usage-limit resume: already in
+     [limit recovery](../specs/limit-recovery.md) (OpenCode paragraph);
+     the adapter sets no Turn limit.
+   - Slash menu and subagents: already in [slash menu](../specs/slash-menu.md)
+     and [provider subagents](../specs/provider-subagents.md) (slices 6
+     and 4b).
+   - Activity, archive, window close: one line each in
+     [activity view](../specs/activity-view.md#invariants),
+     [archive](../specs/session-archive.md#invariants) and
+     [window close](../specs/window-close-and-quit.md#invariants); their
+     code names no provider except the card's mark, which maps OpenCode.
+   Not run: a native notification check (optional in the table).
 9. **Native and live acceptance.** Live OL1–OL5 ran with slice 4 through the
    engine on 2026-12-07 (spec, Acceptance scenarios); OL6 ran with slice 4b
    the same day.

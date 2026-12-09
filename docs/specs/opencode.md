@@ -104,6 +104,12 @@ OpenCode's shared background service during a Turn.
 | Fork | later | Advertised in `initialize`; not tried. Belongs to [Session fork](session-fork.md) |
 | Subagents | yes (owner, 2026-12-06) | OpenCode delegates to child sessions, which run in the background. Their updates reach the client as described in [Subagents](#subagents) (observed with 2.4.5, live OL6, 2026-12-07). Shown as [provider subagents](provider-subagents.md) shows them for the other providers |
 | Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
+| Worktrees | yes, provider-neutral | `opencode acp` starts in the Session's worktree and opens its conversation there ([session worktrees](session-worktrees.md); scripted `engine_sessions` case, GEN-302 slice 8) |
+| Notifications | yes, provider-neutral | Driven by Requests and Turn ends ([notifications](notifications.md)); a quota error notifies as a failure, since none is a usage limit |
+| Resume after a usage limit | no | No quota error is classified as a limit, so Resume is not offered ([limit recovery](limit-recovery.md), decision 9) |
+| Slash menu | yes (slice 6) | OpenCode's commands, `compact` and Skills, all as command rows ([slash menu](slash-menu.md)) |
+| Activity, archive, window close and Quit | yes, provider-neutral | Nothing in them depends on the provider ([activity view](activity-view.md), [archive](session-archive.md), [window close](window-close-and-quit.md)) |
+| The app's agent endpoint and delegation | yes (slice 7) | See [Agent endpoint](#agent-endpoint) |
 
 ## Runtime modes
 

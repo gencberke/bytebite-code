@@ -56,9 +56,10 @@ impl Fixture {
             });
         let executable = control.join("opencode");
         let script = format!(
-            "#!/bin/sh\nexport SPHYRNA_OPENCODE_SCENARIO={scenario}\nexport SPHYRNA_OPENCODE_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+            "#!/bin/sh\nexport SPHYRNA_OPENCODE_SCENARIO={scenario}\nexport SPHYRNA_OPENCODE_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nprintf '%s\\t%s\\n' \"$(pwd -P)\" \"$*\" >> {}\nexec {} \"$@\"\n",
             quote(&control),
             quote(&control.join("launches")),
+            quote(&control.join("launch-folders")),
             quote(&peer)
         );
         fs::write(&executable, script).unwrap();
@@ -82,6 +83,30 @@ impl Fixture {
             registry,
             self.root.path().join("store"),
         )
+    }
+
+    /// The engine as the desktop opens it, which can make worktrees, with
+    /// no initial target.
+    fn open_with_worktrees(&self) -> Engine {
+        let registry = ProviderRegistry::new(
+            "opencode",
+            Arc::new(OpenCodeProvider::new(self.executable.clone())),
+        )
+        .unwrap();
+        Engine::open_with_managed_workspaces(
+            PathBuf::new(),
+            registry,
+            self.root.path().join("store"),
+        )
+    }
+
+    /// The folder each `opencode acp` process was started in, in order.
+    fn acp_folders(&self) -> Vec<PathBuf> {
+        fs::read_to_string(self.control.join("launch-folders"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.strip_suffix("\tacp").map(PathBuf::from))
+            .collect()
     }
 
     /// The frames the peer received from the app, in order.
@@ -1032,6 +1057,109 @@ async fn a_working_background_child_keeps_its_runtime_under_the_quiet_cap() {
     assert_eq!(child.state, SubagentState::Running, "{child:?}");
     assert!(running(pid), "the runtime carrying the child was closed");
     assert!(agent_tasks(&engine, &lingering)[0].state.is_live());
+    engine.shutdown().await;
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = std::process::Command::new("git")
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// GEN-302 slice 8: worktrees need nothing of the provider (GEN-74). An
+/// OpenCode Session started in a new worktree of its Project runs `opencode
+/// acp` in the worktree and opens its conversation there, never in the
+/// Project's own folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_in_a_new_worktree_runs_opencode_in_the_worktree() {
+    let fixture = Fixture::new("text");
+    let project_root = fixture.workspace.canonicalize().unwrap();
+    git(&project_root, &["init", "--quiet", "--initial-branch=main"]);
+    fs::write(project_root.join("notes.md"), "base\n").unwrap();
+    git(&project_root, &["add", "-A"]);
+    git(&project_root, &["commit", "--quiet", "-m", "base"]);
+    let engine = fixture.open_with_worktrees();
+    engine.start_provider_checks();
+    let project = engine.dispatch(Command::AddProject {
+        command_id: "add".into(),
+        folder: project_root.to_string_lossy().into_owned(),
+    });
+    assert!(project.accepted, "{project:?}");
+    let configured = engine.dispatch(Command::Configure {
+        command_id: "configure".into(),
+        workspace: String::new(),
+        project_id: project.project_id,
+        model: Some(FREE_MODEL.into()),
+        effort: None,
+    });
+    assert!(configured.accepted, "{configured:?}");
+    wait(|| {
+        engine
+            .snapshot()
+            .draft
+            .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
+    })
+    .await;
+    let revision = engine.snapshot().draft.unwrap().work_mode_revision;
+    let chosen = engine.dispatch(Command::ChooseDraftWorkspace {
+        command_id: "choose".into(),
+        choice: sphyrna_contracts::WorkspaceChoice::NewWorktree {
+            base: "main".into(),
+        },
+        expected_draft_revision: revision,
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    // The choice is a new draft revision, which the first message names.
+    let revision = engine.snapshot().draft.unwrap().work_mode_revision;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first message".into(),
+        expected_draft_revision: Some(revision),
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    wait_turn(&engine, &session, 1).await;
+    assert_completed(&engine, &session, 0);
+
+    let summary = engine.read_session_control(&session).unwrap().summary;
+    let binding = summary.worktree.expect("the Session is bound to a worktree");
+    assert_eq!(binding.state, sphyrna_contracts::SessionWorktreeState::Ready);
+    let worktree = PathBuf::from(&binding.path).canonicalize().unwrap();
+    assert_ne!(worktree, project_root);
+    assert_eq!(summary.workspace, binding.path);
+    // The process runs in the worktree, not in the Project's folder.
+    assert_eq!(fixture.acp_folders(), [worktree.clone()]);
+    // And OpenCode opens its conversation there.
+    let opened = fixture
+        .received()
+        .into_iter()
+        .find(|frame| frame["method"] == "session/new")
+        .expect("the Turn opens a conversation");
+    assert_eq!(
+        PathBuf::from(opened["params"]["cwd"].as_str().unwrap())
+            .canonicalize()
+            .unwrap(),
+        worktree
+    );
     engine.shutdown().await;
 }
 

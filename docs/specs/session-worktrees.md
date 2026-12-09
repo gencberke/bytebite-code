@@ -145,7 +145,10 @@ keeps it.
    sharing one worktree follow D-30 as amended and the
    [shared working tree rules](turn-changes.md#shared-working-trees-and-background-work).
 9. Worktree creation and removal need no provider capability; every provider
-   only receives the Session workspace as its working folder.
+   only receives the Session workspace as its working folder. OpenCode
+   included: `opencode acp` starts in the worktree and opens its
+   conversation there, never in the Project's folder (GEN-302 slice 8,
+   `sphyrna-opencode::engine_sessions`).
 
 ## Failure modes
 

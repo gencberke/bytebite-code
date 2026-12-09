@@ -37,7 +37,7 @@ The application owns one saved close preference, the engine and its runtime atta
 
 ## Invariants
 
-Closing Settings never terminates a Session: Settings is a view inside the one window, and the decision applies only when the last window closes. Reopen creates zero new provider processes for already running work. Quit closes both quiet and active runtimes, preserves completed history, expires live Requests and holds queued messages. A deliberate shutdown must not offer automatic restart of work the user stopped.
+Closing Settings never terminates a Session: Settings is a view inside the one window, and the decision applies only when the last window closes. Reopen creates zero new provider processes for already running work. Quit closes both quiet and active runtimes, preserves completed history, expires live Requests and holds queued messages. A deliberate shutdown must not offer automatic restart of work the user stopped. Nothing here depends on the provider: every provider's runtimes, OpenCode's included, close the same way (GEN-302 slice 8).
 
 ## Failure modes
 

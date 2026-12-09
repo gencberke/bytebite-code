@@ -34,7 +34,7 @@ Set sidebar view(view), set Activity order(order), open Session(id). Read sessio
 
 ## Invariants
 
-A nonarchived Session appears once, including a projectless or pinned Session. Empty sections disappear; Activity with no Sessions shows no headings. A layout switch, reorder or background update never marks a Session read. Project order, pin and fold preferences survive round trips: folded Projects stay folded while Activity shows. For equal times use a stable Session ID tie-break.
+A nonarchived Session appears once, including a projectless or pinned Session. Empty sections disappear; Activity with no Sessions shows no headings. A layout switch, reorder or background update never marks a Session read. Project order, pin and fold preferences survive round trips: folded Projects stay folded while Activity shows. For equal times use a stable Session ID tie-break. Sections and order read only the Session's summary, so every provider, OpenCode included, is listed the same way; the card names the provider by its mark (GEN-302 slice 8).
 
 ## Failure modes
 

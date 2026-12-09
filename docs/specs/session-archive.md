@@ -122,7 +122,7 @@ Pending composites, not yet approved: `session-list/session-archive`
 
 ## Invariants
 
-Archive and restore are idempotent across restart. Preserve Project, pin, provider continuation, messages, attachments and workspace files. A race with Send commits either work on a visible Session or archive with Send refused: a Send that was checking its provider while the archive committed is refused when it revalidates. No intermediate state accepts hidden work.
+Archive and restore are idempotent across restart. Preserve Project, pin, provider continuation, messages, attachments and workspace files. A race with Send commits either work on a visible Session or archive with Send refused: a Send that was checking its provider while the archive committed is refused when it revalidates. No intermediate state accepts hidden work. Archive asks nothing of the provider beyond closing its quiet runtime, so it holds for every provider, OpenCode included (GEN-302 slice 8).
 
 ## Failure modes
 
