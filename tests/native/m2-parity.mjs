@@ -372,16 +372,25 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   }
 
   /** A private-store fault on one setting, as application-settings uses: the engine's write aborts. */
+  // The engine writes the same store, so wait out its lock, and add or drop both triggers in one
+  // transaction: a lock that cut the fault in half once left a trigger refusing the next launch's saves.
   const refuseSetting = (key) => {
-    const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'))
+    const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { timeout: 5000 })
     const name = key.replace(/\W/g, '_')
-    for (const when of ['INSERT', 'UPDATE'])
-      db.exec(`CREATE TRIGGER m2_refuse_${name}_${when} BEFORE ${when} ON settings
-        WHEN NEW.key = '${key}' BEGIN SELECT RAISE(ABORT, 'Settings write test failure'); END;`)
+    const triggers = (statement) => db.exec(`BEGIN IMMEDIATE; ${['INSERT', 'UPDATE'].map(statement).join(' ')} COMMIT;`)
+    try {
+      triggers(
+        (when) => `CREATE TRIGGER m2_refuse_${name}_${when} BEFORE ${when} ON settings
+          WHEN NEW.key = '${key}' BEGIN SELECT RAISE(ABORT, 'Settings write test failure'); END;`
+      )
+    } catch (error) {
+      db.close()
+      throw error
+    }
     return {
       stored: () => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null,
       release: () => {
-        for (const when of ['INSERT', 'UPDATE']) db.exec(`DROP TRIGGER IF EXISTS m2_refuse_${name}_${when}`)
+        triggers((when) => `DROP TRIGGER IF EXISTS m2_refuse_${name}_${when};`)
         db.close()
       }
     }
@@ -458,10 +467,10 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await browser().$('section[aria-label="ledger-api"] button[aria-expanded="true"]').click()
   const projectsBefore = await sidebar()
   observed.activity.projectsBefore = projectsBefore
+  const unread = { ...baseline.unread }
   /** Rows a folded Project hides are left out of the comparison. */
   const unreadKept = (state) =>
-    Object.entries(state.unread).every(([id, unread]) => baseline.unread[id] === unread) &&
-    Object.keys(state.unread).length > 0
+    Object.entries(state.unread).every(([id, value]) => unread[id] === value) && Object.keys(state.unread).length > 0
 
   await shortcut('2', true)
   const attention = await sidebar()
@@ -476,12 +485,18 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'Attention shows Needs you, Working and Recent',
     attention.sections.map((entry) => entry.label)
   )
+  // The failed Session was open when its Turn failed, so it is read: a read failure is in Recent (GEN-290).
   expect(
-    isDeepStrictEqual(section(attention, 'Needs you')?.sessions, [ids.failed, ids.approval]),
-    'Needs you lists the failed Turn before the pending approval',
+    isDeepStrictEqual(section(attention, 'Needs you')?.sessions, [ids.approval]) &&
+      section(attention, 'Needs you')?.count === '1',
+    'Needs you lists the pending approval with its count, and not the read failure',
     section(attention, 'Needs you')
   )
-  expect(section(attention, 'Needs you')?.count === '2', 'Needs you shows its count', section(attention, 'Needs you'))
+  expect(
+    section(attention, 'Recent')?.sessions.includes(ids.failed),
+    'a read failed Turn is listed in Recent',
+    section(attention, 'Recent')
+  )
   expect(
     isDeepStrictEqual(section(attention, 'Working')?.sessions, [ids.working]) &&
       section(attention, 'Working')?.count === '1',
@@ -524,6 +539,15 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'a project-view row shows no branch',
     baseline.text[ids.approval]
   )
+  // Marked unread, the failure needs the user again and ranks before the approval.
+  await dispatch(app, { kind: 'markSession', commandId: randomUUID(), sessionId: ids.failed, unread: true })
+  await observe('an unread failed Turn is listed in Needs you before the pending approval', async () => {
+    const needsYou = section(await sidebar(), 'Needs you')
+    return isDeepStrictEqual(needsYou?.sessions, [ids.failed, ids.approval]) && needsYou?.count === '2'
+  })
+  observed.activity.attentionUnreadFailure = await sidebar()
+  // From here on the failed Session is unread by that mark, not by a view change.
+  unread[ids.failed] = 'true'
   await capture('m2-activity-attention')
   // The view button's right-click marks the order in use.
   await openOrderMenu()
@@ -591,7 +615,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     lastActivity.sections
   )
   expect(listedOnce(lastActivity), 'every active Session appears once in Last activity', lastActivity.rows)
-  expect(isDeepStrictEqual(lastActivity.unread, baseline.unread), 'reordering marks nothing read', lastActivity.unread)
+  expect(isDeepStrictEqual(lastActivity.unread, unread), 'reordering marks nothing read', lastActivity.unread)
   expect(lastActivity.open === baseline.open, 'reordering keeps the selected Session', lastActivity.open)
   await capture('m2-activity-last')
 

@@ -46,4 +46,4 @@ R3 specifies an Activity layout beyond T3's Project grouping. Follow the card de
 
 ## Open questions
 
-How should the remaining states rank? Recommend errors, approvals, then unanswered questions, ordered newest first within each. Include manual-only limits with errors and running background tasks in Working. Default to Projects and use Attention on first entering Activity so unanswered work is easy to find. Proposed, built as the default. A Limited Session ranks with errors (GEN-72); a failed latest Turn stays in Needs you until the Session's next Turn, read or not.
+How should the remaining states rank? Recommend errors, approvals, then unanswered questions, ordered newest first within each. Include manual-only limits with errors and running background tasks in Working. Default to Projects and use Attention on first entering Activity so unanswered work is easy to find. Proposed, built as the default. A Limited Session ranks with errors (GEN-72); a failed latest Turn ranks with them while the Session is unread and is in Recent once read (GEN-290).

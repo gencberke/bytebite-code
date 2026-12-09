@@ -1375,13 +1375,15 @@ person.
 ([GEN-77](specs/activity-view.md)) and Session archive and restore
 ([GEN-45](specs/session-archive.md)) over one private store in four launches
 of the scripted Codex peer: a failed Turn, then settled, pinned, projectless,
-waiting-for-approval and working Sessions, ⌘1/⌘2, both Activity orders from
+waiting-for-approval and working Sessions, the read failure in Recent and,
+marked unread, in Needs you before the approval (GEN-290), ⌘1/⌘2, both Activity orders from
 the view button's right-click, a card's worktree from a worktree Project, the saved
 view across relaunch, Archive from the Session menu and its working-Turn
 refusal, automatic archive (7, 0, 91, 30 days), Open, Restore from the
 composer and the list, and archive state across relaunch. Refused saves come
 from a SQLite trigger on the private store, last in a launch because the fault
-latches. It writes `observations.json` and Target, or Pending fixture, beside
+latches; the triggers are added and dropped in one transaction that waits out
+the engine's lock. It writes `observations.json` and Target, or Pending fixture, beside
 Test app pairs in light and dark. A wrong behavior fails after the pairs are
 written; fixture states the scripted app cannot reach are listed with their
 reasons instead.
