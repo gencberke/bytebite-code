@@ -853,6 +853,42 @@ Questions A and B are decided (see
 
 ## Implementation review
 
+- **`Job::drop` audit (2026-12-09):** every place an uncleaned `Job` is
+  dropped was checked for a panic, a held async worker or a provider
+  process left running. No defect found; nothing changed but a test
+  (`an_uncleaned_job_cleans_up_wherever_it_is_dropped`, which fails if the
+  flavor check is removed). Verified:
+  - *Panic:* `block_in_place` panics only when the current runtime is
+    single-threaded (or a `LocalSet`, which nothing here uses). `Job::drop`
+    and `Cleaning::drop` call it only when the current handle is
+    multi-threaded; on that runtime's workers, its blocking threads and in
+    its `block_on` it runs the cleanup inline without panicking. The one
+    production `current_thread` runtime, the provider admission thread
+    (`begin_admission`), takes the inline arm.
+  - *Ordinary cancelled read:* a slash menu or model list read is a spawned
+    task, so its future is dropped at an await point on a worker of the
+    app's multi-threaded runtime, with no engine lock held (a `std` guard
+    cannot cross an await in a spawned task). The cleanup runs there while
+    `block_in_place` hands the worker's other tasks to a new thread, so
+    nothing else waits; the registry write takes the engine lock without
+    deadlock. A read cut during `cleanup_async` waits for its blocking
+    cleanup the same way.
+  - *Quit:* reads still running at `CATALOG_READ_GRACE` (2 s) are aborted
+    and their handles awaited; a handle resolves only after the dropped
+    future, and so the cleanup, has finished, so Quit waits for the process
+    to end (cleanup's own deadline is 2 s, plus a Claude exit grace).
+    Only if the host's 10 s `SHUTDOWN_LIMIT` passes first is the shutdown
+    future dropped: `AbortOnDrop` then only asks the reads to stop, and
+    `app.exit` can cut a cleanup short. Its runtime record is removed only
+    by a successful cleanup, so startup recovery reaps the process at the
+    next launch; that bounded case is accepted, not fixed.
+  - *Admission at Quit:* a version check cancelled mid-probe drops its
+    `Job` on the admission thread, which cleans up inline before
+    `finished` is signalled, so Quit's wait covers it. Cut during
+    `cleanup_async`, the cleanup finishes on its blocking thread after
+    `shutdown_background`, which Quit does not wait for; the probe's
+    processes are already stopped and killed by then in practice, and
+    any runtime record left is reaped at the next launch.
 - **Sixth outside review (2026-12-08,
   `artifacts/night-shift/gemini-review-6.md`, local), process, transport and
   adapter part:** fixed with a test that failed before each behaviour fix:
@@ -892,8 +928,9 @@ Questions A and B are decided (see
   task; the runtime forgets all but the 256 children that ended last. OL6
   live now stops the child's task between Turns and passed once (spec,
   Acceptance scenarios). Left: `Job::drop` on a `current_thread` runtime
-  still cleans up inline, since only tests run such a runtime and offloading
-  would let a drop return before its cleanup; the remaining model-option
+  still cleans up inline, since offloading would let a drop return before
+  its cleanup (the provider admission thread runs such a runtime too; see
+  the `Job::drop` audit below); the remaining model-option
   clones, since a learned change is rare and an unchanged report stays near
   2 ms (review 4). The delegated-task, archive and `queue_delivery` findings
   belong to GEN-69.

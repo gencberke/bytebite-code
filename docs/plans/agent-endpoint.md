@@ -374,9 +374,9 @@ Session, durable, with `replayed`.
   for an aborted slash-menu read, which is not contained: every uncleaned
   `Job` dropped in async code (cancelled attachments, adapter error paths,
   panics) would clean up later on a blocking thread instead of before the
-  drop returns, so it needs an audit of those paths and the Quit flow, or an
-  engine change that awaits the reads' `cleanup_async` within the catalog
-  grace before aborting. Left as decided by the lead: `subagent_working`
+  drop returns. That audit of those paths and the Quit flow is recorded in
+  the [OpenCode plan](opencode-adapter.md#implementation-review)
+  (2026-12-09): no defect, the cleanup stays where it is. Left as decided by the lead: `subagent_working`
   blocking archive (the comment in `session_archive.rs` claims no more than
   the behavior), `WORKTREE_STOP_WAIT` against the host's Quit limit, and the
   approval breadth and server name collision, now stated in the spec.

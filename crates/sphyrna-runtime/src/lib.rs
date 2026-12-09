@@ -1437,6 +1437,73 @@ mod mac {
             assert_cleanup_retried_off_worker(&registry).await;
         }
 
+        /// Counts removals, the last step of a cleanup.
+        #[derive(Default)]
+        struct CountsRemovals(std::sync::atomic::AtomicUsize);
+        impl RuntimeRegistry for CountsRemovals {
+            fn store(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove(&self, _: &str) -> Result<(), String> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        /// A Job dropped uncleaned, in every place the app drops one, cleans
+        /// up before the drop returns and never panics: on an async worker
+        /// (a cancelled read or a Quit that cut it), on a blocking thread, in a
+        /// `block_on` of the app's runtime, on the provider admission thread's
+        /// single-threaded runtime, and outside any runtime. `block_in_place`
+        /// panics only when the current runtime is single-threaded, so a wrong
+        /// flavor check fails here.
+        #[test]
+        fn an_uncleaned_job_cleans_up_wherever_it_is_dropped() {
+            let job = || {
+                let registry = Arc::new(CountsRemovals::default());
+                let mut job = Job::released();
+                job.cleaned = false;
+                job.target = "dev.bytebite.code.runtime.fixture".into();
+                job.registry = Some(registry.clone());
+                (job, registry)
+            };
+            let removed =
+                |registry: &CountsRemovals| registry.0.load(std::sync::atomic::Ordering::SeqCst);
+            let threaded = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .build()
+                .unwrap();
+            let (on_worker, registry) = job();
+            threaded
+                .block_on(threaded.spawn(async move {
+                    drop(on_worker);
+                    assert_eq!(removed(&registry), 1, "on an async worker");
+                }))
+                .unwrap();
+            let (on_blocking, registry) = job();
+            threaded
+                .block_on(threaded.spawn_blocking(move || {
+                    drop(on_blocking);
+                    assert_eq!(removed(&registry), 1, "on a blocking thread");
+                }))
+                .unwrap();
+            let (in_block_on, registry) = job();
+            let handle = threaded.handle().clone();
+            std::thread::spawn(move || handle.block_on(async move { drop(in_block_on) }))
+                .join()
+                .unwrap();
+            assert_eq!(removed(&registry), 1, "in a block_on of the app's runtime");
+            let single = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            let (on_single, registry) = job();
+            single.block_on(async move { drop(on_single) });
+            assert_eq!(removed(&registry), 1, "on a single-threaded runtime");
+            let (outside, registry) = job();
+            drop(outside);
+            assert_eq!(removed(&registry), 1, "outside any runtime");
+        }
+
         /// A registry whose removal, the engine lock in the app, waits until
         /// another task on the runtime answers it.
         #[derive(Default)]
