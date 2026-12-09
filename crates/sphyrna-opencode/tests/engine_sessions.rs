@@ -1141,8 +1141,13 @@ async fn a_session_in_a_new_worktree_runs_opencode_in_the_worktree() {
     assert_completed(&engine, &session, 0);
 
     let summary = engine.read_session_control(&session).unwrap().summary;
-    let binding = summary.worktree.expect("the Session is bound to a worktree");
-    assert_eq!(binding.state, sphyrna_contracts::SessionWorktreeState::Ready);
+    let binding = summary
+        .worktree
+        .expect("the Session is bound to a worktree");
+    assert_eq!(
+        binding.state,
+        sphyrna_contracts::SessionWorktreeState::Ready
+    );
     let worktree = PathBuf::from(&binding.path).canonicalize().unwrap();
     assert_ne!(worktree, project_root);
     assert_eq!(summary.workspace, binding.path);
