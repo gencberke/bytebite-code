@@ -7,7 +7,7 @@ progress, owner reviews and dependencies.
 ## Where things stand
 
 ByteBite Code is the shipping app name ([D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
-The repository version is 0.1.16. The consolidated app connects Codex,
+The repository version is 0.2.16. The consolidated app connects Codex,
 Claude Code and Antigravity Sessions, streaming, tools, permission choices,
 Stop, queues, durable history, restart and resume, Projects and managed
 workspaces.

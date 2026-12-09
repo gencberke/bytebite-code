@@ -3670,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-acp"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "base64 0.22.1",
  "serde_json",
@@ -3682,7 +3682,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-agent-endpoint"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3696,7 +3696,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-antigravity"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -3713,7 +3713,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-checkpoint"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "libc",
  "rustix",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-claude"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3744,7 +3744,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-codex"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3767,7 +3767,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-contracts"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "serde",
  "serde_json",
@@ -3776,7 +3776,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-desktop"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "block2",
@@ -3806,7 +3806,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-engine"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-opencode"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "rusqlite",
@@ -3852,7 +3852,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-provider"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "serde",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-provider-test-support"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "serde",
@@ -3876,14 +3876,14 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-queue"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "sphyrna-contracts",
 ]
 
 [[package]]
 name = "sphyrna-runtime"
-version = "0.1.16"
+version = "0.2.16"
 dependencies = [
  "async-trait",
  "libc",
