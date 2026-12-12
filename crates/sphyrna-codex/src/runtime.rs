@@ -304,6 +304,22 @@ impl Runtime {
         if actual_id.is_some() {
             message["id"] = json!(id);
         }
+        // Both the provider check and the independent limits probe read the
+        // account. Keep the RPC outcome without copying account or quota data.
+        if direction == "in"
+            && matches!(
+                id.as_str(),
+                "sphyrna:account" | "sphyrna:usage-account" | "sphyrna:usage"
+            )
+        {
+            message = if let Some(error) = message.get("error") {
+                json!({"id":id,"error":{"code":error["code"].as_i64(),"message":"Provider account or usage read failed"}})
+            } else if id == "sphyrna:usage" {
+                json!({"id":id,"result":{"received":!message["result"].is_null()}})
+            } else {
+                json!({"id":id,"result":{"signedIn":!message["result"]["account"].is_null()}})
+            };
+        }
         if direction == "in"
             && (id == "sphyrna:config" || id.starts_with(crate::turn_run::SETTINGS_READ_PREFIX))
             && message.get("error").is_some()
@@ -318,9 +334,7 @@ impl Runtime {
             });
         }
         if direction == "in" && message.get("result").is_some() {
-            if id == "sphyrna:account" {
-                message["result"] = json!({"signedIn":!message["result"]["account"].is_null()});
-            } else if id == "sphyrna:config" {
+            if id == "sphyrna:config" {
                 let c = &message["result"]["config"];
                 message["result"] = json!({"approvalPolicy":c["approval_policy"],"reviewer":c["approvals_reviewer"],"sandbox":c["sandbox_mode"]});
             } else if id == "sphyrna:init" {

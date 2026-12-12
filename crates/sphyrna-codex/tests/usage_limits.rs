@@ -46,11 +46,9 @@ fn fixture(root: &Path, scenario: &str) -> (Engine, PathBuf) {
     )
     .unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let engine = Engine::open(
-        workspace,
-        Arc::new(CodexProvider::new(executable)),
-        root.join("store"),
-    );
+    let mut provider = CodexProvider::new(executable);
+    provider.trace_dir = Some(root.join("trace"));
+    let engine = Engine::open(workspace, Arc::new(provider), root.join("store"));
     (engine, control)
 }
 
@@ -236,4 +234,21 @@ async fn a_failed_read_keeps_the_last_windows_or_says_why_there_are_none() {
     assert_eq!(kept.checked_at_ms, read.checked_at_ms);
     assert_eq!(kept.unavailable, None);
     engine.shutdown().await;
+
+    // The diagnostic log can establish that both probes ran without
+    // recording an account, plan, quota payload or provider error text.
+    let trace = std::fs::read_to_string(root.path().join("trace/codex.jsonl")).unwrap();
+    assert!(trace.contains("account/read") && trace.contains("account/rateLimits/read"));
+    assert!(
+        !trace.contains("fixture@example.invalid"),
+        "account leaked through the usage probe"
+    );
+    assert!(
+        !trace.contains("rateLimitsByLimitId"),
+        "raw limits reached the trace"
+    );
+    assert!(
+        !trace.contains("scripted usage read failed"),
+        "raw usage error reached the trace"
+    );
 }

@@ -52,6 +52,8 @@ does not restore them from its provider cache.
 check does, and sends no model request. `account/read` first: no account is a
 failure, an `apiKey` account is `unsupported`. Then `account/rateLimits/read`
 with `excludeResetCreditDetails`, given three seconds as in T3 Code.
+The opt-in Codex trace keeps the methods and outcomes of both probes,
+omitting account and limit payloads and provider error text from their replies.
 
 - The `codex` bucket is used: `rateLimitsByLimitId.codex` when present, else
   `rateLimits` unless its `limitId` names another metered limit.
