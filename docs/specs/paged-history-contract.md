@@ -139,6 +139,8 @@ optional id is derived before paging the result and links the call to a
 resident child in the same work. A work header contains no inline file-change
 array. Provider references remain engine metadata, not UI ordering
 keys. Large command titles/text must also use the text-value representation.
+When the action supplies the folded line, opening the run need not fetch
+the literal command. Opening the individual call reads its retained input.
 
 `HistoryRequest` contains id, Turn id, optional Item id, immutable Request
 position, status, `hasSelectedOption`, response-submitted/uncertain flags, and
@@ -231,8 +233,9 @@ The history foundation's ordinary-content path hands complete messages and comma
 read chunks to one materialized lease owner, including while work is active.
 Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page skip the lease for settled content
-and metadata. A mounted live message keeps a charged lease for its complete
-inline body so it can cross the preview boundary by applying validated appends
+and metadata. A mounted live message or expanded running output keeps a
+charged lease for its complete inline body so it can cross the preview
+boundary by applying validated appends
 without waiting for a paged read.
 When a message is first opened after it has outgrown its preview, construction
 reads share the usual read pool and budget. A matching append keeps those reads
@@ -275,7 +278,8 @@ A streamed fragment re-renders only its own row: the collection around it render
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size
 change, so per-fragment work does not grow with the resident page (GEN-170).
-Streamed fragments render their row at most once per animation frame, or after 100 ms
+Another row's change does not break this scheduling. Streamed fragments
+render their row at most once per animation frame, or after 100 ms
 when no frame comes; in a hidden window, which draws no frames and slows its timers,
 each fragment renders at once and its text shows without the paced reveal. The row's Markdown parses only its blocks that can still
 change, so per-fragment work does not grow with the message either; any other change to

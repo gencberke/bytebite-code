@@ -177,7 +177,7 @@ export class HistoryPageState<T extends Row> {
   private revision = 0
   private shapeRevision = 0
   private listeners = new Set<() => void>()
-  private rowListeners = new Map<string, Set<() => void>>()
+  private rowListeners = new Map<string, Set<(streamed: boolean) => void>>()
   private edges = new Map<string, Edge>()
   // An empty read can be ready and later signal new rows without owning a cursor edge.
   private emptyRead: 'current' | 'newer' | null = null
@@ -261,9 +261,9 @@ export class HistoryPageState<T extends Row> {
     }
   }
   /** Wakes on every change to one row's value, including streamed content the collection skips. */
-  subscribeRow(id: string, listener: () => void) {
+  subscribeRow(id: string, listener: (streamed: boolean) => void) {
     if (this.closed) return () => {}
-    const listeners = this.rowListeners.get(id) ?? new Set<() => void>()
+    const listeners = this.rowListeners.get(id) ?? new Set<(streamed: boolean) => void>()
     this.rowListeners.set(id, listeners)
     listeners.add(listener)
     return () => {
@@ -351,7 +351,7 @@ export class HistoryPageState<T extends Row> {
     for (const listener of this.listeners) listener()
     if (rows !== previous)
       for (const [id, listeners] of [...this.rowListeners])
-        if (rows.get(id) !== previous.get(id)) for (const listener of [...listeners]) listener()
+        if (rows.get(id) !== previous.get(id)) for (const listener of [...listeners]) listener(false)
   }
   /** One row's new value at its unchanged position: no re-sort, and the cost changes by that row's delta. */
   private replaceValue(previous: Resident<T>, resident: Resident<T>, streamed: boolean) {
@@ -366,7 +366,7 @@ export class HistoryPageState<T extends Row> {
     if (!streamed) this.revision++
     this.changed()
     for (const listener of this.listeners) listener()
-    for (const listener of [...(this.rowListeners.get(id) ?? [])]) listener()
+    for (const listener of [...(this.rowListeners.get(id) ?? [])]) listener(streamed)
   }
   private apply(event: Update) {
     if (this.closed) return

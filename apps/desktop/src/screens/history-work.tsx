@@ -30,11 +30,14 @@ const groupedTool = (item: HistoryItem) =>
   !!item.work &&
   (item.kind === 'tool' || item.kind === 'commandExecution' || item.kind === 'mcpToolCall' || item.kind === 'webSearch')
 
-const hasToolInput = (item: HistoryItem) =>
-  groupedTool(item) &&
-  item.kind !== 'commandExecution' &&
-  item.work?.action?.kind !== 'command' &&
-  item.text.byteLength !== '0'
+// Shell commands use the literal title as input. A structured target or
+// intent is enough for the folded line, even when the command spans pages.
+const commandItem = (item: HistoryItem) => item.kind === 'commandExecution' || item.work?.action?.kind === 'command'
+const toolInput = (item: HistoryItem) => {
+  if (!groupedTool(item)) return undefined
+  const input = commandItem(item) ? item.work!.title : item.text
+  return input.byteLength !== '0' ? input : undefined
+}
 
 function callHeader(item: HistoryItem, active: boolean, title = item.work?.title.preview ?? ''): ToolCallView {
   const status = item.work?.status
@@ -142,25 +145,20 @@ const Tool = memo(function Tool({
 }) {
   const work = item.work!
   const fileChange = item.kind === 'fileChange'
-  const title = useHistoryText(history, work.title, sequence, !fileChange)
+  const action = work.action
+  const needsTitle = !fileChange && !action?.target && !action?.intent && action?.kind !== 'command'
+  const title = useHistoryText(history, work.title, sequence, needsTitle)
   const header = callHeader(item, active, title.text)
-  // A shell command's full text is its title, whichever provider ran it.
-  const command = item.kind === 'commandExecution' || work.action?.kind === 'command' ? title.text : undefined
+  const input = toolInput(item)
   return (
     <HistoryContent view={title} onRetry={title.retry}>
-      {fileChange || title.text !== undefined ? (
+      {!needsTitle || title.text !== undefined ? (
         <ToolLine
-          call={{ ...header, command }}
-          hasContent={!!command || hasToolInput(item) || work.output.byteLength !== '0' || work.changeCount > 0}
+          call={header}
+          hasContent={!!input || work.output.byteLength !== '0' || work.changeCount > 0}
           renderDetails={() => (
             <>
-              <Output
-                history={history}
-                item={item}
-                sequence={sequence}
-                command={command}
-                failed={header.status === 'failed'}
-              />
+              <Output history={history} item={item} sequence={sequence} failed={header.status === 'failed'} />
               {work.changeCount ? <Files history={history} item={item} /> : null}
             </>
           )}
@@ -174,18 +172,18 @@ function Output({
   history,
   item,
   sequence,
-  command,
   failed
 }: {
   history: SessionHistoryState
   item: HistoryItem
   sequence: number
-  command?: string
   failed: boolean
 }) {
   const work = item.work!
-  const output = useHistoryText(history, work.output, sequence, true, item.completed, true)
-  const input = useHistoryText(history, item.text, sequence, hasToolInput(item), item.completed, true)
+  const output = useHistoryText(history, work.output, sequence, true, item.completed, true, !item.completed)
+  const command = commandItem(item)
+  const request = toolInput(item)
+  const input = useHistoryText(history, request ?? item.text, sequence, !!request, item.completed, true)
   const current = output.text !== undefined && !output.pending && !output.error
   const droppedBytes = output.advancedOutputDroppedBytes ?? work.outputDroppedBytes
   const layoutKey = useMemo(
@@ -209,8 +207,8 @@ function Output({
     >
       {output.text !== undefined || input.text !== undefined ? (
         <ToolDetailContent
-          command={command}
-          input={input.text}
+          command={command ? input.text : undefined}
+          input={command ? undefined : input.text}
           output={output.text}
           failed={failed}
           outputDroppedBytes={current ? droppedBytes : accepted.current}

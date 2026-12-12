@@ -72,12 +72,12 @@ type Script = {
 }
 
 async function openTurn(script: Script) {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
-  const observers = new Set<() => void>()
+  const observers = new Set<(entries: ResizeObserverEntry[]) => void>()
   class ResizeObserverStub {
-    private callback: () => void
-    constructor(callback: () => void) {
+    private callback: (entries: ResizeObserverEntry[]) => void
+    constructor(callback: (entries: ResizeObserverEntry[]) => void) {
       this.callback = callback
     }
     observe() {
@@ -93,6 +93,11 @@ async function openTurn(script: Script) {
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['CustomEvent', window.CustomEvent],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
     ['DOMRect', window.DOMRect],
     ['customElements', window.customElements],
     ['MutationObserver', window.MutationObserver],
@@ -109,6 +114,7 @@ async function openTurn(script: Script) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SessionView } = await import('../src/components/session-view/session-view')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const { HistoryWork } = await import('../src/screens/history-work')
   const { SessionHistoryState } = await import('../src/app/session-history-state')
   const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
@@ -257,14 +263,16 @@ async function openTurn(script: Script) {
   const root = createRoot(container)
   await React.act(async () => {
     root.render(
-      <SessionView
-        composer={null}
-        timeline={
-          <div data-turn-id="turn">
-            <HistoryWork history={history} turn={turn} active={!script.settled} />
-          </div>
-        }
-      />
+      <TooltipProvider>
+        <SessionView
+          composer={null}
+          timeline={
+            <div data-turn-id="turn">
+              <HistoryWork history={history} turn={turn} active={!script.settled} />
+            </div>
+          }
+        />
+      </TooltipProvider>
     )
   })
   const scroller = scrollerOf()!
@@ -286,7 +294,7 @@ async function openTurn(script: Script) {
   const settle = async (rounds = 100) => {
     for (let round = 0; round < rounds; round++)
       await React.act(async () => {
-        for (const observer of observers) observer()
+        for (const observer of observers) observer([])
         await setImmediate()
       })
   }
@@ -314,11 +322,13 @@ async function openTurn(script: Script) {
     resident: () => items.entries().map((row) => row.position),
     atEnd: () => scrollTop === Math.max(0, contentHeight() - VIEW),
     folded: () => !!container.querySelector('[data-slot="tool-run"] > span > button[aria-expanded="false"]'),
-    grow(count: number) {
-      for (let index = 0; index < count; index++) {
-        total++
-        history.event(1000 + total, { kind: 'itemChanged', sessionId: 'session', item: item(total - 1) })
-      }
+    async grow(count: number) {
+      await React.act(async () => {
+        for (let index = 0; index < count; index++) {
+          total++
+          history.event(1000 + total, { kind: 'itemChanged', sessionId: 'session', item: item(total - 1) })
+        }
+      })
     },
     async expand() {
       const header = container.querySelector<HTMLElement>(
@@ -469,6 +479,51 @@ test('saved tool inputs can be read on demand and a shell row keeps its command'
   }
 })
 
+test('a command target lets the run open without reading the folded command', async () => {
+  const command = "cat <<'END'\n" + 'literal $HOME and trailing spaces  \n'.repeat(256) + 'END'
+  const output = 'literal result  \nnext line\t\n'
+  const titleId = 'shell:title'
+  const shell = {
+    ...item(1),
+    kind: 'tool',
+    work: {
+      ...item(1).work!,
+      title: { ...text(titleId, command.slice(0, 512)), complete: false, byteLength: String(command.length) },
+      action: { kind: 'command', target: 'cat' },
+      output: text('shell:output', output)
+    }
+  } satisfies HistoryItem
+  const turn = await openTurn({ total: 2, settled: true, workItems: [shell], textBodies: { [titleId]: command } })
+  const copied: string[] = []
+  Object.defineProperty(navigator, 'clipboard', {
+    value: {
+      async writeText(value: string) {
+        copied.push(value)
+      }
+    }
+  })
+  try {
+    await turn.expand()
+    assert.deepEqual(turn.textReads, [], 'opening the run alone does not read the full command')
+    const row = turn.container.querySelector(`[data-item-id="${shell.id}"] [data-slot="tool-line"]`)!
+    const detail = row.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')
+    assert.ok(detail, 'the target gives the folded command a disclosure')
+    assert.match(detail.textContent, /Ran\s*cat/)
+    await turn.click(detail)
+    assert.deepEqual(turn.textReads, [titleId], 'the detail loads the command once')
+    assert.deepEqual(
+      [...row.querySelectorAll('pre')].map((body) => body.textContent),
+      [command, output]
+    )
+    const copy = row.querySelector<HTMLButtonElement>('button[aria-label="Copy output"]')
+    assert.ok(copy && !copy.disabled)
+    await turn.click(copy)
+    assert.deepEqual(copied, [output], 'copy still writes the literal output')
+  } finally {
+    await turn.close()
+  }
+})
+
 test('saved blank reasoning has no disclosure and readable reasoning still opens', async () => {
   const reasoning = ['', '  \n\t', 'Compare the results.'].map((body, index): HistoryItem => ({
     ...item(index + 1),
@@ -493,7 +548,7 @@ const parts = (count: number) => Array.from({ length: count }, (_, index) => par
 /** An active Turn whose folded run grew to `calls` calls while its view followed the latest call. */
 async function grownRun(calls = 350) {
   const turn = await openTurn({ total: 7 })
-  turn.grow(calls + 1 - 7)
+  await turn.grow(calls + 1 - 7)
   await turn.settle()
   return turn
 }
@@ -514,7 +569,7 @@ test('a new command in a folded live run keeps the transcript still while its hi
     const scroller = turn.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
     const before = scroller.scrollTop
     assert.ok(before > 0 && turn.atEnd(), 'the reader is following a conversation that overflows')
-    turn.grow(1)
+    await turn.grow(1)
     await turn.settle(4)
     assert.equal(turn.readsOf('after').length, 1)
     const pending = scroller.scrollTop
@@ -625,7 +680,7 @@ test('a gap in view loads without reader input and the view keeps following', as
       'the latest calls follow on from the calls before them'
     )
     assert.ok(turn.atEnd(), 'an automatic read does not switch following off')
-    turn.grow(1)
+    await turn.grow(1)
     await turn.settle()
     assert.ok(turn.readsOf('after').includes('after:351'), 'the next live call still loads by following')
   } finally {

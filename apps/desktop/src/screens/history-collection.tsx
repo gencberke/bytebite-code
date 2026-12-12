@@ -95,7 +95,6 @@ export function useHistoryRow<T extends { id: string; position: number }>(
       let timer: ReturnType<typeof setTimeout> | undefined
       let dirty = false
       let deliveredCovered = readCoveredRowSnapshot(page.resident(row.id)?.value)
-      let version = page.version()
       const cancel = () => {
         if (frame !== undefined) cancelAnimationFrame(frame)
         if (timer !== undefined) clearTimeout(timer)
@@ -110,9 +109,8 @@ export function useHistoryRow<T extends { id: string; position: number }>(
       flushRef.current = () => {
         if (dirty) render()
       }
-      const unsubscribe = page.subscribeRow(row.id, () => {
-        const current = page.version()
-        if (current === version) {
+      const unsubscribe = page.subscribeRow(row.id, (streamed) => {
+        if (streamed) {
           if (coveredRef.current) {
             const nextCovered = readCoveredRowSnapshot(page.resident(row.id)?.value)
             if (coveredRowNeedsDelivery(deliveredCovered, nextCovered)) {
@@ -130,7 +128,6 @@ export function useHistoryRow<T extends { id: string; position: number }>(
             return
           }
         }
-        version = current
         render()
       })
       return () => {

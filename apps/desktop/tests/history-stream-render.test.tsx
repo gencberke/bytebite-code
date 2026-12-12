@@ -250,10 +250,23 @@ test('streaming into one message renders that message and nothing around it', as
     const own = () =>
       view.renders().filter((entry) => entry.name === 'HistoryMessage' && entry.itemId === target).length
 
+    // A structural update to another row must not make this row's next
+    // streamed fragment bypass its frame.
+    await act(async () => {
+      const sibling = item(1)
+      history.event(9, {
+        kind: 'itemChanged',
+        sessionId: 'session',
+        item: { ...sibling, text: text(sibling.text.textRef.id, 'Updated answer', '1') }
+      })
+    })
     clearRenders()
     let streamed = `answer ${ROWS - 1}`
     const fragments = 12
-    for (let index = 0; index < fragments; index++) {
+    await act(async () => append(0, ' part 0'))
+    assert.equal(own(), 0, 'a sibling update does not make the next fragment render early')
+    await act(async () => runFrame())
+    for (let index = 1; index < fragments; index++) {
       await act(async () => {
         append(index, ` part ${index}`)
         runFrame()
@@ -595,6 +608,93 @@ test('covered streaming crosses inline preview into leased text and shows the co
       else Reflect.deleteProperty(globalThis, name)
     }
     window.close()
+  }
+})
+
+test('open command output crosses the inline limit on the next frame without reading history', async (t) => {
+  const id = 'live-command'
+  const textId = `${id}:output`
+  let body = 'x'.repeat(399) + '\n'
+  let revision = 0
+  const descriptor = (): HistoryTextValue => {
+    const byteLength = Buffer.byteLength(body)
+    return {
+      ...text(textId, body.slice(0, 512), String(revision)),
+      complete: byteLength <= 512,
+      byteLength: String(byteLength)
+    }
+  }
+  const command: HistoryItem = {
+    ...item(1),
+    id,
+    kind: 'commandExecution',
+    completed: false,
+    text: text(`${id}:text`, ''),
+    work: {
+      title: text(`${id}:title`, 'script'),
+      status: 'running',
+      output: descriptor(),
+      outputDroppedBytes: 0,
+      changeCount: 0
+    }
+  }
+  const reads: string[] = []
+  const view = await openHistory([item(0), command], async (_sessionId, textRef) => {
+    reads.push(textRef.id)
+    throw new Error('The inline output and append already cover this revision')
+  })
+  const { React, act, window, container, history, runFrame, HistoryWork } = view
+  const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
+  const turn = { id: 'turn', sessionId: 'session', status: 'working' } as TurnOverview
+  let copied: string | undefined
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: {
+      async writeText(value: string) {
+        copied = value
+      }
+    }
+  })
+  const shown = () => container.querySelector(`[data-item-id="${id}"] pre.max-h-64`)?.textContent
+  const append = (fragment: string) => {
+    body += fragment
+    const previousRevision = String(revision++)
+    history.event(1 + revision, {
+      kind: 'contentAppended',
+      sessionId: 'session',
+      itemId: id,
+      field: 'output',
+      previousRevision,
+      value: descriptor(),
+      fragment,
+      trimStartBytes: 0,
+      outputDroppedBytes: 0
+    })
+  }
+  try {
+    await view.render(
+      <TimelineDetailContext.Provider value={{ reasoning: 'folded', toolCalls: 'open', commandOutput: 'open' }}>
+        <HistoryWork history={history} turn={turn} active />
+      </TimelineDetailContext.Provider>
+    )
+    assert.equal(shown(), body, 'the initial 400 bytes show inline')
+    assert.deepEqual(reads, [])
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await act(async () => append('y'.repeat(199) + '\n'))
+    await act(async () => runFrame())
+    assert.deepEqual(reads, [], 'the exact inline prefix and new bytes need no history read')
+    assert.equal(shown(), body, 'the first frame after crossing the limit has all 600 bytes')
+
+    await act(async () => append('A later Unicode line ✓\n'))
+    await act(async () => append('final spaces  '))
+    await act(async () => runFrame())
+    assert.equal(shown(), body, 'the next frame includes both later fragments')
+    const copy = container.querySelector<HTMLButtonElement>(`[data-item-id="${id}"] button[aria-label="Copy output"]`)
+    assert.ok(copy && !copy.disabled, 'Copy remains available while the command is running')
+    await act(async () => copy.click())
+    assert.equal(copied, body, 'Copy includes the complete current body and trailing spaces')
+    assert.deepEqual(reads, [])
+  } finally {
+    await view.close()
   }
 })
 
