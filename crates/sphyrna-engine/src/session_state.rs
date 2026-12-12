@@ -14,6 +14,8 @@ pub(super) struct SessionState {
     completed_assistant_position: Option<u32>,
     pub live_headers: HashMap<String, HistoryItem>,
     pub live_revisions: HashMap<String, LiveRevisions>,
+    /// Owns unfinished Work output. Its in-memory Item keeps only the metadata
+    /// until a detail read or completion materializes the retained bytes.
     pub live_outputs: HashMap<String, LiveOutputTail>,
     pub turns: HashMap<String, usize>,
     pub items: HashMap<String, usize>,

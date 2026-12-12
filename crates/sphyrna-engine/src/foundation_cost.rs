@@ -262,8 +262,20 @@ fn proportional_cost_with_real_store_and_large_history() {
             },
         );
     }
-    while subscription.events.try_recv().is_ok() {}
-    let capped_started = Instant::now();
+    let mut command = None;
+    while let Ok(event) = subscription.events.try_recv() {
+        if let EngineUpdate::ContentAppended { item_id, .. } = event.update {
+            command = Some(item_id);
+        }
+    }
+    let command = command.expect("the capped command emitted its seed");
+    let address = |offset| {
+        engine.0.state.lock().unwrap().sessions[&session_id].live_outputs[&command]
+            .byte_address(offset)
+    };
+    // At fixed capacity a surviving byte must stay in place. A contiguous
+    // prefix removal moves it even on a machine that easily meets a time limit.
+    let middle = address(TAIL_CAP / 2);
     let delta = "🙂".repeat(256); // 1024 bytes of 4-byte scalars
     let mut last_ref = None;
     for _ in 0..500 {
@@ -282,11 +294,10 @@ fn proportional_cost_with_real_store_and_large_history() {
             }
         }
     }
-    let capped_elapsed_ms = capped_started.elapsed().as_secs_f64() * 1000.0;
-    println!("GEN-218 capped 8 MiB x 500 trims: {capped_elapsed_ms:.2} ms");
-    assert!(
-        capped_elapsed_ms < 500.0,
-        "500 capped 8 MiB trims took {capped_elapsed_ms:.1} ms (expected O(delta), not O(8 MiB) shift)"
+    assert_eq!(
+        address(TAIL_CAP / 2 - 500 * delta.len()),
+        middle,
+        "a capped trim shifted the retained body"
     );
     let text_ref = last_ref.expect("capped output emitted updates");
     let tail_chunk = engine

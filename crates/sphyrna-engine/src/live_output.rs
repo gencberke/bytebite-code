@@ -18,6 +18,12 @@ impl LiveOutputTail {
         self.bytes.len()
     }
 
+    /// Test the physical location of a surviving byte without copying the tail.
+    #[cfg(test)]
+    pub(super) fn byte_address(&self, offset: usize) -> *const u8 {
+        std::ptr::from_ref(&self.bytes[offset])
+    }
+
     pub(super) fn is_char_boundary(&self, index: usize) -> bool {
         if index == 0 || index == self.bytes.len() {
             return true;
