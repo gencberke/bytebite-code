@@ -23,14 +23,21 @@ struct Call {
 
 impl Call {
     fn event(&self, id: &str, status: WorkStatus, output: String) -> ProviderEvent {
+        // Shell disclosures read their literal command from the title. Keep the
+        // original family for result matching without duplicating the command.
+        let (title, text) = if self.name == "bash_code_execution" && self.action.is_some() {
+            (self.input.clone(), String::new())
+        } else {
+            (self.name.clone(), self.input.clone())
+        };
         ProviderEvent::ItemUpdated {
             completed: status != WorkStatus::Running,
             // Keep the service call id distinct from the client tool id.
             reference: format!("claude-hosted:{id}"),
             item_kind: ItemKind::Tool,
-            text: self.input.clone(),
+            text,
             work: Some(WorkItem {
-                title: self.name.clone(),
+                title,
                 status,
                 output,
                 output_dropped_bytes: 0,
@@ -68,6 +75,10 @@ impl HostedTools {
                 "web_fetch" => input["url"]
                     .as_str()
                     .map(|url| ToolAction::new(ToolActionKind::Read, url, None)),
+                "bash_code_execution" => input["command"]
+                    .as_str()
+                    .filter(|command| !command.trim().is_empty())
+                    .map(|command| ToolAction::new(ToolActionKind::Command, command, None)),
                 _ => None,
             };
             let call = Call {
@@ -130,7 +141,7 @@ fn visible_input(name: &str, input: &Value) -> String {
         "web_search" | "tool_search" => &["query"],
         "web_fetch" => &["url"],
         "code_execution" => &["code"],
-        "bash_code_execution" => &["command"],
+        "bash_code_execution" => return input["command"].as_str().unwrap_or_default().into(),
         "text_editor_code_execution" => &["command", "path", "file_text", "old_str", "new_str"],
         _ => &[],
     };

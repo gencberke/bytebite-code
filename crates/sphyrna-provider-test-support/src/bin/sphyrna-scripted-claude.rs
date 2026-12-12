@@ -1207,7 +1207,7 @@ impl Peer {
                             "hosted-variant",
                             json!([
                             {"type":"server_tool_use","id":"s4","name":"tool_search_tool_bm25","input":{"query":"lookup"}},
-                            {"type":"server_tool_use","id":"s5","name":"bash_code_execution","input":{"command":"exit 7"}},
+                            {"type":"server_tool_use","id":"s5","name":"bash_code_execution","input":{"command":"  echo \"Running check\"\nexit 7\n","signature":"hidden shell signature"}},
                             {"type":"server_tool_use","id":"s6","name":"text_editor_code_execution","input":{"command":"view","path":"notes.txt"}}
                             ]),
                         )?;

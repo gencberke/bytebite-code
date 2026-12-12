@@ -23,7 +23,7 @@ pub(crate) fn describe(
         Some(action)
     };
     match name {
-        "Bash" => match text("command") {
+        "Bash" => match input["command"].as_str().filter(|s| !s.trim().is_empty()) {
             Some(command) => (
                 command.to_owned(),
                 Some(ToolAction::new(
@@ -145,9 +145,9 @@ mod tests {
     fn bash_keeps_its_command_as_title_and_its_description_as_intent() {
         let (title, action) = run(
             "Bash",
-            json!({"command": "cat docs/status.md\nls", "description": "Read project status"}),
+            json!({"command": "  cat docs/status.md\nls\n", "description": "Read project status"}),
         );
-        assert_eq!(title, "cat docs/status.md\nls");
+        assert_eq!(title, "  cat docs/status.md\nls\n");
         assert_eq!(
             action,
             Some((

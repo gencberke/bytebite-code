@@ -197,23 +197,48 @@ const hostedCalls: ToolCallView[] = [
   }
 ]
 
-export const hostedToolDetails = defineFixture({
-  render: () => (
+function HostedToolRun({ calls, open }: { calls: ToolCallView[]; open: string }) {
+  return (
     <ChatFrame>
       <OpenFileContext.Provider value={openInPanel}>
         <ToolRun
-          run={{ summary: toolRunSummary(hostedCalls, false), calls: hostedCalls, live: false }}
+          run={{ summary: toolRunSummary(calls, false), calls: calls, live: false }}
           defaultExpanded
           renderCalls={(expanded) =>
             expanded
-              ? hostedCalls.map((call) => <ToolLine key={call.id} call={call} defaultExpanded={call.id === 'search'} />)
+              ? calls.map((call) => <ToolLine key={call.id} call={call} defaultExpanded={call.id === open} />)
               : null
           }
         />
       </OpenFileContext.Provider>
     </ChatFrame>
   )
-})
+}
+
+const hostedVariants: ToolCallView[] = [
+  ...hostedCalls,
+  { id: 'tools', kind: 'other', verb: 'Used', target: 'tool_search_tool_bm25', status: 'succeeded', output: 'Lookup' },
+  {
+    id: 'shell',
+    kind: 'command',
+    verb: 'Tried to run',
+    target: 'echo "Running check"',
+    command: '  echo "Running check"\nexit 7\n',
+    status: 'failed',
+    output: 'Exit code: 7\nRunning check\nCheck failed'
+  },
+  {
+    id: 'editor',
+    kind: 'other',
+    verb: 'Used',
+    target: 'text_editor_code_execution',
+    status: 'succeeded',
+    output: 'Notes'
+  }
+]
+
+export const hostedToolDetails = defineFixture({ render: () => <HostedToolRun calls={hostedCalls} open="search" /> })
+export const hostedShell = defineFixture({ render: () => <HostedToolRun calls={hostedVariants} open="shell" /> })
 
 const classifiedCalls: ToolCallView[] = [
   {

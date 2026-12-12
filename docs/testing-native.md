@@ -1328,6 +1328,9 @@ use the same setup and run without a live model:
 - CS12-hosted: hosted advisor and web search results, one failed advisor and
   a client tool with a reused id stay distinct. Expand the search to read its
   input and result, check the saved outcomes and compare the tool run fixture.
+- CS12-hosted-shell: expand a failed hosted shell among seven calls. Verify
+  the literal multiline command including outer whitespace, exit code and
+  readable output without the service signature.
 
 `pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
 and existing sign-in. Live calls are never part of default checks; the models

@@ -106,7 +106,8 @@ const scripted = {
   'CS10-background-continuation': 'text',
   'CS11-skill': 'text',
   'CS11-subagents': 'subagents',
-  'CS12-hosted': 'result-only'
+  'CS12-hosted': 'result-only',
+  'CS12-hosted-shell': 'result-only'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -120,7 +121,29 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'CS12-hosted') {
+        if (id === 'CS12-hosted-shell') {
+          await app.gate('hosted-tool')
+          await app.gate('hosted-tool-variants')
+          await app.send('Check the capital and run the check.')
+          await app.terminal('completed')
+          const calls = inspect(app).history.sessions[0].items.filter((item) => item.work)
+          assert.equal(calls.length, 7)
+          assert.equal(calls[5].work.status, 'failed')
+          assert.doesNotMatch(JSON.stringify(calls), /hidden shell signature/)
+          const rows = await app.browser.$$('[data-slot="tool-line"]')
+          assert.equal(rows.length, 7)
+          const shell = rows[5]
+          assert.match(await shell.getText(), /Tried to run\s*echo "Running check"/)
+          await shell.$('button[aria-expanded="false"]').click()
+          await waitForHistoryContent(app.browser)
+          assert.equal(await shell.$('pre').getProperty('textContent'), '  echo "Running check"\nexit 7\n')
+          assert.match(await shell.getText(), /Exit code: 7\s+Running check\s+Check failed/)
+          await app.appearance('hosted-shell')
+          await captureFixtures(app, [['session-timeline/tool-run', 'hostedShell', 'fixture-hosted-shell']])
+          app.result.assertions.push(
+            'A hosted shell keeps quotes, indentation, both lines, final newline and failed exit.'
+          )
+        } else if (id === 'CS12-hosted') {
           await app.gate('hosted-tool')
           await app.send('Check the capital of France.')
           await app.terminal('completed')

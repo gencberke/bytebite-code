@@ -1541,6 +1541,13 @@ async fn hosted_tool_snapshots_show_each_call_and_its_own_result() {
     let search = results[1].2;
     assert_eq!(search.action.as_ref().unwrap().kind, ToolActionKind::Web);
     assert_eq!(search.action.as_ref().unwrap().target, "Capital of France");
+    for shell in [starts[5], results[5]] {
+        let action = shell.2.action.as_ref().expect("typed shell command");
+        assert_eq!(action.kind, ToolActionKind::Command);
+        assert_eq!(action.target, "echo \"Running check\"");
+        assert_eq!(shell.2.title, "  echo \"Running check\"\nexit 7\n");
+        assert_eq!(shell.1, "", "no second command or service metadata");
+    }
     assert_ne!(
         results[0].0, results[3].0,
         "a hosted id cannot alias a client tool id"
@@ -1562,7 +1569,7 @@ async fn hosted_tool_snapshots_show_each_call_and_its_own_result() {
             ("Read", WorkStatus::Succeeded, "12"),
             ("tool_search_tool_bm25", WorkStatus::Succeeded, "Lookup"),
             (
-                "bash_code_execution",
+                "  echo \"Running check\"\nexit 7\n",
                 WorkStatus::Failed,
                 "Exit code: 7\nRunning check\nCheck failed"
             ),
