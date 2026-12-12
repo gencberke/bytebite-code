@@ -769,6 +769,7 @@ for (const kind of ['reply', 'command output'] as const) {
       userMessage: user,
       modelId: text('model', 'Codex'),
       itemCount: 2,
+      noticeCount: 0,
       finalAssistantMessage: null
     } as unknown as TurnOverview
     const render = (next: TurnOverview) =>
@@ -839,6 +840,103 @@ for (const kind of ['reply', 'command output'] as const) {
     }
   })
 }
+
+test('a covered inline reply survives a pending or failed final read without offering stale Copy', async () => {
+  const user = item(0)
+  const stream = { ...item(1), completed: false, text: text('reply', 'Already **visible**.') }
+  const body = 'Revised **answer**.\n\n' + 'full response '.repeat(50) + 'Final ✓  '
+  const total = String(new TextEncoder().encode(body).length)
+  const settled = {
+    ...stream,
+    completed: true,
+    text: { ...text('reply', body.slice(0, 512), '1'), complete: false, byteLength: total }
+  }
+  let failRead!: (error: Error) => void
+  const pending = new Promise<HistoryTextChunk>((_resolve, reject) => {
+    failRead = reject
+  })
+  let reads = 0
+  const view = await openHistory([user, stream], async (_session, textRef) => {
+    if (++reads === 1) return pending
+    return {
+      epoch: 'epoch',
+      sequence: 2,
+      sessionId: 'session',
+      textRef,
+      startByte: '0',
+      endByte: total,
+      totalBytes: total,
+      text: body,
+      beforeCursor: null,
+      afterCursor: null,
+      hasEarlier: false,
+      hasLater: false
+    }
+  })
+  const { React, act, window, container, history } = view
+  const { HistoryTurn } = await import('../src/screens/history-turn')
+  const { ReplyCoveredContext } = await import('../src/components/session-timeline/use-paced-text')
+  let copied: string | undefined
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: {
+      async writeText(source: string) {
+        copied = source
+      }
+    }
+  })
+  const render = (covered: boolean, completed = false) => {
+    const turn = {
+      id: 'turn',
+      sessionId: 'session',
+      position: 0,
+      status: completed ? 'completed' : 'working',
+      startedAtMs: 1,
+      settledAtMs: completed ? 2 : null,
+      userMessage: user,
+      modelId: text('model', 'Codex'),
+      itemCount: 2,
+      noticeCount: 0,
+      finalAssistantMessage: completed ? settled : null
+    } as unknown as TurnOverview
+    return view.render(
+      <ReplyCoveredContext.Provider value={covered}>
+        <HistoryTurn history={history} turn={turn} active={!completed} modelLabel={(id) => id} />
+      </ReplyCoveredContext.Provider>
+    )
+  }
+  const markdown = () => container.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')
+  const copy = () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy reply"]')
+  try {
+    await render(false)
+    await act(async () => view.runFrame())
+    const initial = markdown()
+    assert.equal(initial?.textContent, 'Already visible.')
+    await render(true)
+    assert.ok(markdown() === initial, 'the visible reply remains mounted under Settings')
+    await act(async () => history.event(2, { kind: 'itemChanged', sessionId: 'session', item: settled }))
+    assert.ok(markdown() === initial, 'replacing the inline body retains the same element')
+    await render(true, true)
+    assert.equal(reads, 1)
+    assert.equal(markdown()?.textContent, 'Already visible.')
+    assert.ok(!copy(), 'a pending replacement has no partial Copy')
+    assert.ok(markdown() === initial, 'settling the Turn retains the same element')
+    await render(false, true)
+    assert.match(container.textContent!, /Loading content/)
+    assert.equal(markdown()?.textContent, 'Already visible.')
+    assert.ok(markdown() === initial, 'the reply remains mounted when Settings closes')
+    await act(async () => failRead(new Error('Could not read the final reply.')))
+    assert.match(container.textContent!, /Showing previously loaded content.*Could not read/)
+    assert.equal(markdown()?.textContent, 'Already visible.')
+    assert.ok(!copy())
+    const retry = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!
+    await act(async () => retry.click())
+    assert.match(markdown()?.textContent ?? '', /^Revised answer.*Final ✓/s)
+    await act(async () => copy()!.click())
+    assert.equal(copied, body)
+  } finally {
+    await view.close()
+  }
+})
 
 test('expanded Work keeps a focused non-final reply mounted when its Turn settles', async () => {
   const interim = { ...item(1), text: text('item-1:text', '[Read the details](https://example.test)'), completed: true }

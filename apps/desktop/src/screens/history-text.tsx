@@ -1,4 +1,4 @@
-import { useContext, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { HistoryTextValue } from '@/generated/contracts'
 import { useHistoryText } from '@/app/use-history-text'
@@ -23,15 +23,24 @@ export function HistoryText({
   rowPaced?: boolean
   live?: boolean
   livePrefix?: boolean
-  children(text: string): ReactNode
+  children(text: string, ready: boolean): ReactNode
 }) {
   const covered = useContext(ReplyCoveredContext)
   const content = useHistoryText(history, value, sequence, true, completed, covered || rowPaced, live, livePrefix)
-  // Keep a covered reply mounted while its inline preview hands off to a paged lease.
-  const displayed = content.text ?? (covered && content.pending ? value.preview : undefined)
+  // A final provider replacement can differ from the streamed message. Only keep an
+  // already displayed inline reply (at most 512 bytes), never the new partial preview.
+  const inline = useRef<{ history: SessionHistoryState; id: string; text: string }>(undefined)
+  const ready = !content.pending && !content.error && content.text !== undefined
+  const id = value.textRef.id
+  useLayoutEffect(() => {
+    if (!covered && ready)
+      inline.current = livePrefix && value.complete ? { history, id, text: value.preview } : undefined
+  }, [covered, ready, livePrefix, history, id, value.complete, value.preview])
+  const saved = inline.current
+  const displayed = content.text ?? (saved?.history === history && saved.id === id ? saved.text : undefined)
   return (
     <HistoryContent view={content} onRetry={content.retry}>
-      {displayed === undefined ? null : children(displayed)}
+      {displayed === undefined ? null : children(displayed, ready)}
     </HistoryContent>
   )
 }

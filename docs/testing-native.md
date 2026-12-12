@@ -1160,6 +1160,11 @@ checks the queue and a rejected Steer against each Session, including after
 late delivery. The artificial hold is separate from the measured host round
 trip. This case does not measure contention inside a SQLite read.
 
+`--ui-parity --case covered-replacement` holds a real final text response
+across Settings dismissal. The previous short reply and loading status
+stay visible without Copy. Delivery restores the full final Markdown and
+the case verifies what Copy writes without changing the system clipboard.
+
 The [journey record](journeys.md) keeps build identities, failed attempts and
 historical mock/real visual comparisons.
 

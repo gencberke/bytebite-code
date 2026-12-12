@@ -94,6 +94,7 @@ import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } fr
 import { usageComparison, usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
+import { coveredReplacement, replacementComparison } from './covered-replacement.mjs'
 import { firstRun } from './first-run.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
@@ -198,6 +199,7 @@ async function runCases(selection, { service, binary, run }) {
 
 /** Regions the pairs crop from an app capture, measured at capture time in CSS pixels. */
 const regions = {
+  loadingReply: '[data-slot="loading-reply"]',
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
   center: '[data-slot="app-panel"]',
@@ -293,9 +295,9 @@ async function dispatch(app, command) {
  * Saves the current window in both themes with reduced motion, plus the region rects. Focus
  * left by the driver's clicks is cleared first unless the state is an open menu.
  */
-async function shot(app, name, { keepFocus = false, extraRegions } = {}) {
+async function shot(app, name, { keepFocus = false, extraRegions, pendingHistory = false } = {}) {
   const { browser } = app
-  await waitForHistoryContent(browser)
+  if (!pendingHistory) await waitForHistoryContent(browser)
   if (!keepFocus) await browser.execute(() => document.activeElement?.blur?.())
   for (const theme of themes) {
     await browser.execute((theme) => {
@@ -911,6 +913,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ]
                   : fixtureStates
       const comparison =
+        (selection === 'covered-replacement' ? replacementComparison : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
         (selection === 'composer-design' ? composerDesignComparison : undefined) ??
         progressComparisons[selection] ??
@@ -1329,6 +1332,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
+  if (only === 'covered-replacement')
+    await scenario('covered-replacement', 'large-content', async (app) => {
+      await coveredReplacement(app, { shot })
+      await captureFixtures(app, 'covered-replacement')
+      assert.deepEqual(app.result.missingPairs ?? [], [])
+    })
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)
   if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
   if (only === 'local-error-log') {

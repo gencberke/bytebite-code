@@ -297,6 +297,12 @@ export const DOMAINS = [
     engineSuites: ['sphyrna-engine::measurement_store', 'sphyrna-engine::measurement'],
     nativeCases: [
       {
+        id: 'covered-replacement',
+        args: ['--ui-parity', '--case', 'covered-replacement'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Dismiss Settings during a delayed final reply read, then copy the authoritative Markdown'
+      },
+      {
         id: 'history',
         args: ['--history'],
         evidenceTier: 'native-scripted-provider',

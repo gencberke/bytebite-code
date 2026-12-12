@@ -89,7 +89,7 @@ export const HistoryMessage = memo(function HistoryMessage({
         live={active && !item.completed}
         livePrefix={active && !item.completed && item.kind === 'assistantMessage'}
       >
-        {(text) => {
+        {(text, ready) => {
           if (item.kind === 'userMessage')
             return (
               <UserMessage
@@ -107,7 +107,7 @@ export const HistoryMessage = memo(function HistoryMessage({
               <AssistantMessage
                 message={{ text, timeLabel: finalControls ? time(item.createdAtMs) : '' }}
                 streaming={active && !item.completed}
-                showControls={finalControls}
+                showControls={finalControls && ready}
               />
             )
           if (item.kind === 'plan') return <PlanCard plan={{ text }} />

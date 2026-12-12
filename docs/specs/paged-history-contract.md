@@ -289,7 +289,11 @@ each fragment renders at once and its text shows without the paced reveal. The r
 change, so per-fragment work does not grow with the message either; any other change to
 the row renders at once (GEN-176). While Settings covers the transcript its current reply stays at the last visible text. The renderer can prepare unseen, closed Markdown blocks at bounded source checkpoints
 without mounting them, drawing frames or animating the covered reply. Closing Settings
-presents the latest answer, including any settlement or replacement. A subsequent append
+presents the latest ready answer, including any settlement or replacement.
+If the provider replaces an inline live reply with a larger final answer
+that is still loading, keep the last displayed inline reply for that same
+message through loading and Retry. Never substitute the new partial preview.
+Offer Copy only once the current body is ready. A subsequent append
 keeps the revealed blocks mounted and paces only newly arriving text. Definitions whose
 meaning crosses blocks still require the whole document. While an unclosed
 code fence grows, its displayed value matches a full Markdown parse, including
