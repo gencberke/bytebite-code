@@ -241,7 +241,9 @@ async function openTurn(script: Script) {
     cache = { key, rows, laid: new Set(rows), boxes }
     return cache
   }
+  let markerReads = 0
   window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.hasAttribute('data-history-entry')) markerReads++
     if (this.dataset.slot === 'history-scroll') return rect(0, VIEW)
     const { rows, laid, boxes } = layout()
     const known = boxes.get(this)
@@ -307,6 +309,8 @@ async function openTurn(script: Script) {
   return {
     container,
     settle,
+    markerReads: () => markerReads,
+    anchor: () => items.visibleAnchorId(),
     headers: () => [...container.querySelectorAll('[data-slot="tool-run"] > span > button')],
     async load(window: HistoryWindow) {
       await React.act(async () => {
@@ -657,6 +661,25 @@ test('scrolling to an intermediate live page edge keeps the visible call when ne
     assert.ok(turn.atEnd(), 'the reader can still resume following at the true latest call')
   } finally {
     release()
+    await turn.close()
+  }
+})
+
+test('a resize below a reader does not remeasure every call of a fully resident page', async () => {
+  const turn = await openTurn({ total: PAGE - 3 })
+  try {
+    await turn.expand()
+    await turn.scrollBy(-VIEW)
+    await turn.settle(2)
+    const anchor = turn.anchor()
+    assert.ok(anchor)
+    const before = turn.markerReads()
+    await turn.settle(3)
+    assert.ok(turn.markerReads() - before < PAGE, 'passive layout does not scan the full command list')
+    assert.equal(turn.anchor(), anchor)
+    await turn.scrollBy(-VIEW)
+    assert.notEqual(turn.anchor(), anchor, 'reader movement still updates the anchor')
+  } finally {
     await turn.close()
   }
 })

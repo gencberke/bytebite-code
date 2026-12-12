@@ -268,6 +268,9 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     let previousTop = root.scrollTop
     const inspect = (direction: number, passive = false) => {
       if (layout?.navigating?.()) return
+      // Passive layout cannot move an existing anchor. With no gaps, page
+      // edges or releasable rows, a growing reply needs no sibling geometry.
+      if (passive && page.visibleAnchorId() && page.holdsCompletePage()) return
       const viewport = root.getBoundingClientRect()
       if (direction) readingUp.current = direction < 0
       if (direction < 0) following.current = false

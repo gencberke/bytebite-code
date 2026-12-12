@@ -274,6 +274,12 @@ export class HistoryPageState<T extends Row> {
   windows() {
     return [...this.edges.values()]
   }
+  /** A single page that can neither grow from a cursor nor be partially evicted. */
+  holdsCompletePage() {
+    if (this.tail || this.edges.size !== 1) return false
+    const edge = this.edges.values().next().value
+    return !!edge && !edge.hasOlder && !edge.hasNewer && edge.ids.length === this.rows.size
+  }
   loaded() {
     return this.edges.size > 0 || this.emptyRead !== null
   }
