@@ -120,9 +120,41 @@ impl Engine {
         {
             return;
         }
-        if let ProviderEvent::LeadingContinuation { observed_at } = &event {
-            self.note_leading_continuation(&mut state, session_id, turn_id, *observed_at);
-            return;
+        use super::provider_runtime::DeliveryWindow;
+        if child.is_none()
+            && let Some(attachment) = state
+                .runtime_mut(session_id)
+                .and_then(|runtime| runtime.attachment.as_mut())
+        {
+            let window = &mut attachment.delivery_window;
+            match &event {
+                ProviderEvent::AwaitingPrompt => *window = DeliveryWindow::AwaitingPrompt,
+                ProviderEvent::PossibleWake => {
+                    *window = DeliveryWindow::PossibleWake { work: false }
+                }
+                ProviderEvent::ModelResolved { model }
+                    if valid_resolved_model(model)
+                        && matches!(
+                            window,
+                            DeliveryWindow::AwaitingPrompt | DeliveryWindow::PossibleWake { .. }
+                        ) =>
+                {
+                    let work = matches!(window, DeliveryWindow::PossibleWake { work: true });
+                    *window = DeliveryWindow::Open;
+                    if work && !self.confirm_delivery(&mut state, session_id, turn_id) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+        match &event {
+            ProviderEvent::LeadingContinuation { observed_at } => {
+                self.note_leading_continuation(&mut state, session_id, turn_id, *observed_at);
+                return;
+            }
+            ProviderEvent::AwaitingPrompt | ProviderEvent::PossibleWake => return,
+            _ => {}
         }
         // Setup, conversation binding, readiness and failures alone never
         // prove the provider processed this input.
@@ -314,7 +346,11 @@ impl Engine {
             _ => None,
         };
         let verified_prompt = matches!(&event, ProviderEvent::ModelResolved { .. })
-            && turn.is_some_and(|turn| turn.origin == TurnOrigin::User);
+            && turn.is_some_and(|turn| {
+                // A retried child result still sent a real prompt even though
+                // its opening is a provider notice rather than a user message.
+                turn.origin == TurnOrigin::User || turn.limit_continuation.is_some()
+            });
         // An automatic compaction that has not failed leaves the shell as it was (GEN-73).
         let mut quiet = turn.is_some_and(super::compaction::quiet);
         match event {
@@ -733,7 +769,7 @@ impl Engine {
                     request,
                 });
             }
-            ProviderEvent::LeadingContinuation { .. } => unreachable!("handled before history ingestion"),
+            ProviderEvent::LeadingContinuation { .. } | ProviderEvent::AwaitingPrompt | ProviderEvent::PossibleWake => unreachable!("handled before history ingestion"),
             ProviderEvent::Terminal { outcome } => {
                 let Some(turn) = turn else { return };
                 let stopped_by_user = turn.status == TurnStatus::Stopping;

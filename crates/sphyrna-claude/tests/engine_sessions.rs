@@ -2232,6 +2232,70 @@ async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_wake_after_stop_does_not_release_the_users_queue() {
+    use sphyrna_contracts::TurnOrigin;
+
+    let fixture = Fixture::new();
+    for file in [
+        "background-tasks",
+        "wake-background",
+        "leave-turn-active",
+        "terminal",
+    ] {
+        fs::write(fixture.control.join(file), "").unwrap();
+    }
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let read = || engine.read_session_control(&session).unwrap();
+    wait(|| read().has_background_tasks == Some(true)).await;
+    let turn = read().latest_turn.unwrap();
+    let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
+        command_id: "held-input".into(),
+        session_id: session.clone(),
+        text: "Only after Resume".into(),
+        model_selection: read().summary.latest_model_selection,
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let entry = read().summary.queue.entries[0].clone();
+    let stop = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn.id,
+    });
+    assert!(stop.accepted, "{stop:?}");
+    wait_turn(&engine, &session, 1).await;
+    assert_eq!(read().latest_turn.unwrap().status, TurnStatus::Interrupted);
+    assert!(read().summary.queue.paused);
+    assert_eq!(prompts(&fixture.control).len(), 1);
+
+    fs::remove_file(fixture.control.join("leave-turn-active")).unwrap();
+    fs::write(fixture.control.join("finish-background"), "").unwrap();
+    wait_turn(&engine, &session, 2).await;
+    let wake = read().latest_turn.unwrap();
+    assert_eq!(wake.origin, TurnOrigin::Provider);
+    assert_eq!(wake.status, TurnStatus::Completed);
+    assert!(wake.user_message.is_none());
+    assert_eq!(prompts(&fixture.control).len(), 1, "the peer woke itself");
+    let held = read().summary.queue;
+    assert!(held.paused);
+    assert_eq!(held.pause_reason.as_deref(), Some("Stopped by the user"));
+    assert_eq!(held.entries, [entry]);
+
+    let resumed = engine.dispatch(Command::ResumeQueue {
+        command_id: "resume".into(),
+        session_id: session.clone(),
+    });
+    assert!(resumed.accepted, "{resumed:?}");
+    wait_turn(&engine, &session, 3).await;
+    assert_eq!(read().latest_turn.unwrap().origin, TurnOrigin::User);
+    assert_eq!(prompts(&fixture.control).len(), 2);
+    assert!(read().summary.queue.entries.is_empty());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_admitted_claude_prompt_waits_through_a_wake_during_settings_acknowledgement() {
     use sphyrna_contracts::{HistoryWindow, TurnOrigin};
 
@@ -2296,6 +2360,54 @@ async fn an_admitted_claude_prompt_waits_through_a_wake_during_settings_acknowle
             .preview
             .contains("background result")
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_at_write_cannot_verify_an_unanswered_prompt() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    for flag in ["wake-before-user-init", "disconnect-after-wake"] {
+        fs::write(fixture.control.join(flag), "").unwrap();
+    }
+    follow(&engine, &session, "prompt-racing-claude-wake");
+    wait_turn(&engine, &session, 2).await;
+    let detail = engine.detail(&session).unwrap().session;
+    let turn = &detail.turns[1];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert!(
+        detail
+            .items
+            .iter()
+            .any(|item| item.text == "Earlier background work.")
+    );
+    assert!(turn.resolved_model.is_none(), "only the wake initialized");
+    assert_eq!(prompts(&fixture.control).len(), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_matching_prompt_result_after_a_wake_can_complete_without_another_init() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    for flag in ["wake-before-user-init", "result-after-wake"] {
+        fs::write(fixture.control.join(flag), "").unwrap();
+    }
+    follow(&engine, &session, "prompt-racing-claude-wake");
+    wait_turn(&engine, &session, 2).await;
+    let detail = engine.detail(&session).unwrap().session;
+    let turn = &detail.turns[1];
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert!(turn.resolved_model.is_some(), "the prompt itself succeeded");
+    assert_eq!(prompts(&fixture.control).len(), 2);
     engine.shutdown().await;
 }
 

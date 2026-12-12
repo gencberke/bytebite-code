@@ -412,11 +412,14 @@ test('a delegated child is followed, answered and opened from its parent, never 
           kind: 'notice',
           text: textValue('delivery-notice:text', `Delegated task ended: ${title}`)
         }),
-        delegatedTaskIds: ['task-1']
+        delegatedTaskIds: ['task-1'],
+        limitContinuation: { turnId: 'limited-delivery', automatic: true }
       })
     )
   })
   const delivery = turnElement('parent-delivery')
+  assert.match(delivery.textContent!, /Resumed automatically after the usage limit reset/)
+  assert.equal(delivery.querySelector('[data-slot="user-message"]'), null)
   const endLines = delivery.querySelectorAll('[data-slot="child-work-end-line"]')
   assert.equal(endLines.length, 1, 'the delivery names its child once')
   assert.match(endLines[0]!.textContent!, new RegExp(`^Claude${title} finished`), 'named by its title alone')

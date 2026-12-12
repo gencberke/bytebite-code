@@ -12,6 +12,14 @@ pub enum ProviderEvent {
     LeadingContinuation {
         observed_at: std::time::Instant,
     },
+    /// The adapter can receive earlier work before it verifies this prompt.
+    /// Only its matching ModelResolved ends this interval.
+    #[serde(skip)]
+    AwaitingPrompt,
+    /// The current run could be the prompt or an autonomous continuation.
+    /// Retain evidence until ModelResolved accepts it or AwaitingPrompt discards it.
+    #[serde(skip)]
+    PossibleWake,
     BackgroundTask {
         event: crate::background_task::BackgroundEvent,
     },

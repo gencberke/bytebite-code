@@ -1153,7 +1153,9 @@ and `queueInsteadOfSteer`. The latter uses Claude for its example, while the
 scripted peer exercises a saved Codex Plan Session.
 Run `pnpm test:native --ui-parity --case queue-recovery` for Stop, paused queue
 persistence, the Resume hint, passive-only restart, provider failure and explicit Resume.
-Both drive the assembled real app against the external scripted Codex peer and
+Use `--ui-parity --case queue-during-stop` for the first message entered
+while Stop is pending. It must survive restart and reach the peer once on Resume.
+These cases drive the assembled real app against the external scripted Codex peer and
 inspect its disposable store/traffic. They do not establish installed-provider
 queue fidelity or later model/mode/steering support.
 
@@ -1452,6 +1454,11 @@ the dialog with Cancel focused, Archive when it ends with its waiting line,
 then the archive once the child's approval is answered, with no delivery; then
 Stop and archive for a second parent, one interrupt to its child and its Turn
 Interrupted.
+`--case delegation-limit` stops the result delivery at the scripted Codex
+peer's usage limit before any reply. Reopen the store, Resume once, and
+compare the input with the original result and the opening with the child's
+line. Only the provider receives the possible-repeat warning.
+
 `--case delegation-push` also sends the actual delegation receipt as an MCP
 tool result padded beyond the history preview, checks that the store keeps
 it and that the child alone represents it during and after the Turn. It

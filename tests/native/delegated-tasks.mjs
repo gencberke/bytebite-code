@@ -169,6 +169,45 @@ async function awaitChildApproval(app, ids) {
   return card
 }
 
+// A limited delivery keeps its own child line through a restart and one manual Resume.
+export async function delegationLimit(app) {
+  const { browser } = app
+  await harnessReady(browser, 'Claude')
+  const ids = await delegate(app, 'Have the fixture check delegated to Claude.')
+  const card = await awaitChildApproval(app, ids)
+  await awaitRequestNotice(app)
+  await app.gate('limit-delivery')
+  await card.$('button[aria-label="Allow once"]').click()
+  const resume = () => app.browser.$('[data-slot="limit-notice"]').$('button=Resume')
+  await resume().waitForDisplayed({ timeout: 30000 })
+  const original = inputText((await deliveries(app))[0].input)
+  assert.ok(original.includes(ids.task))
+  await app.capture('limited-delivery')
+  await app.close()
+  await app.open()
+  await app.selectSession(ids.parent, { expand: false })
+  await resume().waitForDisplayed()
+  assert.equal((await laterPrompts(app)).length, 2, 'only the Request and the first delivery before Resume')
+  await resume().click()
+  await until(async () => {
+    const current = await turns(app)
+    return current.length === 4 && (await current[3].getAttribute('data-turn-status')) === 'completed'
+  }, 'retried delivery completed')
+  const prompts = await laterPrompts(app)
+  assert.equal(prompts.length, 3, 'one more prompt after Resume')
+  assert.equal(inputText(prompts[2].input), `This may repeat a result you already received.\n${original}`)
+  const retry = (await turns(app))[3]
+  assert.equal(await retry.$('[data-slot="user-message"]').isExisting(), false)
+  assert.doesNotMatch(await retry.getText(), /Continue where you left off/)
+  const lines = await retry.$$('[data-slot="child-work-end-line"]')
+  assert.equal(lines.length, 1)
+  const line = await lines[0].getText()
+  assert.ok(line.includes(title), line)
+  assert.ok(await lines[0].$('[data-slot="provider-mark"][title="Claude"]').isExisting())
+  app.result.observations = { task: ids.task, line, promptsAfterFirstTurn: prompts.length }
+  await app.capture('resumed-delivery')
+}
+
 export async function delegationStates(app, { shot }) {
   const observed = {}
   app.result.observations = observed

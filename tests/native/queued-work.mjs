@@ -333,6 +333,53 @@ export async function queuedWork(app) {
   )
 }
 
+/** Queue the first message while Stop still waits for the provider's terminal event. */
+export async function queueDuringStop(app) {
+  await app.setup()
+  const first = 'Stop this reply with an empty queue'
+  const next = 'Wait for my explicit Resume'
+  await app.send(first)
+  await app.partial()
+  const id = (await app.identity()).session
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await lastTurn(app, 1, 'stopping')
+  assert.equal(stored(app, id).queue.entries.length, 0)
+  await message(app).setValue(next)
+  await message(app).click()
+  await app.browser.keys('Enter')
+  await until(async () => (await queue(app).getText()).includes(next), 'first message queued during Stop')
+  const held = stored(app, id).queue
+  assert.equal(held.paused, true)
+  assert.deepEqual(
+    held.entries.map((entry) => entry.text),
+    [next]
+  )
+  assert.equal(await app.browser.$('button=Resume').isEnabled(), false)
+  await app.gate('interrupt-terminal')
+  await lastTurn(app, 1, 'interrupted')
+  await until(async () => app.browser.$('button=Resume').isEnabled(), 'Resume available after Stop')
+  await app.close()
+  const before = await app.records()
+  await app.open()
+  const startup = await passiveStartup(app, before)
+  await app.selectSession(id)
+  assert.deepEqual(await app.records(), startup)
+  assert.deepEqual(stored(app, id).queue, held)
+  assert.equal((await starts(app)).length, 1)
+  await app.appearance('first-queue-after-stop')
+  await app.gate('continue')
+  await app.browser.$('button=Resume').click()
+  await lastTurn(app, 2, 'completed')
+  assert.deepEqual(
+    (await starts(app)).map(({ message }) => message.params.input[0].text),
+    [first, next]
+  )
+  assert.equal(stored(app, id).queue.entries.length, 0)
+  app.result.assertions.push(
+    'The first message queued during Stop survived restart and reached the peer once on Resume'
+  )
+}
+
 export async function queuedRecovery(app) {
   await app.setup()
   await app.send('Work that will be stopped')

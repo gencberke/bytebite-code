@@ -561,13 +561,15 @@ asks.
   reports them itself, carries `pending` when something waits: a refusal
   never does.
 - **What.** `ended_task_ids`, the tasks of the caller's delivery entries
-  still queued, and `asking_task_ids`, the running tasks whose child has
+  still queued and not already offered to this Turn by a wait, and
+  `asking_task_ids`, the running tasks whose child has
   an open Request the caller's agent was not yet told of, each list at most
   eight and absent when empty; and `next`: "Call task_wait: it returns
   these at once." An entry being pushed now is left out.
 - **It tells and acknowledges nothing.** Naming a task here neither
-  delivers its result nor counts its Request as told: `task_wait` does
-  both when the agent calls it, and returns at once.
+  delivers its result nor counts its Request as told. `task_wait` returns
+  the result or Request at once. The caller confirms receipt of a result
+  separately and can repeat the wait after a lost reply.
 - As built (`crates/sphyrna-engine/src/agent_pending.rs`, added by the
   endpoint after the call's answer): read from the caller's queue in
   memory under one more hold of the engine lock; a caller with nothing
@@ -707,7 +709,8 @@ Rules:
 - **A reply may be lost.** Building a wait reply (including a waiting
   `delegate`) leaves results owed. Default waits replay them even if the
   caller lost every task ID. While the Turn runs, a result already offered
-  in a wait is held back from a push. Confirm received results with
+  in a wait is held back from a push. An unrelated tool reply must not
+  tell the caller to fetch that offered result again. Confirm received results with
   `task_wait` and `acknowledge`, or look up an individual result with
   `task_status`. Otherwise queued delivery remains available after the Turn.
   Each reply offers at most eight ended results, with at least 4 KiB of
@@ -878,10 +881,13 @@ a Turn a provider child's end woke does (GEN-308).
   records which tasks it carries. The entry keeps its attempting Turn ID
   through launch, Stop, failure, quota and restart. A new attempt warns
   that it may repeat a result. Resume after a limit retries the saved
-  input while that delivery is owed. The provider's own reply, work,
+  input while that delivery is owed and [keeps the child line](limit-recovery.md#commands-and-events).
+  The provider's own reply, work,
   Request or successful completion confirms the attempt, removing the
   entry and recording delivery together. A child's Request notice follows
-  the same rule while still open. Setup and readiness alone prove nothing.
+  the same rule while still open. A new top-level subagent launched by this
+  Turn counts as work. Setup, readiness, updates to an earlier child and
+  autonomous work before the prompt is written cannot confirm the attempt.
   Recovery, before any work is admitted, settles a task whose child has no
   active Turn and owes nothing, and queues any delivery still pending.
 

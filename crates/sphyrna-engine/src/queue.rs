@@ -27,6 +27,20 @@ impl Engine {
         session_id: &str,
         turn_id: &str,
     ) -> bool {
+        use super::provider_runtime::DeliveryWindow;
+        if let Some(attachment) = state
+            .runtime_mut(session_id)
+            .and_then(|runtime| runtime.attachment.as_mut())
+        {
+            match &mut attachment.delivery_window {
+                DeliveryWindow::Settings | DeliveryWindow::AwaitingPrompt => return true,
+                DeliveryWindow::PossibleWake { work } => {
+                    *work = true;
+                    return true;
+                }
+                DeliveryWindow::Open => {}
+            }
+        }
         let Some(session) = state.sessions.get(session_id) else {
             return true;
         };

@@ -37,6 +37,25 @@ The wait, push and lookup checks (17) and endpoint suite (21) passed.
 Transport disconnect and discarded engine reply were tested separately.
 Existing agents that skip confirmation can see the same result again.
 
+### December 12 integration review
+
+A native child launch followed by disconnect left an already processed
+result queued. Counting all new launches also reproduced the inverse
+failure during follow-up settings. Cover settings, Claude's leading wake
+and a post-write launch separately, then reopen the durable store. Work
+from a leading wake stays visible without confirming unsent input.
+An untagged Claude init at write time can still belong to that wake.
+Hold its evidence until the prompt is identified. Discard it if the wake
+ends first. A scripted disconnect after only the wake's reply previously
+left the unanswered prompt marked as verified.
+
+A limited delivery originally displayed a generic continuation. Restoring
+the child line exposed a second issue on a fresh attachment. The verified
+retry must still allow a later provider continuation. The engine checks
+both outcomes. Native `delegation-limit` reopens a limited delivery and
+checks one explicit Resume, the original result with a repeat warning
+and one child line. The scripted providers cannot establish live frequency.
+
 ### Scheduling probe
 
 `eight_streaming_children_do_not_block_the_scheduler_behind_storage`

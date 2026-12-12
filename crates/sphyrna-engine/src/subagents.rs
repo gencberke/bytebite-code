@@ -524,6 +524,16 @@ impl Engine {
             };
             (turn_id, item)
         };
+        // A new root launch can be the delivery Turn's only provider work.
+        // Updates, nested activity and reopened children can belong to older Turns.
+        if known.is_none()
+            && event.parent.is_none()
+            && !event.reopen
+            && event.state == Some(SubagentState::Running)
+            && !self.confirm_delivery(state, session_id, &turn_id)
+        {
+            return;
+        }
         let mut item = item;
         let child_reference = event.reference.clone();
         let created = known.is_none();

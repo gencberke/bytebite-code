@@ -970,10 +970,11 @@ async fn a_message_after_one_task_ended_ends_the_request_and_delivers_its_result
             state: ArchiveWaitState::NewWork,
         })
     );
-    fixture.settled(&parent, 1).await;
     fixture
         .until_delivery(&parent, &tasks[0].task_id, DeliveryState::Delivered)
         .await;
+    // Force the delivery Turn to overtake the poll for the user's Turn.
+    fixture.settled(&parent, 1).await;
     fixture.script.release("hold:b");
     fixture
         .until_delivery(&parent, &tasks[1].task_id, DeliveryState::Delivered)
@@ -1420,6 +1421,18 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
         .await
         .unwrap();
         let attempt = fixture.working_turn(&parent);
+        // A child status arriving in the same window is not a new launch.
+        fixture.engine.ingest(
+            &parent,
+            &attempt,
+            ProviderEvent::Subagent {
+                event: sphyrna_provider::protocol::SubagentEvent {
+                    reference: "late-result".into(),
+                    state: Some(SubagentState::Completed),
+                    ..Default::default()
+                },
+            },
+        );
         let fixture = if matches!(gap, Gap::Crash) {
             crash(fixture, store.path()).await;
             let fresh = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
@@ -1456,6 +1469,18 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
             fixture.resume(&parent);
         }
         fixture.settled(&parent, 2).await;
+        let delivered = fixture
+            .engine
+            .read_session_control(&parent)
+            .unwrap()
+            .latest_turn
+            .unwrap();
+        assert_eq!(
+            delivered.delegated_task_ids.as_deref(),
+            Some(std::slice::from_ref(&task.task_id))
+        );
+        assert!(delivered.user_message.is_none());
+        assert!(delivered.opening_notice.is_some());
         let prompts = fixture.script.prompts.lock().unwrap();
         assert_eq!(prompts.len(), 1);
         assert!(
@@ -1464,12 +1489,107 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
                 .starts_with(crate::delegated_tasks::POSSIBLE_REPEAT)
         );
         assert!(prompts[0].1.ends_with("reply to hold:child"));
+        let generation = prompts[0].0;
         drop(prompts);
+        if matches!(gap, Gap::Limit) {
+            use sphyrna_provider::background_task::{BackgroundEvent, DescribedTask};
+            for event in [
+                BackgroundEvent::Observed(DescribedTask {
+                    id: "job".into(),
+                    item_reference: None,
+                    kind: sphyrna_contracts::BackgroundTaskKind::Command,
+                    label: "job".into(),
+                    output_while_running: true,
+                }),
+                BackgroundEvent::Ended {
+                    id: "job".into(),
+                    exit_code: Some(0),
+                    stopped: false,
+                    request_continuation: false,
+                },
+            ] {
+                fixture.engine.ingest_background_task(
+                    &parent,
+                    Some(&delivered.id),
+                    generation,
+                    event,
+                );
+            }
+            let crate::provider_continuation::Admission::Started(wake, _) = fixture
+                .engine
+                .admit_provider_continuation(&parent, generation, "job", std::time::Instant::now())
+            else {
+                panic!("the verified retry must allow a background continuation")
+            };
+            fixture.engine.ingest(
+                &parent,
+                &wake,
+                ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                },
+            );
+        }
         assert!(fixture.queue_of(&parent).entries.is_empty());
         assert_eq!(
             fixture.task(&parent, &task.task_id).delivery,
             DeliveryState::Delivered
         );
+    }
+}
+
+/// The provider's first work can be a native spawn, without any parent text.
+#[tokio::test]
+async fn a_native_launch_only_confirms_delivery_after_the_prompt() {
+    for race in [
+        DeliveryRace::Settings,
+        DeliveryRace::LeadingWake,
+        DeliveryRace::WakeAtWrite,
+        DeliveryRace::PromptAtWrite,
+        DeliveryRace::AfterWrite,
+    ] {
+        let sent = !matches!(race, DeliveryRace::Settings | DeliveryRace::LeadingWake);
+        let confirmed = matches!(race, DeliveryRace::PromptAtWrite | DeliveryRace::AfterWrite);
+        let store = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let fixture = fixture_in(workspace.path(), Some(store.path()));
+        fixture.checked().await;
+        let (parent, token) = fixture.session("hold:parent").await;
+        let task = fixture
+            .delegate(&token, titled("hold:child", "Child"))
+            .await
+            .unwrap();
+        fixture.script.release("hold:child");
+        fixture
+            .until_delivery(&parent, &task.task_id, DeliveryState::Queued)
+            .await;
+        let entry = fixture.queue_of(&parent).entries[0].id.clone();
+        *fixture.script.delivery_race.lock().unwrap() = Some(race);
+        fixture.script.release("hold:parent");
+        fixture.settled(&parent, 1).await;
+        assert_eq!(fixture.delivery_prompts().len(), usize::from(sent));
+        assert_eq!(fixture.latest_status(&parent), TurnStatus::Failed);
+        let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+        assert!(fixture.saved_items(&parent).iter().any(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|child| child.title == "Native check")
+        }));
+        assert_eq!(
+            fixture.task(&parent, &task.task_id).delivery,
+            if confirmed {
+                DeliveryState::Delivered
+            } else {
+                DeliveryState::Queued
+            }
+        );
+        let queue = fixture.queue_of(&parent);
+        if confirmed {
+            assert!(queue.entries.is_empty());
+        } else {
+            assert!(queue.paused);
+            assert_eq!(queue.entries[0].id, entry);
+        }
+        assert!(fixture.script.prompts.lock().unwrap().is_empty());
     }
 }
 

@@ -938,6 +938,14 @@ async fn main() {
                                 if held { continue; }
                             } else {
                                 journal(&dir,"delegate-prompt",json!({"thread":thread,"turn":turn,"input":p["input"]}));
+                                // Fail only the next delivery, before any reply or provider work.
+                                if std::fs::remove_file(dir.join("limit-delivery")).is_ok() {
+                                    let error=json!({"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","additionalDetails":null});
+                                    notify("error",json!({"threadId":thread,"turnId":turn,"willRetry":false,"error":error})).await;
+                                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":error,"items":[]}})).await;
+                                    thread_state.active=false;journal(&dir,"terminal",json!("usage-limit"));
+                                    continue;
+                                }
                             }
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;

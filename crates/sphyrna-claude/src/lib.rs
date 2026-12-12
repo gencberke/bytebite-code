@@ -1036,6 +1036,10 @@ async fn run_turn(
     if !attached.settings.matches(selection, mode) {
         return Err("Claude settings were not acknowledged before this Turn".into());
     }
+    // The idle drain itself can report late child activity before any wake.
+    if attached.prompted {
+        let _ = events.send(ProviderEvent::AwaitingPrompt);
+    }
     while attached.runtime.check_for_wake().await? {
         if attached.absorb_wake(controls, events).await?.is_some() {
             return Ok(Some(Outcome::Interrupted.into()));
@@ -1357,7 +1361,21 @@ async fn read_turn_frames(
                 };
                 let kind = frame["type"].as_str().unwrap_or("");
                 if let Some(prompt) = &prompt {
-                    *echoes_prompt_uuids |= prompt.is_echoed_by(&frame);
+                    let echoes = prompt.is_echoed_by(&frame);
+                    *echoes_prompt_uuids |= echoes;
+                    // A queued or refused command can echo the UUID without
+                    // taking the input. Only attributed output proves work.
+                    if init_may_be_wake
+                        && echoes
+                        && matches!(kind, "assistant" | "stream_event")
+                        && frame["session_id"].as_str() == Some(reference)
+                        && frame["parent_tool_use_id"].is_null()
+                    {
+                        init_may_be_wake = false;
+                        let _ = events.send(ProviderEvent::ModelResolved {
+                            model: resolved.into(),
+                        });
+                    }
                 }
                 match steers.observe(&frame, events) {
                     steering::Observed::Other => {}
@@ -1421,6 +1439,8 @@ async fn read_turn_frames(
                         && frame["session_id"].as_str() == Some(reference);
                     if preceding_wake && !stopping {
                         permit_user_init = true;
+                        init_may_be_wake = false;
+                        let _ = events.send(ProviderEvent::AwaitingPrompt);
                         rt.tasks.clear_wake_candidate();
                         continue;
                     }
@@ -1444,6 +1464,17 @@ async fn read_turn_frames(
                             ));
                         }
                         _ => {}
+                    }
+                    // Some peers return the waiting prompt's own result
+                    // directly after a verified wake, without a second init.
+                    if verified
+                        && (init_may_be_wake || permit_user_init)
+                        && owner == prompt_result::Owner::Turn
+                    {
+                        init_may_be_wake = false;
+                        let _ = events.send(ProviderEvent::ModelResolved {
+                            model: resolved.into(),
+                        });
                     }
                     // A completion racing Stop remains a completion; anything else is the interruption.
                     if prompt_result::interrupted(&frame)
@@ -1667,7 +1698,9 @@ async fn read_turn_frames(
                         steering_ready = true;
                         let _ = events.send(ProviderEvent::SteeringReady);
                     }
-                    if !leading {
+                    if init_may_be_wake {
+                        let _ = events.send(ProviderEvent::PossibleWake);
+                    } else if !leading {
                         let _ = events.send(ProviderEvent::ModelResolved {
                             model: resolved.to_owned(),
                         });

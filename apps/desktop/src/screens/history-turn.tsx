@@ -108,6 +108,7 @@ export function HistoryTurn({
         {openingNotice}
       </div>
     )
+  const automatic = turn.limitContinuation?.automatic ? <PlainNotice>{limitAutomaticOpening}</PlainNotice> : null
   return (
     <ReplyPlacement scope={history.scope} turnId={turn.id} answerId={final?.id} answer={answer}>
       <div
@@ -120,10 +121,13 @@ export function HistoryTurn({
           user={
             turn.userMessage?.childRequest && turn.userMessage.senderSessionId ? (
               // A delegated child's Request notice is not the user's message (GEN-69).
-              <ChildRequestLine
-                senderSessionId={turn.userMessage.senderSessionId}
-                notice={turn.userMessage.childRequest}
-              />
+              <>
+                <ChildRequestLine
+                  senderSessionId={turn.userMessage.senderSessionId}
+                  notice={turn.userMessage.childRequest}
+                />
+                {automatic}
+              </>
             ) : turn.userMessage ? (
               <>
                 <HistoryMessage
@@ -133,11 +137,14 @@ export function HistoryTurn({
                   active={active}
                   attachments={attachments}
                 />
-                {turn.limitContinuation?.automatic ? <PlainNotice>{limitAutomaticOpening}</PlainNotice> : null}
+                {automatic}
               </>
             ) : turn.origin === 'provider' && turn.delegatedTaskIds?.length ? (
               // A delivery Turn names each child whose result it delivers (GEN-69).
-              <DelegatedEndLines taskIds={turn.delegatedTaskIds} fallback={openingNotice} />
+              <>
+                <DelegatedEndLines taskIds={turn.delegatedTaskIds} fallback={openingNotice} />
+                {automatic}
+              </>
             ) : turn.origin === 'provider' && turn.backgroundTaskId ? (
               // A child's end that woke the agent names the child, never a background task (GEN-308).
               <SubagentEndLine

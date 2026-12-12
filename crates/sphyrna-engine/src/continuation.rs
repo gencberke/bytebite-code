@@ -7,12 +7,13 @@ use sphyrna_contracts::{
 use std::path::PathBuf;
 
 /// What a follow-up Turn starts from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FollowUp {
+pub(super) enum FollowUp<'a> {
     /// A message the user sent; refused while older queued messages wait.
     Message,
     /// The continuation of a limited Turn, which starts ahead of held messages.
-    LimitContinuation,
+    LimitContinuation {
+        retry: Option<&'a sphyrna_contracts::QueuedMessage>,
+    },
 }
 
 const STILL_WORKING: &str = "This Session is still working or cleaning up";
@@ -98,7 +99,7 @@ impl Engine {
         text: String,
         attachments: Option<&attachments::LoadAttachments>,
         skills: Vec<sphyrna_contracts::SkillSelection>,
-        kind: FollowUp,
+        kind: FollowUp<'_>,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
             receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
@@ -127,7 +128,7 @@ impl Engine {
             receipt.error = Some(message);
             return None;
         }
-        if kind == FollowUp::Message && !session.summary.queue.entries.is_empty() {
+        if matches!(kind, FollowUp::Message) && !session.summary.queue.entries.is_empty() {
             receipt.error =
                 Some("Resume or remove queued messages before sending another message".into());
             return None;
@@ -197,7 +198,7 @@ impl Engine {
         let only_text = attachments.is_none() && skills.is_empty();
         // When you return: a stale Session over the floor compacts first and
         // the message waits behind it (GEN-73).
-        let compact_first = kind == FollowUp::Message
+        let compact_first = matches!(kind, FollowUp::Message)
             && state.compacts_before_message(&session_id, session, &text, only_text, timestamp);
         let waiting = compact_first.then(|| {
             let catalog = state
@@ -222,15 +223,23 @@ impl Engine {
                 label,
             )
         });
+        // Keep the original child attribution on a quota retry. The
+        // provider prompt may include the result text, the opening must not.
+        let retry = match kind {
+            FollowUp::LimitContinuation { retry } => retry,
+            FollowUp::Message => None,
+        };
         let started = self.start_turn(
             state,
             NewTurn {
-                child_request: None,
+                child_request: retry.and_then(|entry| entry.child_request.clone()),
                 compaction: compact_first.then_some(CompactionTrigger::OnReturn),
                 context_before: super::compaction::latest_context(session),
-                delegated_task_ids: None,
+                delegated_task_ids: retry.and_then(|entry| entry.delegated_task_ids.clone()),
                 background_task_id: None,
-                opening_notice: None,
+                opening_notice: retry
+                    .filter(|entry| entry.delegated_task_ids.is_some())
+                    .map(|entry| entry.text.clone()),
                 session_id: session_id.clone(),
                 turn_position,
                 item_position,
@@ -249,7 +258,7 @@ impl Engine {
                 skills,
                 conversation_reference: reference,
                 timestamp,
-                sender_session_id: None,
+                sender_session_id: retry.and_then(|entry| entry.sender_session_id.clone()),
             },
         );
         if let Some(entry) = waiting {

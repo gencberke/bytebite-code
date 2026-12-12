@@ -119,7 +119,7 @@ lies beyond the representable range counts as none.
 | Limited with no reset, a reset at or before settlement, or one more than 24 hours past | Any | No arm. Resume is offered alone. |
 | Armed | The wall clock reaches the reset | Claim the continuation automatically. |
 | Limited or armed | The user chooses Resume | Claim the continuation manually, with or without a reset. An arm is consumed. |
-| Claiming | Eligibility holds | One saved transition creates the continuation Turn with the user message "Continue where you left off.", on the same provider instance and conversation, with the Session's next-message model, effort and work mode, and clears the Session limit. A manual Resume also releases the held queue; its entries follow FIFO after the continuation completes normally. An automatic start leaves them held. |
+| Claiming | Eligibility holds | One saved transition creates the continuation Turn with the opening described below, on the same provider instance and conversation, with the Session's next-message model, effort and work mode, and clears the Session limit. A manual Resume also releases the held queue; its entries follow FIFO after the continuation completes normally. An automatic start leaves them held. |
 | Claiming manually | Eligibility fails | Refused with the reason. The limit and any arm stay. |
 | Claiming automatically | Eligibility fails | The arm is cleared and its reason shown as the obstacle; Resume stays. While the provider updates, the claim waits instead and runs once the update ends. Quitting, a deletion in progress, an update that finished during the check, and a wall clock that stepped back before the reset keep the arm; it claims after them. |
 | Armed | The user chooses Cancel | The arm is cleared. Resume and Resume at reset stay. |
@@ -152,8 +152,13 @@ the reset reached and the current run's timer.
 - `TurnChanged` carries the Turn limit and continuation provenance;
   `SessionChanged` and the snapshot carry the Session limit. No other event is
   added.
-- The continuation uses the normal follow-up route. It never replays the
-  original prompt and never takes a queued message as the retry.
+- The normal continuation sends "Continue where you left off." and shows
+  that message. It never resends user input.
+- When the limited Turn was [delivering a delegated result or child
+  Request](session-delegation.md#result-delivery) and no work confirmed
+  delivery, retry that outstanding input. Keep its child line in history
+  instead of the generic message (owner, 2026-12-12). The automatic
+  continuation notice still applies. Other waiting entries keep their order.
 
 ## Display
 
@@ -192,7 +197,8 @@ the reset reached and the current run's timer.
 3. A timer, a manual Resume, a repeated command and a restart together start
    at most one continuation per recovery identity.
 4. A continuation uses the limited Turn's provider instance and conversation,
-   never replays its prompt and never removes a queued entry.
+   never replays a user prompt and never consumes another queued entry.
+   Only confirmation clears a retried delivery.
 5. A reset at or before the Turn's settlement never arms, and a reset more
    than 24 hours past is never newly armed, so a stale reset cannot loop.
 6. An arm survives restart. A due saved arm claims once, after startup cleanup.

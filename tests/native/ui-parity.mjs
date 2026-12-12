@@ -66,7 +66,13 @@ import {
 } from './paged-history.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { historyPressure, historyPressureFixtures } from './history-pressure.mjs'
-import { captureSteeringReceiptFixtures, nextModel, queuedRecovery, queuedWork } from './queued-work.mjs'
+import {
+  captureSteeringReceiptFixtures,
+  nextModel,
+  queueDuringStop,
+  queuedRecovery,
+  queuedWork
+} from './queued-work.mjs'
 import {
   questionAnswers,
   questionExpiry,
@@ -84,6 +90,7 @@ import {
   delegationArchiveComparison,
   delegationArchiveStates,
   delegationComparison,
+  delegationLimit,
   DelegationPushApp,
   delegationPushComparison,
   delegationPushStates,
@@ -131,6 +138,7 @@ const controlCases = [
   'next-model',
   'queue',
   'queue-recovery',
+  'queue-during-stop',
   'concurrent-session-controls',
   'questions',
   'codex-progress',
@@ -509,6 +517,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.gate('extended-model-catalog')
   })
   await scenario('queue-recovery', 'ordinary', queuedRecovery)
+  await scenario('queue-during-stop', 'ordinary', queueDuringStop)
   await scenario(
     'concurrent-session-controls',
     'measure-stream',
@@ -1257,6 +1266,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'restart-continuation')
     })
   }
+  if (only === 'delegation-limit')
+    await scenario('delegation-limit', 'ordinary', delegationLimit, undefined, DelegationApp)
   if (only === 'limit-recovery')
     await scenario(
       'limit-recovery',

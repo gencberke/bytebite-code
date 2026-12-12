@@ -52,10 +52,20 @@ pub(super) struct LaunchIdentity {
     pub(super) version: Option<String>,
 }
 
+pub(super) enum DeliveryWindow {
+    Open,
+    Settings,
+    AwaitingPrompt,
+    PossibleWake { work: bool },
+}
+
 pub(super) struct Attachment {
     pub(super) identity: Option<LaunchIdentity>,
     pub(super) stale: bool,
     pub(super) last_verified_turn: Option<Turn>,
+    /// Settings and an absorbed autonomous run can produce real work
+    /// before the new prompt. Neither confirms an outstanding delivery.
+    pub(super) delivery_window: DeliveryWindow,
     // Only work observed after the previous driven Turn can lead the next one.
     pub(super) continuation_since: Option<std::time::Instant>,
     // Sequence breaks ties when several Turns settle at the same clock instant.
@@ -292,6 +302,7 @@ impl Engine {
                     identity,
                     stale: false,
                     last_verified_turn: None,
+                    delivery_window: DeliveryWindow::Open,
                     continuation_since: None,
                     quiet_since: None,
                     wake,
@@ -609,7 +620,10 @@ impl Engine {
                             if current.generation != generation || current.shutdown.is_none() {
                                 return None;
                             }
-                            current.attachment.as_mut()?.next.take()
+                            let attachment = current.attachment.as_mut()?;
+                            let next = attachment.next.take()?;
+                            attachment.delivery_window = DeliveryWindow::Settings;
+                            Some(next)
                         });
                         if let Some(mut next) = next {
                             let ingest_leading_work = |event| {
@@ -729,7 +743,7 @@ impl Engine {
         generation: RuntimeGeneration,
         id: &str,
     ) -> PromptReadiness {
-        let Ok(state) = self.0.lock_state() else {
+        let Ok(mut state) = self.0.lock_state() else {
             return PromptReadiness::ProviderChanged;
         };
         if state.closing
@@ -750,6 +764,15 @@ impl Engine {
             session.summary.latest_turn_status == sphyrna_contracts::TurnStatus::Stopping
         }) {
             return PromptReadiness::Stopped;
+        }
+        // On reuse, all settings events have drained. A later guard at
+        // the actual write must leave the adapter's own attribution intact.
+        if let Some(attachment) = state
+            .runtime_mut(session)
+            .and_then(|runtime| runtime.attachment.as_mut())
+            && matches!(attachment.delivery_window, DeliveryWindow::Settings)
+        {
+            attachment.delivery_window = DeliveryWindow::Open;
         }
         PromptReadiness::Ready
     }

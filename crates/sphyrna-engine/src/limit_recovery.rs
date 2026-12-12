@@ -279,14 +279,14 @@ impl Engine {
             return None;
         }
         // A limit before provider work left the original input owed.
-        // Keep the usual continuation history, but retry that exact input.
+        // Retry its exact input with the same child line in history.
         let attempt = session
             .summary
             .queue
             .entries
             .first()
             .filter(|entry| entry.delivery_turn_id.as_deref() == Some(turn_id));
-        let retry = match attempt {
+        let prompt = match attempt {
             Some(entry) => match &entry.delegated_task_ids {
                 Some(ids) => {
                     match super::delegated_tasks::start_delivery(state, &entry.id, ids, true) {
@@ -301,33 +301,23 @@ impl Engine {
             },
             None => None,
         };
-        let mut effect = self.send_follow_up(
+        let effect = self.send_follow_up(
             state,
             receipt,
             changes,
             session_id.into(),
-            PROMPT.into(),
+            prompt.unwrap_or_else(|| PROMPT.into()),
             None,
             Vec::new(),
-            FollowUp::LimitContinuation,
+            FollowUp::LimitContinuation { retry: attempt },
         )?;
-        if let (
-            Some(text),
-            Effect::Start {
-                turn_id, request, ..
-            },
-        ) = (retry, &mut effect)
-        {
-            request.text = text;
-            for change in changes.iter_mut() {
-                if let EntityUpdate::SessionChanged { session } = change
-                    && let Some(entry) = session.queue.entries.first_mut()
-                {
-                    entry.delivery_turn_id = Some(turn_id.clone());
-                }
-            }
-        }
         for change in changes.iter_mut() {
+            if let EntityUpdate::SessionChanged { session } = change
+                && attempt.is_some()
+                && let Some(entry) = session.queue.entries.first_mut()
+            {
+                entry.delivery_turn_id.clone_from(&receipt.turn_id);
+            }
             match change {
                 EntityUpdate::TurnChanged { turn, .. } => {
                     turn.limit_continuation = Some(LimitContinuation {

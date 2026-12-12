@@ -183,6 +183,12 @@ export const DOMAINS = [
         description: 'Restart recovery offer banner and follow-up flow'
       },
       {
+        id: 'delegation-limit',
+        args: ['--ui-parity', '--case', 'delegation-limit'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'A limited child result keeps its line and retries once on Resume after restart (GEN-313)'
+      },
+      {
         id: 'limit-recovery',
         args: ['--ui-parity', '--case', 'limit-recovery'],
         evidenceTier: 'native-scripted-provider',
@@ -386,6 +392,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'queue-recovery'],
         evidenceTier: 'native-scripted-provider',
         description: 'Automatic hold and Resume recovery across restart'
+      },
+      {
+        id: 'queue-during-stop',
+        args: ['--ui-parity', '--case', 'queue-during-stop'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Hold the first message queued during Stop across restart until explicit Resume'
       },
       {
         id: 'concurrent-session-controls',

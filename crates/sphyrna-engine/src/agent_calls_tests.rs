@@ -51,6 +51,15 @@ const QUESTION: &str = "question:";
 /// as a `hold:` prompt is while `Script::hold_notices` is set.
 const NOTICE: &str = "Your delegated task ";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeliveryRace {
+    Settings,
+    LeadingWake,
+    WakeAtWrite,
+    PromptAtWrite,
+    AfterWrite,
+}
+
 #[derive(Default)]
 struct Script {
     grants: Mutex<HashMap<RuntimeGeneration, AgentEndpointGrant>>,
@@ -60,6 +69,7 @@ struct Script {
     hold_probe: std::sync::atomic::AtomicBool,
     // Stop or fail after the queue committed but before the peer takes input.
     block_delivery: std::sync::atomic::AtomicBool,
+    delivery_race: Mutex<Option<DeliveryRace>>,
     delivery_entered: Notify,
     fail_delivery: Notify,
     limit_delivery: Notify,
@@ -312,14 +322,54 @@ struct Connection {
     script: Arc<Script>,
 }
 
+impl Connection {
+    fn launch_child(events: &mpsc::UnboundedSender<ProviderEvent>) {
+        let _ = events.send(ProviderEvent::Subagent {
+            event: sphyrna_provider::protocol::SubagentEvent {
+                reference: "spawn-1".into(),
+                title: Some("Native check".into()),
+                state: Some(sphyrna_contracts::SubagentState::Running),
+                ..Default::default()
+            },
+        });
+    }
+}
+
 #[async_trait]
 impl ProviderRuntime for Connection {
+    async fn apply_followup_settings(
+        &mut self,
+        request: &TurnRequest,
+        _: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<sphyrna_provider::execution::FollowupSettings, String> {
+        if request.text.starts_with("Delegated task ")
+            && *self.script.delivery_race.lock().unwrap() == Some(DeliveryRace::Settings)
+        {
+            Self::launch_child(events);
+            return Err("lost during settings".into());
+        }
+        Ok(sphyrna_provider::execution::FollowupSettings::Ready)
+    }
+
     async fn send_turn(
         &mut self,
         request: TurnRequest,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
+        let race = self.script.delivery_race.lock().unwrap().take();
+        if race == Some(DeliveryRace::LeadingWake) {
+            let _ = events.send(ProviderEvent::AwaitingPrompt);
+            let _ = events.send(ProviderEvent::LeadingContinuation {
+                observed_at: std::time::Instant::now(),
+            });
+            let _ = events.send(ProviderEvent::TextCompleted {
+                text: "Earlier work".into(),
+            });
+            Self::launch_child(events);
+            return Err("lost before writing".into());
+        }
         if (request.text.starts_with("Delegated task ") || request.text.starts_with(NOTICE))
             && self
                 .script
@@ -340,6 +390,32 @@ impl ProviderRuntime for Connection {
             .lock()
             .unwrap()
             .push((self.generation, request.text.clone()));
+        if matches!(
+            race,
+            Some(DeliveryRace::WakeAtWrite | DeliveryRace::PromptAtWrite)
+        ) {
+            let _ = events.send(ProviderEvent::PossibleWake);
+            Self::launch_child(events);
+            if race == Some(DeliveryRace::WakeAtWrite) {
+                let _ = events.send(ProviderEvent::AwaitingPrompt);
+            }
+            let _ = events.send(ProviderEvent::ModelResolved {
+                model: request.model_selection.model.clone(),
+            });
+            return Err("disconnected after init".into());
+        }
+        if race == Some(DeliveryRace::AfterWrite) {
+            Self::launch_child(events);
+            return Err("disconnected after spawn".into());
+        }
+        if request
+            .text
+            .starts_with(crate::delegated_tasks::POSSIBLE_REPEAT)
+        {
+            let _ = events.send(ProviderEvent::ModelResolved {
+                model: request.model_selection.model.clone(),
+            });
+        }
         if request.text.starts_with(NOTICE) {
             let _ = events.send(ProviderEvent::Text {
                 text: "Considering request".into(),
@@ -739,13 +815,15 @@ impl Fixture {
     }
 
     async fn settled(&self, session: &str, position: u32) {
+        // A pending result can start another Turn before the next poll.
+        // Check the requested Turn itself even if it is no longer latest.
         until(|| {
             self.engine
-                .read_session_control(session)
-                .is_ok_and(|control| {
-                    control
-                        .latest_turn
-                        .is_some_and(|turn| turn.position == position && !turn.status.is_active())
+                .read_session_history(session, sphyrna_contracts::HistoryWindow::Latest)
+                .is_ok_and(|page| {
+                    page.entries
+                        .iter()
+                        .any(|turn| turn.position == position && !turn.status.is_active())
                 })
         })
         .await;

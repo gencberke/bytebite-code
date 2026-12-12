@@ -2,8 +2,8 @@
 
 Status: draft
 
-D-64 governs the settled rules. The [open question](#open-questions) covers
-Claude waking after Stop.
+D-64 governs runtime lifetime. See [Claude after Stop](#claude-after-stop)
+for the background continuation decision.
 
 Source: [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
 D-30, D-64 (replaces D-31), D-50, D-51; inventory O9 and
@@ -350,19 +350,14 @@ failure ends all current attachments independently. The same ownership
 record covers a host while it is unattached and during Quit or startup
 recovery.
 
-## Open questions
+## Claude after Stop
 
-The owner decided the scope of Stop, Claude-initiated continuation and
-concurrent Sessions in a shared Project folder on 2026-11-24 ([D-64](../decisions.md#d-64-a-provider-runtime-outlives-its-turn)).
-One question remains (GEN-285, 2026-12-05):
-
-- **Claude's own continuation after a Stop.** When a background task outlives
-  a Turn the user stopped, Codex's continuation waits in the paused queue as
-  "Stopped by the user", while Claude begins a provider-origin Turn by itself
-  when the task ends, as in T3 Code. Holding Claude's wake would mean refusing
-  work its CLI has already begun, which ends the runtime and every other task
-  it runs. Proposed: keep T3 Code's behavior and let the Session show the new
-  Turn; the owner decides whether a Stop should also hold Claude's wake.
+Owner, 2026-12-12 ([GEN-285](https://linear.app/gencberke/issue/GEN-285)).
+Stop interrupts the working Turn. A background task can outlive it. When
+Claude starts work on its own after that task ends, record the provider-origin
+Turn in the owning Session. Do not terminate the shared runtime or its other
+tasks to suppress that wake. User input held by Stop still waits for Resume.
+A Codex follow-up initiated by the app waits in the paused queue.
 
 ## Acceptance
 

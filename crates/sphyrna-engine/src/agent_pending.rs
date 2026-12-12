@@ -21,13 +21,21 @@ const NEXT: &str = "Call task_wait: it returns these at once.";
 /// names.
 fn pending(state: &State, session_id: &str) -> Option<AgentPending> {
     let summary = &state.sessions.get(session_id)?.summary;
+    let turn = state.runtime_turn(session_id);
     let (mut ended, mut asking) = (vec![], vec![]);
     for entry in &summary.queue.entries {
         if pending_queue_message(summary, &entry.id) {
             continue;
         }
         if let Some(task_ids) = &entry.delegated_task_ids {
-            ended.extend(task_ids.iter().cloned());
+            // A wait reply already offers these results and tells the caller
+            // to confirm them. They remain replayable if that reply was lost.
+            ended.extend(
+                task_ids
+                    .iter()
+                    .filter(|id| !turn.is_some_and(|turn| turn.offered_results.contains(*id)))
+                    .cloned(),
+            );
         } else if let (Some(request_id), Some(child)) =
             (&entry.child_request_id, &entry.sender_session_id)
             && still_open(state, session_id, entry)

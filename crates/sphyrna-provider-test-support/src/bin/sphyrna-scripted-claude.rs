@@ -950,7 +950,27 @@ impl Peer {
         if self.background_live && self.directory.join("wake-before-user-init").exists() {
             self.end_background("completed")?;
             self.init()?;
+            if self.directory.join("disconnect-after-wake").exists() {
+                send(
+                    json!({"type":"assistant","uuid":"earlier","session_id":self.session,"parent_tool_use_id":null,
+                    "message":{"id":"earlier","role":"assistant","model":self.options.model,
+                    "content":[{"type":"text","text":"Earlier background work."}]}}),
+                )?;
+                send(
+                    json!({"type":"command_lifecycle","command_uuid":frame["uuid"],"state":"queued"}),
+                )?;
+                self.finish_wake()?;
+                return Err("lost before the waiting prompt initialized".into());
+            }
             self.finish_wake()?;
+            if self.directory.join("result-after-wake").exists() {
+                send(
+                    json!({"type":"result","subtype":"success","is_error":false,"session_id":self.session,
+                    "user_message_uuid":frame["uuid"],"num_turns":1,"terminal_reason":"completed",
+                    "result":"Waiting prompt completed."}),
+                )?;
+                return Ok(true);
+            }
             self.finished = false;
         }
         if self.scenario == Scenario::Subagents
