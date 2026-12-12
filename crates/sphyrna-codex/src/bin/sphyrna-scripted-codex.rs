@@ -686,6 +686,14 @@ async fn main() {
                     Some("account/read")=>send(json!({"id":id,"result":{"account":if scenario=="setup" && !dir.join("auth-ready").exists(){Value::Null}else if dir.join("api-key-account").exists(){json!({"type":"apiKey"})}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
                     // Plan usage: a five-hour and a weekly window in the `codex` bucket.
                     Some("account/rateLimits/read") if dir.join("usage-failure").exists()=>send(json!({"id":id,"error":{"code":-32603,"message":"scripted usage read failed"}})).await,
+                    Some("account/rateLimits/read") if dir.join("usage-reset").exists()=>{
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                        send(json!({"id":id,"result":{"rateLimits":{
+                            "limitId":"codex","planType":"plus",
+                            "primary":{"usedPercent":99,"windowDurationMins":300,"resetsAt":now + 8},
+                            "secondary":{"usedPercent":7,"windowDurationMins":10080,"resetsAt":now + 81 * 3600}
+                        }}})).await;
+                    },
                     Some("account/rateLimits/read")=>send(json!({"id":id,"result":{
                         "rateLimits":{"limitId":"codex","planType":"plus","primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1_900_000_000},"secondary":{"usedPercent":7,"windowDurationMins":10080,"resetsAt":1_900_400_000}},
                         "rateLimitsByLimitId":null,"rateLimitResetCredits":null,"ordinaryUsageAllowed":true,"accountId":null,"rateLimitUpsell":null

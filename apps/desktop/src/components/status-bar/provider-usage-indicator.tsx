@@ -1,10 +1,10 @@
 import { ArrowRotateCwIcon, BarChartIcon } from '@/components/ui/icons'
-import { useEffect, useReducer, useRef, useState } from 'react'
-import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders } from '@/components/usage/usage-limit-cards'
+import { useEffect, useRef, useState } from 'react'
+import { CRITICAL_LEFT as CRITICAL, UsageLimitProviders, useUsageLimits } from '@/components/usage/usage-limit-cards'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
-import { MAX_TIMER_DELAY_MS } from '@/lib/clock'
+import { closestLimit, refreshLimitsLabel } from '@/components/usage/usage-limits-wording'
 import { StatusBarIcon } from './status-bar'
 import type { UsageView } from './status-bar-view'
 
@@ -34,21 +34,7 @@ export function ProviderUsageIndicator({
   // Opening asks for fresh limits once; reopening within a minute reuses the last read. While open,
   // the engine refreshes them every five minutes (usage-limits spec).
   const [open, setOpen] = useState(defaultOpen ?? false)
-  const [clockRevision, updateUsageTime] = useReducer((revision: number) => revision + 1, 0)
-  const timeDependent = typeof source === 'function'
-  const usage = timeDependent ? source(Date.now()) : source
-  const nextResetAtMs = usage.nextResetAtMs
-  useEffect(() => {
-    if (!timeDependent) return
-    if (open) {
-      const timer = setTimeout(updateUsageTime, MINUTE)
-      return () => clearTimeout(timer)
-    }
-    if (nextResetAtMs === undefined) return
-    // The closed icon shows a quota percentage, which only changes on a read or a reset.
-    const timer = setTimeout(updateUsageTime, Math.min(nextResetAtMs - Date.now(), MAX_TIMER_DELAY_MS))
-    return () => clearTimeout(timer)
-  }, [open, timeDependent, nextResetAtMs, clockRevision])
+  const usage = useUsageLimits(source, open)
   useEffect(() => (open ? onWatch?.() : undefined), [open, onWatch])
   const askedAt = useRef(0)
   const openChange = (next: boolean) => {
@@ -57,20 +43,14 @@ export function ProviderUsageIndicator({
     askedAt.current = Date.now()
     onRefresh()
   }
-  const closest = usage.providers
-    .flatMap((entry) => entry.windows.map((window) => ({ name: entry.provider.name, window })))
-    .sort((a, b) => a.window.lowest - b.window.lowest)[0]
+  const closest = closestLimit(usage)
   return (
     <Popover open={open} onOpenChange={openChange}>
       <PopoverTrigger asChild>
         <StatusBarIcon
           label="Usage"
-          hint={
-            closest
-              ? `${closest.name} ${closest.window.label.toLowerCase()} ${percent(closest.window.lowest)}% left`
-              : undefined
-          }
-          className={cn(closest && closest.window.lowest <= CRITICAL && 'text-destructive')}
+          hint={closest?.hint}
+          className={cn(closest && closest.left <= CRITICAL && 'text-destructive')}
         >
           <BarChartIcon />
         </StatusBarIcon>
@@ -92,7 +72,7 @@ export function ProviderUsageIndicator({
           <span className="font-medium text-foreground">Usage limits</span>
           {usage.updatedLabel ? <span className="text-muted-foreground">{usage.updatedLabel}</span> : null}
           {onRefresh ? (
-            <IconButton label="Refresh usage limits" size="xs" onClick={onRefresh} className="ml-auto">
+            <IconButton label={refreshLimitsLabel} size="xs" side="right" onClick={onRefresh} className="ml-auto">
               <ArrowRotateCwIcon />
             </IconButton>
           ) : null}

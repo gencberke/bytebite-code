@@ -158,6 +158,9 @@ removing the instance makes an older read's result stale; it is discarded.
 A window whose reset time has passed has refilled; the next read brings its
 new numbers. Until then the UI shows it full, without a refill time or
 elapsed marker, and it never makes the status bar icon read as nearly spent.
+Both visible limits views update at the reset, even between minute ticks.
+This local update does not read the provider or advance the last read time.
+The closed icon waits for resets. Hidden Settings tabs run no limits clock.
 T3 Code instead keeps the old figure and words the reset "resets now"; the
 old figure is known to be stale, so Sphyrna does not show it.
 

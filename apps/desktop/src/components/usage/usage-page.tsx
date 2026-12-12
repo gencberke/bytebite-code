@@ -7,7 +7,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
 import { dotClass, UsageChart } from './usage-chart'
-import { UsageLimitProviders, useMinuteClock } from './usage-limit-cards'
+import { UsageLimitProviders, useUsageLimits } from './usage-limit-cards'
+import { refreshLimitsLabel } from './usage-limits-wording'
 import type { UsageView } from './usage-limits-view'
 import type {
   UsageHistoryPanelView,
@@ -38,7 +39,6 @@ import {
   readFailedLabel,
   readingLabel,
   refreshHistoryLabel,
-  refreshLimitsLabel,
   rereadFailedLabel,
   retryLabel,
   sessionsLabel,
@@ -84,7 +84,6 @@ export function UsagePage({
   defaultTab = 'limits'
 }: UsagePageProps) {
   const [tab, setTab] = useState<UsageTab>(defaultTab)
-  const now = useMinuteClock()
   useEffect(() => {
     // Fresh limits too, read once; the five-minute refresh runs while Limits shows (usage-limits spec).
     onRefreshLimits?.()
@@ -96,8 +95,8 @@ export function UsagePage({
     openedHistory.current = true
     onOpen?.()
   }, [tab, onOpen])
-  const limitsView = typeof limits === 'function' ? limits(now) : limits
   const showingLimits = tab === 'limits'
+  const limitsView = useUsageLimits(showingLimits ? limits : { providers: [] }, showingLimits)
   useEffect(() => (showingLimits ? watchLimits?.() : undefined), [showingLimits, watchLimits])
   return (
     <div data-slot="usage-page" className="@container flex flex-col gap-8">

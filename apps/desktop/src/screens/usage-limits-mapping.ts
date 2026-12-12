@@ -4,7 +4,7 @@ import type {
   UsageMeterView,
   UsageView,
   UsageWindowView
-} from '@/components/status-bar/status-bar-view'
+} from '@/components/usage/usage-limits-view'
 import type { ProviderUsageLimits } from '@/generated/contracts'
 import {
   allModelsLabel,
@@ -13,7 +13,7 @@ import {
   refillLabel,
   usageUpdatedLabel,
   usageWindowLabel
-} from '../components/status-bar/usage-wording.ts'
+} from '../components/usage/usage-limits-wording.ts'
 import { providerMark } from './provider-mapping.ts'
 
 const MINUTE = 60_000
@@ -21,7 +21,7 @@ const MINUTE = 60_000
 const kindOrder = { session: 0, weekly: 1, monthly: 2, other: 3 }
 
 /**
- * The status bar's Usage popover from the engine's plan limits (GEN-113). Accounts of one provider
+ * The popover and Settings cards from the engine's plan limits (GEN-113). Accounts of one provider
  * share a card per window, one meter each, as in T3 Code's Limits view; the card's figure is what
  * is left across them. Numbers come only from the provider (usage-limits spec).
  */
@@ -47,7 +47,7 @@ export function usageView(
         // Past its reset the window has refilled; the next read brings its new numbers. Until then it
         // reads full, without a stale refill time, and never as nearly spent.
         const resetsAtMs = window.resetsAtMs !== null && window.resetsAtMs > nowMs ? window.resetsAtMs : null
-        if (resetsAtMs !== null && window.usedPercent > 0) {
+        if (resetsAtMs !== null) {
           nextResetAtMs = Math.min(nextResetAtMs ?? resetsAtMs, resetsAtMs)
         }
         const expired = window.resetsAtMs !== null && resetsAtMs === null

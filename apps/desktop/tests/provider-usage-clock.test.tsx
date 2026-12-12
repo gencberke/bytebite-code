@@ -10,7 +10,7 @@ registerHooks({
   }
 })
 
-test('closed Usage wakes at a quota reset and opening shows the current countdown', async (t) => {
+test('Usage wakes at the reset on the closed icon, in the popover and in Settings', async (t) => {
   const { window } = new JSDOM('<!doctype html><div id="root"></div>', {
     url: 'http://localhost/',
     pretendToBeVisual: true
@@ -42,11 +42,13 @@ test('closed Usage wakes at a quota reset and opening shows the current countdow
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { ProviderUsageIndicator } = await import('../src/components/status-bar/provider-usage-indicator')
+    const { UsagePage } = await import('../src/components/usage/usage-page')
     const { TooltipProvider } = await import('../src/components/ui/tooltip')
-    const { usageView } = await import('../src/screens/usage-mapping')
+    const { usageView } = await import('../src/screens/usage-limits-mapping')
 
     const start = 100_000
     const reset = start + 120_000
+    let resetsAtMs = reset
     t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start })
     const sampled: number[] = []
     const usage: React.ComponentProps<typeof ProviderUsageIndicator>['usage'] = (now) => {
@@ -62,7 +64,7 @@ test('closed Usage wakes at a quota reset and opening shows the current countdow
                 kind: 'session',
                 scope: null,
                 usedPercent: 99,
-                resetsAtMs: reset,
+                resetsAtMs,
                 windowDurationMins: 300
               }
             ],
@@ -108,6 +110,7 @@ test('closed Usage wakes at a quota reset and opening shows the current countdow
       await React.act(async () => t.mock.timers.tick(60_000))
       assert.deepEqual(sampled, [start, reset])
 
+      resetsAtMs = Date.now() + 65_000
       await React.act(async () => trigger.click())
       assert.equal(watched, 1)
       assert.equal(refreshed, 1)
@@ -115,6 +118,37 @@ test('closed Usage wakes at a quota reset and opening shows the current countdow
       assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updated 3m ago/)
       await React.act(async () => t.mock.timers.tick(60_000))
       assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updated 4m ago/)
+      const panel = document.querySelector('[role="dialog"]')!
+      assert.match(panel.textContent!, /Session1%left.*Refills in1m/)
+      await React.act(async () => t.mock.timers.tick(5_000))
+      assert.match(panel.textContent!, /Session100%left/)
+      assert.doesNotMatch(panel.textContent!, /Refills in/)
+      assert.doesNotMatch(trigger.className, /text-destructive/)
+      assert.equal(refreshed, 1)
+
+      resetsAtMs = Date.now() + 5_000
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <UsagePage
+              limits={usage}
+              history={{ period: 'past7Days', reading: false }}
+              onPeriodChange={() => {}}
+              onRefreshHistory={() => {}}
+            />
+          </TooltipProvider>
+        )
+      )
+      const settings = document.querySelector('[data-slot="usage-page"]')!
+      assert.match(settings.textContent!, /Session1%left.*Refills in1m/)
+      await React.act(async () => t.mock.timers.tick(5_000))
+      assert.match(settings.textContent!, /Session100%left/)
+      assert.doesNotMatch(settings.textContent!, /Refills in/)
+      const cost = [...settings.querySelectorAll('button')].find((button) => button.textContent === 'Cost')!
+      await React.act(async () => cost.click())
+      const count = sampled.length
+      await React.act(async () => t.mock.timers.tick(60_000))
+      assert.equal(sampled.length, count, 'hidden limits need no minute clock')
     } finally {
       await React.act(async () => root.unmount())
       assert.equal(watched, 0)

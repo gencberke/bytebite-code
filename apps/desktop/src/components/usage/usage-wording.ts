@@ -55,7 +55,6 @@ export const periodChoices: { value: UsagePeriodId; label: string }[] = [
 export const tabsLabel = 'Usage view'
 export const periodLabel = 'Usage period'
 export const refreshHistoryLabel = 'Refresh usage'
-export const refreshLimitsLabel = 'Refresh usage limits'
 export const readingLabel = 'Reading usage…'
 export const retryLabel = 'Retry'
 export const readFailedLabel = 'Usage history could not be read.'

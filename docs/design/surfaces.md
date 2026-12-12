@@ -414,7 +414,8 @@ expand the implementation scope above.
   hatched spent part, a tick for how far the window has run, and the time until it
   refills. Several accounts of one provider share a card. An account without plan
   limits says so. At 10% left or less, a meter, its card and the icon turn red.
-  A window past its reset reads full, without a refill time, until the next
+  The icon's tooltip identifies the tightest window and its account or model
+  when named. A window past its reset reads full, without a refill time, until the next
   read. The header names the last read and offers Refresh. Cost and tokens live on the
   Settings Usage page ([GEN-210](https://linear.app/gencberke/issue/GEN-210)), not
   here. The engine reads the limits ([usage limits](../specs/usage-limits.md)).

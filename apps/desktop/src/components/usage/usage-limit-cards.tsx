@@ -1,9 +1,10 @@
 import { ArrowRotateCwIcon } from '@/components/ui/icons'
-import { useEffect, useState } from 'react'
+import { useEffect, useReducer } from 'react'
+import { MAX_TIMER_DELAY_MS } from '@/lib/clock'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { cn } from '@/lib/class-names'
 import type { ProviderUsageView, UsageMeterView, UsageView, UsageWindowView } from './usage-limits-view'
-import { noProviderLimitsLabel, refillsInLabel } from './usage-limits-wording'
+import { noProviderLimitsLabel, percent, refillsInLabel } from './usage-limits-wording'
 
 /** At or under this share left a limit reads as nearly spent, as the context ring does. */
 export const CRITICAL_LEFT = 0.1
@@ -95,15 +96,18 @@ function UsageLimitMeter({ meter }: { meter: UsageMeterView }) {
   )
 }
 
-/** A share from 0 to 1 as a whole percentage. */
-export const percent = (share: number) => Math.round(Math.min(Math.max(share, 0), 1) * 100)
-
-/** The current time, ticking each minute, so refill times count down while a view stays open. */
-export function useMinuteClock() {
-  const [now, setNow] = useState(() => Date.now())
+/** Countdown labels change each minute. A reset can fall sooner, even on a full meter.
+ * The closed icon needs only resets. Static fixtures and hidden cards need no clock. */
+export function useUsageLimits(source: UsageView | ((nowMs: number) => UsageView), cardsVisible: boolean) {
+  const [revision, tick] = useReducer((n: number) => n + 1, 0)
+  const live = typeof source === 'function'
+  const usage = live ? source(Date.now()) : source
+  const nextReset = usage.nextResetAtMs
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
-  }, [])
-  return now
+    if (!live || (!cardsVisible && nextReset === undefined)) return
+    const untilReset = nextReset === undefined ? MAX_TIMER_DELAY_MS : nextReset - Date.now()
+    const timer = setTimeout(tick, Math.min(untilReset, cardsVisible ? 60_000 : MAX_TIMER_DELAY_MS))
+    return () => clearTimeout(timer)
+  }, [live, cardsVisible, nextReset, revision])
+  return usage
 }

@@ -218,7 +218,10 @@ palettes.
 
 `pnpm test:native --ui-parity --case usage-limits` opens the status bar's
 Usage popover over the scripted Codex peer's plan limits and checks its card,
-meters and Refresh. `--ui-parity --case usage-page` opens Settings → Usage
+meters and Refresh. It counts actual limit RPCs on startup, opening and
+Refresh, compares both sides of a local reset against the fixtures and
+checks that the next read replaces the estimate.
+`--ui-parity --case usage-page` opens Settings → Usage
 over a seeded Codex home (never the machine's own history): Limits shows the
 Codex card, Cost reads the seeded session's exact estimate with an unpriced
 model and a partial source named, Tokens reads its exact total, and 7 days and

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { usageView } from '../../apps/desktop/src/screens/usage-mapping.ts'
+import { usageView } from '../../apps/desktop/src/screens/usage-limits-mapping.ts'
+import { closestLimit } from '../../apps/desktop/src/components/usage/usage-limits-wording.ts'
 
 const now = Date.UTC(2026, 10, 22, 12, 0)
 const hour = 3_600_000
@@ -52,6 +53,7 @@ test('accounts of one provider share a card per window, with what is left across
     ]
   )
   assert.equal(Math.round(session.left * 100), 69)
+  assert.equal(closestLimit(view).hint, 'Codex session · Personal · 38% left')
   assert.equal(Math.round(session.meters[0].elapsed * 100), 60, 'three of five hours have run')
   assert.equal(view.updatedLabel, 'Updated 2m ago')
 })
@@ -86,6 +88,15 @@ test('a nearly spent account-wide week is not hidden by an unused model-only wee
   const [week] = view.providers[0].windows
   assert.equal(Math.round(week.left * 100), 8)
   assert.equal(Math.round(week.lowest * 100), 8, 'the card and the status bar icon turn red')
+})
+
+test('the icon identifies a nearly spent model even when the weekly pool has room', () => {
+  const view = usageView(
+    [limits('claude', 'Claude', [window('weekly', 20, 81, 10080), window('weekly', 95, 81, 10080, 'Opus')])],
+    instances,
+    now
+  )
+  assert.equal(closestLimit(view).hint, 'Claude weekly · Opus · 5% left')
 })
 
 test('two accounts of one model-only window pool together', () => {

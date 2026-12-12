@@ -117,6 +117,29 @@ export const providerUsage: UsageView = {
   ]
 }
 
+/** The same two windows either side of a session refill, before the next provider read. */
+export function sessionRefillUsage(refilled: boolean): UsageView {
+  const left = refilled ? 1 : 0.01
+  return {
+    updatedLabel: 'Updated just now',
+    providers: [
+      {
+        provider: providers.codex,
+        plan: 'Plus',
+        windows: [
+          {
+            label: 'Session',
+            left,
+            lowest: left,
+            meters: [refilled ? { left } : { left, resetLabel: '1m', elapsed: 1 }]
+          },
+          { label: 'Weekly', left: 0.93, lowest: 0.93, meters: [{ left: 0.93, resetLabel: '3d 9h', elapsed: 0.52 }] }
+        ]
+      }
+    ]
+  }
+}
+
 /** Claude Code's session is nearly spent: the icon and its meter turn red. */
 export const nearLimitUsage: UsageView = {
   ...providerUsage,

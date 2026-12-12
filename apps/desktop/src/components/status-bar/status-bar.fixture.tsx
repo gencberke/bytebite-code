@@ -8,6 +8,7 @@ import {
   apiKeyUsage,
   idleUsage,
   nearLimitUsage,
+  sessionRefillUsage,
   updateFailedRun,
   updateFinished,
   updateRunning,
@@ -59,6 +60,24 @@ export const usageOpen = defineFixture({
   render: () => (
     <Frame tall>
       <StatusBarDemo usageOpen />
+    </Frame>
+  )
+})
+
+export const beforeRefill = defineFixture({
+  width: 800,
+  render: () => (
+    <Frame tall>
+      <StatusBarDemo usage={sessionRefillUsage(false)} usageOpen />
+    </Frame>
+  )
+})
+
+export const afterRefill = defineFixture({
+  width: 800,
+  render: () => (
+    <Frame tall>
+      <StatusBarDemo usage={sessionRefillUsage(true)} usageOpen />
     </Frame>
   )
 })

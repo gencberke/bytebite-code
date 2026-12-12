@@ -40,6 +40,6 @@ export type UsageView = {
   providers: ProviderUsageView[]
   /** "Updated 2 min ago", or "Updating" while a read runs. */
   updatedLabel?: string
-  /** First future reset that can change the remaining percentage on the closed status icon. */
+  /** First future reset, including a full meter whose refill label is still visible. */
   nextResetAtMs?: number
 }

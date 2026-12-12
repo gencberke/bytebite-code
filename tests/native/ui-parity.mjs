@@ -91,7 +91,7 @@ import {
 import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
 import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
 import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
-import { usageLimits } from './usage-limits.mjs'
+import { usageComparison, usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
 import { firstRun } from './first-run.mjs'
@@ -911,6 +911,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ]
                   : fixtureStates
       const comparison =
+        (selection === 'usage-limits' ? usageComparison : undefined) ??
         (selection === 'composer-design' ? composerDesignComparison : undefined) ??
         progressComparisons[selection] ??
         providerUpdateComparisons[selection] ??
@@ -1321,7 +1322,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         undefined,
         App
       )
-  if (only === 'usage-limits') await scenario('usage-limits', 'ordinary', (app) => usageLimits(app, { shot }))
+  if (only === 'usage-limits')
+    await scenario('usage-limits', 'ordinary', async (app) => {
+      await usageLimits(app, { shot })
+      await captureFixtures(app, 'usage-limits')
+      assert.deepEqual(app.result.missingPairs ?? [], [])
+    })
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)
   if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
