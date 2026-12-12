@@ -468,6 +468,34 @@ test('Stop immediately hides tray Steer and queues drafts while its refusal is h
   )
 })
 
+test('a pre-Stop Queue with a lost receipt waits for Stop without changing its command', async () => {
+  let held: { release(): void }
+  await withComposer(
+    'working',
+    async ({ enter, click, updateEngine, visible, draft, attempted, accepted }) => {
+      await enter(true)
+      assert.match(visible(), /may not have been sent/)
+      assert.equal(attempted[0]?.kind, 'queueMessage')
+      await click('Stop the agent')
+      await enter(true)
+      assert.equal(attempted.length, 1, 'no unstamped old command may race Stop cleanup')
+      assert.equal(draft(), 'Check the failing test')
+      assert.match(visible(), /Wait for Stop to settle before retrying Queue/)
+      await updateEngine(() => held.release())
+      await enter(true)
+      assert.deepEqual(attempted, [attempted[0], attempted[0]])
+      assert.equal(accepted.length, 1)
+      assert.equal(draft(), '')
+    },
+    1,
+    { 'general.followUpBehavior': 'steer' },
+    (engine) => {
+      engine.decide = (command) => (command.kind === 'interrupt' ? 'Stop was refused.' : undefined)
+      held = engine.hold(({ args }) => args?.command?.kind === 'interrupt')
+    }
+  )
+})
+
 test('Stop keeps an uncertain Steer draft until its original shortcut can retry the same command', async (t) => {
   let held: { release(): void }
   await withComposer(

@@ -55,6 +55,9 @@ Turn ID, including while the Stop receipt is pending and before preparing
 attachments. The same Turn may already have completed when the command
 arrives. The message still waits for Resume. A newer Turn refuses the old
 command without consuming the draft or pausing the new Turn's queue.
+An unconfirmed earlier Queue cannot be rewritten with a new Stop target.
+Keep that draft and wait for Stop to settle before retrying the original
+command. A fresh draft can still enter the paused queue.
 Stop, failure and restart
 recovery pause only waiting entries: with none waiting they pause nothing, and a
 pause already in place keeps its reason. A pause that follows the user's Stop

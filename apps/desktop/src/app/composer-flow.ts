@@ -534,9 +534,15 @@ export class ComposerFlow {
     return this.retryOf(this.target, 'steer', turnId) !== undefined
   }
 
-  queueRetryShortcut() {
+  queueRetry() {
     const pending = this.retryOf(this.target, 'queue')
-    return pending && (pending.viaAlternate ? 'alternate' : 'primary')
+    if (!pending) return
+    const { command, viaAlternate } = pending
+    const target = command.kind === 'submitAttachedMessage' ? command.target : command
+    return {
+      viaAlternate,
+      stoppingTurnId: target.kind === 'queue' || target.kind === 'queueMessage' ? target.stoppingTurnId : undefined
+    }
   }
 
   send = async (

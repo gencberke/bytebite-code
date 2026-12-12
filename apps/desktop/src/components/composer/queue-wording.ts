@@ -43,6 +43,7 @@ export const steeringPendingReason = 'Wait for this message to finish steering.'
 
 /** The original Steer shortcut waits while Stop is pending. */
 export const steerAfterStopReason = 'Wait for Stop to settle before steering.'
+export const retryQueueAfterStopReason = 'Wait for Stop to settle before retrying Queue.'
 
 /**
  * Why a message waits for background tasks: a new runtime must take it and running tasks pin the

@@ -16,7 +16,7 @@ import {
   restoreBeforeSending
 } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
-import { savingEditReason, steerAfterStopReason } from '@/components/composer/queue-wording'
+import { retryQueueAfterStopReason, savingEditReason, steerAfterStopReason } from '@/components/composer/queue-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
@@ -157,12 +157,19 @@ export function ComposerPane({
     !!workSource?.steerCommand &&
     (retrySteer || (turnState === 'working' && canSteerTurn(control, turn)))
   const followUpKeys = followUpModes(followUp, queueMode, steerShortcut)
-  const queueRetry = controller.composer.queueRetryShortcut()
+  const queueRetry = controller.composer.queueRetry()
+  // A retry must repeat its original payload. A pre-Stop Queue cannot acquire
+  // the current hold without becoming a different command.
+  const queueReason = !queueRetry
+    ? control?.selectionReason
+    : turnState === 'stopping' && queueRetry.stoppingTurnId !== turn?.id
+      ? retryQueueAfterStopReason
+      : undefined
   // Resolve receipt retries before applying the reasons a new action cannot start.
   const primaryRetry =
     retrySteer && followUpKeys.sendMode === 'steer' ? 'steer' : controller.composer.retryPrimaryMode()
   const sendMode = edit ? 'save' : (primaryRetry ?? followUpKeys.sendMode)
-  const alternate = followUpKeys.alternateMode ?? (queueRetry === 'alternate' ? 'queue' : undefined)
+  const alternate = followUpKeys.alternateMode ?? (queueRetry?.viaAlternate ? 'queue' : undefined)
   const alternateMode = !edit && alternate !== sendMode ? alternate : undefined
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
@@ -265,7 +272,7 @@ export function ComposerPane({
       sendMode={sendMode}
       alternateMode={alternateMode}
       modeDisabledReasons={{
-        queue: queueRetry ? undefined : control?.selectionReason,
+        queue: queueReason,
         steer: turnState === 'stopping' ? steerAfterStopReason : undefined
       }}
       disabledReason={
