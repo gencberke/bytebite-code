@@ -321,7 +321,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   reactivations, retiring the oldest settled entries first. If all 500 run,
   the oldest gives way. A line outside this window opens its own detail by
   id, even if a list page is still loading or failed. Keep Back available
-  through loading, failure and Retry. A late reply cannot replace a newer
+  through loading, failure and Retry. Back restores focus to the opening
+  row or, if it has left the list, the first visible one. An empty failed
+  list focuses Retry. A late reply cannot replace a newer
   selection. This read retains just that child
   until the reader leaves it, without displacing rows in the shared list.
 - **Always presented as subagent work:** Even when a provider or backend tracks

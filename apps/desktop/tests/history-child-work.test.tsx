@@ -687,19 +687,55 @@ test('a child detail can load while the Session list fails, and a late detail ca
   })
   assert.equal(detail(), 'Second', 'the late response cannot replace the selected child')
 
-  await ui.act(async () => back()!.click())
+  await ui.act(async () => {
+    const control = back()!
+    control.focus()
+    control.click()
+  })
   assert.equal(backClicks, 1)
   await show()
   assert.match(ui.container.textContent!, /List transport unavailable/)
+  const retry = ui.container.querySelector<HTMLButtonElement>('[data-slot="history-content"] button')
+  assert.ok(retry)
+  assert.ok(ui.document.activeElement === retry, 'Back focuses Retry when the empty list failed')
   stopListFailure()
   await ui.act(async () => {
-    ui.container.querySelector<HTMLElement>('[data-slot="history-content"] button')!.click()
+    retry.click()
     await settle()
   })
   assert.ok(ui.container.querySelector('[data-slot="subagents-panel"] [data-child-id="Second"]'))
   await show('Second')
   assert.equal(detail(), 'Second')
   assert.equal(engine.calls.filter(exact('Second')).length, 1, 'a resident child needs no separate read')
+})
+
+test('Back focuses the first visible row when the child opened from the list was evicted', async (t) => {
+  const ui = await renderApp(t)
+  const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')
+  const show = (titles: string[]) => ui.render(<Pane titles={titles} />)
+  function Pane({ titles }: { titles: string[] }) {
+    const [selectedId, setSelectedId] = React.useState<string>()
+    return (
+      <SubagentsPanel
+        entries={titles.map((title) => ({ child: { id: title, title, state: 'completed' } }))}
+        selectedId={selectedId}
+        onSelect={setSelectedId}
+        onBack={() => setSelectedId(undefined)}
+      />
+    )
+  }
+  await show(['First', 'Second'])
+  const first = ui.container.querySelector<HTMLButtonElement>('[data-child-id="First"]')!
+  await ui.act(async () => {
+    first.focus()
+    first.click()
+  })
+  const back = ui.container.querySelector<HTMLButtonElement>('button[aria-label="Back to subagents"]')!
+  assert.ok(ui.document.activeElement === back)
+  await show(['Second', 'Third'])
+  assert.ok(ui.document.activeElement === back, 'an unrelated launch leaves focus on Back')
+  await ui.act(async () => back.click())
+  assert.equal(ui.document.activeElement?.getAttribute('data-child-id'), 'Second')
 })
 
 test('an older child outside the resident list can retry and keeps its detail through later launches', async (t) => {

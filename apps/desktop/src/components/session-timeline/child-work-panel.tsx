@@ -47,6 +47,18 @@ function SubagentListHeading({ children }: { children: ReactNode }) {
   )
 }
 
+/** The first remaining row in the restored viewport when the opener left the list. */
+function firstVisibleChild(list: HTMLDivElement) {
+  const rows = list.querySelectorAll<HTMLButtonElement>('button[data-child-id]')
+  if (!list.scrollTop) return rows[0]
+  const viewport = list.getBoundingClientRect()
+  for (const row of rows) {
+    const bounds = row.getBoundingClientRect()
+    if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) return row
+  }
+  return rows[0]
+}
+
 /**
  * The `Subagents` right side-panel tab (GEN-308): shows either the `Active · N` / `Done · N`
  * list of subagents for the current Session, or — when one is selected from the list or clicked
@@ -70,16 +82,39 @@ export function SubagentsPanel({
   const list = useRef<HTMLDivElement>(null)
   const listScroll = useRef(0)
   const openedFromList = useRef(false)
-  const returnTo = useRef<string | undefined>(undefined)
+  const returnTo = useRef<{ id: string; from: Element | null }>(undefined)
   const selected = selectedId ? entries.find((entry) => entry.child.id === selectedId) : undefined
+  const emptyWithFeedback = !entries.length && !!feedback
   useLayoutEffect(() => {
+    if (list.current && !emptyWithFeedback) list.current.scrollTop = listScroll.current
+  }, [selectedId, emptyWithFeedback])
+  useLayoutEffect(() => {
+    const request = returnTo.current
+    if (!request) return
+    if (selectedId) {
+      if (selectedId !== request.id || request.from === null) returnTo.current = undefined
+      return
+    }
     const element = list.current
     if (!element) return
-    element.scrollTop = listScroll.current
-    const id = returnTo.current
-    returnTo.current = undefined
-    if (id) element.querySelector<HTMLElement>(`[data-child-id="${CSS.escape(id)}"]`)?.focus()
-  }, [selectedId])
+    const focused = document.activeElement
+    if (focused && focused !== document.body && focused !== request.from) {
+      returnTo.current = undefined
+      return
+    }
+    const original = element.querySelector<HTMLButtonElement>(`[data-child-id="${CSS.escape(request.id)}"]`)
+    const retry = element.querySelector<HTMLButtonElement>('[data-slot="history-content"] button')
+    const target = original ?? firstVisibleChild(element) ?? retry
+    if (target) {
+      returnTo.current = undefined
+      target.focus()
+    } else if (feedback) {
+      // If Back returns to a loading list, leave focus the user moves elsewhere alone.
+      request.from = null
+    } else {
+      returnTo.current = undefined
+    }
+  }, [selectedId, entries, feedback])
   if (selectedId) {
     return (
       <ChildWorkPanel
@@ -92,12 +127,19 @@ export function SubagentsPanel({
         focusBack={openedFromList.current}
         onBack={() => {
           openedFromList.current = false
-          returnTo.current = selectedId
+          returnTo.current = { id: selectedId, from: document.activeElement }
           onBack()
         }}
       />
     )
   }
+
+  if (emptyWithFeedback)
+    return (
+      <div ref={list} className="contents">
+        {feedback}
+      </div>
+    )
 
   const active = entries.filter((entry) => !childWorkSettled(entry.child.state))
   const done = entries.filter((entry) => childWorkSettled(entry.child.state))
