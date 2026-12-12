@@ -69,7 +69,9 @@ Run from the repository root. Test selection and commands live in testing.
 
 Project settings for agents: `.claude/settings.json` (Claude Code) and
 `.codex/config.toml` (Codex) pre-approve the Linear tools. See
-[tracking](workflows/tracking.md#access).
+[tracking](workflows/tracking.md#access). Both project configs also print
+one brief reminder to the agent after context compaction (`SessionStart`,
+`compact`). Review the project hook in Codex via `/hooks` before first use.
 Harness adapters such as the [Claude design-review agent](../.claude/agents/design-reviewer.md)
 point to shared workflows. Obsidian contains optional personal thoughts/links;
 no shared technical rule or acceptance state belongs only there or in a private chat.

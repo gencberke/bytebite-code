@@ -7,6 +7,13 @@
 [shell_environment_policy]
 set = { NODE_OPTIONS = "--max-old-space-size=4096" }
 
+[[hooks.SessionStart]]
+matcher = "^compact$"
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "echo 'Sphyrna: If behavior changed, check the owning doc and relevant Linear issue before handoff. Keep the owner brief focused on outcomes and decisions.'"
+
 [mcp_servers.linear.tools.get_issue]
 approval_mode = "approve"
 

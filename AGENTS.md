@@ -91,11 +91,11 @@ before editing. Earlier acceptance cannot verify today's checkout.
 - **Memory:** at [batch boundaries](docs/workflows/tracking.md#working-an-issue)
   check the diff against the owning docs and the issue. Keep handoffs in
   Linear. Small tasks need no plan. Historical permissions do not renew.
-- **Reporting:** speak the owner's language; code, commits, UI copy and repo docs
-  use English. Explain before/after experience, benefit, observed checks and gaps.
-  Show comparable pictures for UI results; reserve code details for questions.
-  End a work report with the short [owner brief](docs/working-agreement.md#the-owner-brief);
-  the session the owner talks to is the lead and keeps its workers' detail out of it.
+- **Reporting:** use the owner's language. Code, commits, UI copy and repo docs
+  use English. From planning through delivery, explain the effect on the user.
+  Handle coordination internally. When a decision matters, recommend one
+  option and explain the tradeoff. Show comparable pictures for UI results.
+  Close with the [owner brief](docs/working-agreement.md#the-owner-brief).
 - **Git and references:** `main` is the daily branch. Commit finished, checked
   work yourself; push, tag or open a PR only when asked, following the
   [Git rules](docs/working-agreement.md#git). `../t3code`

@@ -28,12 +28,16 @@ facts, inferences and unknowns, and owner choices from mechanical fixes.
 
 ## Reporting
 
-Describe a concrete sequence: what the user experienced before, what changes,
-what was actually tried, and what remains incomplete. For UI, show design/app
-captures in the same state. The UI owner also raises usability or accessibility
-problems with pictures and a recommendation; the owner should not diagnose code.
-Keep technical evidence in its repo home and explain mechanics when asked.
-Do not restate documents or repeat already answered questions/offers.
+Keep the whole conversation easy to follow, including ordinary daytime work.
+Group related tasks by the outcome the owner can see. For a plan, lead with
+what will improve. For progress, report what changed or what affects the plan.
+Resolve routine dependencies and disagreements between workers internally.
+Raise material risks promptly, with a recommendation and the consequence
+of each real choice. Keep technical evidence in its usual home and give
+details when asked.
+
+For UI, show design and app captures in the same state. Point out usability
+or accessibility problems and recommend a remedy.
 
 ### The lead session
 
@@ -45,15 +49,14 @@ worker's report passed along.
 
 ### The owner brief
 
-A reply that reports work ends with a brief, and "where do things stand?" is
-answered with one. Ten lines or so, in the owner's language and in plain words:
-name work by what it does for the user, with the issue number at most as a
-trailing reference. No paths, commit ids, test names or logs unless asked; they
-are in the issue.
+The brief can be the entire report. A small fix can take one sentence.
+For larger work aim for ten lines in the owner's language. Cover the
+applicable points below once. Name work by what it does for the user.
+Keep issue numbers as optional references and leave logs, commit IDs,
+paths and test names in the issue unless requested.
 
 - **Done:** what the user can now do, or what is now true. Outcomes, not activity.
-- **Waiting for you:** what to try in the app or decide, one line each, the most
-  important first. Say "nothing" when nothing waits.
+- **Waiting for you:** what to try in the app or decide, most important first.
 - **Not done or not verified:** the gaps, stated plainly.
 - **Next:** what happens next without being asked, or the one question.
 
