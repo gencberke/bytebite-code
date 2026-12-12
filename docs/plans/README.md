@@ -10,6 +10,7 @@ link for who is working, what is next and what waits for acceptance.
 
 | Plan | Purpose |
 | --- | --- |
+| [Live conversation](live-conversation.md) | Stop, navigation, tool details, subagents, reading position, reply rendering and usage limits ([GEN-311](https://linear.app/gencberke/issue/GEN-311), [GEN-312](https://linear.app/gencberke/issue/GEN-312), [GEN-232](https://linear.app/gencberke/issue/GEN-232)). |
 | [Workspace Changes read boundary](changes-read-boundary.md) | Workspace binding, Git read isolation, per-file patches and large status listings ([GEN-99](https://linear.app/gencberke/issue/GEN-99)). |
 | [Hardening the assembled M1 app before M2](structure-revision.md) | Technical sizing, release measurements, review record and ownership boundaries ([GEN-62](https://linear.app/gencberke/issue/GEN-62), [GEN-187](https://linear.app/gencberke/issue/GEN-187)). |
 | [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | Cleanup record, rename decisions and contract for the signed package ([GEN-28](https://linear.app/gencberke/issue/GEN-28)). |
