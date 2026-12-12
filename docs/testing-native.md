@@ -1457,7 +1457,7 @@ tool result padded beyond the history preview, checks that the store keeps
 it and that the child alone represents it during and after the Turn. It
 keeps the parent's first Turn working after
 `delegate` (`delegate-hold`; `finish-turn` ends it, `inject-read` has the
-parent step after each note) and runs the child on the scripted Claude
+parent echo each note as input on that Turn) and runs the child on the scripted Claude
 peer's `text` scenario at its parent's level, where `report-parent` has it
 send that text to its parent through `send_message` and reply once
 `release-report` exists. It checks that the report and then the result

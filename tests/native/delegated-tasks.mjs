@@ -70,8 +70,8 @@ export class DelegationPushApp extends DelegationApp {
       JSON.stringify({ brief, title, provider_instance: 'claude', model: 'haiku' })
     )
     await writeFile(join(this.control, 'delegate-hold'), 'hold\n')
-    // The agent takes a step after each note, which is how the app knows the note was read;
-    // without it a pushed result is delivered again when the Turn ends, marked as a possible repeat.
+    // The peer echoes the exact note as model input on the current Turn.
+    // Without that evidence a pushed result is delivered again when the Turn ends, marked as a possible repeat.
     await writeFile(join(this.control, 'inject-read'), 'read\n')
     await writeFile(join(this.control, 'report-parent'), `${report}\n`)
   }
