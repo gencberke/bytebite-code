@@ -292,7 +292,9 @@ without mounting them, drawing frames or animating the covered reply. Closing Se
 presents the latest ready answer, including any settlement or replacement.
 If the provider replaces an inline live reply with a larger final answer
 that is still loading, keep the last displayed inline reply for that same
-message through loading and Retry. Never substitute the new partial preview.
+message through loading and Retry, including its exact reveal position.
+While covered, keep an already displayed paged reply mounted too. Do not
+retain a retired large body after dismissal or substitute a partial preview.
 Offer Copy only once the current body is ready. A subsequent append
 keeps the revealed blocks mounted and paces only newly arriving text. Definitions whose
 meaning crosses blocks still require the whole document. While an unclosed

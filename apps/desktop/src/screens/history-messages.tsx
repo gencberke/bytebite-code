@@ -107,6 +107,7 @@ export const HistoryMessage = memo(function HistoryMessage({
               <AssistantMessage
                 message={{ text, timeLabel: finalControls ? time(item.createdAtMs) : '' }}
                 streaming={active && !item.completed}
+                holdText={!ready}
                 showControls={finalControls && ready}
               />
             )

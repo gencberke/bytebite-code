@@ -841,9 +841,19 @@ for (const kind of ['reply', 'command output'] as const) {
   })
 }
 
-test('a covered inline reply survives a pending or failed final read without offering stale Copy', async () => {
+for (const mode of ['inline', 'paced', 'paged'] as const)
+  test(`a covered ${mode} reply stays visible while its final read waits without offering stale Copy`, () =>
+    coveredReplacement(mode)
+  )
+
+async function coveredReplacement(mode: 'inline' | 'paced' | 'paged') {
   const user = item(0)
-  const stream = { ...item(1), completed: false, text: text('reply', 'Already **visible**.') }
+  const source = 'Already **visible**.' + ' Old words'.repeat(mode === 'inline' ? 0 : mode === 'paced' ? 20 : 70)
+  const stream = {
+    ...item(1),
+    completed: false,
+    text: { ...text('reply', source.slice(0, 512)), byteLength: String(source.length), complete: source.length <= 512 }
+  }
   const body = 'Revised **answer**.\n\n' + 'full response '.repeat(50) + 'Final ✓  '
   const total = String(new TextEncoder().encode(body).length)
   const settled = {
@@ -857,16 +867,18 @@ test('a covered inline reply survives a pending or failed final read without off
   })
   let reads = 0
   const view = await openHistory([user, stream], async (_session, textRef) => {
-    if (++reads === 1) return pending
+    const original = textRef.revision === '0'
+    if (!original && ++reads === 1) return pending
+    const length = original ? String(source.length) : total
     return {
       epoch: 'epoch',
-      sequence: 2,
+      sequence: original ? 1 : 2,
       sessionId: 'session',
       textRef,
       startByte: '0',
-      endByte: total,
-      totalBytes: total,
-      text: body,
+      endByte: length,
+      totalBytes: length,
+      text: original ? source : body,
       beforeCursor: null,
       afterCursor: null,
       hasEarlier: false,
@@ -907,26 +919,35 @@ test('a covered inline reply survives a pending or failed final read without off
   const markdown = () => container.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')
   const copy = () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy reply"]')
   try {
+    if (mode === 'paced') window.document.documentElement.dataset.motion = 'full'
     await render(false)
     await act(async () => view.runFrame())
     const initial = markdown()
-    assert.equal(initial?.textContent, 'Already visible.')
+    const shown = initial?.textContent ?? ''
+    assert.match(shown, /^Already visible/)
+    if (mode === 'paged') assert.ok(shown.length > 512)
+    if (mode === 'paced') assert.ok(shown.length < source.length / 2)
     await render(true)
     assert.ok(markdown() === initial, 'the visible reply remains mounted under Settings')
     await act(async () => history.event(2, { kind: 'itemChanged', sessionId: 'session', item: settled }))
-    assert.ok(markdown() === initial, 'replacing the inline body retains the same element')
+    assert.ok(markdown() === initial, 'replacing the body retains the same element')
     await render(true, true)
     assert.equal(reads, 1)
-    assert.equal(markdown()?.textContent, 'Already visible.')
+    assert.equal(markdown()?.textContent, shown)
     assert.ok(!copy(), 'a pending replacement has no partial Copy')
     assert.ok(markdown() === initial, 'settling the Turn retains the same element')
+    // A retired large body stays with its covered renderer, never in a second cache.
     await render(false, true)
     assert.match(container.textContent!, /Loading content/)
-    assert.equal(markdown()?.textContent, 'Already visible.')
-    assert.ok(markdown() === initial, 'the reply remains mounted when Settings closes')
+    if (mode === 'paged') assert.equal(markdown(), null)
+    else {
+      assert.equal(markdown()?.textContent, shown)
+      assert.ok(markdown() === initial, 'the reply remains mounted when Settings closes')
+    }
     await act(async () => failRead(new Error('Could not read the final reply.')))
-    assert.match(container.textContent!, /Showing previously loaded content.*Could not read/)
-    assert.equal(markdown()?.textContent, 'Already visible.')
+    assert.match(container.textContent!, /Could not read the final reply/)
+    if (mode !== 'paged') assert.match(container.textContent!, /Showing previously loaded content/)
+    assert.equal(markdown()?.textContent, mode === 'paged' ? undefined : shown)
     assert.ok(!copy())
     const retry = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!
     await act(async () => retry.click())
@@ -936,7 +957,7 @@ test('a covered inline reply survives a pending or failed final read without off
   } finally {
     await view.close()
   }
-})
+}
 
 test('expanded Work keeps a focused non-final reply mounted when its Turn settles', async () => {
   const interim = { ...item(1), text: text('item-1:text', '[Read the details](https://example.test)'), completed: true }

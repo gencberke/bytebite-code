@@ -26,8 +26,8 @@ function endOfWord(text: string, index: number): number {
  * Settled text, text that is not an extension of what is shown, reduced motion and a
  * hidden window (which draws no frames to pace over) all show the full text at once.
  */
-export function usePacedText(text: string, streaming: boolean) {
-  const covered = useContext(ReplyCoveredContext)
+export function usePacedText(text: string, streaming: boolean, holdText = false) {
+  const covered = useContext(ReplyCoveredContext) || holdText
   const wasCovered = useRef(false)
   const checkpoint = useRef<string>(undefined)
   const caughtUp = useRef<string | undefined>(undefined)
@@ -70,6 +70,7 @@ export function usePacedText(text: string, streaming: boolean) {
   if (covered) {
     // Bounded checkpoints prepare Markdown without drawing or waking React for each fragment.
     if (
+      !holdText &&
       streaming &&
       text.length <= 64 * 1024 &&
       Math.abs(text.length - (checkpoint.current?.length ?? shownRef.current)) >= 384

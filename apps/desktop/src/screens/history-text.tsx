@@ -27,17 +27,19 @@ export function HistoryText({
 }) {
   const covered = useContext(ReplyCoveredContext)
   const content = useHistoryText(history, value, sequence, true, completed, covered || rowPaced, live, livePrefix)
-  // A final provider replacement can differ from the streamed message. Only keep an
-  // already displayed inline reply (at most 512 bytes), never the new partial preview.
-  const inline = useRef<{ history: SessionHistoryState; id: string; text: string }>(undefined)
+  // Let the mounted reply keep its own reveal position while Settings covers it.
+  // Only an inline body may outlive its lease on dismissal. Never cache a second body.
+  const shown = useRef<{ history: SessionHistoryState; id: string; inline: boolean }>(undefined)
   const ready = !content.pending && !content.error && content.text !== undefined
   const id = value.textRef.id
   useLayoutEffect(() => {
-    if (!covered && ready)
-      inline.current = livePrefix && value.complete ? { history, id, text: value.preview } : undefined
-  }, [covered, ready, livePrefix, history, id, value.complete, value.preview])
-  const saved = inline.current
-  const displayed = content.text ?? (saved?.history === history && saved.id === id ? saved.text : undefined)
+    if (!covered && ready) shown.current = livePrefix ? { history, id, inline: value.complete } : undefined
+    else if (shown.current?.history !== history || shown.current.id !== id || (!covered && !shown.current.inline))
+      shown.current = undefined
+  }, [covered, ready, livePrefix, history, id, value.complete])
+  const previous = shown.current
+  const hold = previous?.history === history && previous.id === id && (covered || previous.inline)
+  const displayed = content.text ?? (hold ? '' : undefined)
   return (
     <HistoryContent view={content} onRetry={content.retry}>
       {displayed === undefined ? null : children(displayed, ready)}

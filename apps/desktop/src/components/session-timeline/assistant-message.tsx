@@ -10,6 +10,8 @@ type AssistantMessageProps = {
   showControls?: boolean
   /** The reply is still arriving: reveal it at a steady pace. */
   streaming?: boolean
+  /** Keep the words already revealed while a replacement is still unavailable. */
+  holdText?: boolean
   /**
    * Pending (GEN-67): further actions after Copy and the time, such as Fork from this response.
    * They may reveal themselves on hover and focus through the `group/reply` the reply carries.
@@ -24,10 +26,11 @@ export function AssistantMessage({
   message,
   showControls,
   streaming = false,
+  holdText = false,
   actions,
   inherited = false
 }: AssistantMessageProps) {
-  const { text, coveredSource } = usePacedText(message.text, streaming)
+  const { text, coveredSource } = usePacedText(message.text, streaming, holdText)
   return (
     <div data-slot="assistant-message" className="group/reply flex flex-col gap-1">
       <ChatMarkdown
