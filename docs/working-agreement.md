@@ -62,11 +62,42 @@ Review for the owner with its "what to try" line, what is in progress, what
 finished since the last brief, what is stopped on a decision, and the two or
 three tasks that could start now.
 
+## Roles and delegation
+
+[D-81](decisions.md#d-81-delegate-in-small-batches-and-review-the-whole-experience).
+The lead may organize work within the owner's request without asking for each
+assignment. Existing harness limits and permissions for external actions,
+live models, visible runs, packaging and Git still apply. The lead keeps one
+completion owner and a single report for the owner.
+
+| Responsibility | Accountable for |
+| --- | --- |
+| Product owner | Scope, product tradeoffs, visual direction and acceptance |
+| Lead | Scope, sequencing, dependencies, shared contracts and decisive evidence |
+| [Product Design](workflows/ui-review.md#product-design) | The whole journey, interaction model, accessibility and visual coherence |
+| Engine | Domain behavior, storage, protocol and recovery |
+| UI | Components, state mapping, keyboard and pointer interaction |
+| Integration | The assembled flow at a known revision across all affected layers |
+| [QA](testing.md#quality-assurance) | Reproducing failures, regressions, resource costs and unnecessary provider work |
+
+A role does not require a separate session. Handle a small inline fix directly,
+including its affected checks. For larger changes group related tasks by
+outcome, give each writer distinct paths and reuse context. Add a worker
+only for parallel work with a clear payoff or required independence. Do not
+start another round without new evidence, changed inputs or an unresolved
+risk. Use the model suited to the work within the available budget. Choose
+strong visual and reasoning capability for product design.
+
+Use independent design evaluation for major redesigns and new surfaces or
+composites. Critical reliability changes such as potential data loss, duplicate
+provider work or broken recovery need independent QA. A milestone audit
+needs both. An independent evaluator did not implement the affected change.
+If unavailable, report the missing check and continue unblocked work.
+A second set of eyes does not grant product or release approval.
+
 ## Feature ownership and handoffs
 
-Engine, UI and integration are responsibilities, independent of model or chat
-count (D-36). One session may own all three without special permission; a separate
-coordination chat is optional. Technical and design boundaries still apply.
+Use the [roles above](#roles-and-delegation). Technical and design boundaries apply even in a single session (D-36).
 
 1. Define the shared user outcome and relevant success/loading/error/cancel states
    from the spec and approved design. A substantial package has one active plan.

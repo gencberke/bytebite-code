@@ -9,7 +9,7 @@ holds historical observations. Later evidence is the issue's result (D-49).
 ## The journey loop
 
 A connected product journey, its states and transitions remain the unit of
-development and acceptance. Research the relevant behavior and design before
+development and acceptance. Start with the [product design review](ui-review.md#product-design). Research the relevant behavior and design before
 choices; use existing dossiers proportionally. Design affected states as fixture
 previews, then integrate through the real UI, host, engine and SQLite. Reuse
 `AppShell`, composites, tokens and the real connection. Only the external provider

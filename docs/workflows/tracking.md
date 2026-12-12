@@ -50,6 +50,22 @@ remove the label and say so in the issue. Milestones follow the
 [roadmap](../roadmap.md): Foundation cleanup, M1, M2, M3. An issue without a
 milestone is unscheduled.
 
+## Reading the board
+
+For a project handoff group existing work by the owner's next action.
+Show **Review or decide** first (In Review, owner assigned), then **Being
+worked on** (In Progress, current writer), then **Ready to resume** (Todo,
+including paused work). Keep Backlog outside this short view. Identify
+the outcome, next action and any blocker in one line per issue. For a
+branch-only fix name the build needed to try it. Flag conflicting states,
+missing owners and stale summaries before treating them as reliable.
+
+Keep one visible summary at the top of each issue. Replace it when the work
+changes state. Keep old evidence and the trail below, with lengthy technical
+notes collapsed. A batch can share one package and one review. Give a
+separate card only to work that needs independent tracking under the
+[issue policy](linear.md).
+
 ## Resuming work
 
 Read the issue description **and discussion**, its parent or independent

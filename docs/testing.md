@@ -31,6 +31,62 @@ suites. Repeat or broaden only for changed inputs, a failure or a concrete unres
 risk. Existing acceptance scenarios are obligations and regression assets, not a
 requirement to rerun every historical case after each change.
 
+## Quality assurance
+
+QA investigates how a user can lose work, control, time or subscription
+allowance. Start with the affected spec, a normal path and the failure most
+likely to invalidate it. Force the ordering with scripted peers, delayed
+receipts, denied operations, cancellation, restart or concurrent Sessions.
+Check persisted state and externally visible effects, including after Retry.
+For [critical changes](working-agreement.md#roles-and-delegation) an
+independent evaluator checks the assembled result. Keep findings read-only
+unless repairs are separately in scope.
+
+For performance, use the [measurement rules](#measuring-performance).
+Compare first open, warm repeat, steady updates and memory after closing
+where applicable. Record release build identity, workload, baseline, target
+and spread. A cheaper render that drops content or moves the reader fails.
+
+### Subscription usage
+
+Apply when an action can launch, wake or feed a provider, and in whole-app
+audits. Start with scripted providers and synthetic messages. Never spend
+live quota to find a runaway loop. Existing live-run permissions and limits
+still apply to any separate confirmation.
+
+1. **Predict the work.** For one user action list each expected model
+   request, its origin, intended input and stop condition. Separate ordinary
+   prompts from [titles](specs/projects-and-sessions.md#session-titles),
+   [compaction](specs/idle-compaction.md), child work, background follow-ups
+   and [automatic continuation](specs/session-continuation.md#restart-continuation).
+   Distinguish setup, status reads and local tool calls from model prompts.
+2. **Count actual attempts.** Correlate the originating action, Session,
+   Turn, task and provider sends across retries and restarts. Compare input
+   sizes and reported token deltas where available. Include canceled,
+   rejected and uncertain attempts. A single visible result can hide
+   repeated model work. Never infer a bill or quota debit from call count,
+   process starts or estimated token cost. Keep payloads and credentials
+   out of the report.
+3. **Try to amplify it.** Race Stop with Queue and Resume, repeat a reset
+   event, lose a delivery acknowledgement, restart between send and receipt,
+   and let two Sessions reply to each other. Test sequential child launches
+   as well as parallel fan-out. A concurrency cap cannot bound a chain.
+   Check duplicated history, tool output and needless retries even if the
+   chain ends. Passive navigation should create no inference work.
+4. **Prove it stops.** Set a finite attempt and time budget in the test
+   harness before starting. Observe the next scheduled wake or advance the
+   test clock. Require no unexplained sends after settlement, cancellation
+   or the documented retry limit. On unexpected repetition stop the probe,
+   preserve counts and identify the trigger. Never retry a guard kill.
+   If the intended bound is undefined, report the risk for a decision
+   instead of inventing a product limit.
+
+Report the smallest reproduction and consequence, expected versus observed
+results, source and gaps. Label a suspected risk, reproduced failure,
+confirmed cause and verified fix separately. Mark missing evidence
+unverified. Unexplained repeat work or lost user input leaves the affected
+acceptance open. Record it on the [existing issue](workflows/tracking.md).
+
 ## Focused engine commands
 
 `pnpm test:engine` keeps the full engine/contracts/provider run and doc tests.

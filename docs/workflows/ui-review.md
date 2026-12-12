@@ -7,6 +7,50 @@ The approved design and behavior specs govern; these checks do not add product
 scope or authorize visual changes. For check selection and evidence boundaries,
 use [testing](../testing.md); the parity workflow owns visual acceptance.
 
+## Product design
+
+Before designing an interaction, follow the user's intent from the entry
+point through completion and return to earlier work. Identify what they
+know, what action they expect next, what can distract them and what a wrong
+action costs. Check adjacent screens and other Sessions. Account for partial
+data, simultaneous requests, interruption, undo or recovery and keyboard
+return. Show the important transition, not just the resting screen.
+
+For a proposed change, give a recommendation with its consequence and
+comparable pictures. Offer alternatives only for real tradeoffs. The owner
+chooses the experience and visual direction. The agent diagnoses confusion,
+accessibility, hierarchy and implementation constraints. Use the existing
+plan or issue for the rationale and [parity](ui-parity.md) for acceptance.
+Matching a fixture can still leave a usability defect. Flag it without
+silently editing the approved design.
+
+## Whole-app audit
+
+Run before M3 and at subsequent milestone reviews. Revisit after broad
+changes to shared controls or navigation. Use the existing package for
+coverage and outcomes. The lead coordinates independent Product Design
+and [QA](../testing.md#quality-assurance) on the same revision. Plan the
+native window budget with the owner under [testing](../testing.md#command-routes).
+An audit does not authorize a full native run.
+
+1. Inventory the [surfaces](../design/surfaces.md), fixture exports and
+   reachable app states. Classify missing, stale, duplicate, provisional and
+   unsupported examples. Check shared demos, themes, narrow widths, long
+   content and reduced motion. Keep the approved reference intact.
+2. Walk the assembled app across surfaces. Include first run and setup,
+   project and workspace selection, composing, streaming, tools, requests,
+   delegation, interruption, files and Changes, settings, usage, archive and
+   restart. Follow a second Session while the first needs attention. Check
+   discoverability, focus, consistent wording and retained work.
+3. Compare representative states and every suspected mismatch with
+   [paired captures](ui-parity.md#review-screenshots). Distinguish a stale
+   fixture, missing capability, implementation defect and flawed design.
+   List coverage and skipped states explicitly. A gallery pass alone cannot
+   close the audit.
+4. Prioritize by user consequence. Give a recommendation, evidence and
+   owner question only where needed. Route unresolved findings through
+   [issue policy](linear.md). Recheck the affected journey after fixes.
+
 ## Start with the affected flow
 
 Identify the user action, supported states and consequences from the brief,

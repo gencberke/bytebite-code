@@ -5,6 +5,12 @@ future/current assignment, not a second product spec or a rolling chat transcrip
 Tasks and ownership are in Linear ([tracking](../workflows/tracking.md)); a plan
 holds the technical detail an issue links to. Historical package assignments are in [archive](../archive/README.md).
 
+Start with one assigned outcome from the roadmap or an existing issue.
+Link to the behavior and design. Describe only how to deliver the change,
+in the order dependencies require. A short checklist is enough for a small
+change. Spend detail on risky seams, migration, rollback or verification.
+Retire the plan once those obligations transfer to their permanent homes.
+
 A plan's opening status describes the document's lifecycle. Follow its Linear
 link for who is working, what is next and what waits for acceptance.
 

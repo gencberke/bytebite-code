@@ -1850,3 +1850,18 @@ M3 capabilities. Start with the development documentation and working
 agreements. The [roadmap](roadmap.md#stabilization-before-m3) defines the
 boundary. Individual backlog items, new designs and release actions still
 need their own scope.
+
+## D-81: Delegate in small batches and review the whole experience
+
+Status: accepted
+
+Owner, 2026-12-12. The lead can organize help within assigned scope. Keep
+roles stable and model choice flexible. Prefer direct work for simple fixes
+and small batches to large groups. Product Design owns the journey. QA
+investigates reliability, performance and avoidable subscription usage.
+Use [independent checks](working-agreement.md#roles-and-delegation) for
+critical risks and audit the assembled app and fixtures before M3.
+
+Each durable rule has one home. Specs describe intended behavior and its
+decision status. Code, test evidence and Linear answer separate delivery
+questions. See [spec maintenance](workflows/spec.md).

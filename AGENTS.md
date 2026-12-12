@@ -37,8 +37,10 @@ table below routes code and visible changes to their specific guidance.
   That default settles how something in scope behaves, never whether it is in scope.
   Ask about scope and about product/design choices these defaults leave open;
   decide routine implementation details.
-- **Working together:** engine, UI and integration are model-independent roles.
-  One session may hold all three. Name one completion owner (the implementer in
+- **Working together:** the lead handles small changes directly and chooses a
+  compact team for larger ones under [roles and delegation](docs/working-agreement.md#roles-and-delegation).
+  Include Product Design for journeys and QA for reliability, performance
+  and unintended provider usage. Name one completion owner (the implementer in
   a solo task), coordinate concurrent writers, and preserve others' changes.
   Never stash, reset or switch another session's checkout.
 - **Completion:** a shared feature closes with affected real-app behavior on the
@@ -55,7 +57,7 @@ table below routes code and visible changes to their specific guidance.
   `apps/desktop/src/styles/main.css` and the style guide's control scale,
   recipes and `components/ui/` primitives; `pnpm check:ui` enforces its
   mechanical rules. Visible changes follow the parity workflow
-  before owner testing; a new surface or composite also needs independent
+  before owner testing; a major redesign, new surface or new composite also needs independent
   design review. Reuse existing
   primitives and simple composition; preserve keyboard access, focus, reduced
   motion and truthful feedback. Protect reader-controlled scrolling and literal
@@ -113,6 +115,8 @@ table below routes code and visible changes to their specific guidance.
 | --- | --- |
 | Start, pause, hand off or finish tracked work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
 | Decide where new or leftover work belongs | [Linear issue policy](docs/workflows/linear.md). |
+| Plan or audit a user journey | [Product design](docs/workflows/ui-review.md#product-design) and [whole-app audit](docs/workflows/ui-review.md#whole-app-audit) |
+| Assess reliability, performance or subscription usage | [QA](docs/testing.md#quality-assurance) and the affected domain spec |
 | Edit application code | [Implementing a change](docs/workflows/implementation.md), then the domain guidance below. |
 | Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
