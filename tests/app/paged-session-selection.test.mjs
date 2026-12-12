@@ -9,6 +9,56 @@ const ids = (/** @type {{ id: string }[]} */ entries) => entries.map((entry) => 
 const historyRead = (/** @type {string} */ sessionId) => (call) =>
   (call.name === 'read_session_control' || call.name === 'read_session_history') && call.args.sessionId === sessionId
 
+for (const refused of [false, true]) {
+  test(`a late first send does not ${refused ? 'retry a refused switch' : 'restart the reader in another Session'}`, async () => {
+    const engine = new ScriptedEngine()
+    engine.addSession('other', { turns: 5 })
+    const f = await openRealController(engine)
+    const first = engine.hold(({ name, args }) => name === 'dispatch' && args.command.kind === 'startSession')
+    let switchReceipt
+    let refuseOnce = refused
+    engine.decide = (command) => {
+      if (command.kind === 'startSession') return { sessionId: 'created' }
+      if (command.kind === 'selectSession' && command.sessionId === 'other' && refuseOnce) {
+        refuseOnce = false
+        return 'Switch refused'
+      }
+    }
+    try {
+      await f.controller.select()
+      f.controller.setDraft('Start something new')
+      const send = f.controller.send()
+      await settle()
+      assert.ok(engine.dispatched.some((command) => command.kind === 'startSession'))
+      if (refused)
+        switchReceipt = engine.hold(({ name, args }) => name === 'dispatch' && args.command.kind === 'selectSession')
+      const selecting = f.controller.select('other')
+      await settle()
+      const before = f.controller.read().timeline
+      if (!refused) {
+        const edge = before.turns.windows().find((window) => window.hasOlder)
+        assert.ok(edge)
+        assert.ok(await before.turns.request({ kind: 'before', cursor: edge.beforeCursor }))
+      }
+      first.release()
+      await send
+      switchReceipt?.release()
+      await selecting
+      await settle()
+      const after = f.controller.read()
+      assert.equal(after.selected, refused ? undefined : 'other')
+      assert.equal(after.error, refused ? 'Switch refused' : undefined)
+      assert.ok(after.timeline === before, 'the existing reading window stays mounted')
+      const last = engine.dispatched.filter((command) => command.kind === 'selectSession').at(-1)
+      assert.equal(last?.sessionId, refused ? null : 'other', 'the engine follows the accepted selection')
+    } finally {
+      first.release()
+      switchReceipt?.release()
+      f.close()
+    }
+  })
+}
+
 test('loading an older Turn leaves latest working controls and Stop on the current Turn', async () => {
   const engine = new ScriptedEngine()
   engine.addSession('s1', { turns: 5, status: 'working' })

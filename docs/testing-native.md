@@ -1158,7 +1158,9 @@ inspect its disposable store/traffic. They do not establish installed-provider
 queue fidelity or later model/mode/steering support.
 
 `--ui-parity --case concurrent-session-controls` streams three Sessions in
-different Projects. It delays delivery of one real history response between
+different Projects. It delivers the last first-message receipt after the
+reader has switched back to the first Project and checks that its history
+stays open without another read. It then delays a real history response between
 the host and renderer while another Session answers and a third stops. It
 checks the queue and a rejected Steer against each Session, including after
 late delivery. The artificial hold is separate from the measured host round

@@ -105,6 +105,59 @@ async function select(browser, session, status) {
   return ready(browser, session, status)
 }
 
+/** Hold only the first-message receipt. The new Session is already running
+ * when the reader goes back to another Project. */
+async function startWhileLeaving(app, prompt, previous) {
+  const { browser } = app
+  await browser.$(message).setValue(prompt)
+  const send = browser.$('button[aria-label="Send"]')
+  await send.waitForEnabled()
+  await browser.execute(() => {
+    const original = window.fetch
+    const ipc = (name) => window.__TAURI_INTERNALS__.convertFileSrc(name, 'ipc')
+    const state = { original, reads: 0 }
+    const gate = new Promise((resolve) => {
+      state.release = resolve
+    })
+    window.__firstReceipt = state
+    window.fetch = async function (...args) {
+      const url = String(args[0])
+      if (state.resuming && url === ipc('read_session_history')) state.reads++
+      const response = await original.apply(this, args)
+      if (url === ipc('dispatch') && response.ok) {
+        const command = JSON.parse(args[1].body).command
+        if (command.kind === 'startSession') {
+          state.created = (await response.clone().json()).sessionId
+          await gate
+        } else if (state.resuming && command.kind === 'selectSession') state.restored = command.sessionId
+      }
+      return response
+    }
+  })
+  try {
+    await send.click()
+    const id = await until(() => browser.execute(() => window.__firstReceipt.created), 'first receipt held')
+    await select(browser, previous)
+    await browser.execute(() => {
+      window.__firstReceipt.resuming = true
+      window.__firstReceipt.release()
+    })
+    const restored = await until(() => browser.execute(() => window.__firstReceipt.restored), 'selection restored')
+    assert.equal(restored, previous.session)
+    await ready(browser, previous)
+    assert.equal(await browser.execute(() => window.__firstReceipt.reads), 0, 'the reader kept the loaded history')
+    app.result.assertions.push('A late first-message receipt kept the other Project open without reloading history.')
+    return id
+  } finally {
+    await browser.execute(() => {
+      const state = window.__firstReceipt
+      window.fetch = state.original
+      state.release()
+      delete window.__firstReceipt
+    })
+  }
+}
+
 async function submitWhileWorking(browser, text, keys) {
   const draft = browser.$(message)
   await draft.setValue(text)
@@ -150,7 +203,10 @@ export async function concurrentSessionControls(app) {
     if (participants.length) await app.newSession()
     await app.chooseProject(`GEN-187 ${name}`)
     const prompt = `GEN-187 ${name} initial stream`
-    await app.send(prompt)
+    if (name === 'Charlie') {
+      const session = await startWhileLeaving(app, prompt, participants[0])
+      await select(browser, { name, session, prompt })
+    } else await app.send(prompt)
     await until(async () => (await app.state()) === 'working', `${name} streaming`)
     participants.push({ name, workspace, prompt, ...(await app.identity()) })
   }

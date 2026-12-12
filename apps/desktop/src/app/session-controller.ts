@@ -207,7 +207,6 @@ export class SessionController {
   private selectionGeneration = 0
   private configureQueue: Promise<void> = Promise.resolve()
   private configureGeneration = 0
-  private desiredSelection?: SelectionRequest
   /** An accepted archive opening, kept until another selection succeeds or the Session leaves. */
   private archivedSelection?: string
   private desiredProjectId: string | null = null
@@ -1016,22 +1015,44 @@ export class SessionController {
 
   select = (id?: string) => this.selectSession(id)
 
+  private submitSelection(id?: string) {
+    return this.source.submit({ kind: 'selectSession', commandId: this.commandId(), sessionId: id ?? null })
+  }
+
+  /** A first send also selects its new Session in the engine. A late receipt
+   * must follow the accepted choice without replaying navigation in the UI. */
+  private restoreEngineSelection() {
+    const generation = this.selectionGeneration
+    this.selectionQueue = this.selectionQueue.then(async () => {
+      if (this.closed) return
+      const id = this.state.selected
+      try {
+        const receipt = await this.submitSelection(id)
+        if (!receipt.accepted) throw new Error(receipt.error ?? 'Selection was rejected')
+      } catch (error) {
+        if (
+          !this.closed &&
+          generation === this.selectionGeneration &&
+          id === this.state.selected &&
+          !this.actionError &&
+          !this.composerStatus.error
+        )
+          this.setError(error instanceof Error ? error.message : String(error))
+      }
+    })
+  }
+
   private selectSession(id?: string, fromArchive = false): Promise<void> {
     if (this.closed) return Promise.resolve()
     const request = { id, fromArchive }
     this.pendingSelections.add(request)
-    this.desiredSelection = request
     const generation = ++this.selectionGeneration
     this.update({ selectionPending: true })
     this.selectionQueue = this.selectionQueue
       .catch(() => {})
       .then(async () => {
         if (this.closed || !this.pendingSelections.has(request)) return
-        const receipt = await this.source.submit({
-          kind: 'selectSession',
-          commandId: this.commandId(),
-          sessionId: id ?? null
-        })
+        const receipt = await this.submitSelection(id)
         if (this.closed || !this.pendingSelections.has(request)) return
         if (!receipt.accepted) {
           if (generation === this.selectionGeneration) this.setError(receipt.error ?? 'Selection was rejected')
@@ -1053,7 +1074,6 @@ export class SessionController {
       .finally(() => {
         this.pendingSelections.delete(request)
         if (generation !== this.selectionGeneration) return
-        this.desiredSelection = undefined
         this.update({ selectionPending: false })
       })
     return this.selectionQueue
@@ -1289,12 +1309,8 @@ export class SessionController {
         }
       },
       firstMessageAccepted: (sessionId: string) => {
-        // Reject navigation from a first-message receipt after the launch identity changed.
-        const desired = this.desiredSelection
         if (currentTarget()) void this.select(sessionId)
-        else if (desired && this.pendingSelections.has(desired))
-          void this.selectSession(desired.id, desired.fromArchive)
-        else void this.select(this.state.selected)
+        else this.restoreEngineSelection()
       }
     }
   }
