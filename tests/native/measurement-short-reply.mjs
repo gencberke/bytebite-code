@@ -33,17 +33,28 @@ async function observeAnimations(browser) {
 // Keep settlement gated until we have sampled dismissal and the following frames.
 async function measureSettingsReturn(browser) {
   await browser.execute(() => {
-    document.querySelector('button[aria-label="Close settings"]').addEventListener(
+    const close = document.querySelector('button[aria-label="Close settings"]')
+    close.addEventListener(
       'click',
       () => {
         const start = performance.now()
+        // No geometry reads here. Observe the commit separately from WebKit's next frame.
+        let removedAtMs = null
+        const removal = new MutationObserver(() => {
+          if (close.isConnected) return
+          removedAtMs = performance.now() - start
+          removal.disconnect()
+        })
+        removal.observe(document.body, { childList: true, subtree: true })
         let last = window.__measureFrames.last
         const gaps = []
         const sample = (time) => {
           gaps.push(time - last)
           last = time
           if (gaps.length === 1) {
+            removal.disconnect()
             window.__settingsReturn = {
+              removedAtMs,
               firstFrameMs: performance.now() - start,
               firstReply: document.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')
                 ?.textContent,
@@ -70,7 +81,6 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   if (framesSwitch !== undefined && framesSwitch !== 'none')
     throw new Error(`SPHYRNA_MEASURE_FRAMES accepts only 'none', not '${framesSwitch}'`)
   const recordFrames = framesSwitch === undefined
-  assert.ok(recordFrames || !covered, 'the covered reply needs the frame recorder')
   const workingSecondsRaw = process.env.SPHYRNA_MEASURE_WORKING_SECONDS
   const workingSeconds = workingSecondsRaw === undefined ? 0 : Number(workingSecondsRaw)
   if (!Number.isFinite(workingSeconds) || workingSeconds < 0 || workingSeconds > 120)
@@ -142,7 +152,15 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
       await sleep(2000)
       streamAnimations = await observeAnimations(browser)
       await app.waitForPeer('measure-stream-emitted')
-      if (covered) raw.settingsReturn = await measureSettingsReturn(browser)
+      if (covered) {
+        if (!recordFrames) {
+          // Keep the stream passive. Collect just a lead-in frame and the dismissal interval.
+          await startFrames(browser)
+          await browser.executeAsync((done) => requestAnimationFrame(() => done()))
+        }
+        raw.settingsReturn = await measureSettingsReturn(browser)
+        if (!recordFrames) await stopFrames(browser)
+      }
       await app.gate('continue')
       await until(
         () =>
@@ -198,6 +216,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   assert.equal(rows.map(({ content }) => content).join(''), text)
   const metrics = recordFrames ? { 'reply.longestFrameMs': raw.frames.longestFrameMs } : {}
   if (covered) {
+    if (raw.settingsReturn.removedAtMs != null) metrics['reply.settingsRemovedMs'] = raw.settingsReturn.removedAtMs
     metrics['reply.settingsFirstFrameMs'] = raw.settingsReturn.firstFrameMs
     metrics['reply.settingsLongestFrameMs'] = Math.max(...raw.settingsReturn.gaps)
   }

@@ -780,7 +780,11 @@ breathing text; the
 `short-reply` record keeps the root's `data-motion` after the stream as
 `raw.motion`. In `short-reply`, `SPHYRNA_MEASURE_FRAMES=none` skips the
 requestAnimationFrame frame recorder, so the stream runs without its rendering
-update on every frame; the run then reports no longest frame.
+update on every frame; the run then reports no longest frame. In `covered-reply`
+the same switch keeps the stream passive and records frames only around
+dismissal. Both protocols report the time from click to observed dialog
+removal and to the first animation callback separately. Neither timestamp
+measures a completed GPU presentation.
 `SPHYRNA_MEASURE_WINDOW_SIZE=<width>x<height>[@<x>,<y>]` resizes or moves the
 window through WebDriver. Every run also records `observed.windowRect` and
 `observed.rest`: animation frames, timer callbacks, DOM mutations and running
