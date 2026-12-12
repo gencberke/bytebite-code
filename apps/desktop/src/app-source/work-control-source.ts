@@ -86,7 +86,7 @@ export interface WorkControlSource {
   configureDraft?(patch: Partial<WorkModes>, commandId: string): Promise<CommandReceipt>
   configure?(sessionId: string, patch: Partial<WorkOptions>, commandId: string): Promise<CommandReceipt>
   /** The queue command for `text` under the next model, built without dispatching it. */
-  queueCommand(sessionId: string, text: string, commandId: string): BuiltCommand
+  queueCommand(sessionId: string, text: string, commandId: string, stoppingTurnId?: string): BuiltCommand
   remove(sessionId: string, messageId: string, commandId: string): Promise<CommandReceipt>
   /** The edit of a waiting queued message, built without dispatching it. */
   editCommand?(

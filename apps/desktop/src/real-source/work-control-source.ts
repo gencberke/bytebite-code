@@ -178,13 +178,20 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     }
   }
 
-  function queueCommand(sessionId: string, text: string, commandId: string): BuiltCommand {
+  function queueCommand(sessionId: string, text: string, commandId: string, stoppingTurnId?: string): BuiltCommand {
     const error = unavailable(sessionId, commandId)
     if (error) return { refused: error }
     const session = state.sessions[sessionId]!
     if (session.selectionReason) return { refused: refused(sessionId, commandId, session.selectionReason) }
     return {
-      command: { kind: 'queueMessage', commandId, sessionId, text, modelSelection: { ...session.next.selection } }
+      command: {
+        kind: 'queueMessage',
+        commandId,
+        sessionId,
+        text,
+        modelSelection: { ...session.next.selection },
+        ...(stoppingTurnId && { stoppingTurnId })
+      }
     }
   }
 

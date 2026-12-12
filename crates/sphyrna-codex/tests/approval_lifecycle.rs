@@ -1411,6 +1411,7 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
     .await;
     let active = h.engine.read_session_control(&session_id).unwrap();
     let queued = h.engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queued-user".into(),
         session_id: session_id.clone(),
         text: "older queued user work".into(),

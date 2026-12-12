@@ -198,6 +198,7 @@ async fn failed_followup_never_calls_run_and_queued_failure_keeps_head() {
     assert!(
         engine
             .dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: session.clone(),
                 text: "queued".into(),

@@ -600,7 +600,9 @@ pub(super) fn message_operation(
         AttachedMessageTarget::Queue {
             session_id,
             model_selection,
+            stopping_turn_id,
         } => Command::QueueMessage {
+            stopping_turn_id: stopping_turn_id.clone(),
             command_id: command_id.clone(),
             session_id: session_id.clone(),
             text: text.clone(),

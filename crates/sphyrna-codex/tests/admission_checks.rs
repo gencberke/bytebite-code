@@ -613,6 +613,7 @@ async fn paused_queue_cancels_its_owned_admission_and_can_resume() {
     assert!(
         engine
             .dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: session.clone(),
                 text: "second".into(),
@@ -775,6 +776,7 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
     };
     let queue = |command_id: &str, model_selection| {
         engine.dispatch(Command::QueueMessage {
+            stopping_turn_id: None,
             command_id: command_id.into(),
             session_id: session.clone(),
             text: "queued message".into(),
@@ -938,6 +940,7 @@ fn promote(session: &str, turn: &str, message: &str, command: &str) -> Command {
 
 fn queue_for_steer(engine: &Engine, session: &str, label: &str) -> String {
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: format!("queue-{label}"),
         session_id: session.into(),
         text: label.into(),
@@ -1102,6 +1105,7 @@ async fn codex_steers_with_the_skills_of_typed_and_queued_guidance() {
     let queued = engine.dispatch(Command::SubmitAttachedMessage {
         command_id: "queued".into(),
         target: AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
             session_id: session.clone(),
             model_selection: ModelSelection {
                 provider: "Codex".into(),

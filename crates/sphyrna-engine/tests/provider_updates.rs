@@ -359,6 +359,7 @@ async fn running_turn_and_queued_followup_straddle_update_without_reconfiguratio
         effort: Some("medium".into()),
     };
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "before-update".into(),
         session_id: session.clone(),
         text: "Run once the new version is ready.".into(),
@@ -371,6 +372,7 @@ async fn running_turn_and_queued_followup_straddle_update_without_reconfiguratio
     })
     .await;
     let blocked = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "while-updating".into(),
         session_id: session.clone(),
         text: "Keep my draft".into(),

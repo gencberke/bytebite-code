@@ -1304,6 +1304,10 @@ pub enum Command {
         answers: Vec<QuestionAnswer>,
     },
     QueueMessage {
+        /// Queue from the Stopping composer waits for Resume, even after this Turn settles.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stopping_turn_id: Option<String>,
         command_id: String,
         session_id: String,
         text: String,

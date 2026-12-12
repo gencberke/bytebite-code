@@ -290,6 +290,7 @@ impl Fixture {
     fn enqueue(&self, session: &str, text: &str) {
         let selection = self.detail(session).turns[0].model_selection.clone();
         self.dispatch_accepted(Command::QueueMessage {
+            stopping_turn_id: None,
             command_id: format!("queue {text}"),
             session_id: session.into(),
             text: text.into(),

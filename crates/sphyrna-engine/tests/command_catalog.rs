@@ -429,6 +429,7 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
     let queued = engine.dispatch(Command::SubmitAttachedMessage {
         command_id: "queue".into(),
         target: AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
             session_id: session_id.clone(),
             model_selection: engine.subscribe().snapshot.sessions[0]
                 .latest_model_selection
@@ -561,6 +562,7 @@ fn queue_with_skill(engine: &Engine, session_id: &str, skill: SkillSelection) {
     let queued = engine.dispatch(Command::SubmitAttachedMessage {
         command_id: format!("queue-{session_id}"),
         target: AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
             session_id: session_id.into(),
             model_selection,
         },

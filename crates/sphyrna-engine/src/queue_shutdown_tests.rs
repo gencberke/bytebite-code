@@ -157,6 +157,7 @@ async fn quit_does_not_wait_for_a_queue_head_stalled_on_its_folder() {
         .model_selection
         .clone();
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queue".into(),
         session_id: session.clone(),
         text: "queued".into(),
@@ -252,6 +253,7 @@ async fn queueing_on_a_profile_with_a_stalled_folder_leaves_the_engine_free() {
         let session = session.clone();
         move || {
             engine.dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: session,
                 text: "queued".into(),

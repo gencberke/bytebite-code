@@ -440,6 +440,7 @@ async fn quit_preserves_a_revoked_queued_steer_before_cleanup() {
         assert!(
             fx.engine
                 .dispatch(Command::QueueMessage {
+                    stopping_turn_id: None,
                     command_id: text.into(),
                     session_id: fx.session.clone(),
                     text: text.into(),

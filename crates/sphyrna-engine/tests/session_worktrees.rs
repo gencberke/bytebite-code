@@ -954,6 +954,7 @@ async fn a_message_waits_to_be_queued_until_the_worktree_exists() {
     let session_id = accepted(&receipt);
     let started = summary_of(&engine, &session_id);
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queue".into(),
         session_id: session_id.clone(),
         text: "Queued apart".into(),

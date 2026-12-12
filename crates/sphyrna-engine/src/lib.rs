@@ -2870,6 +2870,7 @@ impl Engine {
                     );
                 }
                 Command::QueueMessage {
+                    stopping_turn_id,
                     session_id,
                     text,
                     model_selection,
@@ -2881,6 +2882,7 @@ impl Engine {
                         &mut changes,
                         session_id,
                         sphyrna_queue::Command::Enqueue {
+                            stopping_turn_id,
                             attachments: prepared_attachments
                                 .as_ref()
                                 .and_then(attachments::LoadAttachments::summaries),
@@ -3518,6 +3520,7 @@ impl Engine {
                 &mut changes,
                 session_id.clone(),
                 sphyrna_queue::Command::Enqueue {
+                    stopping_turn_id: None,
                     attachments: queued_attachment_summaries,
                     skills: request.skills.clone(),
                     entry_id: id(),

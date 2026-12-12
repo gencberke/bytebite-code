@@ -295,6 +295,7 @@ fn arm(engine: &Engine, id: &str, session: &str, turn: &str, enabled: bool) -> C
 fn queue(engine: &Engine, session: &str, text: &str) {
     let selection = latest(engine, session).model_selection;
     let receipt = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: format!("queue {text}"),
         session_id: session.into(),
         text: text.into(),

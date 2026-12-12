@@ -294,6 +294,7 @@ async fn pending_held_stopping_graceful_and_unobserved_turns_do_not_offer_recove
         match scenario {
             "held" => {
                 let queue = engine.dispatch(Command::QueueMessage {
+                    stopping_turn_id: None,
                     command_id: "queue".into(),
                     session_id: session.clone(),
                     text: "held input".into(),

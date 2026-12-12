@@ -163,6 +163,7 @@ fn enqueue(
     provider: &str,
 ) -> sphyrna_contracts::CommandReceipt {
     engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: command.into(),
         session_id: session.into(),
         text: "queued".into(),
@@ -662,6 +663,7 @@ async fn selected_provider_owns_draft_and_sessions_without_changing_saved_contin
         "beta-id"
     );
     let unsupported_queue = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "unsupported-beta-queue".into(),
         session_id: beta_session.clone(),
         text: "must not start".into(),

@@ -99,6 +99,7 @@ impl Engine {
                 changes,
                 session_id,
                 sphyrna_queue::Command::Enqueue {
+                    stopping_turn_id: None,
                     attachments: None,
                     skills: skills.clone(),
                     entry_id: id(),

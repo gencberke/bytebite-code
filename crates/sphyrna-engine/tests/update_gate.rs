@@ -296,6 +296,7 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
     .await;
     let selection = detail(&engine, &idle).turns[0].model_selection.clone();
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queued-before-update".into(),
         session_id: busy.clone(),
         text: "queued before the update".into(),
@@ -367,6 +368,7 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
         (
             "QueueMessage",
             Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: idle.clone(),
                 text: "queued".into(),
@@ -378,6 +380,7 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
             attached(
                 "attached-queue",
                 AttachedMessageTarget::Queue {
+                    stopping_turn_id: None,
                     session_id: idle.clone(),
                     model_selection: selection.clone(),
                 },

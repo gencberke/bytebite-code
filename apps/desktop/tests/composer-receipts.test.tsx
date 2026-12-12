@@ -443,6 +443,11 @@ test('Stop immediately hides tray Steer and queues drafts while its refusal is h
         { stoppingTrayHasSteer, kinds: attempted.map((command) => command.kind) },
         { stoppingTrayHasSteer: false, kinds: ['queueMessage', 'queueMessage'] }
       )
+      assert.deepEqual(
+        attempted.map((command) => command.kind === 'queueMessage' && command.stoppingTurnId),
+        [undefined, 'open-t1'],
+        'only Queue submitted from the Stopping view needs to wait for Resume'
+      )
       assert.equal(draft(), '')
 
       await updateEngine(() => held.release())

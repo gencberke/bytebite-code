@@ -466,6 +466,7 @@ impl Engine {
             &mut changes,
             send.session_id.clone(),
             sphyrna_queue::Command::Enqueue {
+                stopping_turn_id: None,
                 attachments: None,
                 skills: vec![],
                 entry_id: entry_id.clone(),

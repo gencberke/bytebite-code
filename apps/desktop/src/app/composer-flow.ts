@@ -539,15 +539,21 @@ export class ComposerFlow {
     return pending && (pending.viaAlternate ? 'alternate' : 'primary')
   }
 
-  send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string, viaAlternate = false) => {
+  send = async (
+    mode: ComposerSendMode = 'send',
+    expectedTurnId?: string,
+    { viaAlternate, stopping }: { viaAlternate?: boolean; stopping?: boolean } = {}
+  ) => {
     const context = this.context()
     const { target, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
     const key = attachmentTargetKey(target)
     // One send at a time per target; other drafts and Sessions stay usable.
     if (this.closed || this.status(target).sending) return
     const fail = (error: string | undefined) => this.patch(key, { error })
-    const steerTurnId = expectedTurnId ?? turnId
-    const unconfirmed = this.retryOf(target, mode, steerTurnId)
+    const targetTurnId = expectedTurnId ?? turnId
+    // Capture the view that offered Queue, before preparing attachments or waiting for IPC.
+    const stoppingTurnId = mode === 'queue' && stopping ? targetTurnId : undefined
+    const unconfirmed = this.retryOf(target, mode, targetTurnId)
     if (unconfirmed) return this.resend(unconfirmed, context)
     // Another action gets a new id. Keep this draft's earlier retry information if the
     // new action is refused, so it still resolves to the original command when repeated.
@@ -557,7 +563,7 @@ export class ComposerFlow {
       fail('Work control is unavailable for this Session.')
       return
     }
-    if (mode === 'steer' && (!work?.steerCommand || !steerTurnId)) {
+    if (mode === 'steer' && (!work?.steerCommand || !targetTurnId)) {
       fail('Steering is unavailable for this Session.')
       return
     }
@@ -604,7 +610,7 @@ export class ComposerFlow {
           attachmentIds: attachments.map((item) => item.id),
           skillNames: skills.length ? skills.map((skill) => skill.name) : undefined,
           consumeIds,
-          steerTurnId: mode === 'steer' ? steerTurnId : undefined
+          steerTurnId: mode === 'steer' ? targetTurnId : undefined
         }
         this.rememberUnconfirmed(key, pending)
         return pending
@@ -615,7 +621,7 @@ export class ComposerFlow {
         const modelSelection = selected ? work?.read().sessions[selected]?.next.selection : undefined
         const submission: AttachedMessageTarget =
           selected && mode === 'queue' && modelSelection
-            ? { kind: 'queue', sessionId: selected, modelSelection }
+            ? { kind: 'queue', sessionId: selected, modelSelection, ...(stoppingTurnId && { stoppingTurnId }) }
             : selected
               ? { kind: 'session', sessionId: selected }
               : { kind: 'draft', expectedDraftRevision: draftRevision }
@@ -658,8 +664,8 @@ export class ComposerFlow {
         // the next model is unavailable by then. A local refusal dispatches nothing.
         const built =
           mode === 'steer'
-            ? work.steerCommand!(selected, text, commandId, steerTurnId!, skills.length ? skills : undefined)
-            : work.queueCommand(selected, text, commandId)
+            ? work.steerCommand!(selected, text, commandId, targetTurnId!, skills.length ? skills : undefined)
+            : work.queueCommand(selected, text, commandId, stoppingTurnId)
         if ('command' in built) {
           pending = dispatching(built.command)
           receipt = await this.source.submit(built.command)

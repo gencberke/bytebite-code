@@ -410,9 +410,25 @@ async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_se
         .unwrap()
         .summary
         .latest_model_selection;
+    let stale = engine.dispatch(attached(
+        "delayed from a previous Stop",
+        AttachedMessageTarget::Queue {
+            stopping_turn_id: Some("older-turn".into()),
+            session_id: session.into(),
+            model_selection: model_selection.clone(),
+        },
+        std::slice::from_ref(&attachment),
+    ));
+    assert!(!stale.accepted);
+    assert!(
+        engine
+            .read_draft_attachment(Some(session), &attachment.id)
+            .is_ok()
+    );
     let mut queued = attached(
         "queue",
         AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
             session_id: session.into(),
             model_selection,
         },
@@ -821,6 +837,7 @@ async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_wri
             text: "new work".into(),
         },
         Command::QueueMessage {
+            stopping_turn_id: None,
             command_id: "queue-b".into(),
             session_id: b.clone(),
             text: "queued work".into(),
@@ -961,6 +978,7 @@ async fn editing_a_queued_message_keeps_adds_and_drops_its_attachments_durably()
     let queued = engine.dispatch(attached(
         "queue",
         AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
             session_id: session.into(),
             model_selection,
         },
@@ -1100,6 +1118,7 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
     let queued = engine.dispatch(attached(
         "queue",
         AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
             session_id: session.into(),
             model_selection,
         },

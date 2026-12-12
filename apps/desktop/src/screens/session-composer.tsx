@@ -352,7 +352,11 @@ export function ComposerPane({
       }
       onSend={(mode) => {
         if (edit) return void controller.composer.saveEdit()
-        if (mode !== 'save') void controller.composer.send(mode, turn?.id, mode === alternateMode)
+        if (mode !== 'save')
+          void controller.composer.send(mode, turn?.id, {
+            viaAlternate: mode === alternateMode,
+            stopping: turnState === 'stopping'
+          })
       }}
       onStop={() => void stop()}
       autoFocus

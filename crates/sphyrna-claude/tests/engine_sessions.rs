@@ -920,6 +920,7 @@ async fn claude_resumes_captured_queue_and_then_sends_persisted_next_selection()
     });
     assert!(paused.accepted, "{paused:?}");
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queue".into(),
         session_id: session.clone(),
         text: "captured queued message".into(),
@@ -2173,6 +2174,7 @@ async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session()
 
     fs::remove_file(fixture.control.join("leave-turn-active")).unwrap();
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "after-wake".into(),
         session_id: session.clone(),
         text: "the next user message".into(),

@@ -73,6 +73,7 @@ impl Harness {
     }
     fn queue(&self, command: &str, session: &str, text: &str, model: &str) -> CommandReceipt {
         self.engine.dispatch(Command::QueueMessage {
+            stopping_turn_id: None,
             command_id: command.into(),
             session_id: session.into(),
             text: text.into(),
@@ -248,6 +249,60 @@ async fn first_message_queued_during_stop_waits_even_when_completion_wins() {
     h.release("continue-second");
     h.wait(|| h.settled(&session, 2)).await;
     assert_eq!(h.session(&session).turns[1].status, TurnStatus::Completed);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn queue_from_stopping_composer_stays_held_if_terminal_arrived_first() {
+    let h = Harness::new("queue-complete-on-stop");
+    let first = h.start("first");
+    let session = first.session_id.unwrap();
+    let turn = first.turn_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    assert!(h.stop("stop", &session).accepted);
+    h.release("continue-first");
+    h.wait(|| h.settled(&session, 1)).await;
+    assert_eq!(h.session(&session).turns[0].status, TurnStatus::Completed);
+    assert!(!h.session(&session).queue.paused);
+
+    // WebKit submitted from Stopping, but its Queue IPC arrived after cleanup.
+    let queue = |id: &str, stopping: &str| -> Command {
+        serde_json::from_value(serde_json::json!({
+            "kind": "queueMessage", "commandId": id, "sessionId": session, "text": "second",
+            "modelSelection": {"provider": "Scripted fake provider", "model": "model-a", "effort": null},
+            "stoppingTurnId": stopping
+        })).unwrap()
+    };
+    let command = queue("held", &turn);
+    let receipt = h.engine.dispatch(command.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(h.engine.dispatch(command), receipt);
+    let held = h.session(&session);
+    assert!(held.queue.paused);
+    assert_eq!(held.queue.entries.len(), 1);
+    assert_eq!(
+        held.queue.pause_reason.as_deref(),
+        Some("Stopped by the user")
+    );
+    assert!(
+        h.engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    h.release("continue-second");
+    h.wait(|| h.settled(&session, 2)).await;
+    assert!(!h.engine.dispatch(queue("stale", &turn)).accepted);
+    let latest = h.session(&session);
+    assert!(latest.queue.entries.is_empty());
+    assert!(!latest.queue.paused);
     h.engine.shutdown().await;
 }
 
@@ -655,6 +710,7 @@ async fn failed_enqueue_rolls_back_before_publication_and_can_retry_once_after_r
     h.wait(|| h.journal().iter().any(|entry| entry["stage"] == "finished"))
         .await;
     let command = Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "retry-enqueue".into(),
         session_id: session.clone(),
         text: "second".into(),
@@ -1034,6 +1090,7 @@ fn enqueue_versioned(engine: &Engine, session: &str) {
     assert!(
         engine
             .dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: session.into(),
                 text: "second".into(),

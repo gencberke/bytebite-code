@@ -239,6 +239,7 @@ async fn manual_archive_and_restore_are_durable_idempotent_and_refuse_hidden_wor
         Some(session_archive::ARCHIVED_SEND)
     );
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queue-archived".into(),
         session_id: first.clone(),
         text: "hidden".into(),
@@ -338,6 +339,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
         .model_selection
         .clone();
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queue".into(),
         session_id: session.clone(),
         text: "later".into(),

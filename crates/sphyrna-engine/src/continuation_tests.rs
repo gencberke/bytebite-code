@@ -674,6 +674,7 @@ async fn work_modes_are_captured_and_survive_restart() {
     assert!(
         engine
             .dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: session.clone(),
                 text: "queued".into(),
@@ -808,6 +809,7 @@ async fn legacy_queued_modes_use_original_default_after_restart() {
     assert!(
         engine
             .dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queue".into(),
                 session_id: session.clone(),
                 text: "legacy".into(),
@@ -907,6 +909,7 @@ async fn unsupported_queued_modes_pause_before_provider_execution() {
     assert!(
         engine
             .dispatch(Command::QueueMessage {
+                stopping_turn_id: None,
                 command_id: "queued-invalid".into(),
                 session_id: session.clone(),
                 text: "queued".into(),

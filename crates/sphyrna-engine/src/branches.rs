@@ -797,6 +797,7 @@ mod tests {
                     .latest_model_selection
                     .clone();
                 let receipt = engine.dispatch(Command::QueueMessage {
+                    stopping_turn_id: None,
                     command_id: "queue-during-switch".into(),
                     session_id: queued.clone(),
                     text: "finish".into(),
@@ -1348,6 +1349,7 @@ mod tests {
                     .latest_model_selection
                     .clone();
                 let receipt = engine.dispatch(Command::QueueMessage {
+                    stopping_turn_id: None,
                     command_id: "queue-during-switch".into(),
                     session_id: queued.clone(),
                     text: "finish".into(),

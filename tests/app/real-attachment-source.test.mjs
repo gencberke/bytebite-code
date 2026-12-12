@@ -235,7 +235,7 @@ test('an attached queue entry keeps captured settings and never uses the steerin
   flow.files('paste', [text])
   await flow.send('steer')
   assert.match(flow.status().error, /cannot steer/)
-  const queuing = flow.send('queue')
+  const queuing = flow.send('queue', 'working', { stopping: true })
   await setImmediate()
   next = { ...next, model: 'later' }
   complete(metadata('attached-id'))
@@ -244,7 +244,7 @@ test('an attached queue entry keeps captured settings and never uses the steerin
     {
       kind: 'submitAttachedMessage',
       commandId: 'queued',
-      target: { kind: 'queue', sessionId: session.id, modelSelection },
+      target: { kind: 'queue', sessionId: session.id, modelSelection, stoppingTurnId: 'working' },
       text: 'follow up',
       attachmentIds: ['attached-id']
     }

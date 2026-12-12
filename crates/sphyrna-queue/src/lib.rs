@@ -19,6 +19,7 @@ pub struct Input<'a> {
 
 pub enum Command {
     Enqueue {
+        stopping_turn_id: Option<String>,
         attachments: Option<Vec<sphyrna_contracts::MessageAttachment>>,
         /// Skills chosen for the message; resolved again at dispatch.
         skills: Vec<sphyrna_contracts::SkillSelection>,
@@ -61,6 +62,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
     let mut last_activity_at_ms = None;
     let effect = match command {
         Command::Enqueue {
+            stopping_turn_id,
             attachments,
             skills,
             entry_id,
@@ -98,9 +100,11 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 model_selection: selection,
                 runtime_mode: input.runtime_mode.expect("Session has a Turn").into(),
             });
-            // Stop can find an empty queue. Hold the first arrival in the same
-            // transaction, even if the provider then reports normal completion.
-            if input.latest_status == Some(TurnStatus::Stopping) && !queue.paused {
+            // A Stop can find an empty queue. The engine may already have
+            // committed completion by the time input from Stopping arrives.
+            if !queue.paused
+                && (input.latest_status == Some(TurnStatus::Stopping) || stopping_turn_id.is_some())
+            {
                 queue.paused = true;
                 queue.pause_reason = Some("Stopped by the user".into());
             }

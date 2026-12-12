@@ -50,7 +50,12 @@ active Turn. A Stop accepted while a Turn is working, or after its terminal
 event while that Turn is still the latest and entries remain queued, pauses the
 queue even if completion wins the terminal race. A message queued while the
 Turn is Stopping enters the same hold immediately, even when the queue was
-empty at Stop. Stop, failure and restart
+empty at Stop. The composer stamps Queue from the Stopping view with the
+Turn ID, including while the Stop receipt is pending and before preparing
+attachments. The same Turn may already have completed when the command
+arrives. The message still waits for Resume. A newer Turn refuses the old
+command without consuming the draft or pausing the new Turn's queue.
+Stop, failure and restart
 recovery pause only waiting entries: with none waiting they pause nothing, and a
 pause already in place keeps its reason. A pause that follows the user's Stop
 reads "Stopped by the user" however the Stop settles, also when a background

@@ -17,7 +17,11 @@ export type MessageAttachment = { id: string, name: string, mimeType: string, ki
 
 export type MessageAttachmentInput = { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
 
-export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "queue", sessionId: string, modelSelection: ModelSelection, };
+export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "queue", 
+/**
+ * Queue from the Stopping composer waits for Resume, even after this Turn settles.
+ */
+stoppingTurnId?: string, sessionId: string, modelSelection: ModelSelection, };
 
 export type MessageAttachmentContent = { attachment: MessageAttachment, dataBase64: string, textPreview: string | null, };
 
@@ -554,7 +558,11 @@ skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: s
 /**
  * Also remove the Session's linked worktree, when no other Session uses it.
  */
-removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "cancelArchiveWait", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
+removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "cancelArchiveWait", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", 
+/**
+ * Queue from the Stopping composer waits for Resume, even after this Turn settles.
+ */
+stoppingTurnId?: string, commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
 /**
  * The message's Skills after the edit; none keeps them.
  */

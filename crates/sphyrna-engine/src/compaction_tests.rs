@@ -199,6 +199,7 @@ impl Fixture {
     fn queue(&self, id: &str, text: &str) -> CommandReceipt {
         let selection = self.summary().latest_model_selection;
         self.engine.dispatch(Command::QueueMessage {
+            stopping_turn_id: None,
             command_id: id.into(),
             session_id: self.session.clone(),
             text: text.into(),

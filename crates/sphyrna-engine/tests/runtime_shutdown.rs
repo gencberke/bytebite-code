@@ -424,6 +424,7 @@ async fn queue_waits_for_cleanup_and_a_settled_turn_releases_its_workspace() {
         expected_draft_revision: None,
     });
     let queued = engine.dispatch(Command::QueueMessage {
+        stopping_turn_id: None,
         command_id: "queue".into(),
         session_id: session.clone(),
         text: "queued".into(),

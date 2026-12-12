@@ -74,6 +74,15 @@ impl Engine {
             return None;
         }
         let latest = session.detail.turns.last();
+        if let sphyrna_queue::Command::Enqueue {
+            stopping_turn_id: Some(expected),
+            ..
+        } = &command
+            && latest.map(|turn| &turn.id) != Some(expected)
+        {
+            receipt.error = Some("The active Turn changed. Queue the message again.".into());
+            return None;
+        }
         let models = if let Some(next) = &session.summary.next_model_selection {
             if let sphyrna_queue::Command::Enqueue { selection, .. } = &command
                 && selection != next
