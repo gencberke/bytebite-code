@@ -67,6 +67,44 @@ test('a trim keeps the mounted large output while its literal text advances', as
   }
 })
 
+test('extending or replacing open output keeps the same text and wrapping as a fresh open', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
+  const line = 'x'.repeat(63) + '\n'
+  const repeated = line.repeat(256)
+  let body = repeated.repeat(4) + line.repeat(255) + 'y'.repeat(64) + '\r'
+  const compare = async (revision: string) => {
+    await render(
+      <>
+        <ToolDetailContent failed={false} output={body} />
+        <ToolDetailContent key={revision} failed={false} output={body} />
+      </>
+    )
+    const [live, fresh] = container.querySelectorAll<HTMLPreElement>('pre.max-h-64')
+    assert.ok(live && fresh)
+    assert.ok(live.textContent === body, 'every literal character appears')
+    const blocks = (pre: HTMLPreElement) =>
+      [...pre.children].map((block) => ({
+        length: block.textContent?.length,
+        className: block.className,
+        style: (block as HTMLElement).style.cssText
+      }))
+    assert.deepEqual(blocks(live), blocks(fresh), 'line boundaries and wrapping match natural segmentation')
+  }
+  try {
+    await compare('initial')
+    body += '\n' + '✓\tcontinued  '
+    await compare('crlf')
+    // Only the first two blocks still match. The changed line also moves a block boundary.
+    body = repeated.repeat(2) + 'z'.repeat(129) + body.slice(repeated.length * 2 + 129)
+    await compare('replaced')
+    body += '\n' + repeated
+    await compare('continued')
+  } finally {
+    await close()
+  }
+})
+
 test('numbered output shares geometry only when the line breaks and non-digits match', async () => {
   const { repeatedOutputRun } = await import('../src/components/session-timeline/repeated-output-layout')
   const segments = ['1001', '2002', '3003', '4004'].map((id) => ({

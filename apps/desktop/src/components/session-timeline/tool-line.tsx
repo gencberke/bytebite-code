@@ -137,10 +137,23 @@ const OUTPUT_NARROW_CONTAINMENT = '@min-[68ch]/command-output:[content-visibilit
 // ui-check-ignore arbitrary-value: four extra cells keep complete 128-column lines inside the paint boundary.
 const OUTPUT_WIDE_CONTAINMENT = '@min-[132ch]/command-output:[content-visibility:auto]'
 
-function outputSegments(text: string) {
+type OutputSegment = { value: string; lines: number; containment?: string }
+
+function outputSegments(text: string, previous: OutputSegment[] | null) {
   if (text.length < OUTPUT_SEGMENT_THRESHOLD) return null
-  const segments: { value: string; lines: number; containment?: string }[] = []
+  const segments: OutputSegment[] = []
   let start = 0
+  // An append can extend the last line, even a CRLF split across updates.
+  // Reuse the closed blocks' boundaries and wrapping decisions only. Slice
+  // the current text so old substrings never pin a series of larger bodies.
+  for (let i = 0; previous && i < previous.length - 1; i++) {
+    const block = previous[i]!
+    const end = start + block.value.length
+    const value = text.slice(start, end)
+    if (value !== block.value) break
+    segments.push(block === previous[i - 1] ? segments[i - 1]! : { ...block, value })
+    start = end
+  }
   while (start < text.length) {
     let end = start
     let lines = 0
@@ -153,10 +166,10 @@ function outputSegments(text: string) {
       lines++
     }
     const value = text.slice(start, end)
-    const previous = segments.at(-1)
+    const adjacent = segments.at(-1)
     // Reuse one decoded value for adjacent identical blocks before rendering their text.
-    if (previous?.value === value) {
-      segments.push(previous)
+    if (adjacent?.value === value) {
+      segments.push(adjacent)
       start = end
       continue
     }
@@ -196,12 +209,14 @@ export function ToolDetailContent({
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
   const displayed = prefix + (output ?? '')
-  const segments = useMemo(() => outputSegments(displayed), [displayed])
+  const previous = useRef<OutputSegment[] | null>(null)
+  const segments = useMemo(() => outputSegments(displayed, previous.current), [displayed])
   const pre = useRef<HTMLPreElement>(null)
   const outputWasShown = useRef(false)
   const outputId = useId()
   const showingOutput = Boolean(displayed)
   useLayoutEffect(() => {
+    previous.current = settledOutput ? null : segments
     const firstLayout = showingOutput && !outputWasShown.current
     outputWasShown.current = showingOutput
     // Measuring a shortened layout can clamp a reader's scroll in an already open output.

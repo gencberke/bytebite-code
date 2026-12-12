@@ -263,6 +263,10 @@ and escaped text costs across appends. An intact validated chunk can reuse its d
 When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
 Adjacent identical blocks share the same displayed text value.
+For an open log, unchanged complete blocks at the start can reuse their line
+breaks and wrapping checks. Compare the literal block before reuse and
+recompute from the first difference or the previous final block, whichever
+comes first. This keeps split line endings and replaced output exact.
 Offscreen layout deferral uses the logical line height where the entire
 monospace ASCII line fits. On first opening settled output, ASCII blocks that match literally or differ only in the values of same-position tabular decimal digits
 can share one measured height at the matching width and font size, if
