@@ -177,7 +177,8 @@ Each source reports `state`:
 - `missing`: the directory does not exist. Totals for it are zero.
 - `partial { unreadableFiles, malformedRecords }`: some subdirectories or files
   could not be read, or usage lines did not parse or add up. Totals may be low.
-- `unreadable { message }`: the directory exists but could not be listed.
+- `unreadable { message }`: listing the history root failed for a reason
+  other than a missing path, including a permissions error or a non-directory.
 
 A source's problem never fails the query. The query fails only when the engine
 itself is unavailable.

@@ -203,7 +203,11 @@ fn list_transcripts(root: &Path) -> std::io::Result<(Vec<PathBuf>, u32)> {
                 continue;
             }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let Ok(entry) = entry else {
+                unreadable += 1;
+                continue;
+            };
             let path = entry.path();
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push((path, false)),
@@ -245,11 +249,11 @@ fn scan_directory(
     since_ms: i64,
     cache: &mut HashMap<PathBuf, CachedTranscript>,
 ) -> (UsageSourceState, Vec<ReadTranscript>) {
-    if !directory.is_dir() {
-        return (UsageSourceState::Missing, vec![]);
-    }
     let (paths, mut unreadable) = match list_transcripts(directory) {
         Ok(listing) => listing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (UsageSourceState::Missing, vec![]);
+        }
         Err(error) => {
             return (
                 UsageSourceState::Unreadable {

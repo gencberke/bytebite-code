@@ -332,7 +332,7 @@ fn files_last_written_before_the_period_are_not_read() {
 }
 
 #[test]
-fn a_missing_directory_and_malformed_lines_are_reported() {
+fn usage_reports_missing_unreadable_and_partial_sources_separately() {
     let root = tempfile::tempdir().unwrap();
     let now = DAY_START + HOUR_MS;
     let present = root.path().join("present");
@@ -343,10 +343,14 @@ fn a_missing_directory_and_malformed_lines_are_reported() {
     );
     std::fs::write(present.join("b.jsonl"), "{\"t\": oops\n").unwrap();
     set_modified(&present.join("b.jsonl"), now);
+    // A path that exists but cannot be listed, even for a privileged test user.
+    let blocked = root.path().join("blocked");
+    std::fs::write(&blocked, "").unwrap();
     let history = read_week(
         vec![
             source("one", "Present", &present, false),
             source("two", "Absent", &root.path().join("absent"), false),
+            source("three", "Blocked", &blocked, false),
         ],
         &TranscriptCache::default(),
         now,
@@ -362,6 +366,10 @@ fn a_missing_directory_and_malformed_lines_are_reported() {
             .clone()
     };
     assert_eq!(state("Absent"), UsageSourceState::Missing);
+    assert!(matches!(
+        state("Blocked"),
+        UsageSourceState::Unreadable { .. }
+    ));
     assert_eq!(
         state("Present"),
         UsageSourceState::Partial {
