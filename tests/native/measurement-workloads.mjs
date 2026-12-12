@@ -77,10 +77,16 @@ export const WORKLOADS = {
     parts: [/^reply\.stream\.(hostCpuMs|webContentCpuMs)$/]
   },
   'covered-reply': {
-    run: (options) => shortReply(options, true),
+    run: (options) => shortReply(options, 'during'),
     measures: 'The same short reply under Settings, including catching up after the dialog closes',
     stores: [],
     parts: [/^reply\.stream\.(hostCpuMs|webContentCpuMs)$/]
+  },
+  'ready-reply': {
+    run: (options) => shortReply(options, 'after'),
+    measures: 'Settings dismissal over the same working Turn with the complete reply already visible',
+    stores: [],
+    parts: [/^reply\.settings(FirstFrame|Removed)Ms$/]
   },
   'stream-shape': {
     run: streamShape,

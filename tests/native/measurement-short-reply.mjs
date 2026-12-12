@@ -74,7 +74,8 @@ async function measureSettingsReturn(browser) {
   return browser.execute(() => window.__settingsReturn)
 }
 
-export async function shortReply({ service, binary, root, fixtures, index }, covered = false) {
+export async function shortReply({ service, binary, root, fixtures, index }, settings) {
+  const covered = settings === 'during'
   // GEN-228: `SPHYRNA_MEASURE_FRAMES=none` skips the frame recorder, whose
   // requestAnimationFrame loop asks for a rendering update on every frame.
   const framesSwitch = process.env.SPHYRNA_MEASURE_FRAMES
@@ -105,6 +106,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   await writeFile(join(app.control, 'measure-hold'), 'hold')
   const raw = {
     covered,
+    settings,
     sha256: createHash('sha256').update(text).digest('hex'),
     bytes: Buffer.byteLength(text),
     targetFragmentBytes: Math.ceil(Buffer.byteLength(text) / spec.fragments),
@@ -129,10 +131,11 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     await browser.$('textarea[aria-label="Message"]').setValue('Replay the measured short reply')
     await browser.$('button[aria-label="Send"]').click()
     await until(async () => (await app.latestStatus()) === 'working', 'the short Turn is working')
-    if (covered) {
+    const openSettings = async () => {
       await browser.$('button[aria-label="Settings"]').click()
       await browser.$('button[aria-label="Close settings"]').waitForDisplayed()
     }
+    if (covered) await openSettings()
     if (workingSeconds > 0) {
       let workingAnimations = []
       raw.working = await measureRendererPhase(app, sampleCounters, async () => {
@@ -152,7 +155,19 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
       await sleep(2000)
       streamAnimations = await observeAnimations(browser)
       await app.waitForPeer('measure-stream-emitted')
-      if (covered) {
+      if (settings) {
+        let readyReply
+        if (settings === 'after') {
+          // Compare the same modal on a still-working Turn. Validate that the
+          // visible text had caught up before opening, with no continuous poll.
+          await sleep(1200)
+          readyReply = await browser.execute(
+            () => document.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')?.textContent
+          )
+          assert.ok(readyReply, 'the control has a visible reply')
+          await openSettings()
+          await sleep(1000)
+        }
         if (!recordFrames) {
           // Keep the stream passive. Collect just a lead-in frame and the dismissal interval.
           await startFrames(browser)
@@ -160,6 +175,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
         }
         raw.settingsReturn = await measureSettingsReturn(browser)
         if (!recordFrames) await stopFrames(browser)
+        if (settings === 'after') assert.equal(raw.settingsReturn.firstReply, readyReply, 'no reply catch-up')
       }
       await app.gate('continue')
       await until(
@@ -172,7 +188,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     })
     raw.stream.animations = streamAnimations
     raw.stream.runningAnimations = streamAnimations.length
-    if (covered) {
+    if (settings) {
       const settled = await browser.execute(
         () => document.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')?.textContent
       )
@@ -215,7 +231,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   )
   assert.equal(rows.map(({ content }) => content).join(''), text)
   const metrics = recordFrames ? { 'reply.longestFrameMs': raw.frames.longestFrameMs } : {}
-  if (covered) {
+  if (settings) {
     if (raw.settingsReturn.removedAtMs != null) metrics['reply.settingsRemovedMs'] = raw.settingsReturn.removedAtMs
     metrics['reply.settingsFirstFrameMs'] = raw.settingsReturn.firstFrameMs
     metrics['reply.settingsLongestFrameMs'] = Math.max(...raw.settingsReturn.gaps)

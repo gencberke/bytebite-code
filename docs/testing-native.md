@@ -784,7 +784,11 @@ update on every frame; the run then reports no longest frame. In `covered-reply`
 the same switch keeps the stream passive and records frames only around
 dismissal. Both protocols report the time from click to observed dialog
 removal and to the first animation callback separately. Neither timestamp
-measures a completed GPU presentation.
+measures a completed GPU presentation. Compare dismissal with `ready-reply`
+on the same build. It opens Settings after the whole answer is visible,
+keeps the Turn working, and checks that the text before opening, on the
+first uncovered frame and after completion matches. Compare only dismissal
+metrics between these two workloads. Streaming and wait durations differ.
 `SPHYRNA_MEASURE_WINDOW_SIZE=<width>x<height>[@<x>,<y>]` resizes or moves the
 window through WebDriver. Every run also records `observed.windowRect` and
 `observed.rest`: animation frames, timer callbacks, DOM mutations and running
