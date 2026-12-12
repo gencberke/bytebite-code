@@ -50,16 +50,12 @@ impl PushedPrompt {
         );
     }
 
-    /// The running prompt answered `end_turn` with this one still open: the
-    /// Turn goes on under it.
-    pub fn handed_over(mut self, events: &mpsc::UnboundedSender<ProviderEvent>) -> u64 {
+    /// Only the pushed RPC's own successful end confirms delivery.
+    pub fn confirm(mut self, events: &mpsc::UnboundedSender<ProviderEvent>) {
         self.report(events, SteerResult::Applied);
-        self.request
     }
 
-    /// This prompt was answered while the Turn's own prompt still runs: an
-    /// error refused it, and a result is one the Turn never took up.
-    pub fn answered_early(
+    pub fn unconfirmed(
         mut self,
         result: &Result<Value, RpcError>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
@@ -72,7 +68,7 @@ impl PushedPrompt {
                 },
             },
             Ok(_) => SteerResult::Uncertain {
-                reason: "Antigravity ended the input's prompt while the Turn still ran".into(),
+                reason: "Antigravity did not confirm the input in this Turn".into(),
             },
         };
         self.report(events, result);

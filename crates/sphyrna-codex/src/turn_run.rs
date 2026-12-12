@@ -565,9 +565,10 @@ impl TurnLoop<'_> {
             ) {
                 continue;
             }
-            steering::turn_went_on(
+            steering::observe_input(
                 &message,
                 &self.state.thread_id,
+                &self.state.turn_id,
                 &mut self.pending_steer,
                 self.events,
             );

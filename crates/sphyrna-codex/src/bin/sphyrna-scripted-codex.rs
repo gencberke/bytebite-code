@@ -1194,7 +1194,11 @@ async fn main() {
                             send(json!({"id":id,"result":{}})).await;
                         } else {
                             send(json!({"id":id,"result":{}})).await;
-                            if thread_state.active && dir.join("inject-read").exists() {
+                            if thread_state.active && ["inject-read", "inject-other-turn", "inject-other-text"].iter().any(|flag| dir.join(flag).exists()) {
+                                let target = if dir.join("inject-other-turn").exists() { "previous" } else { &turn };
+                                let body = if dir.join("inject-other-text").exists() { json!("another note") } else { p["items"][0]["content"][0]["text"].clone() };
+                                notify("item/started",json!({"threadId":thread,"turnId":target,"item":{"type":"userMessage","id":format!("note-{id}"),"content":[{"type":"text","text":body}]}})).await;
+                            } else if thread_state.active && dir.join("inject-work").exists() {
                                 notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"type":"reasoning","id":"after-note","summary":[],"content":[]}})).await;
                             }
                         }

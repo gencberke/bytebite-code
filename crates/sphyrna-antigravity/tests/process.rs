@@ -1273,9 +1273,8 @@ async fn a_reply_to_compact_is_a_failed_compaction() {
     task.await.unwrap().unwrap();
 }
 
-/// Push app-composed input into the Turn once it is seen running, and
-/// return the agent's receipt for it.
-async fn push(controls: &Controls, events: &mut Events, text: &str) -> SteerResult {
+/// Push app-composed input into the Turn once it is seen running.
+async fn push(controls: &Controls, events: &mut Events, text: &str) {
     until(events, |event| {
         matches!(event, ProviderEvent::SteeringReady)
     })
@@ -1289,17 +1288,16 @@ async fn push(controls: &Controls, events: &mut Events, text: &str) -> SteerResu
             app_composed: true,
         })
         .unwrap();
-    match until(events, |event| {
-        matches!(event, ProviderEvent::SteerResult { .. })
-    })
-    .await
-    {
-        (_, ProviderEvent::SteerResult { command_id, result }) => {
-            assert_eq!(command_id, "push");
-            result
-        }
-        _ => unreachable!(),
-    }
+}
+
+fn receipt(events: &[ProviderEvent]) -> &SteerResult {
+    let mut results = events.iter().filter_map(|event| match event {
+        ProviderEvent::SteerResult { command_id, result } if command_id == "push" => Some(result),
+        _ => None,
+    });
+    let result = results.next().expect("push receipt");
+    assert!(results.next().is_none());
+    result
 }
 
 fn final_usage(events: &[ProviderEvent]) -> (Option<u32>, Option<u32>) {
@@ -1334,10 +1332,11 @@ fn prompts(fixture: &Fixture) -> Vec<String> {
 async fn a_prompt_pushed_into_a_running_turn_is_taken_without_ending_it() {
     let fixture = Fixture::new("pushed-prompt");
     let (controls, mut events, task) = fixture.start();
-    let result = push(&controls, &mut events, "The child reported: 4 tests pass.").await;
-    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    push(&controls, &mut events, "The child reported: 4 tests pass.").await;
     let (events, result) = finish(events, task).await;
     assert_eq!(result, Ok(()));
+    let result = receipt(&events);
+    assert!(matches!(result, SteerResult::Applied), "{result:?}");
     assert!(matches!(outcome(&events), Some(Outcome::Completed)));
     assert_eq!(
         prompts(&fixture),
@@ -1361,16 +1360,31 @@ async fn a_pushed_prompt_the_agent_refuses_leaves_the_turn_running_as_it_was() {
     let fixture = Fixture::new("pushed-prompt");
     std::fs::write(fixture.root.join("refuse-pushed-prompt"), "").unwrap();
     let (controls, mut events, task) = fixture.start();
-    let result = push(&controls, &mut events, "The child reported.").await;
+    push(&controls, &mut events, "The child reported.").await;
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let result = receipt(&events);
     assert!(
         matches!(&result, SteerResult::Rejected { reason }
             if reason.contains("waiting for a permission or question answer")),
         "{result:?}"
     );
-    let (events, result) = finish(events, task).await;
-    assert_eq!(result, Ok(()));
     assert!(matches!(outcome(&events), Some(Outcome::Completed)));
     assert_eq!(replies(&events), ["Done."]);
+    assert_eq!(final_usage(&events), (Some(500), Some(70)));
+}
+
+#[tokio::test]
+async fn a_rejection_after_the_original_end_preserves_the_original_result() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(fixture.root.join("reject-after-end"), "").unwrap();
+    let (controls, mut events, task) = fixture.start();
+    push(&controls, &mut events, "The child reported.").await;
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let result = receipt(&events);
+    assert!(matches!(result, SteerResult::Rejected { .. }), "{result:?}");
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
     assert_eq!(final_usage(&events), (Some(500), Some(70)));
 }
 
@@ -1379,8 +1393,16 @@ async fn stop_after_a_pushed_prompt_is_confirmed_by_that_prompt() {
     let fixture = Fixture::new("pushed-prompt");
     std::fs::write(fixture.root.join("hold-pushed-prompt"), "").unwrap();
     let (controls, mut events, task) = fixture.start();
-    let result = push(&controls, &mut events, "The child reported.").await;
-    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    push(&controls, &mut events, "The child reported.").await;
+    let (earlier, _) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemDelta { .. })
+    })
+    .await;
+    assert!(
+        !earlier
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::SteerResult { .. }))
+    );
     controls.send(ProviderControl::Interrupt).unwrap();
     let stopped = std::time::Instant::now();
     let (events, result) = finish(events, task).await;

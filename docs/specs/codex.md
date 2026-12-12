@@ -145,7 +145,8 @@ Text the app composes for the working Turn (a delegated task's result,
 D-79) does not steer: `turn/steer` interrupts the response Codex is
 writing. It goes by `thread/inject_items` as a user-role item wrapped in
 `<subagent_notification>`, the form of Codex's own subagent results, and
-is read before the next model request; the rule for its receipt is in
+can be read before the next model request. An empty RPC response
+can also mean history only. The rule for its receipt is in
 [session delegation](session-delegation.md#result-delivery).
 
 The app's server entry sets `tool_timeout_sec` to 300, and a waiting call

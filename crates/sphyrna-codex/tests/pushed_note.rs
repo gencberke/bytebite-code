@@ -146,30 +146,27 @@ async fn push(control_files: &[&str], text: &str) -> Pushed {
 
 #[tokio::test]
 async fn a_pushed_result_enters_as_a_subagent_notice_and_never_as_a_steer() {
-    // Applied at the Turn's next step, or after the grace when the Turn
-    // shows nothing for a while (a long command).
-    for control_files in [&["inject-read"][..], &[]] {
-        let pushed = push(
-            control_files,
-            "Delegated task t1 (Storage) [completed]:\nSQLite",
-        )
-        .await;
-        assert!(
-            matches!(pushed.result, Some(SteerResult::Applied)),
-            "{control_files:?}: {:?}",
-            pushed.result
-        );
-        assert!(matches!(pushed.outcome, Outcome::Completed));
-        assert!(requests(pushed.dir.path(), "turn/steer").is_empty());
-        let notes = requests(pushed.dir.path(), "thread/inject_items");
-        assert_eq!(notes.len(), 1);
-        let item = &notes[0]["params"]["items"][0];
-        assert_eq!(item["role"], "user");
-        assert_eq!(
-            item["content"][0]["text"],
-            "<subagent_notification>\nDelegated task t1 (Storage) [completed]:\nSQLite\n</subagent_notification>"
-        );
-    }
+    let control_files = &["inject-read"];
+    let pushed = push(
+        control_files,
+        "Delegated task t1 (Storage) [completed]:\nSQLite",
+    )
+    .await;
+    assert!(
+        matches!(pushed.result, Some(SteerResult::Applied)),
+        "{control_files:?}: {:?}",
+        pushed.result
+    );
+    assert!(matches!(pushed.outcome, Outcome::Completed));
+    assert!(requests(pushed.dir.path(), "turn/steer").is_empty());
+    let notes = requests(pushed.dir.path(), "thread/inject_items");
+    assert_eq!(notes.len(), 1);
+    let item = &notes[0]["params"]["items"][0];
+    assert_eq!(item["role"], "user");
+    assert_eq!(
+        item["content"][0]["text"],
+        "<subagent_notification>\nDelegated task t1 (Storage) [completed]:\nSQLite\n</subagent_notification>"
+    );
 }
 
 #[tokio::test]
@@ -181,8 +178,27 @@ async fn a_note_that_met_the_turns_end_is_not_reported_as_read() {
         "Delegated task t1 (Storage) [completed]:\nSQLite",
     )
     .await;
+    assert_eq!(requests(pushed.dir.path(), "thread/inject_items").len(), 1);
     assert!(pushed.result.is_none(), "{:?}", pushed.result);
     assert!(matches!(pushed.outcome, Outcome::Completed));
+}
+
+#[tokio::test]
+async fn recorded_input_needs_a_matching_turn_and_message() {
+    for files in [
+        &[][..],
+        &["inject-work"],
+        &["inject-other-turn"],
+        &["inject-other-text"],
+    ] {
+        let pushed = push(files, "Task t1 ended.").await;
+        assert!(
+            matches!(pushed.result, Some(SteerResult::Uncertain { .. })),
+            "{files:?}: {:?}",
+            pushed.result
+        );
+        assert!(matches!(pushed.outcome, Outcome::Completed));
+    }
 }
 
 #[tokio::test]

@@ -178,17 +178,18 @@ it was observed live with agy 1.5.25
 - **Sending.** The input is written as one more `session/prompt` for the
   same session, at most one at a time.
 - **Taken.** The prompt the Turn ran under answers `end_turn` within
-  milliseconds while the new one stays open: the input is applied and the
-  Turn goes on under the new prompt. That early `end_turn` is a hand-over,
-  not the Turn's end: no notice, no settled tool call, no cancelled
-  request. A running command or subagent is not cut, and an answer being
+  milliseconds while the new one stays open. Keep the original result
+  until the second RPC answers. Only the second prompt's own `end_turn`
+  before the receipt deadline confirms the input. A late RPC error
+  rejects the push and preserves the original completion and usage.
+  Handover itself settles no tool call or request. A running command or subagent is not cut, and an answer being
   written is finished first; the model reads the input at its next step.
 - **Refused.** The new prompt answers an error while the Turn's own still
   runs, as it does whenever a permission request or a question is open
   ("the running prompt is waiting for a permission or question answer").
   The input is refused with the agent's message and the Turn goes on as it
   was.
-- **Unconfirmed.** Neither arrives within 5 seconds. The prompt stays
+- **Unconfirmed.** No definitive receipt arrives within 5 seconds. The prompt stays
   tracked, so a later hand-over still moves the Turn to it.
 - **The end.** The Turn ends with the response to the last prompt it was
   handed to, by every rule of the table above. Stop sends `session/cancel`

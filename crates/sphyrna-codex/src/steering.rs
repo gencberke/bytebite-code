@@ -11,10 +11,7 @@ use tokio::{sync::mpsc, time::Instant};
 
 const RPC_PREFIX: &str = "sphyrna:steer:";
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a recorded note waits for the Turn's end before it counts as
-/// read by this Turn. A note that reached a Turn already ending is answered
-/// within milliseconds of `turn/completed`, on either side of it (probe C7
-/// in the subagent flow findings).
+/// Bound the wait for a matching input event after the RPC returns.
 const NOTE_GRACE: Duration = Duration::from_secs(1);
 
 /// Input the app sent into the working Turn and has not yet settled.
@@ -38,6 +35,7 @@ enum Kind {
     /// Turn, or history of a Turn that was already ending.
     Note {
         recorded: bool,
+        body: String,
     },
 }
 
@@ -47,34 +45,49 @@ impl PendingSteer {
     }
 
     pub fn expire(self, events: &mpsc::UnboundedSender<ProviderEvent>) {
-        let result = match self.kind {
-            // Recorded, and the Turn did not end: it is this Turn's input.
-            Kind::Note { recorded: true } => SteerResult::Applied,
-            Kind::Steer | Kind::Note { recorded: false } => SteerResult::Uncertain {
-                reason: "Codex did not acknowledge the steer before the deadline".into(),
-            },
+        let reason = match self.kind {
+            Kind::Note { .. } => "Codex did not confirm the note in this Turn",
+            Kind::Steer => "Codex did not acknowledge the steer before the deadline",
         };
-        report(events, self.command_id, result);
+        report(
+            events,
+            self.command_id,
+            SteerResult::Uncertain {
+                reason: reason.into(),
+            },
+        );
     }
 }
 
-/// The Turn began new work after recording the note, so it had not ended:
-/// the note is this Turn's input.
-pub(crate) fn turn_went_on(
+/// A successful injection can be history only. Never infer a receipt from
+/// elapsed time, unrelated work or input belonging to another Turn.
+pub(crate) fn observe_input(
     message: &Value,
     thread_id: &str,
+    turn_id: &str,
     pending: &mut Option<PendingSteer>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) {
+    let Some(PendingSteer {
+        kind: Kind::Note {
+            recorded: true,
+            body,
+        },
+        ..
+    }) = pending.as_ref()
+    else {
+        return;
+    };
+    let params = &message["params"];
+    let item = &params["item"];
     if message["method"] == "item/started"
-        && message["params"]["threadId"] == thread_id
-        && matches!(
-            pending,
-            Some(PendingSteer {
-                kind: Kind::Note { recorded: true },
-                ..
-            })
-        )
+        && params["threadId"] == thread_id
+        && params["turnId"] == turn_id
+        && item["type"] == "userMessage"
+        && item["id"].as_str().is_some_and(|id| !id.trim().is_empty())
+        && let Some([input]) = item["content"].as_array().map(Vec::as_slice)
+        && input["type"] == "text"
+        && input["text"] == body.as_str()
     {
         let pending = pending.take().expect("matched note");
         report(events, pending.command_id, SteerResult::Applied);
@@ -139,6 +152,7 @@ pub(crate) async fn send_note(
     text: &str,
     permit: SteerPermit,
 ) -> Result<Option<PendingSteer>, String> {
+    let body = format!("<subagent_notification>\n{text}\n</subagent_notification>");
     let request = json!({
         "id": format!("{RPC_PREFIX}{command_id}"),
         "method": "thread/inject_items",
@@ -149,12 +163,15 @@ pub(crate) async fn send_note(
                 "role": "user",
                 "content": [{
                     "type": "input_text",
-                    "text": format!("<subagent_notification>\n{text}\n</subagent_notification>"),
+                    "text": body,
                 }],
             }],
         },
     });
-    let kind = Kind::Note { recorded: false };
+    let kind = Kind::Note {
+        recorded: false,
+        body,
+    };
     submit(runtime, events, command_id, request, permit, kind).await
 }
 
@@ -226,12 +243,12 @@ pub(crate) fn handle_response(
         return true;
     }
     if let Some(note) = pending.as_mut()
-        && let Kind::Note { recorded } = &mut note.kind
+        && let Kind::Note { recorded, .. } = &mut note.kind
         && message.get("result").is_some()
         && message.get("error").is_none()
     {
         // No receipt by itself: Codex answers the same for a Turn that was
-        // already ending. The Turn's next move tells them apart.
+        // already ending.
         *recorded = true;
         note.deadline = Instant::now() + NOTE_GRACE;
         return true;

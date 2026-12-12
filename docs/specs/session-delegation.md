@@ -932,9 +932,10 @@ where the rules above leave a detail open:
       Codex's `<subagent_notification>`, never `turn/steer`, which
       interrupts the response being written. Codex reads it before its
       next model request and keeps the Turn open until then. Its answer is
-      the same for a Turn already ending, so the push is applied when the
-      Turn then starts a new item or stays open for one second, and
-      unconfirmed when the Turn's end comes first.
+      the same for a Turn already ending. Only a subsequent user message
+      start on that thread and Turn with the exact wrapped input confirms
+      delivery. Silence, unrelated work and the Turn's end leave the note
+      unconfirmed, even if the one-second deadline wins a race with the end.
     - **Claude Code:** a `next` frame marked synthetic, read between tool
       calls. One still waiting when the Turn's result arrives is read
       next: Claude starts it at once, and the adapter keeps the same Turn
@@ -944,7 +945,9 @@ where the rules above leave a detail open:
     - **OpenCode:** `_session/steering`, read before the next model call.
     - **Antigravity:** a second `session/prompt`. The prompt the Turn ran
       under answers `end_turn` at once and the Turn goes on under the new
-      one, whose response ends it; the adapter adds the usage of both.
+      one. Only the new prompt's own successful end confirms the push.
+      A late RPC rejection preserves the original result. On success
+      the adapter adds the usage of both.
       While a permission request or a question is open the agent refuses
       it, and the entry waits for the delivery Turn
       ([as built](antigravity.md#input-into-a-running-turn)).

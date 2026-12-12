@@ -196,6 +196,8 @@ impl Turn<'_> {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     ) -> Result<Option<TurnEnd>, String> {
         let mut stop_deadline = None;
+        // The original may have ended naturally just before a rejected push.
+        let mut original = None;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
         let mut monitor = time::interval(Duration::from_millis(200));
@@ -321,23 +323,35 @@ impl Turn<'_> {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::Frame(Err(error)) => return Err(error),
-                // The agent took the pushed prompt: the one the Turn ran
-                // under ends at once and the Turn goes on under the new one.
-                Event::Frame(Ok(Incoming::Response { id, result }))
-                    if id == prompt
-                        && self.pushed.is_some()
-                        && result
-                            .as_ref()
-                            .is_ok_and(|result| result["stopReason"] == "end_turn") =>
+                Event::Frame(Ok(Incoming::Response {
+                    id,
+                    result: Ok(result),
+                })) if id == prompt
+                    && original.is_none()
+                    && let Some(pushed) = &self.pushed
+                    && result["stopReason"] == "end_turn" =>
                 {
-                    if let Ok(result) = &result {
-                        self.count_usage(prompt_usage(&result["usage"]));
-                    }
-                    if let Some(pushed) = self.pushed.take() {
-                        prompt = pushed.handed_over(self.events);
-                    }
+                    original = Some(result);
+                    prompt = pushed.request();
                 }
-                Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
+                Event::Frame(Ok(Incoming::Response { id, mut result })) if id == prompt => {
+                    if let Some(first) = original.take()
+                        && let Some(pushed) = self.pushed.take()
+                    {
+                        if result
+                            .as_ref()
+                            .is_ok_and(|value| value["stopReason"] == "end_turn")
+                        {
+                            pushed.confirm(self.events);
+                        } else {
+                            pushed.unconfirmed(&result, self.events);
+                        }
+                        if result.is_err() && !self.stopping {
+                            result = Ok(first);
+                        } else {
+                            self.count_usage(prompt_usage(&first["usage"]));
+                        }
+                    }
                     // A child's request still open when the prompt ends has no one left to
                     // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
                     for (_, request) in self.pending.drain() {
@@ -356,7 +370,7 @@ impl Turn<'_> {
                         .is_some_and(|pushed| pushed.request() == id) =>
                 {
                     if let Some(pushed) = self.pushed.take() {
-                        pushed.answered_early(&result, self.events);
+                        pushed.unconfirmed(&result, self.events);
                     }
                 }
                 // A reply to an earlier exchange; nothing waits for it.

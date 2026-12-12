@@ -641,6 +641,13 @@ impl Peer {
                     return;
                 }
                 self.end(id, "end_turn");
+                if self.controlled("reject-after-end") {
+                    finish_command();
+                    send(
+                        json!({"jsonrpc":"2.0","id":pushed["id"],"error":{"code":-32603,"message":"late rejection"}}),
+                    );
+                    return;
+                }
                 notify(text("agent_message_chunk", "Noted."));
                 if self.controlled("hold-pushed-prompt") {
                     loop {
