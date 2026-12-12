@@ -79,7 +79,9 @@ records the original implementation plan.
    viewport offset, including while the loading row appears or disappears.
    Track further upward movement while the read is pending. Moving away,
    jumping to latest or navigating to a task releases that position. Other
-   layout changes continue to use the top visible row (GEN-107).
+   layout changes continue to use the top visible row. If a message grows
+   during the read, use the entry's new position when the page arrives,
+   provided the entry remains in view (GEN-107).
 4. Coalesce repeated edge triggers while a request is pending. On failure, keep
    the visible conversation and show a small retry at the same edge. At the real
    beginning, stop requesting and remove the loading indicator.

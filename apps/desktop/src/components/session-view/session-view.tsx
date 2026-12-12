@@ -70,7 +70,9 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const previousGeometry = useRef({ height: 0, client: 0 })
   const automaticTop = useRef<number | undefined>(undefined)
   const anchor = useRef<Anchor | undefined>(undefined)
-  const insertion = useRef<{ entry: HTMLElement; offset: number } | undefined>(undefined)
+  const insertion = useRef<{ entry: HTMLElement; range: HTMLElement; page?: string; offset: number } | undefined>(
+    undefined
+  )
   /**
    * The Jump to latest whose read is in flight. A scroll or wheel of the reader's ends it, so
    * its read no longer moves the view; until then the viewport reports the intent to follow.
@@ -118,14 +120,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       turnOffset: turn.getBoundingClientRect().top - top
     }
   }, [])
-  const keepEntry = useCallback((entry: HTMLElement) => {
+  const keepEntry = useCallback((entry: HTMLElement, range: HTMLElement) => {
     const element = scroller.current
     if (!element || jump.current || latestHistory.current?.task || insertion.current) return
     const viewport = element.getBoundingClientRect()
     const box = historyEntryBounds(entry)
     if (box.height <= 0 || box.top < viewport.top || box.top >= viewport.bottom) return
     // An expanded run's first call can share its id with the group header.
-    const saved = { entry, offset: box.top - viewport.top }
+    const saved = { entry, range, page: range.dataset.historyPage, offset: box.top - viewport.top }
     insertion.current = saved
     return () => {
       if (insertion.current === saved) insertion.current = undefined
@@ -136,7 +138,10 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       saved = anchor.current
     if (!element || following.current) return
     const held = insertion.current
-    if (held && held.entry.isConnected && !jump.current) {
+    // Only this collection's page and edge commits get the insertion anchor.
+    // A resize elsewhere (for example a message growing) keeps the reader at the top row.
+    if (held && held.entry.isConnected && !jump.current && held.page !== held.range.dataset.historyPage) {
+      held.page = held.range.dataset.historyPage
       const box = historyEntryBounds(held.entry)
       if (box.height > 0) {
         const delta = box.top - element.getBoundingClientRect().top - held.offset
@@ -173,6 +178,12 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     if (element.scrollTop !== previous) {
       previousTop.current = element.scrollTop
       automaticTop.current = element.scrollTop
+    }
+    if (held && held.entry.isConnected && !jump.current) {
+      const box = historyEntryBounds(held.entry)
+      const viewport = element.getBoundingClientRect()
+      if (box.height <= 0 || box.top < viewport.top || box.top >= viewport.bottom) insertion.current = undefined
+      else held.offset = box.top - viewport.top
     }
   }, [rememberAnchor])
   const reportViewport = useCallback(() => {

@@ -189,7 +189,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     async (window: HistoryWindow, silent?: 'gap' | 'live', below?: HTMLElement) => {
       if (running.current) return
       running.current = true
-      if (readingUp.current && below) releaseEntry.current ??= keepEntry?.(below)
+      if (readingUp.current && below && content.current) releaseEntry.current ??= keepEntry?.(below, content.current)
       const belowId = below?.dataset.historyEntry
       const current = generation.current
       let settled = false
@@ -402,7 +402,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     void load(failure.window, failure.gap ? 'gap' : undefined, below)
   }
   return (
-    <HistoryRange ref={content}>
+    <HistoryRange ref={content} page={`${shape}:${pending ?? (failure ? 'failed' : '')}`}>
       {edges.first?.hasOlder ? <HistoryContinuation ref={beginning} /> : null}
       {pending === 'before' || failure?.window.kind === 'before' ? (
         <HistoryContent view={{ pending: pending === 'before', error: failure?.message }} onRetry={retry} />

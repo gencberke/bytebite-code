@@ -23,9 +23,18 @@ const page = (from: number, to: number): HistoryPage<HistoryItem> => ({
 async function nestedView(t: TestContext, read: (window: HistoryWindow) => Promise<HistoryPage<HistoryItem>>) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
+  const observers = new Set<() => void>()
   class ResizeObserverStub {
-    observe() {}
-    disconnect() {}
+    constructor(private readonly notify: () => void) {}
+    observe() {
+      observers.add(this.notify)
+    }
+    disconnect() {
+      observers.delete(this.notify)
+    }
+  }
+  const resize = () => {
+    for (const notify of [...observers]) notify()
   }
   window.HTMLElement.prototype.scrollTo = function () {}
   const globals = new Map<string, unknown>([
@@ -81,7 +90,7 @@ async function nestedView(t: TestContext, read: (window: HistoryWindow) => Promi
     }
     window.close()
   })
-  return { React, SessionView, HistoryCollection, root, container, window, items, settle }
+  return { React, SessionView, HistoryCollection, root, container, window, items, settle, resize }
 }
 
 /**
@@ -155,7 +164,7 @@ test('a small upward scroll stops nested history from reading newer pages', asyn
 async function earlierRead(t: TestContext) {
   let release!: () => void
   let fail!: () => void
-  const { React, SessionView, HistoryCollection, root, container, window, items, settle } = await nestedView(
+  const { React, SessionView, HistoryCollection, root, container, window, items, settle, resize } = await nestedView(
     t,
     async (request) => {
       if (request.kind === 'latest') return { ...page(3, 8), hasNewer: false }
@@ -168,15 +177,16 @@ async function earlierRead(t: TestContext) {
     }
   )
   await items.request({ kind: 'latest' })
-  // jsdom has no layout. A message ends at y=640, then the loaded rows stack below it.
+  // jsdom has no layout. Rows stack immediately below a message that can grow.
+  let messageHeight = 640
   const scroller = () => container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
   const row = (position: number) => container.querySelector<HTMLElement>(`[data-history-entry="item-${position}"]`)
   const rect = (top: number, height: number) => window.DOMRect.fromRect({ y: top, height, width: 640 })
   window.HTMLElement.prototype.getBoundingClientRect = function () {
-    const y = 640 - (scroller()?.scrollTop ?? 0)
+    const y = messageHeight - (scroller()?.scrollTop ?? 0)
     if (this.dataset.slot === 'history-scroll') return rect(0, 400)
-    if (this.dataset.turnId) return rect(y - 640, 2500)
-    if (this.dataset.itemId === 'message') return rect(y - 640, 640)
+    if (this.dataset.turnId) return rect(y - messageHeight, messageHeight + 1860)
+    if (this.dataset.itemId === 'message') return rect(y - messageHeight, messageHeight)
     if (this.dataset.historyEntry) {
       const index = [...container.querySelectorAll('[data-history-entry]')].indexOf(this)
       return rect(y + 180 * index + (container.querySelector('[data-slot="history-content"]') ? 30 : 0), 180)
@@ -206,7 +216,7 @@ async function earlierRead(t: TestContext) {
   })
   const scroll = scroller()
   Object.defineProperties(scroll, {
-    scrollHeight: { get: () => 640 + items.entries().length * 180 },
+    scrollHeight: { get: () => messageHeight + items.entries().length * 180 },
     clientHeight: { value: 400 }
   })
   const move = (top: number) =>
@@ -224,6 +234,11 @@ async function earlierRead(t: TestContext) {
     scroll,
     move,
     row,
+    async grow(by: number) {
+      messageHeight += by
+      await React.act(async () => resize())
+      await settle()
+    },
     async retry() {
       await React.act(async () => fail())
       await settle()
@@ -250,6 +265,16 @@ test('loading earlier entries below a visible message keeps the first file at it
     110,
     'preserves the latest reader offset through page and loading-row removal'
   )
+})
+
+test('a message can grow independently while the earlier files are still loading', async (t) => {
+  const { scroll, grow, row, finish } = await earlierRead(t)
+  const before = scroll.scrollTop
+  await grow(80)
+  assert.equal(scroll.scrollTop, before, 'keep the visible message at the top during an unrelated resize')
+  assert.equal(row(3)?.getBoundingClientRect().top, 180)
+  await finish()
+  assert.equal(row(3)?.getBoundingClientRect().top, 180, 'use the new file position when its page arrives')
 })
 
 test('retrying the older read keeps the first visible file below the error in place', async (t) => {

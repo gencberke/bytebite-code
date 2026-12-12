@@ -49,9 +49,17 @@ export function HistoryContinuation({ ref }: { ref: Ref<HTMLDivElement> }) {
 }
 
 /** Transparent ownership markers keep normal message/receipt layout intact. */
-export function HistoryRange({ ref, children }: { ref: Ref<HTMLSpanElement>; children: ReactNode }) {
+export function HistoryRange({
+  ref,
+  page,
+  children
+}: {
+  ref: Ref<HTMLSpanElement>
+  page: string
+  children: ReactNode
+}) {
   return (
-    <span ref={ref} className="contents">
+    <span ref={ref} data-history-page={page} className="contents">
       {children}
     </span>
   )
