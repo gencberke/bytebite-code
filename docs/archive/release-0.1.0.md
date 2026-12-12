@@ -1,3 +1,7 @@
+> Historical snapshot preserved on 2026-12-12. Original links, assignments,
+> permissions and observations refer to their original checkout and date.
+> Start with [current status](../status.md) and the [map](../README.md).
+
 # Release 0.1.0 as ByteBite Code
 
 Status: active

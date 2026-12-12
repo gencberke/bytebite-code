@@ -50,6 +50,49 @@ remove the label and say so in the issue. Milestones follow the
 [roadmap](../roadmap.md): Foundation cleanup, M1, M2, M3. An issue without a
 milestone is unscheduled.
 
+## Reading the board
+
+For a project handoff group existing work by the owner's next action.
+Show **Review or decide** first (In Review, owner assigned), then **Being
+worked on** (In Progress, current writer), then **Ready to resume** (Todo,
+including paused work). Keep Backlog outside this short view. Identify
+the outcome, next action and any blocker in one line per issue. For a
+branch-only fix name the build needed to try it. Flag conflicting states,
+missing owners and stale summaries before treating them as reliable.
+
+Keep one visible summary at the top of each issue. Replace it when the work
+changes state. Keep old evidence and the trail below, with lengthy technical
+notes collapsed. A batch can share one package and one review. Give a
+separate card only to work that needs independent tracking under the
+[issue policy](linear.md).
+
+## Resuming work
+
+Read the issue description **and discussion**, its parent or independent
+children where relevant, and the plan in the checkout containing the work.
+Check the current request, latest handoff, branch, dirty paths and test source.
+If a summary says “not started” but the code exists, trace the commits and
+acceptance criteria before scheduling a rebuild. If an issue is Done, do not
+infer that every variant, provider or later build was accepted.
+
+- **Lead → worker.** Pass the authorized outcome, path boundaries, contract
+  writer, target checkout, checks and gaps. The lead owns the combined result
+  unless another completion owner is named. Follow the
+  [working agreement](../working-agreement.md#parallel-sessions).
+- **Worker → lead or successor.** Report the revision and dirty paths,
+  behavior checked, evidence location, open risks and next action. The
+  receiver verifies the revision and contract before continuing. Use the
+  issue summary and trail for a durable handoff. A direct message alone
+  does not update another checkout.
+- **Lead → owner.** Separate what is available in the installed app from
+  branch-only changes. Name the build for visual review and give one action
+  to try. Record the owner's actual answer and its scope.
+
+During authorized tracked work correct stale summaries without losing earlier
+results or sign-offs. In a read-only review, flag the mismatch. If ownership
+is unclear, resolve it before editing shared paths. Use the
+[offline fallback](#when-linear-is-unreachable) only when Linear is unreachable.
+
 ## Working an issue
 
 1. **Start.** Read the issue and the documents it links; [AGENTS](../../AGENTS.md)
@@ -72,11 +115,16 @@ milestone is unscheduled.
    without finishing, move the issue back to Todo, add a "Paused" trail line and
    write in the summary who stopped, why, the exact next step and whether
    uncommitted work is in the tree. Do not post an update per tool call or
-   an artificial daily report. No hook reminds you of this: after each commit,
-   and before you end a turn that leaves changes in the tree, bring every issue
-   the work touches (its state, summary and trail) and the owning documents up
-   to date, or say in one line why nothing applies. A commit that implements a
-   Backlog or Todo issue moves that issue too.
+   an artificial daily report.
+
+   **At each batch boundary**, after each commit and before ending a turn
+   with uncommitted changes, check what changed since the last handoff.
+   Compare the
+   [owning document](documentation.md#which-document-to-update) against
+   the diff and reconcile affected issues (state, summary and trail),
+   including work implemented from Backlog or Todo. Reuse the result's
+   Docs line to explain when no update applies. Skip duplicate reports.
+
 3. **Finish.** Commit the finished work yourself once its checks pass. Commits
    name the issue and follow the [Git rules](../working-agreement.md#git). Then
    replace the summary with a `## Result` of three lines: what the user can now
@@ -115,7 +163,8 @@ What the user can do when this is finished, in one or two sentences.
 
 ## Current state
 
-What exists today and what is missing. Omit if obvious.
+What exists today and what is missing. Omit if obvious. Replace this section
+with Current when taken and Result at handoff for acceptance or completion.
 
 ## Done when
 
@@ -204,6 +253,32 @@ owner. The package stays open through acceptance of the assembled app.
 Put structure work in the package that needs it. [GEN-55](https://linear.app/gencberke/issue/GEN-55)
 indexes earlier structure work. A separately tracked change can block the feature
 that depends on it.
+
+### Keep reviews current
+
+At a design change, build handoff, owner decision or milestone audit, the
+lead checks open reviews for the affected surface or flow, including parent
+and child cards. Compare the issue discussion and trail with the
+[design checkpoint](../design/ui-implementation-checkpoint.md), current
+fixture, actual app and build being offered. A different version number,
+elapsed time or an installation alone cannot settle a review.
+
+- Keep **one owner question per decision** on the card for the current
+  revision. Name the build or fixture, the change since the last decision
+  and what to try. A later draft alone cannot replace the agreed design.
+- For an explicit acceptance, record its date, evidence and exact scope.
+  Close completed work. Return outstanding implementation or missing
+  comparisons to unassigned Todo with a next action. Keep a decision on
+  an independent surface separate from the rest of the package.
+- When a newer design replaces an older one, link the successor, move
+  surviving obligations and retain the original result and trail. If the
+  whole request was replaced, use Canceled with the reason, or Duplicate
+  for the same request tracked elsewhere. Never record that as acceptance.
+  If only part changed, narrow the existing review to the remaining delta.
+- Before handing off, check both directions. Every owner assignment must
+  still have an answerable question. Each unresolved decision has one
+  home. Update changed design pins or behavior decisions in their owning
+  documents and link to Linear for review state.
 
 ## Authority
 

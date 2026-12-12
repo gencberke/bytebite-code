@@ -1,8 +1,8 @@
 # Local Session communication and delegated tasks
 
-Status: agreed. The owner answered the six questions on 2026-12-07 and
-questions 7 and 8 on 2026-12-08 ([answers](#open-questions)); what remains
-is listed as missing below and in the plan.
+Status: agreed
+
+See the [owner answers](#open-questions) of December 7–8 and the linked plan for the scope of the decisions.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` (the checkout was at the pin on 2026-12-07), `docs/orchestration-v2/orchestrator-mcp-server.md`,
 `apps/server/src/mcp/{OrchestratorMcpService,delegatedTaskModes,McpHttpServer}.ts`,
@@ -27,7 +27,7 @@ Three packages share this spec and the one endpoint every provider uses (D-72):
 - [GEN-69](https://linear.app/gencberke/issue/GEN-69) (O14): an agent hands a
   brief to a child Session on any provider and model, the user follows that
   child in the parent's conversation, and the result comes back to the
-  parent's agent once. D-71 sets the bar: only the brief leaves the parent's
+  parent's agent under the [delivery rules](#result-delivery). D-71 sets the goal: only the brief leaves the parent's
   context and only the result enters it; several children run at once; a
   child's approval shows in the parent's chat; no result is lost or delivered
   twice across a restart; Stop reaches the children.
@@ -83,9 +83,8 @@ Built:
   [as-built notes](#delegate). Listed on the endpoint and in the adapters'
   tool names since slice 4.
 - Settlement and result delivery (GEN-69 slice 4): a task settles from its
-  child's last Turn, its child entry follows it, and its result reaches the
-  parent's agent once as a queued delivery Turn, also across Quit and
-  restart; see the [as-built notes](#result-delivery).
+  child's last Turn and its child entry follows it. See [result delivery](#result-delivery)
+  for acknowledgement, push, queue and restart behavior.
 - The parent's Stop reaching its delegated tasks and their descendants
   (GEN-69 slice 5); see the [as-built notes](#delegated-task-lifecycle).
 - A later task on the same child (GEN-69): the owning parent's message to
@@ -102,8 +101,7 @@ Built:
   the user's own message started in a child; a child cut by an unexpected
   restart settling interrupted, as after Quit. The archive dialog A, the
   owner's choice, with the waiting archive's line and its Cancel
-  ([as built](#stop-quit-restart-archive-and-delete)); the UI waits for the
-  owner's look.
+  ([as built](#stop-quit-restart-archive-and-delete)).
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -148,7 +146,7 @@ The agent:
   `task_wait` when it needs a result to continue: its children's results
   and questions come back inside its working Turn, as a provider's own
   subagents' do. A result it has not read when its Turn ends comes as a
-  message; either way it arrives once ([result delivery](#result-delivery)).
+  message. See [result delivery](#result-delivery) for uncertain attempts.
   A delegated child does not delegate further.
 - **Follows** its task with `task_status`, **waits** for it with
   `task_wait` and **cancels** it with `task_cancel`, tools apart from the
@@ -672,6 +670,9 @@ As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
 
 ### `task_wait`
 
+For lost replies, check the [delivery revision](#result-delivery) before
+assuming which read acknowledges the result.
+
 The owner, 2026-12-08 ([question 8](#open-questions)): a child's result
 waiting until the parent's Turn ends is never acceptable; as in a
 provider's own subagent flow, the model receives its subagent's feedback
@@ -815,7 +816,18 @@ rules above leave a detail open:
 
 ## Result delivery
 
-When a task settles, its outcome goes to the parent's agent once:
+**Revision boundary.** The December 9 release used the acknowledgement
+rules below. [GEN-313](https://linear.app/gencberke/issue/GEN-313) revisits
+lost wait replies, interrupted delivery and ambiguous pushes. Read this
+section and the recovery plan on the revision under test. The release's
+single-delivery goal alone does not establish what happens after a lost reply.
+
+One task has one durable delivery outcome. A provider may receive the
+same content again when an acknowledgement is lost. Count attempts
+separately from the terminal state when [checking usage](../testing.md#subscription-usage).
+The restart guarantee below concerns stored entries. In the December 9
+release a queued delivery was counted at Turn start, even if a subsequent
+interruption prevented the provider from receiving the input.
 
 1. **Read in the Turn.** The primary path (owner, 2026-12-08): the parent's
    agent waits for its task with [`task_wait`](#taskwait) in its working
@@ -829,15 +841,15 @@ When a task settles, its outcome goes to the parent's agent once:
    agent reads it at its next step, and no running tool is cancelled
    ([findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)).
    An applied push delivers it; a refused or unconfirmed one leaves it to
-   the queue below. A wait that covers the task returns it instead, so one
-   Turn never holds a result twice (T3 Code reaches the same end with its
-   `settled_only` wake policy).
+   the queue below. A wait covering the task takes priority over a new
+   push. An uncertain earlier push may already have reached the provider
+   ([failure modes](#failure-modes)).
 3. **Queued.** Otherwise, the fallback for a result nobody read, the
    outcome joins one queued entry at the end of the parent's queue, as a background task's end does. Results of several tasks
    that settle before that entry starts ride in the same entry (T3
    "acceptance batches pending siblings"). The entry starts a delivery Turn in
    order, with the parent's latest model selection and work modes, and its
-   start delivers each task in it.
+   delivery follows the confirmation rules for the tested revision.
 
 The delivery Turn's provider input names each task and its outcome, in this
 form (T3 `delegatedCompletionWakeDetail`):
@@ -1185,8 +1197,7 @@ As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
   in place of a user's message bubble: its mark without a state, its title
   and those words, neutral and past since the Request may long be answered,
   opening the child in the Subagents tab. A child no longer listed leaves
-  the same words as a plain line (`child-work:requestNotice`, pending the
-  owner on GEN-69).
+  the same words as a plain line (`child-work:requestNotice`).
 
 ## Messages between Sessions
 
@@ -1203,11 +1214,13 @@ GEN-301's rules are those of `send_message` above. In addition:
   message once it is in the target's history, with its Turn; a queued message
   appears there when its Turn starts. A held queue, a rejected or uncertain
   steer and a refused start are in the call's own result.
-- **What the recipient shows.** Each agent message names its sender Session in
+- **Intended presentation** ([release gap](#what-is-built-and-what-is-missing)). Each agent message names its sender Session in
   the target's history and in its queue; the user can go to that Session. An
   independent recipient gains no parent task and no lineage from a message.
 - **Replies.** A reply is the recipient's agent calling `send_message` back;
-  nothing links it to the message it answers.
+  nothing links it to the message it answers. A per-request receipt does
+  not limit a chain of fresh replies. Check [subscription usage](../testing.md#subscription-usage)
+  separately from [delegation limits](#limits).
 
 ## Permissions and ceilings
 
@@ -1416,8 +1429,8 @@ shows them; they are not delegated tasks and never reach the parent.
   when given); no other text of the parent reaches the child's provider.
 - Each settled task ends its delivery once: delivered, acknowledged or
   disposed, also across Quit and restart, and also when several tasks settle
-  together. One Turn never receives a result twice; a push the provider
-  did not confirm is delivered once more, saying it may repeat (D-79).
+  together. When a push is uncertain, the fallback marks a possible repeat
+  (D-79). It does not create another task.
 - A settled task's result and state never change.
 - The parent's Stop leaves no delegated descendant with an active Turn and
   delivers none of their results.
@@ -2085,3 +2098,7 @@ Decided on 2026-12-06 (D-71), worked into the sections above for [GEN-69](https:
 
 - An agent may address any Session, as in T3 Code. A Session it starts cannot have a wider permission level than its own (D-50).
 - A delegated child on another provider shows in the parent's conversation and is at least as efficient and reliable as the provider's own subagents. Antigravity is a caller and a target like Codex and Claude Code.
+
+## Acceptance
+
+Trace a child result through [delivery](#result-delivery) and the parent conversation. Interrupt before confirmation and inspect the stored task, queue, provider attempts and recovery separately under the rules of the tested revision.

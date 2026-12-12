@@ -1,6 +1,8 @@
 # Paged history
 
-Status: implemented for the history foundation accepted by the owner on
+Status: agreed
+
+The owner accepted the history foundation on
 2026-11-15 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). The
 [completion record](../journeys.md#a4-foundation-completion) pins all 15
 native PH1–PH9 cases, engine/controller checks and resource measurements.

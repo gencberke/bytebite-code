@@ -9,7 +9,7 @@ accepted with native pairs on [GEN-130](https://linear.app/gencberke/issue/GEN-1
 Later fixture revisions stay provisional for the changed states until the owner
 accepts them. New or changed composites
 also follow [UI composite](ui-composite.md). UI and engine may share one
-implementing session. A new surface or composite needs a design reviewer who is
+implementing session. A major redesign, new surface or new composite needs a design reviewer who is
 independent of that implementer; for other visible changes, including a new
 state of an existing composite, the implementer compares the pairs (D-48). The
 standard is the same in both cases.
@@ -50,9 +50,8 @@ standard is the same in both cases.
    consistent; move selectors without weakening assertions. Update engine needs.
    In the checkpoint change only the surface's pinned revision and its current
    state; add no account of the pass, which belongs in the issue's result.
-6. Inspect fresh pairs, through an independent reviewer for a new surface or
-   composite, fix confirmed differences, and repeat affected comparisons until
-   none remain unlisted. Put the [review screenshots](#review-screenshots) and
+6. Inspect fresh pairs with an independent reviewer where required above.
+   Fix confirmed differences and repeat affected comparisons until none remain unlisted. Put the [review screenshots](#review-screenshots) and
    plain outcomes or questions on the issue and move it to In Review for the owner
    ([tracking](tracking.md#issues-with-visible-ui)); record dated decisions.
 

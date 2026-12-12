@@ -1,6 +1,12 @@
 # Editor links
 
-Status: implemented. General saves the editor for explicit editor actions and
+Status: agreed
+
+## Purpose
+
+Open a workspace target in the selected editor. The [file viewer](workspace-files.md) owns inline previews.
+
+General saves the editor for explicit editor actions and
 conversation links routed to the editor. The native System open and Retry
 passed before the routing change. Updated native routing and positioning in
 installed VS Code and Cursor remain unverified.
@@ -81,3 +87,7 @@ Scripted desktop checks exercise the side-panel destination, inclusive range
 reveal, column forwarding, and the direct editor destination after a failed
 save is retried. The engine's confined workspace reads cover outside-workspace
 classification before file opening.
+
+## Acceptance
+
+Open a target with the saved editor. On launch failure check the feedback and Retry against the same target.

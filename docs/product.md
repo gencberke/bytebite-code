@@ -1,6 +1,6 @@
 # Product
 
-Sphyrna is a personal desktop app for directing coding agents, intended for its owner and at most a few friends. Each user runs their own local app with their own provider subscriptions.
+ByteBite Code (repository name Sphyrna) is a personal desktop app for directing coding agents, intended for its owner and at most a few friends. Each user runs their own local app with their own provider subscriptions.
 
 It combines three references:
 
@@ -16,7 +16,7 @@ The look is Sphyrna's own: monochrome, with the hammerhead as its mark. The [sty
 2. **Provider choice.** In the currently planned releases, a session stays with its provider. Within the session, the user can change the model and options such as reasoning effort when the provider supports them. Title generation is a separate application operation and may use the one globally selected provider/model without changing the session's provider or conversation (D-39).
 3. **The engine owns the truth.** In the real product, domain state belongs to the engine; the UI holds derived read caches and interaction state. Development uses the real app and fixture previews (D-42). The separate mock entry is retired (D-56).
 4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
-5. **First-class providers.** Codex and Claude Code are both required in the first release. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
+5. **First-class providers.** M1 required Codex and Claude Code. The M2 release also supports Antigravity and OpenCode. A delegated task can run on a different provider in its own child Session. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
 
 ## Non-goals
 
@@ -33,7 +33,7 @@ Decided by the owner:
 
 Switching providers within a session and handing over its context is deferred for possible future consideration.
 
-Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut. D-41 explicitly defers exact Revert and the
+Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep defines scope, Later is revisited after the first release, and Cut is excluded. See the [roadmap](roadmap.md) for milestone placement and [status](status.md) for delivery. D-41 explicitly defers exact Revert and the
 Session-to-Project move portion of O24 beyond M1; managed projectless launch,
 ordinary organization remains in M1. D-43 selects current uncommitted workspace
 Changes for the initial diff view; per-Turn diff/checkpoint-comparison UI is not

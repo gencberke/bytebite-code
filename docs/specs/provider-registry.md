@@ -1,7 +1,8 @@
 # Provider registry foundation
 
-Status: implemented for built-in and named Codex and Claude instances in the engine.
-The desktop connects named-profile management. Installed-account acceptance is tracked in GEN-16.
+Status: agreed
+
+Named Codex and Claude profiles are covered by [GEN-16](https://linear.app/gencberke/issue/GEN-16).
 
 ## Purpose and boundary
 
@@ -175,3 +176,7 @@ continuation again. A new Session can use the newly configured directory.
 Source: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `apps/server/src/provider/Drivers/{ClaudeHome,CodexDriver}.ts` and
 `apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.ts`.
+
+## Acceptance
+
+Select a named profile, send a message and reopen the Session. Check that removing or changing the binding cannot silently switch the conversation to a different instance.

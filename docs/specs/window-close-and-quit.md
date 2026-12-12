@@ -1,6 +1,8 @@
 # Window close and explicit Quit
 
-Status: draft, built and verified natively (`C7-window-close`, `C7-window-close-confirm`); owner review pending ([GEN-76](https://linear.app/gencberke/issue/GEN-76)).
+Status: agreed
+
+[GEN-76](https://linear.app/gencberke/issue/GEN-76) covers the window-close and confirmation scenarios.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/user/background-service.md` and `apps/desktop/src/app/DesktopLifecycle.ts`.
 
@@ -45,7 +47,7 @@ A failed preference write shows the saved switch and reports the error. A failed
 
 ## Confirmation
 
-The confirmation is the one new visible state, built with the dialog primitive and its recipe: "Stop running work and quit?", a sentence that names the consequence and the setting, Cancel and a destructive Quit. Focus moves into it and stays there, and returns to where it was when it closes; Escape means Cancel. It is a pending composite, `app-shell/close-window-dialog:confirmation`, waiting for owner review on GEN-76.
+The confirmation is the one new visible state, built with the dialog primitive and its recipe: "Stop running work and quit?", a sentence that names the consequence and the setting, Cancel and a destructive Quit. Focus moves into it and stays there, and returns to where it was when it closes; Escape means Cancel. See the [confirmation reference](../design/ui-implementation-checkpoint.md).
 
 ## Differences from the reference
 
@@ -63,3 +65,7 @@ Hiding the last window applies only on macOS, where the Dock and menu bar can re
 ## Open questions
 
 None. The owner accepted the built default on 2026-12-05 ([GEN-76](https://linear.app/gencberke/issue/GEN-76)): continuation on, with a confirmation only before a disabled-policy close would interrupt live work. On 2026-12-06 the owner accepted that a macOS logout or restart is cancelled once while the app shuts down (D-71). AppKit's delayed-terminate reply might remove that; whether Tauri allows it is not examined.
+
+## Acceptance
+
+Close and reopen the last window during work under both preferences. Check cancellation of the quit dialog and explicit Quit separately.

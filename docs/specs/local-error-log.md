@@ -1,6 +1,12 @@
 # Local error log
 
-Status: implemented in the host and General settings. The assembled native
+Status: agreed
+
+## Purpose
+
+Let the user inspect classified local failures in Settings without exporting diagnostics.
+
+The assembled native
 case verified empty, warning, error and Retry states and focus restoration.
 
 Source: [GEN-27](https://linear.app/gencberke/issue/GEN-27),
@@ -78,3 +84,7 @@ destination and retry after repair. The desktop case uses a real provider check
 and disposable log files to exercise the assembled interaction. The
 [GEN-27 result](https://linear.app/gencberke/issue/GEN-27) records the viewer
 states exercised, Retry after repair and focus restoration.
+
+## Acceptance
+
+Compare an empty log, a recorded failure and a failed read. Check that Retry restores the viewer without fabricating an empty history.

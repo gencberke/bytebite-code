@@ -1,6 +1,8 @@
 # Native Session notifications
 
-Status: agreed (no open questions; behavior from T3 Code under D-50). Built on GEN-41; the Settings states wait for owner review.
+Status: agreed
+
+D-50 and [GEN-41](https://linear.app/gencberke/issue/GEN-41).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/ThreadNotificationCoordinator.logic.ts`, `apps/web/src/components/ThreadNotificationCoordinator.tsx`, `apps/web/src/threadNotifications.ts`, `apps/web/src/components/settings/NotificationSettings.tsx`, `packages/contracts/src/settings.ts`.
 
@@ -74,3 +76,7 @@ T3 Code offers a notification mode with sound, a separate in-app toast switch an
 ## Open questions
 
 None.
+
+## Acceptance
+
+Exercise background completion and a blocked permission state. Verify the destination when the Session still exists and when it was removed before the click.

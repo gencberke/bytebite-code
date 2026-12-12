@@ -1,21 +1,12 @@
 # Git capture foundation
 
-D-43 scope update, 2026-11-14: retain this standalone capture foundation; it is
-not the required data source for the first Changes view. That view reads current
-uncommitted workspace state without checkpoint/index/ref writes. Per-Turn
-diff/checkpoint-comparison UI and detailed Git/branch work are later. A separate
-current-workspace query/spec must define staged/unstaged, untracked and failure
-semantics before connection; the mechanics below are preserved, not reassigned.
+Status: draft
 
-Status: draft; E4 is a provisional, standalone library. It is not connected to
-Turn settlement, application history, the Changes panel or Revert. It does not
-establish owner acceptance or a complete checkpoint policy. The assigned scope
-is C1/C2 in the [inventory](../reference/t3code-inventory.md) and E4 in the
-[mock-first plan](../archive/mock-first-m1-run.md).
+## Purpose
 
-D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
-owns current sequencing. Links to the former mock-first assignment below retain
-historical scope/evidence only, not current execution or acceptance authority.
+Capture a Git worktree for comparison. [Turn changes](turn-changes.md) owns capture timing. The [Changes panel](workspace-changes.md) reads current Git state independently. Restoring files is outside this contract.
+
+The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from the panel. E4 in the [original plan](../archive/mock-first-m1-run.md) records the historical scope.
 
 ## Mechanism
 
@@ -120,3 +111,7 @@ substitution, case-only renames and nested markers on a case-insensitive
 filesystem, distinct names on a case-sensitive filesystem, and packed-ref
 recovery. Native integration, production workspace cost, cross-system recovery
 and owner acceptance are open.
+
+## Acceptance
+
+Compare snapshots before and after editing an untracked file. Check that the user index is untouched and a nested workspace is refused.

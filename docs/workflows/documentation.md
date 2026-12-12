@@ -5,6 +5,7 @@ conversations/reviews do not automatically create notes or update status.
 
 ## During a change
 
+- Apply the [spec drift check](spec.md#check-for-drift) to affected behavior.
 - Use the [map](../README.md) to find each affected fact's owner. Update agreed
   behavior with implementation; distinguish stale wording, code defects, missing
   evidence and unresolved decisions. Never turn code or a review suggestion into
@@ -38,7 +39,10 @@ for planned, substantial work.
    Carry surviving invariants/acceptance into current specs before retiring a spec.
 4. Update navigation with relative Markdown links. Archived paths may retain
    explicitly marked original context; upstream snapshots stay unchanged.
-5. Run `pnpm docs:check` and whitespace checks. If tooling changed, check syntax,
+5. When moving a plan, search for its old path in scripts and active docs.
+   Keep the historical body intact, update inbound links and check that the
+   current owner of any surviving contract is reachable from the map.
+   Run `pnpm docs:check` and whitespace checks. The [commit check](../working-agreement.md#git) still applies before committing. If tooling changed, check syntax,
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.
@@ -76,6 +80,7 @@ repeat only the failed part. This tests repo comprehension, not actual harness
 startup configuration or application behavior.
 
 `pnpm docs:check` validates owned navigation/anchors, reachability, the Claude
-import and plan/spec statuses. Historical bodies and frozen upstream copies are
+import, plan lifecycle, unique spec index entries, decision status and
+nonempty purpose and acceptance sections. Historical bodies and frozen upstream copies are
 excluded; artifact availability is informational. Semantic/code agreement and
 runtime/visual acceptance still require their own evidence.

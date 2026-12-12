@@ -1,6 +1,8 @@
 # Settings storage
 
-Status: implemented for the connected settings. The settings mechanism and
+Status: agreed
+
+The settings mechanism and
 the `sessionView` data contract are implemented. `appearance` and `sidePanels`
 are connected end to end. The desktop settings source connects `sessionView`,
 `general.autoContinue`, `titleModel` and `editor` to the same store.
@@ -245,3 +247,7 @@ Providers stores the update-check switch as the boolean
 `providers.checkForUpdates`. A missing key enables checks. This setting
 controls version discovery and does not initiate installation. See
 [provider updates](provider-checks.md#provider-updates).
+
+## Acceptance
+
+Save a preference and reopen it after restart. Exercise a failed write and check the committed value, failure feedback and Retry.

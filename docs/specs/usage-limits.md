@@ -1,9 +1,8 @@
 # Provider usage limits
 
-Status: agreed (D-50); engine and adapters implemented under
-[GEN-202](https://linear.app/gencberke/issue/GEN-202). The status bar's Usage
-popover that shows them is built
-([GEN-113](https://linear.app/gencberke/issue/GEN-113)).
+Status: agreed
+
+D-50, [GEN-202](https://linear.app/gencberke/issue/GEN-202) and [GEN-113](https://linear.app/gencberke/issue/GEN-113).
 
 Sources: the owner's request for the Usage popover
 ([GEN-30](https://linear.app/gencberke/issue/GEN-30), 2026-11-20), inventory
@@ -185,3 +184,7 @@ old figure is known to be stale, so Sphyrna does not show it.
 ## Open questions
 
 None.
+
+## Acceptance
+
+Read a limit successfully and then fail a refresh. Check the retained windows and original timestamp. Remove the profile and verify late results are ignored.

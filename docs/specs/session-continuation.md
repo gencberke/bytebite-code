@@ -1,6 +1,8 @@
 # Session continuation
 
-Status: implemented (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in [continuation delivery record](../archive/session-continuation-brief.md)).
+Status: agreed
+
+Historical evidence (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in [continuation delivery record](../archive/session-continuation-brief.md)).
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
 O18, P1, P7 and S4; restart behavior follows D-39, D-50, D-51 and T3 Code
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,

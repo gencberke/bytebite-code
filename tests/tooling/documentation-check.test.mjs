@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const checker = fileURLToPath(new URL('../../scripts/documentation-check.mjs', import.meta.url))
+const spec = '# Example\n\nStatus: agreed\n\n## Purpose\n\nSave the draft.\n\n## Acceptance\n\nReopen the saved draft.'
+const entry = '- [Example](example.md)'
+
+function check(t, body, index = entry) {
+  const root = mkdtempSync(path.join(tmpdir(), 'sphyrna-docs-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const write = (file, text) => writeFileSync(path.join(root, file), text)
+  mkdirSync(path.join(root, 'docs/specs'), { recursive: true })
+  mkdirSync(path.join(root, 'docs/archive'))
+  write('AGENTS.md', '[Index](docs/specs/README.md) [Example](docs/specs/example.md) [Archive](docs/archive/README.md)')
+  write('CLAUDE.md', '@AGENTS.md')
+  write('docs/archive/README.md', '# Archive')
+  write('docs/specs/README.md', '# Specs\n\n## Index\n\n' + index)
+  write('docs/specs/example.md', body)
+  const result = spawnSync(process.execPath, [checker, '--root', root], { encoding: 'utf8' })
+  assert.ifError(result.error)
+  return result
+}
+
+test('spec decisions and verification sections are independent of delivery evidence and fenced examples', (t) => {
+  const run = check(
+    t,
+    spec.replace('agreed', 'draft').replace('## Acceptance', '## Verification') + '\n```\nStatus: implemented\n```'
+  )
+  assert.equal(run.status, 0, run.stderr)
+})
+
+test('a reachable spec still needs exactly one index entry', (t) => {
+  for (const index of ['', entry + '\n' + entry]) {
+    const run = check(t, spec, index)
+    assert.equal(run.status, 1)
+    assert.match(run.stderr, /example\.md.*exactly once/)
+  }
+})
+
+test('a spec cannot mix a delivery status with a decision or leave empty sections', (t) => {
+  for (const invalid of [
+    spec.replace('agreed', 'implemented'),
+    spec.replace('agreed', 'agreed, shipped'),
+    spec + '\nStatus: draft',
+    spec.replace('Save the draft.', ''),
+    spec.replace('## Acceptance', '## Results'),
+    spec.replace('Reopen the saved draft.', '```\nexample\n```')
+  ]) {
+    const run = check(t, invalid)
+    assert.equal(run.status, 1, invalid)
+    assert.match(run.stderr, /example\.md:/)
+  }
+})

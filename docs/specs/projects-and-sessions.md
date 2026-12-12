@@ -1,6 +1,9 @@
 # Projects and Sessions
 
-Status: agreed for managed projectless launch. Native acceptance below covers the original 2026-11-13 delivery.
+Status: agreed
+
+Managed projectless launch follows D-50. The original native observations below cover the 2026-11-13 delivery.
+
 Source: inventory O2 (Keep parts except Activity), O24 and R3 Project view,
 D-8, D-15, D-30, D-39, D-41 and D-50. Managed launch follows T3 Code
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` in

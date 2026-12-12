@@ -1,7 +1,13 @@
 # Question Requests
 
-Status: implemented for the supported live Codex questions and [Claude Code](claude-code.md)
-`AskUserQuestion`. The real app offers Answer and Stop. The owner approved
+Status: agreed
+
+## Purpose
+
+Present a live question to the user and route its answer or Stop to the originating provider request.
+
+This contract covers live Codex questions and [Claude Code](claude-code.md)
+`AskUserQuestion`. For ACP forms see [Antigravity](antigravity.md) and [OpenCode](opencode.md). The real app offers Answer and Stop. The owner approved
 keeping the separate Cancel action in the design preview. Scripted native
 coverage includes host loss, and installed-provider checks exercise answer
 delivery on both adapters. [GEN-20](https://linear.app/gencberke/issue/GEN-20)
@@ -29,7 +35,7 @@ Secret input and other provider-specific types are outside the scope of this spe
 
 ## Answerability and settlement
 
-Both current adapters emit live question Requests that wait for an answer. T3 Code permits
+Codex and Claude Code emit live question Requests that wait for an answer. T3 Code permits
 dismissal only for a question answered by a separate message. For a live
 question it offers Answer or Stop. Codex's separate async message question in
 T3 is outside Sphyrna's currently supported adapter forms.
@@ -137,3 +143,7 @@ already been written. A written response in that case is recorded as uncertain.
 Claude's `ExitPlanMode` preserves the proposed plan as a completed Plan item.
 The adapter denies the provider's attempted mode transition. The user chooses
 the mode for their next message, separately from answering provider questions.
+
+## Acceptance
+
+Answer a live question, then exercise Stop and host loss with a question open. Verify correlation and that a lost callback cannot be answered as a new request.

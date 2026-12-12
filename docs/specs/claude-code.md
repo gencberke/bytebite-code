@@ -1,6 +1,9 @@
 # Claude Code
 
-Status: agreed (owner decisions 2026-11-15, [GEN-14](https://linear.app/gencberke/issue/GEN-14), recorded as D-44); implementation is [GEN-15](https://linear.app/gencberke/issue/GEN-15).
+Status: agreed
+
+D-44, [GEN-14](https://linear.app/gencberke/issue/GEN-14) and [GEN-15](https://linear.app/gencberke/issue/GEN-15).
+
 Source: Anthropic's Claude Code and Agent SDK documentation, the installed CLI 2.1.311 (including four approved live Turns) and the pinned Python Agent SDK, as recorded in [Claude Code protocol findings](../reference/claude-protocol-findings.md). T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`, read for comparison only.
 
 ## Purpose

@@ -1,6 +1,8 @@
 # The agent endpoint
 
-Status: draft
+Status: active. The original slice order below records the build from its
+starting revision. Check the linked issues and [M2 baseline](../status.md)
+before resuming. Earlier review results cover only their named revisions.
 
 Goal ([GEN-300](https://linear.app/gencberke/issue/GEN-300)): an agent in a
 Session calls the app to start work in another Session, read it, wait for it
@@ -504,4 +506,8 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-Slice 5, live evidence through the headless engine driver; slice 6 is done.
+The December 9 [delivery record](../archive/m2-delivery-2026-12-09.md)
+includes live endpoint calls from Claude Code, Codex and OpenCode. Antigravity
+was quota-limited. Compare those results with slice 5 on
+[GEN-300](https://linear.app/gencberke/issue/GEN-300) before selecting
+remaining checks. A successful call does not establish full live coverage.

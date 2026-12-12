@@ -28,7 +28,7 @@ component that already owns the relevant fact.
 
 ## Before handing off
 
-Read the diff from its normal entry point. Check the user outcome and the
+Read the diff from its normal entry point and [check for spec drift](spec.md#check-for-drift). Check the user outcome and the
 failure path affected by the change. Select [checks by impact](../testing.md#select-checks-by-change-impact)
 and record the observed result and gaps on the package or in the commit
 for a small change without an issue. Update the owning spec or design when

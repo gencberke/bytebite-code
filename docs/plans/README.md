@@ -5,6 +5,12 @@ future/current assignment, not a second product spec or a rolling chat transcrip
 Tasks and ownership are in Linear ([tracking](../workflows/tracking.md)); a plan
 holds the technical detail an issue links to. Historical package assignments are in [archive](../archive/README.md).
 
+Start with one assigned outcome from the roadmap or an existing issue.
+Link to the behavior and design. Describe only how to deliver the change,
+in the order dependencies require. A short checklist is enough for a small
+change. Spend detail on risky seams, migration, rollback or verification.
+Retire the plan once those obligations transfer to their permanent homes.
+
 A plan's opening status describes the document's lifecycle. Follow its Linear
 link for who is working, what is next and what waits for acceptance.
 
@@ -13,14 +19,18 @@ link for who is working, what is next and what waits for acceptance.
 | [Delivery recovery](delivery-recovery.md) | Provider receipts, queued attempts and lost wait replies ([GEN-313](https://linear.app/gencberke/issue/GEN-313)). |
 | [Live conversation](live-conversation.md) | Stop, navigation, tool details, subagents, reading position, reply rendering and usage limits ([GEN-311](https://linear.app/gencberke/issue/GEN-311), [GEN-312](https://linear.app/gencberke/issue/GEN-312), [GEN-232](https://linear.app/gencberke/issue/GEN-232)). |
 | [Workspace Changes read boundary](changes-read-boundary.md) | Workspace binding, Git read isolation, per-file patches and large status listings ([GEN-99](https://linear.app/gencberke/issue/GEN-99)). |
-| [Hardening the assembled M1 app before M2](structure-revision.md) | Technical sizing, release measurements, review record and ownership boundaries ([GEN-62](https://linear.app/gencberke/issue/GEN-62), [GEN-187](https://linear.app/gencberke/issue/GEN-187)). |
-| [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | Cleanup record, rename decisions and contract for the signed package ([GEN-28](https://linear.app/gencberke/issue/GEN-28)). |
 | [The agent endpoint](agent-endpoint.md) | One local MCP endpoint, the Session credential, five tools and per-provider injection ([GEN-300](https://linear.app/gencberke/issue/GEN-300)). |
-| [Delegated tasks and messages between Sessions](session-delegation.md) | Code map, slices, probes, design surfaces and the owner's open questions for delegation and messages ([GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-301](https://linear.app/gencberke/issue/GEN-301)). |
+| [Delegated tasks and messages between Sessions](session-delegation.md) | Code map, slices, probes, design surfaces and the owner's answers for delegation and messages ([GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-301](https://linear.app/gencberke/issue/GEN-301)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 | [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
 
-Archived plans (engine checks, Claude engine, M1 investigations, UI system
+A plan may exist only on the implementing branch. Use the issue's checkout
+and check its source before treating a missing file as missing work. An
+active plan records a technical scope with remaining obligations. Only the
+current issue and assignment identify a live writer. For the current phase
+start with [stabilization](../roadmap.md#stabilization-before-m3).
+
+Archived plans (first release, pre-M2 hardening, engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures, M1 closeout,
 one-session consolidation before M2) are listed in the
 [archive](../archive/README.md).

@@ -1,6 +1,8 @@
 # Current workspace Changes
 
-Status: implemented for the D-43 query and panel. The owner accepted the
+Status: agreed
+
+For the D-43 query and panel, the owner accepted the
 scoped behavior and appearance on 2026-11-15
 ([GEN-12](https://linear.app/gencberke/issue/GEN-12)). The redesigned Changes
 fixture/app pairs were approved on 2026-11-20
@@ -143,3 +145,7 @@ settlement during a read, failure/retry and close. Native acceptance opens the
 actual panel, refreshes external edits, observes settled provider work, navigates/
 restarts, checks copy and honest failure states; independent images compare the
 supported light/dark/narrow states with fixtures.
+
+## Acceptance
+
+Compare staged, unstaged and untracked entries against Git. Fail a read, retry and verify the panel stays bound to the selected workspace.

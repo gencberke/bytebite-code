@@ -28,12 +28,16 @@ facts, inferences and unknowns, and owner choices from mechanical fixes.
 
 ## Reporting
 
-Describe a concrete sequence: what the user experienced before, what changes,
-what was actually tried, and what remains incomplete. For UI, show design/app
-captures in the same state. The UI owner also raises usability or accessibility
-problems with pictures and a recommendation; the owner should not diagnose code.
-Keep technical evidence in its repo home and explain mechanics when asked.
-Do not restate documents or repeat already answered questions/offers.
+Keep the whole conversation easy to follow, including ordinary daytime work.
+Group related tasks by the outcome the owner can see. For a plan, lead with
+what will improve. For progress, report what changed or what affects the plan.
+Resolve routine dependencies and disagreements between workers internally.
+Raise material risks promptly, with a recommendation and the consequence
+of each real choice. Keep technical evidence in its usual home and give
+details when asked.
+
+For UI, show design and app captures in the same state. Point out usability
+or accessibility problems and recommend a remedy.
 
 ### The lead session
 
@@ -45,15 +49,14 @@ worker's report passed along.
 
 ### The owner brief
 
-A reply that reports work ends with a brief, and "where do things stand?" is
-answered with one. Ten lines or so, in the owner's language and in plain words:
-name work by what it does for the user, with the issue number at most as a
-trailing reference. No paths, commit ids, test names or logs unless asked; they
-are in the issue.
+The brief can be the entire report. A small fix can take one sentence.
+For larger work aim for ten lines in the owner's language. Cover the
+applicable points below once. Name work by what it does for the user.
+Keep issue numbers as optional references and leave logs, commit IDs,
+paths and test names in the issue unless requested.
 
 - **Done:** what the user can now do, or what is now true. Outcomes, not activity.
-- **Waiting for you:** what to try in the app or decide, one line each, the most
-  important first. Say "nothing" when nothing waits.
+- **Waiting for you:** what to try in the app or decide, most important first.
 - **Not done or not verified:** the gaps, stated plainly.
 - **Next:** what happens next without being asked, or the one question.
 
@@ -62,11 +65,63 @@ Review for the owner with its "what to try" line, what is in progress, what
 finished since the last brief, what is stopped on a decision, and the two or
 three tasks that could start now.
 
+### Preparing a Night Shift
+
+When asked to prepare unattended work, stay read-only until the owner
+starts the agreed batch. Use any supplied run brief. The name alone
+grants no permissions. Reuse answers already given for this run.
+
+1. Choose the smallest useful outcome. Check the [handoff](workflows/tracking.md#resuming-work),
+   actual build, dependencies, available resources and which checks can
+   run unattended. Resolve [routine choices](#owner-decisions-and-agent-decisions)
+   yourself. Leave unrelated backlog and implementation guides for later.
+2. Show one short proposal in the owner's language. **What can I try in
+   the morning, and where? What must wait? What decision changes the plan?**
+   Recommend a course and explain its effect. Group related issues by
+   outcome. If installation is outside scope, say what remains in the
+   current app and what will be available only as a candidate.
+3. Settle open choices before departure or exclude the affected work and
+   its dependents. Confirm only missing [authority](workflows/tracking.md#authority)
+   needed for the proposed outcome. If a new blocker appears overnight,
+   continue only independent work already included. Stop at the agreed
+   limit and use the [owner brief](#the-owner-brief).
+
+## Roles and delegation
+
+[D-81](decisions.md#d-81-delegate-in-small-batches-and-review-the-whole-experience).
+The lead may organize work within the owner's request without asking for each
+assignment. Existing harness limits and permissions for external actions,
+live models, visible runs, packaging and Git still apply. The lead keeps one
+completion owner and a single report for the owner.
+
+| Responsibility | Accountable for |
+| --- | --- |
+| Product owner | Scope, product tradeoffs, visual direction and acceptance |
+| Lead | Scope, sequencing, dependencies, shared contracts and decisive evidence |
+| [Product Design](workflows/ui-review.md#product-design) | The whole journey, interaction model, accessibility and visual coherence |
+| Engine | Domain behavior, storage, protocol and recovery |
+| UI | Components, state mapping, keyboard and pointer interaction |
+| Integration | The assembled flow at a known revision across all affected layers |
+| [QA](testing.md#quality-assurance) | Reproducing failures, regressions, resource costs and unnecessary provider work |
+
+A role does not require a separate session. Handle a small inline fix directly,
+including its affected checks. For larger changes group related tasks by
+outcome, give each writer distinct paths and reuse context. Add a worker
+only for parallel work with a clear payoff or required independence. Do not
+start another round without new evidence, changed inputs or an unresolved
+risk. Use the model suited to the work within the available budget. Choose
+strong visual and reasoning capability for product design.
+
+Use independent design evaluation for major redesigns and new surfaces or
+composites. Critical reliability changes such as potential data loss, duplicate
+provider work or broken recovery need independent QA. A milestone audit
+needs both. An independent evaluator did not implement the affected change.
+If unavailable, report the missing check and continue unblocked work.
+A second set of eyes does not grant product or release approval.
+
 ## Feature ownership and handoffs
 
-Engine, UI and integration are responsibilities, independent of model or chat
-count (D-36). One session may own all three without special permission; a separate
-coordination chat is optional. Technical and design boundaries still apply.
+Use the [roles above](#roles-and-delegation). Technical and design boundaries apply even in a single session (D-36).
 
 1. Define the shared user outcome and relevant success/loading/error/cancel states
    from the spec and approved design. A substantial package has one active plan.
@@ -77,7 +132,8 @@ coordination chat is optional. Technical and design boundaries still apply.
 3. Agree the engine–UI seam early. Update its docs/generated types and notify known
    collaborators before dependent work continues; the recipient checks the change.
    Different worktrees do not synchronize themselves. If direct communication is
-   unavailable, leave a repo handoff and keep the dependent step pending until read;
+   unavailable, record the handoff in the [issue](workflows/tracking.md#resuming-work)
+   with the repo revision and keep the dependent step pending until read;
    do not assume delivery or make the owner relay technical details.
 4. Hand off paths, exact revision/working-tree snapshot, ready behavior, checks and
    evidence, contract deviations, gaps and next action. A solo task uses its normal
@@ -109,7 +165,7 @@ The completion owner checks decisive evidence and the assembled result.
 
 ## Git
 
-`main` is the daily branch and there is one checkout. Push, tag or open a PR
+`main` is the shared daily checkout. Use `git worktree list` to find concurrent checkouts. Push, tag or open a PR
 only when asked.
 
 - Commit your finished work yourself (D-48): the work the owner asked for is

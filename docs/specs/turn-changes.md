@@ -245,3 +245,7 @@ additional notice in the timeline and does not hide a working Changes panel.
 None. Implementation budgets and the providers' ability to supply a timely
 continuation boundary are verification items. Missing boundaries already
 have a defined result.
+
+## Acceptance
+
+Compare pre-existing edits with a change made during a Turn. Check a failed capture separately so missing evidence cannot be presented as a verified clean diff.

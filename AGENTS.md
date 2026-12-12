@@ -1,23 +1,25 @@
 # Sphyrna
 
-A personal desktop app for directing coding agents: T3 Code behavior, a monochrome
+ByteBite Code is a personal desktop app for directing coding agents: T3 Code behavior, a monochrome
 look in Capy's frame built on Orca's primitives, Rust engine. New implementation, not a fork. This is the shared entry
 for every harness; [CLAUDE.md](CLAUDE.md) imports it. The repo is shared memory;
 old chats, private notes and Obsidian are not prerequisites.
 
 ## Start
 
-Read this file and [status](docs/status.md). For tracked work, use its Linear
-package or issue and [tracking](docs/workflows/tracking.md). Then
-use only the relevant rows below; follow links needed for the task, not every
-linked document. The [map](docs/README.md) is a lookup index. Inspect current
-source and dirty changes before editing: recorded acceptance of an older build
-does not verify today's tree.
+Read this file and [status](docs/status.md). Choose the route for the
+current request. The [map](docs/README.md) is a lookup index.
 
-**A bounded change in one area** starts with the relevant spec and real entry
-point. Read the package issue if there is one and use the
-[checks for its area](docs/testing.md#select-checks-by-change-impact). The
-table below routes code and visible changes to their specific guidance.
+- **Prepare a Night Shift** → [unattended work](docs/working-agreement.md#preparing-a-night-shift).
+- **Resume tracked work** → the Linear issue and discussion, then
+  [reconcile the checkout and evidence](docs/workflows/tracking.md#resuming-work).
+- **Change one area** → its issue if tracked, domain spec, real entry point
+  and [affected checks](docs/testing.md#select-checks-by-change-impact).
+- **Trace communication** → [development handoffs](docs/working-agreement.md#feature-ownership-and-handoffs)
+  or [messages inside the app](docs/architecture.md#communication-paths).
+
+Use the table below as each activity begins. Inspect source and dirty paths
+before editing. Earlier acceptance cannot verify today's checkout.
 
 ## Core rules
 
@@ -30,8 +32,10 @@ table below routes code and visible changes to their specific guidance.
   That default settles how something in scope behaves, never whether it is in scope.
   Ask about scope and about product/design choices these defaults leave open;
   decide routine implementation details.
-- **Working together:** engine, UI and integration are model-independent roles.
-  One session may hold all three. Name one completion owner (the implementer in
+- **Working together:** the lead handles small changes directly and chooses a
+  compact team for larger ones under [roles and delegation](docs/working-agreement.md#roles-and-delegation).
+  Include Product Design for journeys and QA for reliability, performance
+  and unintended provider usage. Name one completion owner (the implementer in
   a solo task), coordinate concurrent writers, and preserve others' changes.
   Never stash, reset or switch another session's checkout.
 - **Completion:** a shared feature closes with affected real-app behavior on the
@@ -48,7 +52,7 @@ table below routes code and visible changes to their specific guidance.
   `apps/desktop/src/styles/main.css` and the style guide's control scale,
   recipes and `components/ui/` primitives; `pnpm check:ui` enforces its
   mechanical rules. Visible changes follow the parity workflow
-  before owner testing; a new surface or composite also needs independent
+  before owner testing; a major redesign, new surface or new composite also needs independent
   design review. Reuse existing
   primitives and simple composition; preserve keyboard access, focus, reduced
   motion and truthful feedback. Protect reader-controlled scrolling and literal
@@ -84,15 +88,14 @@ table below routes code and visible changes to their specific guidance.
   adapters do not depend on the engine in production. Generate TypeScript contracts
   from Rust. Use glossary terms; add agreed missing ones with the change. Use
   concept-named files, never `utils`, `helpers`, `common` or `misc` modules.
-- **Memory:** update the owning docs with an authorized change. Keep open work
-  and handoffs in the package or separately tracked issue. Small tasks need
-  no new plan. The repo holds shared facts and Obsidian is optional personal
-  context. Historical permissions do not renew.
-- **Reporting:** speak the owner's language; code, commits, UI copy and repo docs
-  use English. Explain before/after experience, benefit, observed checks and gaps.
-  Show comparable pictures for UI results; reserve code details for questions.
-  End a work report with the short [owner brief](docs/working-agreement.md#the-owner-brief);
-  the session the owner talks to is the lead and keeps its workers' detail out of it.
+- **Memory:** at [batch boundaries](docs/workflows/tracking.md#working-an-issue)
+  check the diff against the owning docs and the issue. Keep handoffs in
+  Linear. Small tasks need no plan. Historical permissions do not renew.
+- **Reporting:** use the owner's language. Code, commits, UI copy and repo docs
+  use English. From planning through delivery, explain the effect on the user.
+  Handle coordination internally. When a decision matters, recommend one
+  option and explain the tradeoff. Show comparable pictures for UI results.
+  Close with the [owner brief](docs/working-agreement.md#the-owner-brief).
 - **Git and references:** `main` is the daily branch. Commit finished, checked
   work yourself; push, tag or open a PR only when asked, following the
   [Git rules](docs/working-agreement.md#git). `../t3code`
@@ -106,6 +109,8 @@ table below routes code and visible changes to their specific guidance.
 | --- | --- |
 | Start, pause, hand off or finish tracked work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
 | Decide where new or leftover work belongs | [Linear issue policy](docs/workflows/linear.md). |
+| Plan or audit a user journey | [Product design](docs/workflows/ui-review.md#product-design) and [whole-app audit](docs/workflows/ui-review.md#whole-app-audit) |
+| Assess reliability, performance or subscription usage | [QA](docs/testing.md#quality-assurance) and the affected domain spec |
 | Edit application code | [Implementing a change](docs/workflows/implementation.md), then the domain guidance below. |
 | Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |

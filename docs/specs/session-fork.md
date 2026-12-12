@@ -1,6 +1,8 @@
 # Fork a Session and bring its result back
 
-Status: draft; revised from the findings on 2026-12-07, open questions wait for the owner ([GEN-67](https://linear.app/gencberke/issue/GEN-67))
+Status: draft
+
+[GEN-67](https://linear.app/gencberke/issue/GEN-67) tracks the proposed flow.
 
 Sources: inventory row O12, [D-6](../decisions.md#d-6-sessions-stay-with-their-provider),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),

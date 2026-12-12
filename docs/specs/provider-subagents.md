@@ -431,3 +431,7 @@ Each is built as recommended unless the lead or owner decides otherwise.
    provider sections above and is proven only against scripted peers.
    Recommendation: apply the rules above, which follow T3 Code, and record the
    first observation in the findings before claiming them supported.
+
+## Acceptance
+
+Follow a child while its parent is working and reopen its details. Check that a child ending does not settle the parent and missing outcome data never implies success.

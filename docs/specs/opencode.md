@@ -1,21 +1,9 @@
 # OpenCode
 
-Status: agreed; the ACP client additions, the adapter's checks, descriptor
-and work-mode catalog (GEN-302 slice 2), Turns (slice 4: launch per mode,
-settings, approvals, questions, withdrawn requests, Stop and resume, Turn
-usage, scripted and live acceptance), efforts learned from Sessions
-(slice 5) and OpenCode's own subagents (slice 4b, scripted and live OL6) are
-on `main`. Since D-76 (2026-12-07) OpenCode offers only Full access and no
-Plan, Stop with children open closes the process, and a background child
-holds its runtime; the mode control and the dimmed mark wait for the owner. The slash menu's list (slice 6) and the app's agent endpoint (slice 7)
-are on `main`. Its visible rows exist (slice 3) and wait for the owner, and the
-real app registers the provider since 2026-12-07. The adapter is in M2 (D-71, D-74,
-[GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
-three questions on 2026-12-06 as recommended and answered four more from the
-build plan the same day, the lead decided two more on 2026-12-07, and the
-owner replaced the permission modes with Full access alone the same day (see
-[Owner decisions](#owner-decisions)). The probe was
-[GEN-288](https://linear.app/gencberke/issue/GEN-288).
+Status: agreed
+
+[Owner decisions](#owner-decisions) include D-76, which supersedes the initial mode choices. See [GEN-302](https://linear.app/gencberke/issue/GEN-302) and the [probe](https://linear.app/gencberke/issue/GEN-288).
+
 Source: the installed `opencode` 2.4.2 and the live ACP probes recorded in
 [OpenCode protocol findings](../reference/opencode-protocol-findings.md).
 T3 Code drives OpenCode over the HTTP API of `opencode serve` (inventory row
