@@ -54,18 +54,17 @@ export function useNavigationHistory({ selected, selectionPending, exists, onSel
   const current = selected ?? null
   const [stored, setStored] = useState(() => startHistory(current))
   const [destination, setDestination] = useState<ReturnType<typeof step>>()
-  const awaitingSelection = destination !== undefined && selectionPending
   // Selection can be refused or superseded. Keep the cursor where the user was until
   // the resulting place is known, ignoring intermediate receipts while switching.
   let history = stored
-  if (!awaitingSelection) {
+  if (!selectionPending) {
     history = destination?.place === current ? destination.history : visit(stored, current)
     if (history !== stored) setStored(history)
     if (destination) setDestination(undefined)
   }
   const go = (direction: -1 | 1) => {
     const next = step(history, direction, exists)
-    if (!next || (awaitingSelection && next.history.index === destination.history.index)) return
+    if (!next || (selectionPending && next.history.index === destination?.history.index)) return
     if (next.place === null) onOpenDraft()
     else onSelect(next.place)
     setDestination(next)

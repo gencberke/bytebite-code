@@ -226,3 +226,84 @@ test('opening a different Session supersedes a Back still waiting for its receip
     await screen.close()
   }
 })
+
+test('Back skips a sidebar selection superseded before navigation settles', async () => {
+  const screen = await mountScreen()
+  const { engine, act, button, click, open, selected } = screen
+  const first = engine.hold(({ name, args }) => name === 'dispatch' && selects(args.command, 'b'))
+  const last = engine.hold(({ name, args }) => name === 'dispatch' && selects(args.command, 'c'))
+  try {
+    await open('a')
+    await open('b')
+    await open('c')
+    assert.equal(selected(), 'a', 'the first selection is still waiting')
+    await act(first.release)
+    assert.ok(
+      engine.dispatched.some((command) => selects(command, 'c')),
+      'the newer selection is also in flight'
+    )
+    await act(last.release)
+    assert.equal(selected(), 'c')
+    await click(button('Back'))
+    assert.equal(selected(), 'a', 'Back returns to the Session that was open before both clicks')
+    await click(button('Forward'))
+    assert.equal(selected(), 'c')
+  } finally {
+    first.release()
+    last.release()
+    await screen.close()
+  }
+})
+
+test('closing the current tab keeps the tab and keyboard focus if its neighbor refuses selection', async () => {
+  const screen = await mountScreen()
+  const { document, engine, click, open, selected } = screen
+  const tab = (id: string) => document.querySelector<HTMLElement>(`[data-slot="session-tab"][data-tab-id="${id}"]`)
+  const current = () =>
+    document.querySelector('[aria-label="Open sessions"] [aria-current="page"]')?.closest('[data-tab-id]')
+  try {
+    await open('a')
+    await click(document.querySelector('button[aria-label="New session tab"]'))
+    await open('b')
+    await click(tab('a')?.querySelector('button[title]') ?? null)
+    assert.equal(current(), tab('a'))
+
+    engine.decide = (command) => (selects(command, 'b') ? 'Selection temporarily unavailable' : undefined)
+    const close = tab('a')?.querySelector<HTMLButtonElement>('button[aria-label="Close a"]')
+    assert.ok(close)
+    close.focus()
+    await click(close)
+    assert.equal(selected(), 'a')
+    assert.equal(current()?.getAttribute('data-tab-id'), 'a', 'the conversation still has a current tab')
+    assert.equal(document.activeElement, close, 'the same close control can be retried from the keyboard')
+
+    engine.decide = () => undefined
+    await click(close)
+    assert.equal(selected(), 'b')
+    assert.equal(current(), tab('b'))
+    assert.equal(tab('a'), null)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('a refused New session tab does not make the next sidebar Session open beside the current tab', async () => {
+  const screen = await mountScreen()
+  const { document, engine, click, open, selected } = screen
+  const tabs = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-slot="session-tab"]'), (tab) => tab.dataset.tabId)
+  try {
+    await open('a')
+    engine.decide = (command) => (selects(command, null) ? 'Selection temporarily unavailable' : undefined)
+    await click(document.querySelector('button[aria-label="New session tab"]'))
+    assert.equal(selected(), 'a')
+    assert.deepEqual(tabs(), ['a'])
+
+    engine.decide = () => undefined
+    await open('b')
+    assert.equal(selected(), 'b')
+    assert.deepEqual(tabs(), ['b'])
+  } finally {
+    await screen.close()
+  }
+})
