@@ -8,18 +8,19 @@ use serde_json::{Value, json};
 use sphyrna_acp::Connection;
 use std::{
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
 /// An agent that reads nothing for 0.6 s, then copies its input to a file.
 async fn slow_reader() -> (Connection, PathBuf) {
+    // Concurrent readers can start on the same clock tick. Never let
+    // their shell redirects truncate or overwrite each other's frames.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let received = std::env::temp_dir().join(format!(
         "sphyrna-acp-dropped-write-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
+        NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     let script = format!("sleep 0.6; cat > '{}'", received.display());
     let connection = Connection::spawn(
