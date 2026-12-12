@@ -57,13 +57,15 @@ export function SubagentsPanel({
   entries,
   selectedId,
   onSelect,
-  onBack
+  onBack,
+  feedback
 }: {
   entries: SubagentListEntry[]
   /** When set, renders the drilled-in detail view for that subagent. */
   selectedId?: string
   onSelect: (id: string) => void
   onBack: () => void
+  feedback?: ReactNode
 }) {
   const list = useRef<HTMLDivElement>(null)
   const listScroll = useRef(0)
@@ -77,20 +79,20 @@ export function SubagentsPanel({
     const id = returnTo.current
     returnTo.current = undefined
     if (id) element.querySelector<HTMLElement>(`[data-child-id="${CSS.escape(id)}"]`)?.focus()
-  }, [selected])
-  if (selected) {
+  }, [selectedId])
+  if (selectedId) {
     return (
       <ChildWorkPanel
-        key={selected.child.id}
-        child={selected.child}
-        elapsed={selected.elapsed}
-        activity={selected.activity}
-        providerMark={selected.providerMark}
-        onOpenSession={selected.onOpenSession}
+        key={selectedId}
+        child={selected?.child}
+        elapsed={selected?.elapsed}
+        activity={selected ? selected.activity : feedback}
+        providerMark={selected?.providerMark}
+        onOpenSession={selected?.onOpenSession}
         focusBack={openedFromList.current}
         onBack={() => {
           openedFromList.current = false
-          returnTo.current = selected.child.id
+          returnTo.current = selectedId
           onBack()
         }}
       />
@@ -127,6 +129,7 @@ export function SubagentsPanel({
           ))}
         </section>
       ) : null}
+      {feedback}
     </div>
   )
 }
@@ -145,7 +148,7 @@ export function ChildWorkPanel({
   onBack,
   focusBack = false
 }: {
-  child: ChildWorkView
+  child?: ChildWorkView
   /** A running child's ticking clock, in place of `elapsedLabel`. */
   elapsed?: ReactNode
   /** The child's own Items (tool runs, messages, awaiting requests, nested subagents). */
@@ -164,7 +167,7 @@ export function ChildWorkPanel({
     if (focusBack) back.current?.focus()
   }, [focusBack])
   return (
-    <div data-slot="child-work-panel" data-child-id={child.id} className="flex min-h-0 flex-1 flex-col">
+    <div data-slot="child-work-panel" data-child-id={child?.id} className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-2 py-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {onBack ? (
@@ -179,15 +182,19 @@ export function ChildWorkPanel({
               <ArrowLeftIcon />
             </IconButton>
           ) : null}
-          <ChildWorkMark
-            state={childWorkBadge(child.state)}
-            providerMark={providerMark}
-            className="text-muted-foreground"
-          />
-          <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{child.title}</h3>
+          {child ? (
+            <>
+              <ChildWorkMark
+                state={childWorkBadge(child.state)}
+                providerMark={providerMark}
+                className="text-muted-foreground"
+              />
+              <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{child.title}</h3>
+            </>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <ChildWorkMeta child={child} elapsed={elapsed} className="text-muted-foreground" />
+          {child ? <ChildWorkMeta child={child} elapsed={elapsed} className="text-muted-foreground" /> : null}
           {onOpenSession ? (
             <Button variant="outline" size="xs" onClick={onOpenSession}>
               <ArrowCurvedRightIcon aria-hidden="true" />
@@ -198,7 +205,7 @@ export function ChildWorkPanel({
       </div>
       {/* The child's own work reads page by page as the reader scrolls, as a Turn's does. */}
       <div data-slot="child-work-scroll" data-history-scroll className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        <ChildWorkDetails child={child} activity={activity} />
+        {child ? <ChildWorkDetails child={child} activity={activity} /> : activity}
       </div>
     </div>
   )

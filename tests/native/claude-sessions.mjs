@@ -5,6 +5,7 @@ import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { showModelList, until, alive, showChanges, modelPickerSelector, waitForHistoryContent } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
+import { clearRead, gateRead, releaseRead } from './history-read-retry.mjs'
 import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
 const exists = (path) =>
@@ -650,7 +651,34 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.capture('child-opened')
           const { session } = await app.identity()
           await app.reload()
-          await app.selectSession(session, { expand: true })
+          await gateRead(app, 'read_session_subagents')
+          try {
+            await app.selectSession(session, { expand: false })
+            for (const bar of await app.browser.$$('[data-slot="turn-line"][aria-expanded="false"]')) await bar.click()
+            const restoredGroup = app.browser.$('[data-slot="child-work-group"]')
+            await restoredGroup.waitForDisplayed()
+            const collapsed = restoredGroup.$('button[aria-expanded="false"]')
+            if (await collapsed.isExisting()) await collapsed.click()
+            const ping = restoredGroup.$('button*=Ping')
+            await ping.waitForDisplayed()
+            await ping.click()
+            const panel = app.browser.$('[data-slot="child-work-panel"]')
+            const back = app.browser.$('[data-slot="child-work-panel"] button[aria-label="Back to subagents"]')
+            await back.waitForDisplayed()
+            await until(
+              () => app.browser.execute(() => window.__historyReadRetry.held >= 2),
+              'detail read starts independently of the held list'
+            )
+            assert.match(await panel.getText(), /Loading content/)
+            await app.appearance('child-loading')
+            await releaseRead(app)
+            await until(async () => /line 88/.test(await panel.getText()), 'restored detail after held reads')
+            await back.click()
+            await app.browser.$('[data-slot="subagents-panel"]').waitForDisplayed()
+            app.result.assertions.push('Back stays available across the independent list and detail reads.')
+          } finally {
+            await clearRead(app)
+          }
           // Both children restore settled: the popover counts two done and none running.
           await app.browser.$('button[aria-label^="Session details"]').click()
           const restored = app.browser.$('button[aria-label^="Open Subagents"]')
@@ -659,6 +687,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'settled children restore settled'
           )
           await app.capture('children-restored')
+          await captureFixtures(app, [['session-timeline/child-work', 'splitPanelLoading', 'fixture-child-loading']])
           app.result.assertions.push(
             "Claude's own subagents showed as one group in the parent Turn; the child's request named it and was answered on its own id; the backgrounded child stayed a line below the settled Turn, never a background task, lit the popover trigger and finished during the next Turn; the popover opened their list and a detail in the Subagents tab; both restored settled"
           )

@@ -12,6 +12,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-work-panel'
+import { HistoryContent } from './history-content'
 import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
 import {
   childApproval,
@@ -152,6 +153,23 @@ export const splitPanelRunning = defineFixture({
           providerMark={claudeMark}
           activity={exploreRunningActivity}
           onBack={noop}
+        />
+      }
+    />
+  )
+})
+
+export const splitPanelLoading = defineFixture({
+  render: () => (
+    <SplitSessionFrame
+      chat={<ChildWorkRow child={childWork.pingCompleted} providerMark={claudeMark} selected onSelect={noop} />}
+      panel={
+        <SubagentsPanel
+          entries={[]}
+          selectedId={childWork.pingCompleted.id}
+          onBack={noop}
+          onSelect={noop}
+          feedback={<HistoryContent view={{ pending: true }} onRetry={noop} />}
         />
       }
     />

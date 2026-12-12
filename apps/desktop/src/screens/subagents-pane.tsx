@@ -80,11 +80,18 @@ export function SubagentsPane({
       }
     ]
   })
-  if ((pending || error) && !list.length) return <HistoryContent view={{ pending, error }} onRetry={retry} />
+  const feedback = pending || error ? <HistoryContent view={{ pending, error }} onRetry={retry} /> : undefined
+  if (!selectedId && !list.length && feedback) return feedback
   return (
     <SubagentNavigation.Provider value={navigation}>
       <SessionChildTasks.Provider value={tasks}>
-        <SubagentsPanel entries={list} selectedId={selectedId} onSelect={onSelect} onBack={onBack} />
+        <SubagentsPanel
+          entries={list}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          onBack={onBack}
+          feedback={feedback}
+        />
       </SessionChildTasks.Provider>
     </SubagentNavigation.Provider>
   )

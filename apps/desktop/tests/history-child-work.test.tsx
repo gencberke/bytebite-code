@@ -26,10 +26,17 @@ import type {
  */
 
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
-type CallArgs = { sessionId?: string; taskId?: string; childItemId?: string }
+type CallArgs = {
+  sessionId?: string
+  taskId?: string
+  childItemId?: string
+  list?: boolean
+  window?: { kind: string; anchorId?: string }
+}
+type EngineCall = { name: string; args: CallArgs }
 type Engine = {
-  hold(match: (call: { name: string; args: { window?: { kind: string } } }) => boolean): { release(): void }
-  fail(match: (call: { name: string; args: { window?: { kind: string } } }) => boolean, error: unknown): () => void
+  hold(match: (call: EngineCall) => boolean): { release(): void }
+  fail(match: (call: EngineCall) => boolean, error: unknown): () => void
   snapshot: Snapshot
   addSession(
     id: string,
@@ -40,7 +47,7 @@ type Engine = {
   emit(update: EngineUpdate): void
   items: Map<string, HistoryItem[]>
   handlers: Map<string, (args: CallArgs) => unknown>
-  calls: { name: string; args: CallArgs }[]
+  calls: EngineCall[]
 }
 type Harness = {
   ScriptedEngine: new (snapshot: Partial<Snapshot>) => Engine
@@ -618,6 +625,83 @@ test('the Session list reads its older children page by page up to its cap', asy
   assert.equal(reads.length, 3, 'one read per page, none repeated')
 })
 
+test('a child detail can load while the Session list fails, and a late detail cannot replace its successor', async (t) => {
+  const ui = await renderApp(t)
+  const { SubagentsPane } = await import('../src/screens/subagents-pane')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('children', { summary: { workspace: '/projects/children', provider: 'Claude' } })
+  const turn = engine.latestTurn(session.id)!
+  engine.items.set(
+    turn.id,
+    ['First', 'Second'].map((title, index) =>
+      historyItem(session.id, turn.id, title, index + 1, {
+        kind: 'subagent',
+        subagent: subagent({ title, state: 'completed', endedAtMs: Date.now() })
+      })
+    )
+  )
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await app.controller.select(session.id)
+  await settle()
+  const history = app.controller.selectedSession.read().timeline!
+  const exact =
+    (id: string) =>
+    ({ name, args }: EngineCall) =>
+      name === 'read_session_subagents' && !args.list && args.window?.kind === 'around' && args.window.anchorId === id
+  const stopListFailure = engine.fail(
+    ({ name, args }) => name === 'read_session_subagents' && args.list === true,
+    new Error('List transport unavailable')
+  )
+  const first = engine.hold(exact('First'))
+  t.after(() => first.release())
+  let backClicks = 0
+  const show = async (selectedId?: string) => {
+    await ui.render(
+      <SubagentsPane
+        history={history}
+        provider="Claude"
+        waiting={new Map()}
+        selectedId={selectedId}
+        onSelect={() => {}}
+        onBack={() => backClicks++}
+      />
+    )
+    await ui.act(() => settle())
+  }
+  const back = () => ui.container.querySelector<HTMLButtonElement>('button[aria-label="Back to subagents"]')
+  const detail = () => ui.container.querySelector('[data-slot="child-work-panel"] h3')?.textContent
+
+  await show('First')
+  assert.equal(engine.calls.filter(exact('First')).length, 1, 'the detail starts despite the list failure')
+  assert.match(ui.container.textContent!, /Loading content/)
+  assert.ok(back(), 'a pending detail still offers Back')
+  assert.doesNotMatch(ui.container.textContent!, /List transport unavailable/)
+
+  await show('Second')
+  assert.equal(detail(), 'Second', 'the new selection reads its own detail while the first is pending')
+  await ui.act(async () => {
+    first.release()
+    await settle()
+  })
+  assert.equal(detail(), 'Second', 'the late response cannot replace the selected child')
+
+  await ui.act(async () => back()!.click())
+  assert.equal(backClicks, 1)
+  await show()
+  assert.match(ui.container.textContent!, /List transport unavailable/)
+  stopListFailure()
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLElement>('[data-slot="history-content"] button')!.click()
+    await settle()
+  })
+  assert.ok(ui.container.querySelector('[data-slot="subagents-panel"] [data-child-id="Second"]'))
+  await show('Second')
+  assert.equal(detail(), 'Second')
+  assert.equal(engine.calls.filter(exact('Second')).length, 1, 'a resident child needs no separate read')
+})
+
 test('an older child outside the resident list can retry and keeps its detail through later launches', async (t) => {
   const ui = await renderApp(t)
   const { SubagentsPane } = await import('../src/screens/subagents-pane')
@@ -656,12 +740,16 @@ test('an older child outside the resident list can retry and keeps its detail th
   for (let round = 0; round < 7; round++) await ui.act(() => settle())
   const detail = () => ui.container.querySelector('[data-slot="child-work-panel"][data-child-id="child-1"]')
   assert.match(ui.container.textContent!, /Detail transport unavailable/)
+  const back = ui.container.querySelector<HTMLButtonElement>('button[aria-label="Back to subagents"]')
+  assert.ok(back, 'a detail read failure still offers Back')
+  await ui.act(async () => back.focus())
   stopFailure()
   await ui.act(async () => {
     ui.container.querySelector<HTMLElement>('[data-slot="history-content"] button')!.click()
     await settle()
   })
   assert.ok(detail(), 'the clicked child is outside the newest 500')
+  assert.equal(ui.document.activeElement, back, 'loading and Retry keep the existing Back control mounted')
   await ui.act(async () => {
     engine.emit({ kind: 'itemChanged', sessionId: session.id, item: child(502) })
     await settle()

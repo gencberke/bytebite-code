@@ -320,7 +320,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   during the walk, with at most 500 replacements. After filling, the list still takes new launches and
   reactivations, retiring the oldest settled entries first. If all 500 run,
   the oldest gives way. A line outside this window opens its own detail by
-  id, with loading and retry feedback. This read retains just that child
+  id, even if a list page is still loading or failed. Keep Back available
+  through loading, failure and Retry. A late reply cannot replace a newer
+  selection. This read retains just that child
   until the reader leaves it, without displacing rows in the shared list.
 - **Always presented as subagent work:** Even when a provider or backend tracks
   a long-running/detached subagent as a background task, the UI presents it as

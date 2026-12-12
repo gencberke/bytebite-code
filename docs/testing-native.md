@@ -1324,7 +1324,9 @@ use the same setup and run without a live model:
 - CS11-subagents (GEN-68): two `Agent` children, one backgrounded, are one
   group in the parent Turn; the foreground child's request card names it and
   is answered; no child text joins the reply; the backgrounded child finishes
-  after the Turn; both restore settled after reopening.
+  after the Turn. On reopening, select a child from the Turn while the list
+  and detail reads are held, check Back during loading and after release,
+  and verify that both children restore settled.
 - CS12-hosted: hosted advisor and web search results, one failed advisor and
   a client tool with a reused id stay distinct. Expand the search to read its
   input and result, check the saved outcomes and compare the tool run fixture.

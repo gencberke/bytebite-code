@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import { missingChildDetail } from '@/components/session-timeline/child-work-wording'
@@ -50,7 +50,10 @@ export function useSubagentList(history: SessionHistoryState) {
       current = false
     }
   }, [page, next, attempt])
-  const retry = useCallback(() => setAttempt((value) => value + 1), [])
+  const retry = useCallback(() => {
+    setError(undefined)
+    setAttempt((value) => value + 1)
+  }, [])
   return { list: page as SubagentList, error, retry, reading: !!next }
 }
 
@@ -58,9 +61,9 @@ export function useSubagentList(history: SessionHistoryState) {
 export function useSessionSubagents(history: SessionHistoryState, selectedId?: string) {
   const { list, error, retry, reading } = useSubagentList(history)
   const value = useSyncExternalStore(list.subscribe, () => (selectedId ? list.entry(selectedId) : list.entries()))
-  // A timeline link may point outside the list. Keep that one row on its own
-  // lease so opening it never displaces a current child or changes the counts.
-  const missing = !value && !reading ? selectedId : undefined
+  // Read a child absent from the shared list on its own lease, even while the
+  // list is still loading. A later list page can supply it and cancel this read.
+  const missing = !value ? selectedId : undefined
   const detail = useHistoryChild(
     history,
     'subagent-detail',
@@ -68,38 +71,43 @@ export function useSessionSubagents(history: SessionHistoryState, selectedId?: s
     (expected) => history.releaseSubagents(expected, 'detail')
   )
   const child = useSyncExternalStore(detail.subscribe, () => (missing ? detail.entry(missing) : undefined))
-  const [failure, setFailure] = useState<{ id: string; message: string }>()
+  const target = useMemo(() => (missing ? { id: missing, page: detail } : undefined), [missing, detail])
+  const [failure, setFailure] = useState<{ target: NonNullable<typeof target>; message: string }>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!missing) return
+    if (!target) return
+    const { id, page } = target
     const controller = new AbortController()
-    void detail.replaceAround(missing, controller.signal).then(
+    void page.replaceAround(id, controller.signal).then(
       (found) => {
         if (controller.signal.aborted) return
-        if (found) detail.retain([missing])
-        else setFailure({ id: missing, message: missingChildDetail })
+        if (found) page.retain([id])
+        else setFailure({ target, message: missingChildDetail })
       },
       (reason: unknown) => {
         if (controller.signal.aborted) return
         const message =
           typeof reason === 'object' && reason && 'message' in reason ? String(reason.message) : String(reason)
-        setFailure({ id: missing, message })
+        setFailure({ target, message })
       }
     )
     return () => {
       controller.abort()
-      detail.clear()
+      page.clear()
     }
-  }, [detail, missing, attempt])
-  if (missing)
+  }, [target, attempt])
+  if (target) {
+    const detailError = !child && failure?.target === target ? failure.message : undefined
     return {
       entries: child ? [child] : [],
-      pending: !child && failure?.id !== missing,
-      error: !child && failure?.id === missing ? failure.message : undefined,
+      pending: !child && !detailError,
+      error: detailError,
       retry: () => {
         setFailure(undefined)
         setAttempt((previous) => previous + 1)
       }
     }
-  return { entries: !value ? [] : Array.isArray(value) ? value : [value], pending: !value && !error, error, retry }
+  }
+  const entries = !value ? [] : Array.isArray(value) ? value : [value]
+  return { entries, pending: reading && !error && !entries.length, error, retry }
 }
