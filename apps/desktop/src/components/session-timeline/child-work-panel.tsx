@@ -82,7 +82,7 @@ export function SubagentsPanel({
   const list = useRef<HTMLDivElement>(null)
   const listScroll = useRef(0)
   const openedFromList = useRef(false)
-  const returnTo = useRef<{ id: string; from: Element | null }>(undefined)
+  const returnTo = useRef<{ id?: string; from: Element | null }>(undefined)
   const selected = selectedId ? entries.find((entry) => entry.child.id === selectedId) : undefined
   const emptyWithFeedback = !entries.length && !!feedback
   useLayoutEffect(() => {
@@ -102,19 +102,21 @@ export function SubagentsPanel({
       returnTo.current = undefined
       return
     }
-    const original = element.querySelector<HTMLButtonElement>(`[data-child-id="${CSS.escape(request.id)}"]`)
+    const original =
+      request.id && element.querySelector<HTMLButtonElement>(`[data-child-id="${CSS.escape(request.id)}"]`)
     const retry = element.querySelector<HTMLButtonElement>('[data-slot="history-content"] button')
-    const target = original ?? firstVisibleChild(element) ?? retry
+    const target = original || firstVisibleChild(element) || retry
     if (target) {
       returnTo.current = undefined
       target.focus()
-    } else if (feedback) {
-      // If Back returns to a loading list, leave focus the user moves elsewhere alone.
-      request.from = null
+    } else if (emptyWithFeedback) {
+      // The pending list owns focus until a row arrives or the reader moves away.
+      element.focus({ preventScroll: true })
+      request.from = element
     } else {
       returnTo.current = undefined
     }
-  }, [selectedId, entries, feedback])
+  }, [selectedId, entries, feedback, emptyWithFeedback])
   if (selectedId) {
     return (
       <ChildWorkPanel
@@ -136,7 +138,14 @@ export function SubagentsPanel({
 
   if (emptyWithFeedback)
     return (
-      <div ref={list} className="contents">
+      <div
+        ref={list}
+        tabIndex={-1}
+        onClickCapture={(event) => {
+          const button = (event.target as Element).closest('button')
+          if (button && button === document.activeElement) returnTo.current = { from: button }
+        }}
+      >
         {feedback}
       </div>
     )

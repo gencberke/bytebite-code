@@ -703,6 +703,7 @@ test('a child detail can load while the Session list fails, and a late detail ca
     retry.click()
     await settle()
   })
+  assert.equal(ui.document.activeElement?.getAttribute('data-child-id'), 'First', 'Retry returns focus to the list')
   assert.ok(ui.container.querySelector('[data-slot="subagents-panel"] [data-child-id="Second"]'))
   await show('Second')
   assert.equal(detail(), 'Second')
