@@ -133,19 +133,25 @@ test('history-only recovery keeps current controls advancing while its page is d
   }
 })
 
+/** @param {ScriptedEngine} engine @param {string} id */
+function missArchive(engine, id) {
+  const row = engine.snapshot.sessions.find((session) => session.id === id)
+  assert.ok(row)
+  engine.archived.set(id, { ...row, archive: { archivedAtMs: 123, reason: 'manual' } })
+  engine.snapshot = {
+    ...engine.snapshot,
+    sequence: engine.snapshot.sequence + 3,
+    sessions: engine.snapshot.sessions.filter((session) => session !== row)
+  }
+}
+
 for (const unreadable of [false, true]) {
   test(`a missed archive keeps the unsent draft through restore${unreadable ? ' when control is unavailable' : ''}`, async () => {
     const f = await selected()
     try {
       const draft = 'Keep this message for later'
       f.controller.setDraft(draft)
-      const row = f.engine.snapshot.sessions.find((session) => session.id === 's1')
-      f.engine.archived.set('s1', { ...row, archive: { archivedAtMs: 123, reason: 'manual' } })
-      f.engine.snapshot = {
-        ...f.engine.snapshot,
-        sequence: f.engine.snapshot.sequence + 3,
-        sessions: f.engine.snapshot.sessions.filter((session) => session !== row)
-      }
+      missArchive(f.engine, 's1')
       const recover = unreadable
         ? f.engine.fail('read_session_control', readError('readUnavailable', 'Busy', 's1'))
         : undefined
@@ -166,31 +172,38 @@ for (const unreadable of [false, true]) {
   })
 }
 
-test('an archived middle selection cannot win while the first is delayed and the last is refused', async () => {
-  const f = await selected()
-  const held = f.engine.hold(
-    ({ name, args }) => name === 'dispatch' && args.command.kind === 'selectSession' && args.command.sessionId === 's2'
-  )
-  try {
-    for (const id of ['s2', 's3', 's4']) f.engine.emit({ kind: 'sessionChanged', session: f.engine.addSession(id) })
-    f.engine.decide = (command) =>
-      command.kind === 'selectSession' && command.sessionId === 's4' ? 'Refused last choice' : undefined
-    const first = f.controller.select('s2')
-    await settle()
-    const middle = f.controller.select('s3')
-    const last = f.controller.select('s4')
-    assert.equal((await f.source.sessionArchive.archive('s3')).accepted, true)
-    held.release()
-    await Promise.all([first, middle, last])
-    await settle()
-    assert.equal(f.controller.read().error, 'Refused last choice')
-    assert.equal(f.controller.read().selected, 's2')
-    assert.equal(f.controller.read().timeline.scope.sessionId, 's2')
-  } finally {
-    held.release()
-    f.close()
-  }
-})
+for (const gap of [false, true]) {
+  test(`an archived middle selection cannot win when the last is refused${gap ? ' across a gap' : ''}`, async () => {
+    const f = await selected()
+    const held = f.engine.hold(
+      ({ name, args }) =>
+        name === 'dispatch' && args.command.kind === 'selectSession' && args.command.sessionId === 's2'
+    )
+    try {
+      for (const id of ['s2', 's3', 's4']) f.engine.emit({ kind: 'sessionChanged', session: f.engine.addSession(id) })
+      f.engine.decide = (command) =>
+        command.kind === 'selectSession' && command.sessionId === 's4' ? 'Refused last choice' : undefined
+      const first = f.controller.select('s2')
+      await settle()
+      const middle = f.controller.select('s3')
+      const last = f.controller.select('s4')
+      if (gap) {
+        missArchive(f.engine, 's3')
+        f.engine.resync()
+        await settle()
+      } else assert.equal((await f.source.sessionArchive.archive('s3')).accepted, true)
+      held.release()
+      await Promise.all([first, middle, last])
+      await settle()
+      assert.equal(f.controller.read().error, 'Refused last choice')
+      assert.equal(f.controller.read().selected, 's2')
+      assert.equal(f.controller.read().timeline.scope.sessionId, 's2')
+    } finally {
+      held.release()
+      f.close()
+    }
+  })
+}
 
 for (const reconnectBeforeRefusal of [false, true]) {
   test(`a refused selection keeps an explicitly opened archive when reconnect finishes ${reconnectBeforeRefusal ? 'before' : 'after'} the refusal`, async () => {

@@ -117,10 +117,12 @@ available.
   being marked read) keeps it open. Reconnecting during or after a refused
   selection keeps the accepted archive open. Archiving also cancels an
   ordinary pending selection, including one queued behind a delayed receipt.
-  An explicit Open from the archive remains valid. A missing Session confirmed
-  by its current read closes it and forgets the draft. A temporary read
-  failure does neither. After Restore it is back in both sidebar
-  views and takes messages.
+  This applies when a reconnect reveals that the Session left the active
+  list, even if its archive event was missed. A new Session still awaiting
+  its first listing and an explicit Open from the archive remain eligible.
+  When the current read confirms a missing Session, the window closes it
+  and forgets its draft. A temporary read failure does neither. After
+  Restore it is back in both sidebar views and takes messages.
 
 Pending composites, not yet approved: `session-list/session-archive`
 (`menuWithArchive`, `archiveRefused`, `restoreBeforeSending`) and

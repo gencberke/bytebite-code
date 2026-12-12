@@ -301,6 +301,20 @@ export class SessionController {
         const replaceHistory =
           this.awaitingHistorySnapshot ||
           (this.state.snapshot !== undefined && this.state.snapshot.epoch !== snapshot.epoch)
+        if (replaceHistory) {
+          // The snapshot can reveal a missed archive or deletion while a
+          // selection waits for an earlier receipt. A new Session awaiting
+          // its first summary was never in the old list and stays eligible.
+          const previous = this.state.snapshot?.sessions
+          for (const request of this.pendingSelections) {
+            if (
+              !request.fromArchive &&
+              previous?.some((row) => row.id === request.id) &&
+              !sessions.some((row) => row.id === request.id)
+            )
+              this.pendingSelections.delete(request)
+          }
+        }
         const current = new Set(snapshot.projects.map((project) => project.id))
         const removed =
           this.state.draftProjectId &&
