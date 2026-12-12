@@ -1,5 +1,7 @@
 import type { ChildWorkState, ChildWorkUnreportedFact, ChildWorkView } from './child-work-view'
 
+export const missingChildDetail = 'Could not find this subagent in the conversation.'
+
 /**
  * The muted kind before a child's title: its role when the provider reported one. A delegated
  * task's child has none: its title names it (owner, 2026-12-07).

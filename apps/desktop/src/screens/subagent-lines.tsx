@@ -69,7 +69,7 @@ export const SessionChildTasks = createContext<ReadonlyMap<string, BackgroundTas
 export function SessionSubagentsProvider({ history, children }: { history: SessionHistoryState; children: ReactNode }) {
   const { list } = useSubagentList(history)
   const tasks = useChildTasks(history.scope.sessionId)
-  const idsKey = useSyncExternalStore(list.subscribe, () => idsOf(list.entries(), () => true))
+  const idsKey = useSyncExternalStore(list.subscribe, () => childIndex(list.entries()).ids)
   const ids = useMemo(() => new Set(idsKey ? idsKey.split('\n') : []), [idsKey])
   return (
     <SessionSubagents.Provider value={list}>
@@ -80,12 +80,37 @@ export function SessionSubagentsProvider({ history, children }: { history: Sessi
   )
 }
 
-/** The ids of the children `keep` selects, as a key that changes only when they do. */
-function idsOf(entries: readonly HistoryItem[], keep: (item: HistoryItem) => boolean) {
-  return entries
-    .filter(keep)
-    .map((item) => item.id)
-    .join('\n')
+type ChildIndex = {
+  ids: string
+  runningByTurn: Map<string, string[]>
+  byTask: Map<string, string>
+  latestBySession: Map<string, string>
+}
+
+// A progress event publishes one immutable page snapshot. All settled Turns and
+// delivery lines can share its lookups without keeping past snapshots alive.
+const childIndexes = new WeakMap<readonly HistoryItem[], ChildIndex>()
+function childIndex(entries: readonly HistoryItem[]) {
+  const saved = childIndexes.get(entries)
+  if (saved) return saved
+  const runningByTurn = new Map<string, string[]>()
+  const byTask = new Map<string, string>()
+  const latestBySession = new Map<string, string>()
+  const ids: string[] = []
+  for (const item of entries) {
+    ids.push(item.id)
+    if (childRunning(item)) {
+      const running = runningByTurn.get(item.turnId)
+      if (running) running.push(item.id)
+      else runningByTurn.set(item.turnId, [item.id])
+    }
+    const child = item.subagent
+    if (child?.taskId) byTask.set(child.taskId, item.id)
+    if (child?.origin === 'delegated' && child.childSessionId) latestBySession.set(child.childSessionId, item.id)
+  }
+  const index = { ids: ids.join('\n'), runningByTurn, byTask, latestBySession }
+  childIndexes.set(entries, index)
+  return index
 }
 
 /** One child as the list holds it now: the same object until that child changes. */
@@ -140,7 +165,7 @@ export function SubagentLines({ items }: { items: HistoryItem[] }) {
 export function KeptSubagents({ turnId }: { turnId: string }) {
   const list = useContext(SessionSubagents)
   const ids = useSyncExternalStore(list.subscribe, () =>
-    idsOf(list.entries(), (item) => item.turnId === turnId && childRunning(item))
+    childIndex(list.entries()).runningByTurn.get(turnId)?.join('\n')
   )
   return ids ? ids.split('\n').map((id) => <KeptSubagent key={id} id={id} />) : null
 }
@@ -182,10 +207,15 @@ export function SubagentEndLine({ taskId, fallback = null }: { taskId: string; f
 export function DelegatedEndLines({ taskIds, fallback = null }: { taskIds: readonly string[]; fallback?: ReactNode }) {
   const { navigation, providerName } = useChildLine()
   const list = useContext(SessionSubagents)
-  const key = taskIds.join('\n')
-  const ids = useSyncExternalStore(list.subscribe, () =>
-    idsOf(list.entries(), (item) => !!item.subagent?.taskId && key.split('\n').includes(item.subagent.taskId))
-  )
+  const ids = useSyncExternalStore(list.subscribe, () => {
+    const { byTask } = childIndex(list.entries())
+    if (taskIds.length === 1) return byTask.get(taskIds[0]!)
+    // Delivery order can differ from launch order. Preserve the timeline's order.
+    const wanted = new Set(taskIds)
+    const matches = []
+    for (const [task, id] of byTask) if (wanted.has(task)) matches.push(id)
+    return matches.join('\n')
+  })
   const lines = ids ? ids.split('\n') : []
   if (!lines.length) return fallback
   return lines.map((id) => <DelegatedEndLine key={id} id={id} providerName={providerName} navigation={navigation} />)
@@ -237,10 +267,7 @@ export function ChildRequestLine({ senderSessionId, notice }: { senderSessionId:
 /** The entry of the delegated child Session `sessionId`: its latest, since a child given a later task has one per task. */
 function useChildEntryOf(sessionId: string) {
   const list = useContext(SessionSubagents)
-  const id = useSyncExternalStore(
-    list.subscribe,
-    () => list.entries().findLast((item) => delegatedChild(item)?.sessionId === sessionId)?.id
-  )
+  const id = useSyncExternalStore(list.subscribe, () => childIndex(list.entries()).latestBySession.get(sessionId))
   return useSubagent(id)
 }
 

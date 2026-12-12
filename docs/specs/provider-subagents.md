@@ -310,6 +310,12 @@ governs appearance; the owner settled the flow on 2026-12-06:
   page. A running child's elapsed time is its own ticking label; a line, its
   Turn and the timeline do not render with the clock. A child's question card,
   its awaiting line and its saved receipt name the child.
+- **Long Sessions (GEN-312):** The shared list and its counts cover at most
+  500 resident children. After filling, it still takes new launches and
+  reactivations, retiring the oldest settled entries first. If all 500 run,
+  the oldest gives way. A line outside this window opens its own detail by
+  id, with loading and retry feedback. This read retains just that child
+  until the reader leaves it, without displacing rows in the shared list.
 - **Always presented as subagent work:** Even when a provider or backend tracks
   a long-running/detached subagent as a background task, the UI presents it as
   subagent work (never as a generic background task).

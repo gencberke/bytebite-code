@@ -44,7 +44,7 @@ export function SubagentsPane({
   /** Opens a delegated child's Session; absent for one that no longer exists (GEN-69). */
   onOpenSession?: (sessionId: string) => (() => void) | undefined
 }) {
-  const { entries, error, retry } = useSessionSubagents(history)
+  const { entries, pending, error, retry } = useSessionSubagents(history, selectedId)
   const tasks = useChildTasks(history.scope.sessionId)
   const mark = useMemo(() => <ProviderMark provider={providerMark(provider)} />, [provider])
   // A child's own children are lines in its work that open in this tab too.
@@ -80,7 +80,7 @@ export function SubagentsPane({
       }
     ]
   })
-  if (error && !list.length) return <HistoryContent view={{ pending: false, error }} onRetry={retry} />
+  if ((pending || error) && !list.length) return <HistoryContent view={{ pending, error }} onRetry={retry} />
   return (
     <SubagentNavigation.Provider value={navigation}>
       <SessionChildTasks.Provider value={tasks}>

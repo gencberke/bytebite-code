@@ -56,7 +56,7 @@ export class SessionHistoryState {
   private readonly failed: (error: unknown) => void
   private children = new Map<string, TurnCollections>()
   /** The Session's provider subagents across its Turns, and each one's own work (GEN-308). */
-  private subagentPage?: HistoryPageState<HistoryItem>
+  private subagentPages = new Map<'list' | 'detail', HistoryPageState<HistoryItem>>()
   private subagentWork = new Map<string, HistoryPageState<HistoryItem>>()
   private childrenRevision = 0
   private childrenListeners = new Set<() => void>()
@@ -155,19 +155,26 @@ export class SessionHistoryState {
   }
 
   /** The Session's subagents, whichever Turn launched them and whether it is loaded (GEN-308). */
-  subagents() {
+  subagents(view: 'list' | 'detail' = 'list') {
     if (this.closed) throw new Error('History view is closed')
-    return (this.subagentPage ??= new HistoryPageState(
+    const existing = this.subagentPages.get(view)
+    if (existing) return existing
+    const page = new HistoryPageState<HistoryItem>(
       this.scope,
       this.scope.sessionId,
       (window) => this.reader.subagents(this.scope.sessionId, window),
-      (update) => (update.kind === 'itemChanged' && update.item.kind === 'subagent' ? update.item : undefined)
-    ))
+      (update) => (update.kind === 'itemChanged' && update.item.kind === 'subagent' ? update.item : undefined),
+      undefined,
+      view === 'list' ? { limit: 500, active: (item) => item.subagent?.state === 'running' } : undefined
+    )
+    this.subagentPages.set(view, page)
+    return page
   }
-  releaseSubagents(expected?: HistoryPageState<HistoryItem>) {
-    if (!this.subagentPage || (expected && this.subagentPage !== expected)) return
-    this.subagentPage.close()
-    this.subagentPage = undefined
+  releaseSubagents(expected?: HistoryPageState<HistoryItem>, view: 'list' | 'detail' = 'list') {
+    const page = this.subagentPages.get(view)
+    if (!page || (expected && page !== expected)) return
+    page.close()
+    this.subagentPages.delete(view)
   }
 
   /** One subagent's own Items, read by the child rather than by the Turn's pages (GEN-308). */
@@ -531,8 +538,8 @@ export class SessionHistoryState {
     this.control.close()
     for (const children of this.children.values()) this.closeChildren(children)
     this.children.clear()
-    this.subagentPage?.close()
-    this.subagentPage = undefined
+    for (const page of this.subagentPages.values()) page.close()
+    this.subagentPages.clear()
     for (const page of this.subagentWork.values()) page.close()
     this.subagentWork.clear()
     this.childrenListeners.clear()

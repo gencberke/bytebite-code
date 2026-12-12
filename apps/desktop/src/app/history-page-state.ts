@@ -9,6 +9,7 @@ import {
 type Update = { sequence: number; update: EngineUpdate }
 type Ticket = { generation: number; release: () => void }
 type Row = { id: string; position: number }
+type TailPolicy<T> = { limit: number; active(row: T): boolean }
 type Resident<T> = { value: T; sequence: number }
 /** A resident page's cursors, its ids and the request that read it (which tells adjacent pages apart from gaps). */
 type Edge = Omit<HistoryPage<never>, 'entries'> & { ids: string[]; window: HistoryWindow }
@@ -187,6 +188,7 @@ export class HistoryPageState<T extends Row> {
   private refreshState: { pending: boolean; error?: string } = { pending: false }
   private lastRefresh?: { window: HistoryWindow; minimumSequence: number }
   private visibleAnchor?: string
+  private readonly tail?: TailPolicy<T>
   private closed = false
   private collectionRevision: string | null | undefined
   private revisionSequence = 0
@@ -202,14 +204,20 @@ export class HistoryPageState<T extends Row> {
     parentId: string | null,
     readPage: (window: HistoryWindow) => Promise<HistoryPage<T>>,
     project: (update: EngineUpdate, lookup: (id: string) => T | undefined) => T | undefined,
-    changed: () => void = () => {}
+    changed: () => void = () => {},
+    tail?: TailPolicy<T>
   ) {
     this.scope = scope
     this.parentId = parentId
     this.readPage = readPage
     this.project = project
     this.changed = changed
+    this.tail = tail
     this.unsubscribe = scope.subscribe((event) => this.apply(event))
+  }
+  /** A bounded tail stops walking cursors, but keeps taking new rows from live events. */
+  tailFull() {
+    return this.tail !== undefined && this.rows.size >= this.tail.limit
   }
   /** The resident rows in order, an immutable snapshot that is replaced when it is read after a change. */
   entries = () => {
@@ -265,7 +273,7 @@ export class HistoryPageState<T extends Row> {
     return [...this.edges.values()]
   }
   loaded() {
-    return this.edges.size > 0 || this.emptyRead !== null
+    return this.edges.size > 0 || this.emptyRead !== null || this.tailFull()
   }
   hasNewerThanEmpty() {
     return this.emptyRead === 'newer'
@@ -314,6 +322,15 @@ export class HistoryPageState<T extends Row> {
     return { bytes, entries: rows.size + edges.size }
   }
   private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>, emptyRead = this.emptyRead) {
+    if (this.tail && rows.size > this.tail.limit) {
+      // Retire the oldest settled rows first. A child can outlive many later launches.
+      const { active, limit } = this.tail
+      const ordered = [...rows.values()].sort(
+        (a, b) => Number(active(a.value)) - Number(active(b.value)) || a.value.position - b.value.position
+      )
+      for (const { value } of ordered.slice(0, rows.size - limit)) rows.delete(value.id)
+      edges = new Map([...edges].filter(([, edge]) => edge.ids.every((id) => rows.has(id))))
+    }
     const cost = this.cost(rows, edges)
     this.scope.budget.replace(this, cost)
     this.bytes = cost.bytes
@@ -359,6 +376,12 @@ export class HistoryPageState<T extends Row> {
       // Streamed content changes only text values, never what the collection groups or measures by.
       this.replaceValue(previous, { value, sequence: event.sequence }, event.update.kind === 'contentAppended')
     } else if (!previous) {
+      if (this.tailFull()) {
+        if (this.tail?.active(value) || value.position > this.snapshot.at(-1)!.position) {
+          this.install(new Map(this.rows).set(value.id, { value, sequence: event.sequence }), this.edges)
+        }
+        return
+      }
       if (this.emptyRead === 'current') {
         this.emptyRead = 'newer'
         this.notifyShape()

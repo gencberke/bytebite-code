@@ -28,6 +28,7 @@ import type {
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
 type CallArgs = { sessionId?: string; taskId?: string; childItemId?: string }
 type Engine = {
+  fail(match: (call: { name: string; args: { window?: { kind: string } } }) => boolean, error: unknown): () => void
   snapshot: Snapshot
   addSession(
     id: string,
@@ -495,6 +496,88 @@ test("a child's progress renders its own line, not settled Turns or the closed p
   assert.deepEqual(named('SessionInspector'), [], 'nor does the closed Session popover')
 })
 
+test('the newest child stays reachable at the list limit and another child cannot redraw its detail', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('busy', {
+    turns: 2,
+    status: 'working',
+    summary: { workspace: '/projects/busy', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(session.id)!
+  const earlier = `${session.id}-t1`
+  const initial = Array.from({ length: 500 }, (_, index) =>
+    historyItem(session.id, earlier, `old-${index}`, index + 1, {
+      kind: 'subagent',
+      subagent: subagent({ title: `Child ${index}`, state: 'completed', endedAtMs: Date.now() })
+    })
+  )
+  const active = initial[0]!
+  active.completed = false
+  active.subagent = subagent({ title: 'Still running', state: 'running', background: true })
+  engine.items.set(earlier, initial)
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  for (let round = 0; round < 6; round++) await ui.act(() => settle())
+  const reads = () => engine.calls.filter(({ name }) => name === 'read_session_subagents').length
+  assert.equal(reads(), 5)
+  const launch = (id: string, position: number) =>
+    historyItem(session.id, turn.id, id, position, {
+      kind: 'subagent',
+      completed: false,
+      subagent: subagent({ title: id, state: 'running', background: true })
+    })
+  const first = launch('Review', 501)
+  const second = launch('Research', 502)
+  await ui.act(async () => {
+    engine.items.set(turn.id, [first, second])
+    for (const item of [first, second]) engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+    engine.changeTurn({ ...turn, status: 'completed', settledAtMs: Date.now() })
+    await settle()
+  })
+  const row = ui.container.querySelector<HTMLElement>('[data-slot="child-work-row"][data-child-id="Review"] button')
+  assert.ok(row, 'a new child that outlives its Turn stays below the folded work')
+  const renders = recordRenders(t)
+  await ui.act(async () => {
+    row.click()
+    await settle()
+  })
+  const detail = () => ui.container.querySelector('[data-slot="child-work-panel"][data-child-id="Review"]')
+  assert.ok(detail(), 'opens the right child')
+  renders.length = 0
+  for (const progress of ['Reading', 'Writing']) {
+    await ui.act(async () => {
+      const item = { ...second, subagent: { ...second.subagent!, progress } }
+      engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+      await settle()
+    })
+  }
+  assert.ok(detail())
+  assert.equal(
+    renders.filter(({ name }) => name === 'ChildWorkPanel').length,
+    0,
+    'unrelated progress leaves the detail alone'
+  )
+  assert.ok(reads() <= 6, 'the full list does not trigger a new walk')
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLElement>('button[aria-label^="Session details"]')!.click()
+    await settle()
+  })
+  const counts = ui.document.querySelector('button[aria-label^="Open Subagents"]')!
+  assert.equal(
+    counts.getAttribute('aria-label'),
+    'Open Subagents, 3 active · 497 done',
+    'earlier live work stays reachable'
+  )
+})
+
 test('the Session list reads its older children page by page up to its cap', async (t) => {
   const ui = await renderApp(t)
   const { SessionScreen } = await import('../src/screens/session-screen')
@@ -527,6 +610,70 @@ test('the Session list reads its older children page by page up to its cap', asy
   const counts = ui.document.querySelector('button[aria-label^="Open Subagents"]')!
   assert.equal(counts.getAttribute('aria-label'), 'Open Subagents, 250 done', 'every page was read')
   assert.equal(reads.length, 3, 'one read per page, none repeated')
+})
+
+test('an older child outside the resident list can retry and keeps its detail through later launches', async (t) => {
+  const ui = await renderApp(t)
+  const { SubagentsPane } = await import('../src/screens/subagents-pane')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('older', { summary: { workspace: '/projects/older', provider: 'Claude' } })
+  const turn = engine.latestTurn(session.id)!
+  const child = (position: number) =>
+    historyItem(session.id, turn.id, `child-${position}`, position, {
+      kind: 'subagent',
+      subagent: subagent({ title: `Child ${position}`, state: 'completed', endedAtMs: Date.now() })
+    })
+  engine.items.set(
+    turn.id,
+    Array.from({ length: 501 }, (_, index) => child(index + 1))
+  )
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await app.controller.select(session.id)
+  await settle()
+  const history = app.controller.selectedSession.read().timeline!
+  const stopFailure = engine.fail(
+    ({ name, args }) => name === 'read_session_subagents' && args.window?.kind === 'around',
+    new Error('Detail transport unavailable')
+  )
+  await ui.render(
+    <SubagentsPane
+      history={history}
+      provider="Claude"
+      waiting={new Map()}
+      selectedId="child-1"
+      onSelect={() => {}}
+      onBack={() => {}}
+    />
+  )
+  for (let round = 0; round < 7; round++) await ui.act(() => settle())
+  const detail = () => ui.container.querySelector('[data-slot="child-work-panel"][data-child-id="child-1"]')
+  assert.match(ui.container.textContent!, /Detail transport unavailable/)
+  stopFailure()
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLElement>('[data-slot="history-content"] button')!.click()
+    await settle()
+  })
+  assert.ok(detail(), 'the clicked child is outside the newest 500')
+  await ui.act(async () => {
+    engine.emit({ kind: 'itemChanged', sessionId: session.id, item: child(502) })
+    await settle()
+  })
+  assert.ok(detail(), 'a new launch keeps the open detail')
+  assert.equal(history.subagents().entries().length, 500)
+  assert.ok(history.subagents().entry('child-3'), 'inspecting an old child never displaces a resident one')
+  assert.equal(history.subagents().entry('child-1'), undefined)
+  assert.equal(engine.calls.filter(({ name }) => name === 'read_session_subagents').length, 7)
+  const reopened = child(2)
+  reopened.subagent = subagent({ title: 'Reopened', state: 'running' })
+  reopened.completed = false
+  await ui.act(async () => {
+    engine.emit({ kind: 'itemChanged', sessionId: session.id, item: reopened })
+    await settle()
+  })
+  assert.equal(history.subagents().entry(reopened.id)?.subagent?.state, 'running')
+  assert.ok(detail(), 'even reactivating another older child keeps this detail open')
 })
 
 test('the Session list reads newer children up to its cap too', async (t) => {
@@ -670,11 +817,7 @@ test('an agent task the provider never linked to its child is still no backgroun
   // the whole window.
   const shown = (selector: string) => ui.container.querySelector(selector)?.outerHTML ?? null
   assert.equal(shown('[data-slot="background-task-row"]'), null, 'its task is no row')
-  assert.equal(
-    shown('button[aria-label*="background task"]'),
-    null,
-    'the popover trigger counts no background task'
-  )
+  assert.equal(shown('button[aria-label*="background task"]'), null, 'the popover trigger counts no background task')
   assert.equal(shown('[data-slot="background-task-end-line"]'), null, 'nor an end line')
   await ui.act(async () => {
     ui.container.querySelector<HTMLElement>('button[aria-label^="Session details"]')!.click()
