@@ -1236,6 +1236,11 @@ fresh store, so no case needs local `artifacts/` evidence. The deterministic
 aggregate also registers these cases; a pass of this suite
 alone does not imply a global aggregate pass.
 
+`history-nested-resync` and `history-file-pages` also hold a real older read
+with the first retained call or file below the top of the viewport. Both the
+loading state and the inserted page must keep that row within two pixels of
+its initial reading position. The previous page must remain reachable.
+
 Only external provider peers are scripted. Native tests drive actual UI/IPC,
 engine, adapter and SQLite, delay actual requests/responses without changing
 their payload, cause genuine broadcast lag through an acceptance-only receiver

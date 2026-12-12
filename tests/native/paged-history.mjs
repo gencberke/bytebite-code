@@ -634,6 +634,57 @@ export async function historySelection(app) {
   )
 }
 
+/** GEN-107: the visible row above the page boundary must not displace the reader's row below it. */
+async function prependInView(app, command, selector, label) {
+  await gateRead(app, command)
+  try {
+    const before = await app.browser.execute((selector) => {
+      const scroller = document.querySelector('[data-slot="history-scroll"]')
+      const first = scroller.querySelector(selector)
+      const offset = () => first.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      window.__readingRow = first
+      scroller.scrollTop += offset() - 96
+      const start = offset()
+      scroller.dispatchEvent(new Event('scroll'))
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }))
+      return start
+    }, selector)
+    assert.ok(before > 30 && before < 300, 'the page boundary is inside the viewport')
+    await until(() => app.browser.execute(() => window.__historyReadRetry.held > 0), 'older page held')
+    await settledScroll(app)
+    const read = () =>
+      app.browser.execute((selector) => {
+        const scroller = document.querySelector('[data-slot="history-scroll"]')
+        const row = window.__readingRow
+        return {
+          present: row.isConnected,
+          earlier: scroller.querySelector(selector) !== row,
+          offset: row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        }
+      }, selector)
+    const waiting = await read()
+    await app.appearance(label + '-before')
+    await releaseRead(app)
+    await until(async () => (await read()).earlier, 'a preceding row has arrived')
+    await ready(app)
+    await settledScroll(app)
+    const after = await read()
+    app.result[label] = { before, waiting, after }
+    await app.appearance(label + '-after')
+    assert.ok(
+      waiting.present && Math.abs(waiting.offset - before) <= 2,
+      'the loading row preserves the reading position'
+    )
+    assert.ok(after.earlier && after.present, 'earlier rows and the original reader row remain mounted')
+    assert.ok(Math.abs(after.offset - before) <= 2, 'the visible row below the insertion keeps its offset')
+  } finally {
+    await clearRead(app)
+    await app.browser.execute(() => {
+      delete window.__readingRow
+    })
+  }
+}
+
 /** PH2/PH5: resync around an older nested call, keeping its open output viewport. */
 export async function historyNestedResync(app) {
   await app.setup()
@@ -668,11 +719,15 @@ export async function historyNestedResync(app) {
           ),
         part
       )
-    // The open run's top edge stays in view while its older pages arrive below it, so
-    // reaching the top reads the run back to its first call without reader input
-    // (GEN-160). The pages between are released far from view and load again, as a
-    // gap in view, while the reader scrolls down to them.
-    await position(app, 0)
+    // With the previous row held in place each earlier page moves the edge
+    // away again. Continue upward, as the reader does, to reach the first call.
+    await settledScroll(app)
+    await prependInView(app, 'read_turn_items', '[data-slot="tool-line"]', 'earlier-calls')
+    for (let i = 0; i < 5 && !(await shows('0000')); i++) {
+      await position(app, 0)
+      await ready(app)
+      await settledScroll(app)
+    }
     await until(() => shows('0000'), 'the open run read back to its first call', 45000)
     await ready(app)
     const itemReadCount = () =>
@@ -861,17 +916,26 @@ export async function historyFilePages(app) {
       }
     }, selector)
   app.result.filePageNavigation = []
+  // Reach the last file to release at least one page above the reader.
+  for (let i = 0; i < 5; i++) {
+    await settledScroll(app)
+    const range = await fileRange()
+    if (range.last === 279 && range.first > 0) break
+    await position(app, 1e8)
+    await until(async () => {
+      const next = await fileRange()
+      return next.first !== range.first || next.last !== range.last
+    }, 'advance to a later descriptor page')
+    await ready(app)
+  }
+  assert.ok((await fileRange()).first > 0, 'earlier files are nonresident')
+  await prependInView(app, 'read_item_changes', '[data-slot="file-change-card"]', 'earlier-files')
   for (let i = 0; i < 8; i++) {
     await settledScroll(app)
     const range = await fileRange()
     if (range.present) break
     // Following the loaded end may already have reached a later page. Browse
     // back through the real edge rather than assuming the target is ahead.
-    // Going back, the first loaded file is left across the top edge, as it is
-    // while a reader scrolls up through the list: that file is then the reading
-    // anchor and one earlier page arrives above it. With the list's start below
-    // the top edge the anchor is the Item before the list, which stays put while
-    // every earlier page unrolls under it, and the target page is released again.
     assert.ok(Number.isFinite(range.first) && Number.isFinite(range.last), 'actual file range is mounted')
     const direction = range.first > 180 ? -1 : 1
     app.result.filePageNavigation.push({ ...range, direction })
@@ -881,7 +945,7 @@ export async function historyFilePages(app) {
       const target = direction > 0 ? cards.at(-1) : cards[0]
       const box = target.getBoundingClientRect(),
         view = scroller.getBoundingClientRect()
-      scroller.scrollTop += direction > 0 ? box.bottom - view.bottom + 80 : box.top - view.top + box.height / 2
+      scroller.scrollTop += direction > 0 ? box.bottom - view.bottom + 80 : box.top - view.top - 96
       scroller.dispatchEvent(new Event('scroll'))
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {

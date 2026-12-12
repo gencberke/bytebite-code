@@ -74,6 +74,12 @@ records the original implementation plan.
 3. The older Turn is prepended in ordinary conversation order. Preserve the
    current visible message and its viewport offset; do not reset the conversation
    or jump to the bottom. Continuing upward repeats the same interaction.
+   When scrolling up brings a nested page boundary or gap into view within a
+   Turn, keep the first visible entry immediately below that insertion at its
+   viewport offset, including while the loading row appears or disappears.
+   Track further upward movement while the read is pending. Moving away,
+   jumping to latest or navigating to a task releases that position. Other
+   layout changes continue to use the top visible row (GEN-107).
 4. Coalesce repeated edge triggers while a request is pending. On failure, keep
    the visible conversation and show a small retry at the same edge. At the real
    beginning, stop requesting and remove the loading indicator.

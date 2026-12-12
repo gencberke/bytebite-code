@@ -27,6 +27,8 @@ export const HistoryLayout = createContext<
   | {
       settle(): void
       automatic(top: number): boolean
+      /** Hold a visible row while its collection inserts earlier entries above it. */
+      keepEntry(entry: HTMLElement): (() => void) | undefined
       /** Whether the conversation follows its end; any upward move of the reader releases it. */
       following(): boolean
       /** A visible continuation in open live work prevents the loaded end from reclaiming the reader. */

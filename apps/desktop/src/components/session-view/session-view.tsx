@@ -70,6 +70,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const previousGeometry = useRef({ height: 0, client: 0 })
   const automaticTop = useRef<number | undefined>(undefined)
   const anchor = useRef<Anchor | undefined>(undefined)
+  const insertion = useRef<{ entry: HTMLElement; offset: number } | undefined>(undefined)
   /**
    * The Jump to latest whose read is in flight. A scroll or wheel of the reader's ends it, so
    * its read no longer moves the view; until then the viewport reports the intent to follow.
@@ -117,10 +118,38 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       turnOffset: turn.getBoundingClientRect().top - top
     }
   }, [])
+  const keepEntry = useCallback((entry: HTMLElement) => {
+    const element = scroller.current
+    if (!element || jump.current || latestHistory.current?.task || insertion.current) return
+    const viewport = element.getBoundingClientRect()
+    const box = historyEntryBounds(entry)
+    if (box.height <= 0 || box.top < viewport.top || box.top >= viewport.bottom) return
+    // An expanded run's first call can share its id with the group header.
+    const saved = { entry, offset: box.top - viewport.top }
+    insertion.current = saved
+    return () => {
+      if (insertion.current === saved) insertion.current = undefined
+    }
+  }, [])
   const restoreAnchor = useCallback(() => {
     const element = scroller.current,
       saved = anchor.current
-    if (!element || !saved || following.current) return
+    if (!element || following.current) return
+    const held = insertion.current
+    if (held && held.entry.isConnected && !jump.current) {
+      const box = historyEntryBounds(held.entry)
+      if (box.height > 0) {
+        const delta = box.top - element.getBoundingClientRect().top - held.offset
+        if (Math.abs(delta) > 0.5) {
+          element.scrollTop += delta
+          previousTop.current = automaticTop.current = element.scrollTop
+          // Once the read settles, normal top-edge anchoring continues at the new position.
+          rememberAnchor()
+        }
+        return
+      }
+    }
+    if (!saved) return
     const turn = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
       (row) => row.dataset.turnId === saved.turnId
     )
@@ -145,7 +174,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       previousTop.current = element.scrollTop
       automaticTop.current = element.scrollTop
     }
-  }, [])
+  }, [rememberAnchor])
   const reportViewport = useCallback(() => {
     const onViewport = latestHistory.current?.onViewport
     const element = scroller.current
@@ -230,6 +259,11 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       })
       // Anchor restoration already records its offset, independently of follow.
       if (!upward && !downward) return
+      const held = insertion.current
+      if (held) {
+        held.offset += previousTop.current - top
+        if (downward || held.offset >= geometry.client) insertion.current = undefined
+      }
       jump.current = undefined
       automaticTop.current = undefined
       previousTop.current = top
@@ -272,6 +306,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   )
   /** Jump to latest: read the latest Turns when they are not loaded, then follow the end. */
   const jumpToLatest = useCallback(() => {
+    insertion.current = undefined
     const follow = (smooth: boolean) => {
       following.current = true
       anchor.current = undefined
@@ -310,7 +345,11 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     const unprocessedUpward = top < Math.min(previousTop.current, maximum)
     // WebKit may commit layout before delivering a native scroll event. Accept
     // that movement first; a height-change clamp is geometry, not reader input.
-    if (top !== previousTop.current && automaticTop.current !== top && (unchangedGeometry || unprocessedUpward))
+    if (
+      top !== previousTop.current &&
+      automaticTop.current !== top &&
+      (unchangedGeometry || unprocessedUpward || insertion.current)
+    )
       acceptScroll(geometry)
     const overflowed = previousGeometry.current.height - previousGeometry.current.client > 0.5
     if (following.current) scrollToEnd(element, geometry)
@@ -333,6 +372,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const layout = useMemo(
     () => ({
       settle: settleLayout,
+      keepEntry,
       automatic: (top: number) => automaticTop.current === top,
       // Read when used, so nested collections never act on a follow state the reader has left.
       following: () => following.current && !latestHistory.current?.task,
@@ -350,12 +390,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
         }
       }
     }),
-    [settleLayout, awayFromEnd]
+    [settleLayout, keepEntry, awayFromEnd]
   )
   useLayoutEffect(() => {
     const element = scroller.current
     const task = history?.task
-    if (!element || !task || !history.taskReady) return
+    if (!element || !task) return
+    insertion.current = undefined
+    if (!history.taskReady) return
     const row = element.querySelector<HTMLElement>(`[data-background-task-id="${CSS.escape(task.id)}"]`)
     const disclosure = row?.querySelector<HTMLButtonElement>('button[aria-expanded]')
     if (row && disclosure) {
