@@ -1,5 +1,8 @@
 # Roadmap
 
+**After M2:** [Stabilization before M3](#stabilization-before-m3) ·
+[Review by build and issue list](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+
 Scope and delivery dependencies. Tasks and their state are in Linear
 ([tracking](workflows/tracking.md)); [status](status.md) is the short starting
 point, and [plans](plans/README.md) hold technical instructions for substantial
@@ -60,28 +63,88 @@ Check the delivery record and issue before assuming a capability shipped.
 
 ## Stabilization before M3
 
-The owner opened this phase on 2026-12-12
-([D-80](decisions.md#d-80-stabilize-m2-before-starting-m3)). Protect the
-workflows delivered in M2. Keep new M3 capabilities out of this pass.
+**Goal.** A user can leave several Sessions running, return after an
+interruption, see what happened and stay in control of what runs next.
+[D-80](decisions.md#d-80-stabilize-m2-before-starting-m3) sets the scope.
+The order below is proposed. Use the
+[Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+for the work in each step, the build to try and outstanding decisions.
+Start only the assigned batch.
 
-- **Design.** Start discussions from the current app and approved composite.
-  [GEN-310](https://linear.app/gencberke/issue/GEN-310) collects candidate
-  surfaces. Record the chosen direction before replacing an approved revision.
-- **Reliability.** Trace an affected flow across provider, engine, storage and
-  UI. For example, check what happens to a delegated result if delivery is
-  interrupted, or to queued input across Stop. Verify the assembled behavior
-  on the revision that would reach the owner.
-- **Performance.** Reproduce the workload before optimizing. Compare like
-  builds, data and window sizes. Keep first open, reopen, steady updates and
-  memory after close distinct. Retain failed targets and evidence gaps.
+### Delivery sequence
 
-For each assigned outcome use the [existing package](workflows/linear.md)
-and [impact-based checks](testing.md#select-checks-by-change-impact).
-At handoff distinguish integrated fixes, remaining regressions, unverified
-provider paths and owner review. Bring unresolved tradeoffs to the owner
-before moving on to M3. This phase does not schedule the whole backlog.
+1. **Bring the night changes onto one candidate build.** Reconcile the
+   [installed baseline and local branch](status.md#before-resuming) with
+   main, preserving accepted designs. Check conversation navigation,
+   reading position, Stop and Queue, child lists and interrupted delivery
+   together. **Ready for review** when the combined revision is identifiable, its
+   [affected checks](testing.md#select-checks-by-change-impact) pass and
+   the owner can try the changes together. Installation is a separate action.
 
-### Later milestone work in Linear
+2. **Protect work and subscription usage.** Follow input from the UI
+   through storage to the provider and back. Interrupt a handoff before
+   confirmation, restart, then resume. Check Stop against queued messages,
+   background completions, compaction and limit resets. With
+   [bounded scripted peers](testing.md#subscription-usage), separate a retry
+   of one request from fresh self-messages and replies between Sessions.
+   [Independent QA](working-agreement.md#roles-and-delegation) checks
+   critical fixes. **Ready** when each input is accounted for, recovery
+   preserves user control and automatic model work has a known trigger and
+   stopping condition. If no bound exists, take the evidence to the owner
+   before choosing one. Track provider differences on the affected issues.
+
+3. **Measure and improve the slow paths.** Use [matched release builds](testing.md#measuring-performance).
+   Check the [one-frame return from Settings](https://linear.app/gencberke/issue/GEN-225)
+   against 16.7 ms and [WebContent memory](https://linear.app/gencberke/issue/GEN-35)
+   against 1.10× baseline 60 seconds after the last close. For
+   [Usage history](https://linear.app/gencberke/issue/GEN-220), separate
+   first scan, unchanged reread and one growing file. **Ready** with
+   comparable before/after results, any misses identified and exact text,
+   Copy, reading position and report totals preserved.
+
+4. **Audit the app and fixtures together.** Independent Product Design and
+   QA run the [whole-app audit](workflows/ui-review.md#whole-app-audit) on
+   the same candidate. Follow a second Session while the first needs a
+   decision, then return, act and recover. **Ready** with coverage and gaps,
+   paired examples and a recommendation for each material finding. Separate
+   missing provider data, a stale example, a UI defect and a design choice.
+
+5. **Revise the selected journeys.** Group the [design discussion](https://linear.app/gencberke/issue/GEN-310)
+   around finding and restoring work, handling tasks and requests in chat,
+   inspecting results in the side panel, and understanding Usage and Settings.
+   Start where the audit found the greatest cost to users. **Ready for
+   acceptance** after [app and fixture comparisons](workflows/ui-parity.md)
+   and a recheck of the affected path. Bundle changed states for
+   [one current owner review](workflows/tracking.md#keep-reviews-current).
+   Keep earlier decisions for unchanged states.
+
+6. **Verify the final candidate.** On one revision, follow a delegated
+   task through approval to its result. In a second Session, queue a
+   follow-up during Stop, restart and check that it waits for Resume.
+   Recheck affected measurements and any shared navigation
+   or controls changed after the audit. The lead brings independent
+   [Design and QA findings](working-agreement.md#roles-and-delegation)
+   together with a recommendation to fix, defer or proceed for each gap.
+
+### Deciding when to start M3
+
+- **Fix before proceeding.** Lost input or results, unexplained repeat
+  model work, a broken Stop or recovery path, or a regression that prevents
+  an agreed daily journey from completing keeps the affected work open.
+- **Resolve with the owner.** For missed performance targets, unverified
+  provider or device cases and outstanding visual differences, show the
+  consequence and recommend a fix or explicit deferral. Record the decision
+  on the [existing issue](workflows/linear.md). Skipped checks stay unverified.
+  The owner accepts the visible changes and decides whether to enter M3
+  with any remaining limitations.
+- **Keep separate.** Fork, a delegated child's own worktree, sender
+  presentation and pre-expiry compaction were outside the
+  [December 9 release](archive/m2-delivery-2026-12-09.md). Review their
+  priority separately. Testing existing message delivery and compaction
+  remains in scope. New M3 capabilities and unselected redesigns stay out
+  of this pass.
+
+## Later milestone work in Linear
 
 Linear's phase guides link to the delivery packages and their acceptance
 checklists. The owner assigns a package to start it. Unspecified behavior
@@ -89,8 +152,8 @@ follows D-50 and visible work follows approved composites.
 
 - [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
   cover work across Sessions, lifecycle and interruption, attention and archive,
-  provider commands in the composer, and the OpenCode provider. Their order is
-  under [M2 delivery order](#m2-delivery-order).
+  provider commands in the composer, and the OpenCode provider. The original
+  [M2 delivery order](#m2-delivery-order) is preserved for historical links.
 - [M3 packages](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30)
   cover search and import, Session context and outputs, and provider diagnostics.
   Exact Revert and Session-to-Project move remain unscheduled under D-41.
