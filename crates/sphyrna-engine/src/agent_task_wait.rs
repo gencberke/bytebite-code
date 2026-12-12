@@ -5,9 +5,8 @@
 //! child asks something this caller was not told of yet, or at its deadline,
 //! capped at the caller's provider's call length as `wait` is (D-72); the
 //! agent calls it again while work runs. A waiting `delegate` holds its call
-//! the same way on its one task (`delegate_wait`). An ended result it
-//! returns is acknowledged as a `task_status` read is, so no delivery Turn
-//! repeats it; a result nobody read still comes as a queued message. Between
+//! the same way on its one task (`delegate_wait`). Results remain replayable
+//! until the agent confirms receipt or reads them by task id. Between
 //! its reads it holds an event subscription and a timer, never the engine
 //! lock; the caller's Stop, its Turn ending or a dropped connection ends it
 //! with nothing acknowledged. While it is open, no result it covers is
@@ -35,6 +34,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 /// What the agent does next while a watched task runs.
 const NEXT: &str = "Call task_wait again to keep waiting, or end your Turn: a result you have not read comes to you as a message.";
+
+const CONFIRM: &str = "Call task_wait with acknowledge alone, listing the task IDs of received queued or pending results. Unconfirmed results replay.";
 
 /// What a waiting `delegate` tells the agent when its cap came first.
 const DELEGATE_RUNNING: &str = "It still runs: go on with other work and its result will reach you in this Turn, or call task_wait.";
@@ -216,19 +217,60 @@ impl Engine {
     ) -> Result<AgentTaskWait, AgentCallFailure> {
         let started = tokio::time::Instant::now();
         check_timeout(call.timeout_seconds)?;
+        if let Some(ids) = call.acknowledge {
+            if ids.is_empty()
+                || ids.len() > AGENT_WAITED_TASKS
+                || call.task_ids.is_some()
+                || call.timeout_seconds.is_some()
+                || call.all
+            {
+                return Err(invalid(format!(
+                    "Use acknowledge alone with 1 to {AGENT_WAITED_TASKS} received task IDs."
+                )));
+            }
+            return self
+                .locked(credential, move |engine, state, scope| {
+                    working_turn(state, &scope.session_id)?;
+                    let mut tasks = vec![];
+                    for id in ids {
+                        let task = engine.owned_task(state, scope, &id)?;
+                        if !state
+                            .runtime_turn(&scope.session_id)
+                            .is_some_and(|turn| turn.offered_results.contains(&id))
+                            && task.delivery != delegated_tasks::DeliveryState::Acknowledged
+                        {
+                            return Err(invalid(
+                                "Confirm only results returned by a wait in this Turn.",
+                            ));
+                        }
+                        if !tasks.iter().any(|known: &DelegatedTask| known.id == id) {
+                            tasks.push(task);
+                        }
+                    }
+                    engine.confirm_tasks(state, scope, &mut tasks)?;
+                    Ok(AgentTaskWait {
+                        tasks: vec![],
+                        timed_out: false,
+                        running: 0,
+                        unread: 0,
+                        next: None,
+                    })
+                })
+                .await;
+        }
         let ids = match call.task_ids {
             None => None,
             Some(ids) => {
+                if ids.is_empty() || ids.len() > AGENT_WAITED_TASKS {
+                    return Err(invalid(format!(
+                        "Name 1 to {AGENT_WAITED_TASKS} task_ids, or leave them out to wait for all of yours."
+                    )));
+                }
                 let mut unique: Vec<String> = Vec::with_capacity(ids.len());
                 for id in ids {
                     if !unique.contains(&id) {
                         unique.push(id);
                     }
-                }
-                if unique.is_empty() || unique.len() > AGENT_WAITED_TASKS {
-                    return Err(invalid(format!(
-                        "Name 1 to {AGENT_WAITED_TASKS} task_ids, or leave them out to wait for all of yours."
-                    )));
                 }
                 Some(unique)
             }
@@ -244,7 +286,7 @@ impl Engine {
 
     /// A waiting `delegate`: hold the call on its one task as `task_wait`
     /// does from `started`, the call's start. The task's ended state and
-    /// result return in the reply, acknowledged; a Request its child asks
+    /// result return in the reply, awaiting confirmation; a Request its child asks
     /// first returns as `task_wait` reports it; at the cap the task still
     /// runs and its result comes later as any unread one does.
     pub(super) async fn delegate_wait(
@@ -275,7 +317,7 @@ impl Engine {
         reply.next = match &task {
             // Left out of a read only while its result is being pushed.
             None if waited.running == 0 => Some(PUSHING.into()),
-            Some(task) if ended(task) => None,
+            Some(task) if ended(task) => waited.next,
             Some(task) if !task.requests.is_empty() => Some(DELEGATE_ASKS.into()),
             _ => Some(DELEGATE_RUNNING.into()),
         };
@@ -341,9 +383,8 @@ impl Engine {
 
     /// One read under the lock: nothing while the watched tasks all run
     /// with nothing new to tell (with `all`, while any runs and none asks),
-    /// unless `last`; otherwise the reply, whose ended results are
-    /// acknowledged and whose Requests are reported, in this same hold of
-    /// the lock.
+    /// unless `last`. Building a reply cannot acknowledge it, even if
+    /// the caller disconnects while this blocking read finishes.
     fn task_wait_read(
         &self,
         state: &mut State,
@@ -420,13 +461,26 @@ impl Engine {
         let mut room = AGENT_RESULT_BYTES
             .saturating_sub(encoded_size(&reply))
             .saturating_sub(RESULT_SLACK);
-        // Ended results first: returning one is its delivery.
+        // Reserve room for the receipt instructions before fitting results.
+        if !ended.is_empty() {
+            room = room.saturating_sub(CONFIRM.len() + 16);
+        }
+        let mut offered = vec![];
         for task in ended {
-            if !reply.tasks.is_empty() && room < RESULT_ROOM {
+            if reply.tasks.len() >= AGENT_WAITED_TASKS
+                || (!reply.tasks.is_empty() && room < RESULT_ROOM)
+            {
                 reply.unread += 1;
                 continue;
             }
             let entry = self.task_reply(state, scope, task, room, &reported, None)?;
+            if matches!(
+                entry.delivery,
+                sphyrna_contracts::agent_calls::AgentTaskDelivery::Pending
+                    | sphyrna_contracts::agent_calls::AgentTaskDelivery::Queued
+            ) {
+                offered.push(entry.task_id.clone());
+            }
             room = room.saturating_sub(encoded_size(&entry) + 1);
             reply.tasks.push(entry);
         }
@@ -447,6 +501,13 @@ impl Engine {
                     .map(|request| request.request_id.clone()),
             );
             reply.tasks.push(entry);
+        }
+        if !offered.is_empty() {
+            let turn = state
+                .runtime_turn_mut(&scope.session_id)
+                .ok_or_else(caller_not_active)?;
+            turn.offered_results.extend(offered);
+            reply.next = Some(CONFIRM.into());
         }
         if !told.is_empty() {
             report_requests(state, &scope.session_id, told);

@@ -135,6 +135,9 @@ struct Runtime {
 }
 
 struct RuntimeTurn {
+    /// Results offered to this Turn by a wait remain replayable until its
+    /// caller confirms receipt. Do not race them with a push.
+    offered_results: std::collections::HashSet<String>,
     controls: mpsc::UnboundedSender<ProviderControl>,
     id: String,
     final_usage: Option<TurnUsage>,

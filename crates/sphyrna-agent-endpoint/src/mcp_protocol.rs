@@ -322,10 +322,11 @@ fn tools() -> Value {
         },
         {
             "name": "task_wait",
-            "description": "Wait for tasks you delegated (default: all running or unread) until one ends (all: true, every one) or a child asks. Returns ended results, which are then not sent as messages, and new Requests for task_answer. On timed_out call again.",
+            "description": "Wait for tasks you delegated (default: all running or unread) until one ends (all: true, every one) or a child asks. Returns ended results and new Requests for task_answer. Confirm received results by calling task_wait with acknowledge alone (their task IDs). Otherwise they replay. On timed_out call again.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "acknowledge": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": AGENT_WAITED_TASKS },
                     "task_ids": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": AGENT_WAITED_TASKS },
                     "timeout_seconds": timeout,
                     "all": { "type": "boolean" },

@@ -985,6 +985,13 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         )
         .await;
     assert_eq!(reply.unwrap()["result"].get("isError"), None);
+    let (_, _, reply) = running
+        .rpc(
+            FIRST,
+            tool_call(1, "task_wait", json!({"acknowledge": ["k"]})),
+        )
+        .await;
+    assert_eq!(reply.unwrap()["result"].get("isError"), None);
     for (name, arguments) in [
         ("read_session", json!({})),
         ("read_session", json!({"session_id": "s", "extra": true})),
@@ -1019,7 +1026,7 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
         );
     }
     let calls = running.handler.calls.lock().unwrap().clone();
-    assert_eq!(calls.len(), 8, "{calls:?}");
+    assert_eq!(calls.len(), 9, "{calls:?}");
     assert!(matches!(
         &calls[0],
         AgentCall::ReadSession(read) if read.session_id == "s"
@@ -1065,8 +1072,18 @@ async fn tool_arguments_reach_the_handler_and_unfit_ones_are_refused_before_it()
             && answer.decision == Some(AgentDecision::Deny) && answer.answers.is_none()
     ));
     assert_eq!(
+        calls[8],
+        AgentCall::TaskWait(TaskWaitCall {
+            acknowledge: Some(vec!["k".into()]),
+            task_ids: None,
+            timeout_seconds: None,
+            all: false,
+        })
+    );
+    assert_eq!(
         calls[7],
         AgentCall::TaskWait(TaskWaitCall {
+            acknowledge: None,
             task_ids: Some(vec!["k".into()]),
             timeout_seconds: Some(5),
             all: true,

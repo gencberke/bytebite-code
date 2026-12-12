@@ -503,6 +503,12 @@ impl ProviderRuntime for Connection {
                 }
             }
         }
+        if request.text == "large result" {
+            let _ = events.send(ProviderEvent::TextCompleted {
+                text: "x".repeat(15_998),
+            });
+            return Ok(Some(Outcome::Completed.into()));
+        }
         if request.text.starts_with(FAIL) {
             let _ = events.send(ProviderEvent::TextCompleted {
                 text: "partial work".into(),

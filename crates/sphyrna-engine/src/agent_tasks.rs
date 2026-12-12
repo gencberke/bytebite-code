@@ -59,25 +59,42 @@ impl Engine {
         scope: &CallerScope,
         task_id: &str,
     ) -> Result<AgentTask, AgentCallFailure> {
-        let task = self.owned_task(state, scope, task_id)?;
+        let mut task = self.owned_task(state, scope, task_id)?;
+        self.confirm_tasks(state, scope, std::slice::from_mut(&mut task))?;
         let next =
             (task.state == TaskState::Running).then(|| super::agent_delegate::NEXT.to_string());
-        self.task_reply(
+        let mut reply = self.task_reply(
             state,
             scope,
             task,
             AGENT_RESULT_BYTES,
             &HashSet::new(),
             next,
-        )
+        )?;
+        if reply.result_truncated {
+            reply.next =
+                Some("Use read_session with session_id for the child's full reply.".into());
+        }
+        Ok(reply)
     }
 
-    /// One task as `task_status` and `task_wait` report it, within `room`
-    /// bytes, with its open Requests but those `shown` names. A settled
-    /// result whose delivery has not started is acknowledged in the same
-    /// hold of the lock: returning it is its delivery. A result being
-    /// pushed into the caller's Turn is neither returned nor acknowledged,
-    /// so one Turn never holds it twice.
+    pub(super) fn confirm_tasks(
+        &self,
+        state: &mut State,
+        scope: &CallerScope,
+        tasks: &mut [DelegatedTask],
+    ) -> Result<(), AgentCallFailure> {
+        match self.acknowledge_deliveries(state, &scope.session_id, tasks) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(endpoint_error()),
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                Err(endpoint_error())
+            }
+        }
+    }
+
+    /// Build a bounded reply without changing delivery state.
     pub(super) fn task_reply(
         &self,
         state: &mut State,
@@ -88,17 +105,6 @@ impl Engine {
         next: Option<String>,
     ) -> Result<AgentTask, AgentCallFailure> {
         let pushing = delegated_tasks::being_pushed(state, &task);
-        let task = match pushing {
-            true => task,
-            false => match self.acknowledge_delivery(state, task) {
-                Ok(Some(task)) => task,
-                Ok(None) => return Err(endpoint_error()),
-                Err(error) => {
-                    self.fail_storage_read(state, &error);
-                    return Err(endpoint_error());
-                }
-            },
-        };
         // A Request whose answer is submitting is not the caller's to
         // answer: it counts neither for `waiting` nor in `open_requests`,
         // as `requests` leaves it out (sixth outside review).
@@ -155,6 +161,16 @@ impl Engine {
             let (text, truncated) = cut(result, usize::MAX, room);
             reply.result = Some(text);
             reply.result_truncated = truncated || task.result_truncated;
+            if reply.result_truncated {
+                reply.next = Some(
+                    if task.result_truncated {
+                        "Use read_session with session_id for the child's full reply."
+                    } else {
+                        "Use task_status with task_id for this result alone."
+                    }
+                    .into(),
+                );
+            }
         }
         Ok(reply)
     }

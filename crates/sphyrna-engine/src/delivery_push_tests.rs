@@ -95,6 +95,7 @@ impl Fixture {
         seconds: u32,
     ) -> AgentTaskWait {
         let call = AgentCall::TaskWait(TaskWaitCall {
+            acknowledge: None,
             task_ids,
             timeout_seconds: Some(seconds),
             all: false,
@@ -277,8 +278,12 @@ async fn an_open_task_wait_covering_the_task_returns_it_instead_of_a_push() {
     assert_eq!(waited.tasks.len(), 1);
     assert_eq!(
         (waited.tasks[0].result.as_deref(), waited.tasks[0].delivery),
-        (Some("reply to hold:child"), AgentTaskDelivery::Acknowledged)
+        (Some("reply to hold:child"), AgentTaskDelivery::Queued)
     );
+    fixture
+        .confirm_wait(&token, vec![waited.tasks[0].task_id.clone()])
+        .await
+        .unwrap();
     // The wait's end offers the Turn nothing more.
     until(|| {
         !fixture
@@ -854,7 +859,11 @@ async fn a_waiting_delegate_returns_the_result_and_nothing_delivers_it_again() {
         fixture.script.release("hold:child");
     });
     let reply = reply.unwrap();
-    assert_eq!(reply.next, None);
+    assert!(reply.next.as_ref().unwrap().contains("acknowledge"));
+    fixture
+        .confirm_wait(&token, vec![reply.task_id.clone()])
+        .await
+        .unwrap();
     let task = reply.task.clone().expect("the ended task");
     assert_eq!(
         (
@@ -867,7 +876,7 @@ async fn a_waiting_delegate_returns_the_result_and_nothing_delivers_it_again() {
             reply.task_id.as_str(),
             AgentTaskStatus::Completed,
             Some("reply to hold:child"),
-            AgentTaskDelivery::Acknowledged
+            AgentTaskDelivery::Queued
         )
     );
     assert_eq!(

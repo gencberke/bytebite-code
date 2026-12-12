@@ -49,6 +49,9 @@ pub const AGENT_WAITED_TASKS: usize = AGENT_RUNNING_TASKS as usize;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskWaitCall {
+    /// Confirm results received from a wait. Used alone, returns immediately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledge: Option<Vec<String>>,
     #[serde(default)]
     pub task_ids: Option<Vec<String>>,
     /// Above the caller's cap, the cap.
@@ -630,7 +633,7 @@ pub struct AgentTaskCancel {
 }
 
 /// `task_wait`: the watched tasks once one ended or its child asks, or at
-/// the deadline. Ended ones carry their outcome, which this reply delivers;
+/// the deadline. Ended results stay replayable until explicitly acknowledged;
 /// asking ones the Requests this caller was not shown before.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentTaskWait {

@@ -177,6 +177,7 @@ impl Engine {
         let turn = RuntimeTurn {
             id: id.clone(),
             controls,
+            offered_results: Default::default(),
             final_usage: None,
             started: false,
         };

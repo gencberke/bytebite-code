@@ -21,6 +21,25 @@ fn titled(brief: &str, title: &str) -> DelegateCall {
 }
 
 impl Fixture {
+    pub(super) async fn confirm_wait(
+        &self,
+        token: &str,
+        ids: Vec<String>,
+    ) -> Result<(), AgentCallFailure> {
+        let call = AgentCall::TaskWait(TaskWaitCall {
+            acknowledge: Some(ids),
+            task_ids: None,
+            timeout_seconds: None,
+            all: false,
+        });
+        match self.call(token, call).await? {
+            Some(AgentReply::TaskWait(reply)) if reply.tasks.is_empty() && !reply.timed_out => {
+                Ok(())
+            }
+            other => panic!("unexpected answer {other:?}"),
+        }
+    }
+
     async fn task_wait(
         &self,
         token: &str,
@@ -38,6 +57,7 @@ impl Fixture {
         all: bool,
     ) -> Result<AgentTaskWait, AgentCallFailure> {
         let call = AgentCall::TaskWait(TaskWaitCall {
+            acknowledge: None,
             task_ids,
             timeout_seconds: Some(seconds),
             all,
@@ -107,9 +127,14 @@ async fn a_result_returned_by_task_wait_is_not_delivered_again() {
     });
     let waited = waited.unwrap();
     assert_eq!(
-        (waited.timed_out, waited.running, waited.unread, waited.next),
-        (false, 0, 0, None)
+        (waited.timed_out, waited.running, waited.unread),
+        (false, 0, 0)
     );
+    assert!(waited.next.unwrap().contains("acknowledge"));
+    fixture
+        .confirm_wait(&token, vec![task.task_id.clone()])
+        .await
+        .unwrap();
     let ended = &waited.tasks[..];
     assert_eq!(ended.len(), 1);
     assert_eq!(
@@ -123,7 +148,7 @@ async fn a_result_returned_by_task_wait_is_not_delivered_again() {
             task.task_id.as_str(),
             AgentTaskStatus::Completed,
             Some("reply to hold:child"),
-            AgentTaskDelivery::Acknowledged
+            AgentTaskDelivery::Queued
         )
     );
     let stored = &fixture.tasks(&parent)[0];
@@ -175,6 +200,10 @@ async fn task_wait_returns_each_result_once_and_counts_what_still_runs() {
         (second.task_id.as_str(), AgentTaskStatus::Running)
     );
 
+    fixture
+        .confirm_wait(&token, vec![first.task_id.clone()])
+        .await
+        .unwrap();
     let (other, ()) = tokio::join!(fixture.task_wait(&token, None, 10), async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         fixture.script.release("hold:b");
@@ -190,6 +219,10 @@ async fn task_wait_returns_each_result_once_and_counts_what_still_runs() {
         (second.task_id.as_str(), Some("reply to hold:b"))
     );
 
+    fixture
+        .confirm_wait(&token, vec![second.task_id.clone()])
+        .await
+        .unwrap();
     // Nothing left to wait for: at once, nothing timed out.
     let none = fixture.task_wait(&token, None, 10).await.unwrap();
     assert_eq!(
@@ -293,6 +326,10 @@ async fn a_childs_question_ends_task_wait_and_its_answer_drops_the_notice() {
 
     let ended = fixture.task_wait(&token, None, 10).await.unwrap();
     assert_eq!(ended.tasks[0].result.as_deref(), Some("tested engine"));
+    fixture
+        .confirm_wait(&token, vec![ended.tasks[0].task_id.clone()])
+        .await
+        .unwrap();
     assert_eq!(fixture.tasks(&parent)[0].state, TaskState::Completed);
     fixture.ends_with_nothing_owed(&parent).await;
 }
@@ -316,7 +353,8 @@ async fn an_unanswered_question_keeps_its_notice_and_is_reported_once_per_turn()
     assert_eq!(asked.tasks[0].requests.len(), 1);
 
     fixture.script.release("hold:parent");
-    until(|| fixture.messages_from_children().len() == 1).await;
+    until(|| fixture.messages_from_children().len() == 1 && fixture.queued_in(&parent).is_empty())
+        .await;
     let notice = fixture.messages_from_children().remove(0);
     assert!(notice.starts_with(NOTICE), "{notice}");
     let notice_token = fixture.script.token(&notice);
@@ -349,7 +387,8 @@ async fn a_request_its_notice_told_is_not_reported_again_in_that_turn() {
         .unwrap();
     until(|| !fixture.queued_in(&parent).is_empty()).await;
     fixture.script.release("hold:parent");
-    until(|| fixture.messages_from_children().len() == 1).await;
+    until(|| fixture.messages_from_children().len() == 1 && fixture.queued_in(&parent).is_empty())
+        .await;
     let notice = fixture.messages_from_children().remove(0);
     let waited = fixture
         .task_wait(&fixture.script.token(&notice), None, 1)
@@ -450,16 +489,20 @@ async fn task_wait_for_all_returns_once_the_last_ends_with_every_result() {
         (
             first.task_id.clone(),
             Some("reply to hold:a".to_string()),
-            AgentTaskDelivery::Acknowledged,
+            AgentTaskDelivery::Queued,
         ),
         (
             second.task_id.clone(),
             Some("reply to hold:b".to_string()),
-            AgentTaskDelivery::Acknowledged,
+            AgentTaskDelivery::Queued,
         ),
     ];
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(results, expected);
+    fixture
+        .confirm_wait(&token, vec![first.task_id, second.task_id])
+        .await
+        .unwrap();
     fixture.ends_with_nothing_owed(&parent).await;
 }
 
@@ -511,6 +554,10 @@ async fn a_childs_question_ends_a_waiting_delegate() {
     );
     let ended = fixture.task_wait(&token, None, 10).await.unwrap();
     assert_eq!(ended.tasks[0].result.as_deref(), Some("tested engine"));
+    fixture
+        .confirm_wait(&token, vec![ended.tasks[0].task_id.clone()])
+        .await
+        .unwrap();
     fixture.ends_with_nothing_owed(&parent).await;
 }
 
@@ -532,6 +579,10 @@ async fn a_message_to_ones_own_settled_child_starts_a_new_task_on_it() {
         Some("reply to first brief")
     );
 
+    fixture
+        .confirm_wait(&token, vec![first.task_id.clone()])
+        .await
+        .unwrap();
     let sent = fixture
         .send(&token, send_call(&first.session_id, "hold:second", None))
         .await
@@ -594,6 +645,7 @@ async fn a_message_to_ones_own_settled_child_starts_a_new_task_on_it() {
         )
     );
 
+    fixture.confirm_wait(&token, vec![second]).await.unwrap();
     // A Session the caller started but did not delegate to takes a message
     // as ordinary work.
     let other = fixture.start("other");
@@ -643,5 +695,75 @@ async fn a_task_ends_with_the_reply_to_what_its_parent_queued_behind_it() {
         (AgentTaskStatus::Completed, Some("reply to and this"))
     );
     assert_eq!(fixture.tasks(&parent).len(), 1);
+    fixture
+        .confirm_wait(&token, vec![waited.tasks[0].task_id.clone()])
+        .await
+        .unwrap();
     fixture.ends_with_nothing_owed(&parent).await;
+}
+
+/// Losing all reply bytes after the worker finished is the worst disconnect:
+/// the caller still has neither a result nor a task id for an explicit lookup.
+#[tokio::test]
+async fn a_lost_wait_reply_can_be_replayed_without_a_task_id() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("immediate", "Child"))
+        .await
+        .unwrap();
+    drop(fixture.task_wait(&token, None, 10).await.unwrap());
+    let replay = fixture.task_wait(&token, None, 1).await.unwrap();
+    assert_eq!(replay.tasks.len(), 1);
+    assert_eq!(
+        replay.tasks[0].result.as_deref(),
+        Some("reply to immediate")
+    );
+    assert_eq!(fixture.tasks(&parent)[0].delivery, DeliveryState::Queued);
+    let id = replay.tasks[0].task_id.clone();
+    assert!(
+        fixture
+            .confirm_wait(&token, vec![id.clone(), "unknown".into()])
+            .await
+            .is_err()
+    );
+    assert_eq!(fixture.tasks(&parent)[0].delivery, DeliveryState::Queued);
+    for _ in 0..2 {
+        fixture
+            .confirm_wait(&token, vec![id.clone()])
+            .await
+            .unwrap();
+    }
+    assert!(
+        fixture
+            .task_wait(&token, None, 1)
+            .await
+            .unwrap()
+            .tasks
+            .is_empty()
+    );
+    assert_eq!(
+        fixture.tasks(&parent)[0].delivery,
+        DeliveryState::Acknowledged
+    );
+}
+
+#[tokio::test]
+async fn a_wait_excerpt_names_the_lookup_and_stays_within_the_reply_limit() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("large result", "Child"))
+        .await
+        .unwrap();
+    let reply = fixture.task_wait(&token, None, 10).await.unwrap();
+    assert!(serde_json::to_vec(&reply).unwrap().len() <= AGENT_RESULT_BYTES);
+    let result = &reply.tasks[0];
+    assert!(result.result_truncated);
+    assert!(result.next.as_deref().unwrap().contains("task_status"));
+    let lookup = fixture.task_status(&token, &result.task_id).await.unwrap();
+    assert!(serde_json::to_vec(&lookup).unwrap().len() <= AGENT_RESULT_BYTES);
+    if lookup.result_truncated {
+        assert!(lookup.next.unwrap().contains("read_session"));
+    }
 }

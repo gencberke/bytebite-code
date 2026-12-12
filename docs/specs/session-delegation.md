@@ -267,7 +267,7 @@ for a task, and `next` follows what happened:
 
 | The wait ended because | `task` | `next` |
 | --- | --- | --- |
-| The child ended | Its ended state and result, acknowledged as read: nothing is pushed and no delivery Turn repeats it | Absent |
+| The child ended | Its ended state and result, replayable until acknowledged | Confirm the received result through `task_wait` |
 | The child asked | The task with its Request, reported as `task_wait` reports it | "Answer its Request with task_answer, then call task_wait for its result." |
 | The call length passed | Absent | "It still runs: go on with other work and its result will reach you in this Turn, or call task_wait." |
 
@@ -682,11 +682,12 @@ within each provider's tool-call limit, as `wait` is.
 
 | Input | Rule |
 | --- | --- |
+| `acknowledge` | Used alone with 1 to 8 task IDs returned by a wait in this Turn. Confirm the batch atomically and return immediately with an empty task list. A retry is harmless. |
 | `task_ids` | Optional, 1 to 8 tasks the caller delegated (`task_not_found` for any other); default: each of its tasks still running or whose result has not been delivered, acknowledged or disposed. |
 | `timeout_seconds` | Optional, at least 1; default and upper bound are the caller's [call length](#limits), and a larger value is clamped to it (D-79). |
 | `all` | Optional boolean. `true` returns only when every watched task has ended, so several children cost one wait, not one per child. |
 
-Output: `tasks`, each as `task_status` reports it but without `next`;
+Output: `tasks`, with lookup guidance on truncated results and confirmation instructions in the outer `next` when delivery is owed;
 `timed_out`; `running`, the watched tasks still running; `unread`, ended
 results that did not fit (absent when none); and while any runs, `next`:
 call `task_wait` again or end the Turn, a result not read then coming as a
@@ -702,18 +703,21 @@ Rules:
   on and the agent calls again. With `all`, results that ended meanwhile
   stay unread and unpushed while the wait is open; at the deadline the
   reply carries those that ended.
-- **An ended result returned is delivered.** It is acknowledged as a
-  `task_status` read is, in the same hold of the lock: it leaves a
-  delivery entry that has not started, an entry left empty leaves the
-  queue, and no delivery Turn repeats it. Ended results come first in the
-  reply; one past the first that would get less than 4 KiB of the 16 KiB
-  stays unread, counted in `unread`, and the next call returns it at once.
+- **A reply may be lost.** Building a wait reply (including a waiting
+  `delegate`) leaves results owed. Default waits replay them even if the
+  caller lost every task ID. While the Turn runs, a result already offered
+  in a wait is held back from a push. Confirm received results with
+  `task_wait` and `acknowledge`, or look up an individual result with
+  `task_status`. Otherwise queued delivery remains available after the Turn.
+  Each reply offers at most eight ended results, with at least 4 KiB of
+  room required for each after the first. Confirm the current batch before
+  reading the remaining `unread` results.
 - **A Request is reported once.** A running task's entry lists only the
   Requests its caller's agent was not yet told of, with what `task_status`
   lists for each, so the agent can call `task_answer`; `open_requests`
   still counts them all. A Request counts as told once a `task_wait` reply
   listed it or once its [notice](#telling-the-parents-agent-its-child-asks)
-  started a Turn of the parent. A Request listed and answered drops its
+  received confirmation in the parent Turn. A Request listed and answered drops its
   queued notice, as any answer does; one listed and left unanswered keeps
   its notice, since the agent may end its Turn without answering. A
   Request a wait listed is not pushed into that Session's Turn as well,
@@ -815,7 +819,7 @@ When a task settles, its outcome goes to the parent's agent once:
 
 1. **Read in the Turn.** The primary path (owner, 2026-12-08): the parent's
    agent waits for its task with [`task_wait`](#taskwait) in its working
-   Turn and gets the result there, or reads it through `task_status`; the
+   Turn and confirms receipt there, or reads it through `task_status`; the
    delivery is acknowledged and nothing else happens.
 2. **Pushed** (D-79; built in the engine, and taken by all four
    providers). If the parent's Turn is working and accepts steering, the
@@ -913,7 +917,7 @@ where the rules above leave a detail open:
   is admitted and queues the delivery held. An unexpected restart is
   treated the same way: recovery interrupts the Turn saved working and
   settles the task (owner's answer 6; held by a test of the crash path).
-- **Acknowledged** (slice 6): `task_status` or `task_wait` returning a
+- **Acknowledged** (slice 6): `task_status` or explicit `task_wait` confirmation of a
   settled task whose delivery is pending or queued commits it acknowledged with its entry
   changed: the task leaves the entry, whose visible text then names the
   rest, and an entry left with none leaves the queue, in one commit. The

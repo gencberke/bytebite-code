@@ -1079,6 +1079,13 @@ impl Engine {
         let entry_id = match summary.queue.entries.iter_mut().find(|entry| {
             entry.delegated_task_ids.is_some()
                 && pushing.as_ref() != Some(&entry.id)
+                && !state.runtime_turn(&summary.id).is_some_and(|turn| {
+                    entry
+                        .delegated_task_ids
+                        .iter()
+                        .flatten()
+                        .any(|id| turn.offered_results.contains(id))
+                })
                 && entry.possible_repeat != Some(true)
         }) {
             // Results that settle before the entry starts ride in it.
@@ -1169,73 +1176,83 @@ impl Engine {
         )))
     }
 
-    /// The parent's agent read this settled task's result itself
-    /// (`task_status`): its delivery ends acknowledged, and a delivery
-    /// entry not started yet no longer carries it; an entry left empty
-    /// leaves the queue (T3 `task_status`: "Reading it marks it
-    /// delivered"). A delivery already delivered or disposed stays so.
-    /// `None` when the write failed, which the commit has already reported.
-    pub(super) fn acknowledge_delivery(
+    /// Acknowledge a status lookup or a batch explicitly confirmed by one
+    /// parent. Rebuild each affected label once and commit the batch atomically.
+    pub(super) fn acknowledge_deliveries(
         &self,
         state: &mut State,
-        mut task: DelegatedTask,
-    ) -> Result<Option<DelegatedTask>, String> {
-        if task.state == TaskState::Running
-            || !matches!(
-                task.delivery,
-                DeliveryState::Pending | DeliveryState::Queued
-            )
-        {
-            return Ok(Some(task));
+        parent: &str,
+        tasks: &mut [DelegatedTask],
+    ) -> Result<bool, String> {
+        let mut records = AgentRecords {
+            request: None,
+            tasks: vec![],
+        };
+        for task in tasks {
+            if task.state != TaskState::Running
+                && matches!(
+                    task.delivery,
+                    DeliveryState::Pending | DeliveryState::Queued
+                )
+                && !being_pushed(state, task)
+            {
+                task.delivery = DeliveryState::Acknowledged;
+                task.delivery_entry_id = None;
+                records.tasks.push(task.clone());
+            }
+        }
+        if records.tasks.is_empty() {
+            return Ok(true);
+        }
+        let connection = &state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .connection;
+        let mut summary = state
+            .sessions
+            .get(parent)
+            .ok_or("Session not found")?
+            .summary
+            .clone();
+        let mut changed = false;
+        for entry in &mut summary.queue.entries {
+            let Some(ids) = &mut entry.delegated_task_ids else {
+                continue;
+            };
+            let before = ids.len();
+            ids.retain(|id| !records.tasks.iter().any(|task| &task.id == id));
+            if ids.len() == before {
+                continue;
+            }
+            changed = true;
+            if !ids.is_empty() {
+                let mut titles = vec![];
+                for id in ids {
+                    if let Some(other) = by_id(connection, id)? {
+                        titles.push(other.title);
+                    }
+                }
+                entry.text = notice(&titles);
+            }
         }
         let mut changes = vec![];
         let mut kick = false;
-        if let (DeliveryState::Queued, Some(entry_id)) = (task.delivery, &task.delivery_entry_id)
-            && let Some(session) = state.sessions.get(&task.parent_session_id)
-        {
-            let connection = &state
-                .store
-                .as_ref()
-                .ok_or("History is unavailable")?
-                .connection;
-            let mut summary = session.summary.clone();
-            if let Some(index) = summary
+        if changed {
+            summary
                 .queue
                 .entries
-                .iter()
-                .position(|entry| &entry.id == entry_id)
-            {
-                let entry = &mut summary.queue.entries[index];
-                let task_ids = entry.delegated_task_ids.get_or_insert_default();
-                task_ids.retain(|id| id != &task.id);
-                if task_ids.is_empty() {
-                    summary.queue.entries.remove(index);
-                } else {
-                    let mut titles = vec![];
-                    for task_id in task_ids.iter() {
-                        if let Some(other) = by_id(connection, task_id)? {
-                            titles.push(other.title);
-                        }
-                    }
-                    entry.text = notice(&titles);
-                }
-                kick = !summary.queue.paused && !summary.queue.entries.is_empty();
-                changes.push(EntityUpdate::SessionChanged { session: summary });
-            }
+                .retain(|entry| !entry.delegated_task_ids.as_ref().is_some_and(Vec::is_empty));
+            kick = !summary.queue.paused && !summary.queue.entries.is_empty();
+            changes.push(EntityUpdate::SessionChanged { session: summary });
         }
-        task.delivery = DeliveryState::Acknowledged;
-        task.delivery_entry_id = None;
-        let records = AgentRecords {
-            request: None,
-            tasks: vec![task.clone()],
-        };
         if !self.transition_recording(state, changes, None, true, Some(&records)) {
-            return Ok(None);
+            return Ok(false);
         }
         if kick {
-            self.schedule_queue(state, task.parent_session_id.clone());
+            self.schedule_queue(state, parent.into());
         }
-        Ok(Some(task))
+        Ok(true)
     }
 
     /// A Stop of `parent`'s working Turn reaches every task it delegated

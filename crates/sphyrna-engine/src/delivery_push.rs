@@ -214,6 +214,11 @@ impl Engine {
             }
             let pushable = match (&entry.delegated_task_ids, &entry.child_request_id) {
                 (Some(task_ids), _) => {
+                    if state.runtime_turn(parent).is_some_and(|turn| {
+                        task_ids.iter().any(|id| turn.offered_results.contains(id))
+                    }) {
+                        continue;
+                    }
                     delegated_tasks::queued_in(state, &entry.id, task_ids).map(|tasks| {
                         (!tasks.is_empty()).then(|| Pushable::Results {
                             entry_id: entry.id.clone(),

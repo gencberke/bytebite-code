@@ -252,6 +252,7 @@ impl Engine {
         runtime.turn = Some(RuntimeTurn {
             controls,
             id: turn_id.clone(),
+            offered_results: Default::default(),
             final_usage: None,
             started: true,
         });

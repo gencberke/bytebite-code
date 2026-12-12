@@ -29,3 +29,10 @@ without Quit, reopening on the same store, quota resume and notice retry.
 Ordinary parent Stop still disposes unstarted results. A refused push and
 a completed delivery still settle once. The optional queue field carries
 the attempt across restart without rewriting older histories.
+
+Discarding a completed wait reply returned zero tasks on retry before
+the fix. A default retry now sees the result without an ID, a mixed invalid
+batch acknowledges nothing, and repeating a confirmation is harmless.
+The wait, push and lookup checks (17) and endpoint suite (21) passed.
+Transport disconnect and discarded engine reply were tested separately.
+Existing agents that skip confirmation can see the same result again.
