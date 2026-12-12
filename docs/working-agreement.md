@@ -104,13 +104,30 @@ completion owner and a single report for the owner.
 | Integration | The assembled flow at a known revision across all affected layers |
 | [QA](testing.md#quality-assurance) | Reproducing failures, regressions, resource costs and unnecessary provider work |
 
+### Model and reasoning effort by role
+
+For Codex, use the following defaults whenever delegating, including during
+a Night Shift. The owner selects the Lead's model and effort in the active
+session (Flex). The product owner is the user. Blank Claude Code cells leave
+that harness unconfigured.
+
+| Role | Codex model | Codex effort | Claude Code model | Claude Code effort |
+| --- | --- | --- | --- | --- |
+| Lead | Flex | Flex | | |
+| Product Design | `gpt-6.3-astra` | high | | |
+| Engine | `gpt-6.2-sol` | high | | |
+| UI | `gpt-6.3-astra` | medium | | |
+| Integration | `gpt-6.2-sol` | high | | |
+| QA | `gpt-6.3-astra` | high | | |
+
+### When to delegate
+
 A role does not require a separate session. Handle a small inline fix directly,
 including its affected checks. For larger changes group related tasks by
 outcome, give each writer distinct paths and reuse context. Add a worker
 only for parallel work with a clear payoff or required independence. Do not
 start another round without new evidence, changed inputs or an unresolved
-risk. Use the model suited to the work within the available budget. Choose
-strong visual and reasoning capability for product design.
+risk. Account for the available budget when deciding which roles to run.
 
 Use independent design evaluation for major redesigns and new surfaces or
 composites. Critical reliability changes such as potential data loss, duplicate
