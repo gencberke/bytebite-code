@@ -219,8 +219,19 @@ export function ChildWorkPanel({
   useLayoutEffect(() => {
     if (focusBack) back.current?.focus()
   }, [focusBack])
+  // Retry disappears as the detail read starts. Move keyboard focus
+  // immediately, so a later response cannot steal it from the reader.
+  const retryDetail = (event: MouseEvent<HTMLDivElement>) => {
+    const retry = (event.target as Element).closest('[data-slot="history-content"] button')
+    if (!child && retry && retry === document.activeElement) back.current?.focus({ preventScroll: true })
+  }
   return (
-    <div data-slot="child-work-panel" data-child-id={child?.id} className="flex min-h-0 flex-1 flex-col">
+    <div
+      data-slot="child-work-panel"
+      data-child-id={child?.id}
+      className="flex min-h-0 flex-1 flex-col"
+      onClickCapture={retryDetail}
+    >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-2 py-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {onBack ? (

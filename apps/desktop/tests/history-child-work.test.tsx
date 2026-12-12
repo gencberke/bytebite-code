@@ -807,14 +807,23 @@ test('an older child outside the resident list can retry and keeps its detail th
   assert.match(ui.container.textContent!, /Detail transport unavailable/)
   const back = ui.container.querySelector<HTMLButtonElement>('button[aria-label="Back to subagents"]')
   assert.ok(back, 'a detail read failure still offers Back')
-  await ui.act(async () => back.focus())
+  const retry = ui.container.querySelector<HTMLButtonElement>('[data-slot="history-content"] button')!
+  await ui.act(async () => retry.focus())
+  assert.ok(ui.document.activeElement === retry)
   stopFailure()
+  const gate = engine.hold(({ name, args }) => name === 'read_session_subagents' && args.window?.kind === 'around')
   await ui.act(async () => {
-    ui.container.querySelector<HTMLElement>('[data-slot="history-content"] button')!.click()
+    retry.click()
+    await settle()
+  })
+  assert.match(ui.container.textContent!, /Loading content/)
+  assert.ok(ui.document.activeElement === back, 'keyboard Retry returns focus to Back while loading')
+  await ui.act(async () => {
+    gate.release()
     await settle()
   })
   assert.ok(detail(), 'the clicked child is outside the newest 500')
-  assert.equal(ui.document.activeElement, back, 'loading and Retry keep the existing Back control mounted')
+  assert.ok(ui.document.activeElement === back, 'the loaded detail keeps the same Back control')
   await ui.act(async () => {
     engine.emit({ kind: 'itemChanged', sessionId: session.id, item: child(502) })
     await settle()

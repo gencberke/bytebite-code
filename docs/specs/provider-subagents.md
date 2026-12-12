@@ -321,7 +321,8 @@ governs appearance; the owner settled the flow on 2026-12-06:
   reactivations, retiring the oldest settled entries first. If all 500 run,
   the oldest gives way. A line outside this window opens its own detail by
   id, even if a list page is still loading or failed. Keep Back available
-  through loading, failure and Retry. Back restores focus to the opening
+  through loading, failure and Retry. When the focused detail Retry disappears,
+  focus moves to Back as loading begins. Back restores focus to the opening
   row or, if it has left the list, the first visible one. An empty failed
   list focuses Retry. A keyboard retry on the first or a later page returns
   focus to a visible row unless the reader moved it elsewhere.
