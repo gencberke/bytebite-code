@@ -112,9 +112,9 @@ export const WORKLOADS = {
   },
   'numbered-output': {
     run: (options) => memory(options, true),
-    measures: 'First open, subsequent opens and memory return for a 5 MiB log with unique lines',
+    measures: 'Cold and repeat opens of a 5 MiB numbered log, memory return and layout after narrowing the window',
     stores: [],
-    parts: [/^memory\.(firstOpenMs|reopenMedianMs)$/]
+    parts: [/^memory\.(firstOpenMs|firstReopenMs|reopenMedianMs|narrow\w+LayoutMs)$/]
   },
   'large-diff': {
     run: largeDiff,

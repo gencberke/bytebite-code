@@ -80,7 +80,7 @@ test('numbered output shares geometry only when the line breaks and non-digits m
   }
 })
 
-test('a reopened numbered log needs a new measurement only after its revision or typography changes', async () => {
+test('reopening a numbered log learns changed widths and invalidates old revisions and fonts', async () => {
   const { prepareOutputLayout } = await import('../src/components/session-timeline/repeated-output-layout')
   const { container, close } = await mountOutput()
   const css = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
@@ -89,6 +89,21 @@ test('a reopened numbered log needs a new measurement only after its revision or
     value: { supports: () => true, escape: (id: string) => id }
   })
   const key = { id: 'log', view: {}, revision: '1', dropped: 0 }
+  const resize = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver')
+  let width = 400
+  let notify: (() => void) | undefined
+  Object.defineProperty(globalThis, 'ResizeObserver', {
+    configurable: true,
+    value: class {
+      constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+        notify = () => callback([{ contentRect: { width } }])
+      }
+      observe() {}
+      disconnect() {
+        notify = undefined
+      }
+    }
+  })
   const segments = [1, 2, 3, 4].map((id) => ({ value: `line ${id}\n`.repeat(256), lines: 256 }))
   let measurements = 0
   const openAndClose = () => {
@@ -100,13 +115,14 @@ test('a reopened numbered log needs a new measurement only after its revision or
       block.textContent = segment.value
       block.getBoundingClientRect = () => {
         measurements++
-        return DOMRect.fromRect({ width: 400, height: 3000 })
+        return DOMRect.fromRect({ width, height: width === 400 ? 3000 : 5000 })
       }
       pre.append(block)
     }
     container.append(pre)
     const cleanup = prepareOutputLayout(pre, segments, key)
     assert.ok(cleanup)
+    notify?.()
     cleanup()
     pre.remove()
   }
@@ -126,7 +142,15 @@ test('a reopened numbered log needs a new measurement only after its revision or
     delete document.documentElement.dataset.font
     openAndClose()
     assert.equal(measurements, 5)
+    width = 320
+    openAndClose()
+    assert.ok(measurements > 5, 'the new column is measured on its first opening')
+    const measured = measurements
+    openAndClose()
+    assert.equal(measurements, measured, 'the next opening can use that geometry directly')
   } finally {
+    if (resize) Object.defineProperty(globalThis, 'ResizeObserver', resize)
+    else Reflect.deleteProperty(globalThis, 'ResizeObserver')
     if (css) Object.defineProperty(globalThis, 'CSS', css)
     else Reflect.deleteProperty(globalThis, 'CSS')
     await close()

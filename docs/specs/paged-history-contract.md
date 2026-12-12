@@ -265,7 +265,7 @@ monospace ASCII line fits. On first opening settled output, ASCII blocks that ma
 can share one measured height at the matching width and font size, if
 the block has no horizontal overflow. Wrapped output keeps its actual scroll
 range. Completing an already open output does not remeasure its blocks.
-For a settled, wrapped command log the view may retain the measured block heights of its most recently opened output. A run that shares one height needs only its bounds and that measurement on reopen. Reuse requires the same text identity, revision, dropped-byte count, column width, typeface and type size. The cache holds no output text or DOM. Resizing or changing typography restores natural layout when the measured dimensions no longer apply.
+For a settled, wrapped command log the view may retain the measured block heights of its most recently opened output. A run that shares one height needs only its bounds and that measurement on reopen. Reuse requires the same text identity, revision, dropped-byte count, column width, typeface and type size. The cache holds no output text or DOM. Resizing or changing typography restores natural layout when the measured dimensions no longer apply. When the log reopens at a different width, its first size report can replace the old measurements with those of the new natural layout, without changing the currently visible blocks.
 A ready append and its matching dropped-byte count reach the visible row
 together, on the row's next frame; until then the row shows the previous body
 and count, never one without the other.

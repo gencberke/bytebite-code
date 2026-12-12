@@ -132,12 +132,30 @@ export function prepareOutputLayout(pre: HTMLPreElement, segments: readonly Segm
       sheet.textContent = measuredRule(pre, saved.width, saved.em, geometry.selector, `${geometry.height}px`)
     }
     pre.ownerDocument.head.append(sheet)
-    return () => sheet.remove()
+    // The container rule falls back to natural layout at another width. Learn
+    // that layout after the first size report, without forcing a synchronous
+    // layout on a normal reopen or changing the output under the reader.
+    const size = new ResizeObserver(([entry]) => {
+      if (!entry || entry.contentRect.width <= 0) return
+      size.disconnect()
+      if (entry.contentRect.width !== saved.width && recent.get(key.view) === saved) {
+        rememberNaturalLayout(pre, key)
+      }
+    })
+    size.observe(pre)
+    return () => {
+      size.disconnect()
+      sheet.remove()
+    }
   }
 
   const run = repeatedOutputRun(segments)
   if (run) return deferRepeatedOutput(pre, run, key)
-  if (!key || pre.childElementCount > 1024) return
+  if (key) rememberNaturalLayout(pre, key)
+}
+
+function rememberNaturalLayout(pre: HTMLPreElement, key: OutputLayoutKey) {
+  if (pre.childElementCount > 1024) return
   const blocks = Array.from(pre.children) as HTMLElement[]
   // Blocks already contained by the narrow/wide no-wrap rule need no geometry cache.
   if (!blocks.length || blocks.every((node) => getComputedStyle(node).contentVisibility === 'auto')) return

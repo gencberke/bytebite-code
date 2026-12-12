@@ -15,7 +15,7 @@ import { withHistoryResources } from './history-resource-sampling.mjs'
 import { MeasuredApp, lockMetrics, rssReturn, rssReturnMetrics, slowestLockSites } from './measurement-app.mjs'
 import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
-import { composerReady } from './measurement-page.mjs'
+import { armWatch, composerReady, watched } from './measurement-page.mjs'
 
 export const OUTPUT_BYTES = 5 * 1024 * 1024
 export const OPENINGS = 5
@@ -33,6 +33,99 @@ const page = (browser) =>
     domNodes: document.querySelectorAll('*').length,
     retained: window.__SPHYRNA_HISTORY_METRICS__?.()
   }))
+
+function outputReady(expectedLength, expectedTail, requireLayout = false) {
+  const pre = document.querySelector('[data-slot="tool-line"] pre.max-h-64')
+  if (!pre) return false
+  // Reading the PRE's textContent would join all segments into a second full body.
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
+  const tailStart = expectedLength - expectedTail.length
+  let length = 0
+  let tail = ''
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const end = length + node.length
+    if (end > expectedLength) return false
+    if (end > tailStart) tail += node.substringData(Math.max(0, tailStart - length), end - Math.max(length, tailStart))
+    length = end
+  }
+  return (
+    length === expectedLength &&
+    tail === expectedTail &&
+    (!requireLayout ||
+      (pre.firstElementChild?.getBoundingClientRect().width > 0 && pre.scrollHeight > pre.clientHeight))
+  )
+}
+
+function numberedGeometry({ font, compareNatural = false, checkEnd = false }) {
+  const pre = document.querySelector('pre.max-h-64')
+  if (font) pre.style.fontSize = font
+  const geometry = () => [pre.scrollWidth, pre.scrollHeight]
+  const actual = geometry()
+  const blocks = Array.from(pre.children)
+  const columnWidthPx = blocks[0].getBoundingClientRect().width
+  let natural
+  if (compareNatural) {
+    const saved = blocks.map((block) => block.style.contentVisibility)
+    for (const block of blocks) block.style.contentVisibility = 'visible'
+    natural = geometry()
+    blocks.forEach((block, index) => (block.style.contentVisibility = saved[index]))
+  }
+  const first = blocks[0].firstChild
+  const selection = window.getSelection()
+  selection.setBaseAndExtent(first, first.length - 10, blocks[1].firstChild, 10)
+  const selected = selection.toString()
+  selection.removeAllRanges()
+  let atEnd
+  let selectedTail
+  if (checkEnd) {
+    const previousTop = pre.scrollTop
+    pre.scrollTop = pre.scrollHeight
+    atEnd = Math.abs(pre.scrollHeight - pre.clientHeight - pre.scrollTop) <= 1
+    const range = document.createRange()
+    range.selectNodeContents(blocks.at(-1))
+    selectedTail = range.toString().slice(-80)
+    pre.scrollTop = previousTop
+  }
+  const style = getComputedStyle(pre)
+  return {
+    actual,
+    natural,
+    offset: first.length,
+    selected,
+    atEnd,
+    selectedTail,
+    columnWidthPx,
+    codeFontSize: style.fontSize,
+    inlineFontSize: pre.style.fontSize,
+    letterSpacing: style.letterSpacing,
+    face: document.documentElement.dataset.font ?? 'system',
+    viewportWidthPx: window.innerWidth
+  }
+}
+
+async function chooseFontThroughSettings(browser, face) {
+  await browser.$('button[aria-label="Settings"]').click()
+  const close = browser.$('button[aria-label="Close settings"]')
+  try {
+    await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+    await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
+    const option = browser.$('[aria-label="Font"]').$(`button=${face === 'geist' ? 'Geist' : 'System'}`)
+    await option.scrollIntoView()
+    await option.click()
+    await until(
+      async () =>
+        (await option.getAttribute('data-state')) === 'on' &&
+        (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+      `${face} font saved`
+    )
+  } finally {
+    if (await close.isExisting()) {
+      await close.click()
+      await close.waitForExist({ reverse: true })
+    }
+  }
+  assert.equal(await browser.execute(() => document.documentElement.dataset.font ?? 'system'), face)
+}
 
 export async function memory({ service, binary, root, fixtures, index }, numbered = false) {
   const source = numbered
@@ -59,6 +152,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     return webContent.footprintBytes
   }
   let appearance
+  let numberedLayout
   const phases = {}
   const openings = []
   await app.measure(async () => {
@@ -83,32 +177,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
         for (let opening = 0; opening < OPENINGS; opening++) {
           const started = Date.now()
           await disclosure.click()
-          await until(
-            () =>
-              browser.execute(
-                (expectedLength, expectedTail) => {
-                  const pre = document.querySelector('[data-slot="tool-line"] pre.max-h-64')
-                  if (!pre) return false
-                  // Reading the PRE's textContent would join all segments into a second full body.
-                  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
-                  const tailStart = expectedLength - expectedTail.length
-                  let length = 0
-                  let tail = ''
-                  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                    const end = length + node.length
-                    if (end > expectedLength) return false
-                    if (end > tailStart)
-                      tail += node.substringData(Math.max(0, tailStart - length), end - Math.max(length, tailStart))
-                    length = end
-                  }
-                  return length === expectedLength && tail === expectedTail
-                },
-                source.length,
-                expectedTail
-              ),
-            'the whole output shows',
-            60000
-          )
+          await until(() => browser.execute(outputReady, source.length, expectedTail), 'the whole output shows', 60000)
           const shown = Date.now()
           await sampleOpenState(`output-open-${opening + 1}`)
           let geometry
@@ -153,36 +222,102 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
       await disclosure.click()
       await row.$('pre.max-h-64 span:last-child').waitForExist()
       const size = await browser.getWindowSize()
-      for (const [width, font] of [
-        [size.width, null],
-        [size.width, '14px'],
-        [850, '14px']
-      ]) {
-        if (width !== size.width) await browser.setWindowSize(width, size.height)
-        const result = await browser.execute((font) => {
-          const pre = document.querySelector('pre.max-h-64')
-          if (font) pre.style.fontSize = font
-          const geometry = () => [pre.scrollWidth, pre.scrollHeight]
-          const actual = geometry()
-          const blocks = Array.from(pre.children)
-          for (const block of blocks) block.style.contentVisibility = 'visible'
-          const natural = geometry()
-          for (const block of blocks) block.style.removeProperty('content-visibility')
-          const first = blocks[0].firstChild
-          const selection = window.getSelection()
-          selection.setBaseAndExtent(first, first.length - 10, blocks[1].firstChild, 10)
-          const selected = selection.toString()
-          selection.removeAllRanges()
-          return { actual, natural, offset: first.length, selected }
-        }, font)
-        assert.deepEqual(result.actual, result.natural, 'exact native geometry at each width and font size')
+      const original = await browser.execute(numberedGeometry, {})
+      const assertSelection = (result) =>
         assert.equal(
           result.selected,
           source.slice(result.offset - 10, result.offset + 10),
           'native cross-block selection'
         )
+      const closeOutput = async () => {
+        await disclosure.click()
+        await row.$('pre.max-h-64').waitForExist({ reverse: true })
       }
-      await browser.setWindowSize(size.width, size.height)
+      const measureOpening = async (name) => {
+        await armWatch(browser, name, outputReady, [source.length, expectedTail, true])
+        await disclosure.click()
+        const watch = await watched(browser, name, 60000)
+        const click = await browser.execute(() => window.__measure.clicks.at(-1))
+        assert.ok(
+          click && watch.armedAt <= click.at && click.at <= watch.shownAt,
+          'the disclosure click precedes layout'
+        )
+        const geometry = await browser.execute(numberedGeometry, { checkEnd: true })
+        assert.ok(geometry.atEnd && geometry.selectedTail === source.slice(-80), 'End and the exact selectable tail')
+        assertSelection(geometry)
+        assert.equal(geometry.codeFontSize, original.codeFontSize, 'same code size as the original opening')
+        return { clickAt: click.at, layoutAt: watch.shownAt, clickToLayoutMs: watch.shownAt - click.at, geometry }
+      }
+      try {
+        for (const [width, font] of [
+          [size.width, null],
+          [size.width, '14px'],
+          [850, '14px']
+        ]) {
+          if (width !== size.width) await browser.setWindowSize(width, size.height)
+          const result = await browser.execute(numberedGeometry, { font, compareNatural: true })
+          assert.deepEqual(result.actual, result.natural, 'exact native geometry at each width and font size')
+          assertSelection(result)
+        }
+        await browser.execute((fontSize) => {
+          document.querySelector('pre.max-h-64').style.fontSize = fontSize
+        }, original.inlineFontSize)
+        await closeOutput()
+
+        const requestedWidth = Math.max(800, Math.min(850, size.width - 80))
+        assert.ok(requestedWidth < size.width, 'start wider than the native 800 px window minimum')
+        await browser.setWindowSize(requestedWidth, size.height)
+        const narrowSize = await browser.getWindowSize()
+        await until(
+          () => browser.execute((originalWidth) => window.innerWidth < originalWidth, original.viewportWidthPx),
+          'the native viewport narrows before opening the log'
+        )
+        const firstOpen = await measureOpening('numbered-narrow-first-open')
+        await closeOutput()
+        const firstReopen = await measureOpening('numbered-narrow-first-reopen')
+        await closeOutput()
+        const secondReopen = await measureOpening('numbered-narrow-second-reopen')
+        const narrowOpenings = [firstOpen, firstReopen, secondReopen]
+        const narrow = narrowOpenings[0].geometry
+        assert.ok(narrow.columnWidthPx < original.columnWidthPx, 'the measured log column is narrower')
+        for (const { geometry } of narrowOpenings.slice(1)) {
+          assert.equal(geometry.columnWidthPx, narrow.columnWidthPx, 'reopens use the same narrower column')
+          assert.deepEqual(geometry.actual, narrow.actual, 'reopens keep the same native scroll range')
+        }
+
+        const alternateFace = original.face === 'geist' ? 'system' : 'geist'
+        let changedFace
+        try {
+          await chooseFontThroughSettings(browser, alternateFace)
+          changedFace = await browser.execute(numberedGeometry, { compareNatural: true, checkEnd: true })
+          assert.equal(changedFace.face, alternateFace)
+          assert.equal(changedFace.codeFontSize, original.codeFontSize, 'changing face keeps the same code size')
+          assert.equal(changedFace.columnWidthPx, narrow.columnWidthPx, 'the font check uses the same narrow column')
+          assert.deepEqual(
+            changedFace.actual,
+            changedFace.natural,
+            'exact native geometry after changing the Settings face'
+          )
+          assert.ok(
+            changedFace.atEnd && changedFace.selectedTail === source.slice(-80),
+            'End still reaches the exact tail'
+          )
+          assertSelection(changedFace)
+        } finally {
+          if ((await browser.execute(() => document.documentElement.dataset.font ?? 'system')) !== original.face)
+            await chooseFontThroughSettings(browser, original.face)
+        }
+        numberedLayout = {
+          original,
+          originalWindowWidthPx: size.width,
+          requestedNarrowWindowWidthPx: requestedWidth,
+          narrowWindowWidthPx: narrowSize.width,
+          narrowOpenings,
+          changedFace
+        }
+      } finally {
+        await browser.setWindowSize(size.width, size.height)
+      }
       const copied = await browser.executeAsync((done) => {
         Object.defineProperty(navigator.clipboard, 'writeText', {
           configurable: true,
@@ -195,6 +330,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
         document.querySelector('button[aria-label="Copy output"]').click()
       })
       assert.equal(copied, createHash('sha256').update(source).digest('hex'), 'exact full Copy value')
+      await closeOutput()
     }
   })
   const peak = (role) => phases.cycles.resources.peakRssBytes[role]
@@ -221,6 +357,14 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     'memory.domNodesAfter': phases.after.page.domNodes,
     'memory.firstOpenMs': openings[0].openToShownMs,
     'memory.reopenMedianMs': (reopens[1] + reopens[2]) / 2,
+    ...(numberedLayout && {
+      'memory.firstReopenMs': openings[1].openToShownMs,
+      'memory.narrowFirstOpenLayoutMs': numberedLayout.narrowOpenings[0].clickToLayoutMs,
+      'memory.narrowFirstReopenLayoutMs': numberedLayout.narrowOpenings[1].clickToLayoutMs,
+      'memory.narrowSecondReopenLayoutMs': numberedLayout.narrowOpenings[2].clickToLayoutMs,
+      'memory.originalColumnWidthPx': numberedLayout.original.columnWidthPx,
+      'memory.narrowColumnWidthPx': numberedLayout.narrowOpenings[0].geometry.columnWidthPx
+    }),
     'memory.openToShownMedianMs': [...openings.map((o) => o.openToShownMs)].sort((a, b) => a - b)[
       Math.floor(openings.length / 2)
     ],
@@ -233,6 +377,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
       outputBytes: OUTPUT_BYTES,
       readiness: 'text-node length and bounded tail',
       openings,
+      numberedLayout,
       settleBeforeMs: SETTLE_BEFORE_MS,
       returnWindowMs: RETURN_WINDOW_MS,
       returnOutcome: { host: back.host.outcome, webContent: back.webContent.outcome },
