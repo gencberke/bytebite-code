@@ -17,7 +17,7 @@ export type MessageAttachment = { id: string, name: string, mimeType: string, ki
 
 export type MessageAttachmentInput = { "kind": "selectedPath", path: string, } | { "kind": "bytes", name: string, dataBase64: string, };
 
-export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "queue", 
+export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: string | null, } | { "kind": "session", sessionId: string, } | { "kind": "queue",
 /**
  * Queue from the Stopping composer waits for Resume, even after this Turn settles.
  */
@@ -27,7 +27,7 @@ export type MessageAttachmentContent = { attachment: MessageAttachment, dataBase
 
 export type StorageFault = "unreadable" | "writeFailed";
 
-export type StorageState = { path: string, error: string | null, 
+export type StorageState = { path: string, error: string | null,
 /**
  * What still works while `error` is exposed; `None` exactly when storage is healthy.
  */
@@ -43,7 +43,7 @@ export type KeepAwakeMode = "on" | "agent" | "off";
 
 export type KeepAwakeState = "held" | "inactive" | "failed";
 
-export type KeepAwakeStatus = { revision: number, mode: KeepAwakeMode, state: KeepAwakeState, 
+export type KeepAwakeStatus = { revision: number, mode: KeepAwakeMode, state: KeepAwakeState,
 /**
  * The system's reason, with `failed`.
  */
@@ -63,11 +63,11 @@ export type MotionPreference = "system" | "full" | "reduced";
 
 export type InterfaceFont = "system" | "geist";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, contrast: Contrast, translucency: Translucency, motion: MotionPreference, font: InterfaceFont, 
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, contrast: Contrast, translucency: Translucency, motion: MotionPreference, font: InterfaceFont,
 /**
  * One of [`UI_FONT_SIZES`].
  */
-uiFontSize: number, 
+uiFontSize: number,
 /**
  * One of [`CODE_FONT_SIZES`].
  */
@@ -103,7 +103,7 @@ export type ProviderCatalog = { version: string, models: Array<ModelInfo>, };
 
 export type ProviderSignIn = { running: boolean, url: string | null, error: string | null, };
 
-export type ProviderCheck = { catalogRevision?: string, 
+export type ProviderCheck = { catalogRevision?: string,
 /**
  * The provider's own sign-in, while it runs or after it failed (GEN-223).
  */
@@ -119,11 +119,11 @@ export type ProviderUpdates = { checksEnabled: boolean, entries: Array<ProviderU
 
 export type UsageWindowKind = "session" | "weekly" | "monthly" | "other";
 
-export type UsageWindow = { 
+export type UsageWindow = {
 /**
  * Stable within a provider instance; partial updates merge by it.
  */
-id: string, kind: UsageWindowKind, 
+id: string, kind: UsageWindowKind,
 /**
  * The provider's own name for a narrower bucket, such as a model family.
  */
@@ -131,32 +131,32 @@ scope: string | null, usedPercent: number, resetsAtMs: number | null, windowDura
 
 export type UsageLimitsUnavailable = { "kind": "unsupported" } | { "kind": "readFailed", message: string, };
 
-export type UsageLimitsReport = { 
+export type UsageLimitsReport = {
 /**
  * The provider's raw plan identifier, such as `plus` or `max`.
  */
 plan: string | null, windows: Array<UsageWindow>, unavailable: UsageLimitsUnavailable | null, };
 
-export type ProviderUsageLimits = { providerInstance: string, 
+export type ProviderUsageLimits = { providerInstance: string,
 /**
  * The provider name, as in its check, such as `Codex`.
  */
-provider: string, 
+provider: string,
 /**
  * A read is in flight; earlier windows stay until it settles.
  */
-reading: boolean, 
+reading: boolean,
 /**
  * When the windows were last confirmed, epoch milliseconds.
  */
 checkedAtMs: number | null, plan: string | null, windows: Array<UsageWindow>, unavailable: UsageLimitsUnavailable | null, };
 
-export type ResourceFigures = { 
+export type ResourceFigures = {
 /**
  * Time the processes ran during the interval as a percentage of one core,
  * so it can exceed 100. Absent until a second reading of a process exists.
  */
-cpuPercent: number | null, 
+cpuPercent: number | null,
 /**
  * The sum of the processes' physical footprints, in bytes.
  */
@@ -164,11 +164,11 @@ memoryBytes: number, };
 
 export type ResourceRowSession = { sessionId: string, title: string, };
 
-export type ResourceUsageRow = { providerInstance: string, 
+export type ResourceUsageRow = { providerInstance: string,
 /**
  * The provider's name, as on its Sessions (`Codex`, `Claude`).
  */
-provider: string, shared: boolean, 
+provider: string, shared: boolean,
 /**
  * The Session whose runtime it is, or the Sessions attached to a shared one.
  */
@@ -176,16 +176,16 @@ sessions: Array<ResourceRowSession>, figures: ResourceFigures, };
 
 export type ResourceCoverage = { "kind": "complete" } | { "kind": "partial", unread: number, };
 
-export type ResourceUsageSample = { generation: number, sequence: number, sampledAtMs: number, 
+export type ResourceUsageSample = { generation: number, sequence: number, sampledAtMs: number,
 /**
  * Everything the app owns, each process once; absent when the pass failed.
  */
-total: ResourceFigures | null, rows: Array<ResourceUsageRow>, coverage: ResourceCoverage, 
+total: ResourceFigures | null, rows: Array<ResourceUsageRow>, coverage: ResourceCoverage,
 /**
  * False when the window's own processes are not in the total: the app does
  * not own its coalition, as when it was started from a terminal.
  */
-windowCounted: boolean, 
+windowCounted: boolean,
 /**
  * Why the whole pass failed; earlier figures are not current.
  */
@@ -195,19 +195,19 @@ export type ProviderCommandKind = "command" | "skill";
 
 export type ProviderCommandSource = "builtIn" | "project" | "user" | "plugin" | "system" | "provider";
 
-export type ProviderCommand = { kind: ProviderCommandKind, 
+export type ProviderCommand = { kind: ProviderCommandKind,
 /**
  * Without the slash; it may contain `:` and, for MCP prompts, spaces.
  */
-name: string, description: string | null, argumentHint: string | null, source: ProviderCommandSource, 
+name: string, description: string | null, argumentHint: string | null, source: ProviderCommandSource,
 /**
  * The plugin's name when the source is a plugin.
  */
-plugin?: string, 
+plugin?: string,
 /**
  * A Skill's file, when the provider or discovery reports one.
  */
-skillPath?: string, 
+skillPath?: string,
 /**
  * A Skill the model may not start on its own (Claude's
  * `disable-model-invocation`).
@@ -216,7 +216,7 @@ userInvocationOnly: boolean, };
 
 export type CommandCatalogState = { "kind": "loading" } | { "kind": "ready" } | { "kind": "failed", message: string, } | { "kind": "unsupported" } | { "kind": "unavailable", reason: string, };
 
-export type CommandCatalog = { providerInstance: string, workspace: string, state: CommandCatalogState, 
+export type CommandCatalog = { providerInstance: string, workspace: string, state: CommandCatalogState,
 /**
  * A refresh is in flight; the entries stay until it settles.
  */
@@ -238,17 +238,17 @@ export type UsageTotals = { tokens: UsageTokenTotals, costUsd: number, costByTyp
 
 export type UsageSourceState = { "kind": "complete" } | { "kind": "missing" } | { "kind": "partial", unreadableFiles: number, malformedRecords: number, } | { "kind": "unreadable", message: string, };
 
-export type UsageSource = { directory: string, providerInstances: Array<string>, state: UsageSourceState, 
+export type UsageSource = { directory: string, providerInstances: Array<string>, state: UsageSourceState,
 /**
  * Transcript files touched in the period.
  */
 files: number, };
 
-export type UsageProviderHistory = { 
+export type UsageProviderHistory = {
 /**
  * The provider name, as in its check, such as `Codex`.
  */
-provider: string, 
+provider: string,
 /**
  * Distinct provider sessions with usage in the period.
  */
@@ -256,41 +256,41 @@ sessions: number, totals: UsageTotals, sources: Array<UsageSource>, };
 
 export type UsageBucketProvider = { provider: string, tokens: UsageTokenTotals, costUsd: number, };
 
-export type UsageHistoryBucket = { 
+export type UsageHistoryBucket = {
 /**
  * Bucket start, epoch milliseconds: the hour, or local midnight.
  */
-startMs: number, 
+startMs: number,
 /**
  * The local calendar day of the bucket start, `YYYY-MM-DD`.
  */
-day: string, tokens: UsageTokenTotals, costUsd: number, 
+day: string, tokens: UsageTokenTotals, costUsd: number,
 /**
  * Providers with usage in this bucket, by name.
  */
 providers: Array<UsageBucketProvider>, };
 
-export type UsageModelHistory = { provider: string, 
+export type UsageModelHistory = { provider: string,
 /**
  * The model id as the provider recorded it.
  */
 model: string, sessions: number, tokens: UsageTokenTotals, costUsd: number | null, costByType: UsageCostSplit | null, cacheSavingsUsd: number, };
 
-export type UsageHistory = { period: UsagePeriod, 
+export type UsageHistory = { period: UsagePeriod,
 /**
  * The period covers `since_ms` up to, not including, `until_ms`.
  */
-sinceMs: number, untilMs: number, bucketSize: UsageBucketSize, scannedAtMs: number, totals: UsageTotals, providers: Array<UsageProviderHistory>, buckets: Array<UsageHistoryBucket>, 
+sinceMs: number, untilMs: number, bucketSize: UsageBucketSize, scannedAtMs: number, totals: UsageTotals, providers: Array<UsageProviderHistory>, buckets: Array<UsageHistoryBucket>,
 /**
  * Ordered by cost, then tokens, highest first.
  */
 models: Array<UsageModelHistory>, };
 
-export type DraftState = { workModeRevision: string, workModes: WorkModes | null, checkout?: WorkspaceCheckout, 
+export type DraftState = { workModeRevision: string, workModes: WorkModes | null, checkout?: WorkspaceCheckout,
 /**
  * Where the first message works in a Git project; absent means the checkout.
  */
-workspaceChoice?: WorkspaceChoice, 
+workspaceChoice?: WorkspaceChoice,
 /**
  * The folder the first message works in when it is not `workspace`:
  * inside the chosen existing worktree. The slash menu lists its Skills.
@@ -305,11 +305,11 @@ export type WorkItem = { title: string, status: WorkStatus, output: string, outp
 
 export type ToolActionKind = "command" | "read" | "list" | "search" | "edit" | "create" | "web" | "mcp";
 
-export type ToolAction = { kind: ToolActionKind, 
+export type ToolAction = { kind: ToolActionKind,
 /**
  * The file, folder, pattern, query or command shown after the verb; empty when unknown.
  */
-target: string, 
+target: string,
 /**
  * The provider's own one-line description of the call, when it wrote one.
  */
@@ -317,7 +317,7 @@ intent?: string, path?: string, };
 
 export type ApprovalOptionKind = "allowOnce" | "deny";
 
-export type ApprovalOption = { id: string, label: string, detail: string, 
+export type ApprovalOption = { id: string, label: string, detail: string,
 /**
  * What choosing it decides, where its adapter knows exactly; absent
  * for an option that saves a rule, grants more than the one action,
@@ -336,11 +336,11 @@ export type QuestionRequest = { questions: Array<Question>, answers: Array<Quest
 
 export type RequestStatus = "pending" | "resolved" | "cancelled" | "expired";
 
-export type ApprovalRequest = { question: QuestionRequest | null, id: string, turnId: string, providerReference: string, itemId: string | null, title: string, subject: string, isCommand: boolean, reason: string, scope: string, details: string, options: Array<ApprovalOption>, status: RequestStatus, selectedOption: string | null, responseSubmitted: boolean, uncertain: boolean, 
+export type ApprovalRequest = { question: QuestionRequest | null, id: string, turnId: string, providerReference: string, itemId: string | null, title: string, subject: string, isCommand: boolean, reason: string, scope: string, details: string, options: Array<ApprovalOption>, status: RequestStatus, selectedOption: string | null, responseSubmitted: boolean, uncertain: boolean,
 /**
  * The `subagent` Item whose child asks; absent for the parent's own Requests.
  */
-childItemId?: string, 
+childItemId?: string,
 /**
  * That child's title when it asked, for the card that names it.
  */
@@ -364,33 +364,33 @@ export type SteerReceipt = { commandId: string, turnId: string, itemId: string, 
 
 export type MessageQueue = { entries: Array<QueuedMessage>, paused: boolean, pauseReason: string | null, };
 
-export type QueuedMessage = { 
+export type QueuedMessage = {
 /**
  * The Skills chosen for this message, resolved again at dispatch (GEN-75).
  */
-skills?: Array<SkillSelection>, backgroundTaskId?: string, 
+skills?: Array<SkillSelection>, backgroundTaskId?: string,
 /**
  * The Session whose agent sent this message (GEN-301); absent for the
  * user's own.
  */
-senderSessionId?: string, 
+senderSessionId?: string,
 /**
  * The delegated tasks whose results this entry delivers (GEN-69). As
  * with a background task, the text is a notice and the provider input
  * is built from the task records at dispatch.
  */
-delegatedTaskIds?: Array<string>, 
+delegatedTaskIds?: Array<string>,
 /**
  * The open Request of the delegated child that sent this message,
  * which tells its parent's agent the child asks (GEN-69). It leaves
  * the queue unstarted once the Request is answered or withdrawn or the
  * task ends, and it is neither edited nor steered.
  */
-childRequestId?: string, 
+childRequestId?: string,
 /**
  * What the reader is shown of that notice in place of its text (GEN-69).
  */
-childRequest?: ChildRequestNotice, 
+childRequest?: ChildRequestNotice,
 /**
  * A delivery entry whose results were pushed into a working Turn
  * without the provider confirming it (GEN-69, D-79): the Turn it starts
@@ -426,15 +426,15 @@ export type CompactionTrigger = "manual" | "onReturn" | "beforeCacheExpires";
 
 export type CompactionState = "running" | "completed" | "failed" | "stopped";
 
-export type Compaction = { trigger: CompactionTrigger, state: CompactionState, 
+export type Compaction = { trigger: CompactionTrigger, state: CompactionState,
 /**
  * The context before and after, when both are known.
  */
-tokensBefore?: number, tokensAfter?: number, 
+tokensBefore?: number, tokensAfter?: number,
 /**
  * The provider's reason, on a failed compaction.
  */
-failure?: string, 
+failure?: string,
 /**
  * The provider's own output behind Details, on a failed compaction.
  */
@@ -448,20 +448,20 @@ export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsup
 
 export type TurnChanges = { "status": "pending" } | { "status": "measured", fileCount: number, additions: number, deletions: number, kind?: TurnChangesKind, singlePath?: string, } | { "status": "unavailable", reason: TurnChangesUnavailableReason, } | { "status": "ambiguous" };
 
-export type Turn = { changes?: TurnChanges, backgroundTaskId?: string, 
+export type Turn = { changes?: TurnChanges, backgroundTaskId?: string,
 /**
  * The delegated tasks whose results this delivery Turn delivers (GEN-69),
  * so its opening line can name each child.
  */
-delegatedTaskIds?: Array<string>, origin: TurnOrigin, 
+delegatedTaskIds?: Array<string>, origin: TurnOrigin,
 /**
  * Present on a compaction Turn: what started it (GEN-73).
  */
-compaction?: CompactionTrigger, automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, 
+compaction?: CompactionTrigger, automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string,
 /**
  * GEN-72: present when the provider stopped this Turn at a usage limit.
  */
-limit?: TurnLimit, 
+limit?: TurnLimit,
 /**
  * GEN-72: present on a Turn that continues a limited one.
  */
@@ -481,57 +481,57 @@ export type SubagentLoss = "restart" | "process" | "turn";
 
 export type SubagentOrigin = "provider" | "delegated";
 
-export type Subagent = { 
+export type Subagent = {
 /**
  * `delegated` on a delegated task's child entry; absent on a provider's own child.
  */
-origin?: SubagentOrigin, 
+origin?: SubagentOrigin,
 /**
  * The delegated task this entry shows.
  */
-taskId?: string, 
+taskId?: string,
 /**
  * The delegated task's child Session.
  */
-childSessionId?: string, 
+childSessionId?: string,
 /**
  * The child Session's provider instance and provider, which may differ from the parent's.
  */
-providerInstance?: string, provider?: string, state: SubagentState, title: string, role?: string, brief?: string, model?: string, 
+providerInstance?: string, provider?: string, state: SubagentState, title: string, role?: string, brief?: string, model?: string,
 /**
  * The reasoning effort a delegated child runs with, when its model has one.
  */
-effort?: string, progress?: string, result?: string, failure?: string, totalTokens?: number, 
+effort?: string, progress?: string, result?: string, failure?: string, totalTokens?: number,
 /**
  * It outlived the Turn that launched it, or the provider launched it in the background.
  */
 background: boolean, startedAtMs: number, endedAtMs?: number, unreported: Array<SubagentFact>, lostAt?: SubagentLoss, };
 
-export type Item = { attachments?: Array<MessageAttachment>, 
+export type Item = { attachments?: Array<MessageAttachment>,
 /**
  * The Skills a user message was sent with (GEN-75).
  */
-skills?: Array<SkillSelection>, position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, 
+skills?: Array<SkillSelection>, position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null,
 /**
  * Present on a `subagent` Item.
  */
-subagent?: Subagent, 
+subagent?: Subagent,
 /**
  * The `subagent` Item this Item is the child's own activity of.
  */
-childItemId?: string, 
+childItemId?: string,
 /**
  * The Session whose agent sent this message (GEN-301); absent for the user's own.
  */
-senderSessionId?: string, 
+senderSessionId?: string,
 /**
  * Present on a delegated child's Request notice (GEN-69).
  */
-childRequest?: ChildRequestNotice, 
+childRequest?: ChildRequestNotice,
 /**
  * Present on a compaction Turn's compaction notice (GEN-73).
  */
-compaction?: Compaction, 
+compaction?: Compaction,
 /**
  * The delegated tasks whose results this notice pushed into its
  * working Turn (GEN-69, D-79). Boxed, which keeps an Item update small.
@@ -550,25 +550,25 @@ export type EngineEvent = { sequence: number, update: EngineUpdate, };
 
 export type ConnectionEvent = { "kind": "update", "event": EngineEvent } | { "kind": "appendBatch", "event": Array<EngineEvent> } | { "kind": "resyncRequired" };
 
-export type Command = { "kind": "configureSessionModel", commandId: string, sessionId: string, expectedProviderInstance: string, expectedCatalogRevision: string, modelSelection: ModelSelection, } | { "kind": "addProviderProfile", commandId: string, config: ProviderProfileConfig, } | { "kind": "editProviderProfile", commandId: string, profileId: string, expectedRevision: string, config: ProviderProfileConfig, } | { "kind": "removeProviderProfile", commandId: string, profileId: string, expectedRevision: string, } | { "kind": "steerTurn", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, text: string, 
+export type Command = { "kind": "configureSessionModel", commandId: string, sessionId: string, expectedProviderInstance: string, expectedCatalogRevision: string, modelSelection: ModelSelection, } | { "kind": "addProviderProfile", commandId: string, config: ProviderProfileConfig, } | { "kind": "editProviderProfile", commandId: string, profileId: string, expectedRevision: string, config: ProviderProfileConfig, } | { "kind": "removeProviderProfile", commandId: string, profileId: string, expectedRevision: string, } | { "kind": "steerTurn", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, text: string,
 /**
  * Skills chosen in the slash menu; they steer with the text (GEN-75).
  */
-skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, messageId: string, } | { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "signInProvider", commandId: string, providerInstance: string, email: string | null, } | { "kind": "cancelProviderSignIn", commandId: string, providerInstance: string, } | { "kind": "refreshUsageLimits", commandId: string, providerInstance: string | null, } | { "kind": "watchUsageLimits", commandId: string, watching: boolean, } | { "kind": "watchResourceUsage", commandId: string, watching: boolean, } | { "kind": "updateProviders", commandId: string, providerInstance: string | null, } | { "kind": "dismissProviderUpdate", commandId: string, providerInstance: string, } | { "kind": "setProviderUpdateChecks", commandId: string, enabled: boolean, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string, 
+skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, messageId: string, } | { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "signInProvider", commandId: string, providerInstance: string, email: string | null, } | { "kind": "cancelProviderSignIn", commandId: string, providerInstance: string, } | { "kind": "refreshUsageLimits", commandId: string, providerInstance: string | null, } | { "kind": "watchUsageLimits", commandId: string, watching: boolean, } | { "kind": "watchResourceUsage", commandId: string, watching: boolean, } | { "kind": "updateProviders", commandId: string, providerInstance: string | null, } | { "kind": "dismissProviderUpdate", commandId: string, providerInstance: string, } | { "kind": "setProviderUpdateChecks", commandId: string, enabled: boolean, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string,
 /**
  * Also remove the Session's linked worktree, when no other Session uses it.
  */
-removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "cancelArchiveWait", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", 
+removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "cancelArchiveWait", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage",
 /**
  * Queue from the Stopping composer waits for Resume, even after this Turn settles.
  */
-stoppingTurnId?: string, commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
+stoppingTurnId?: string, commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>,
 /**
  * The message's Skills after the edit; none keeps them.
  */
 skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, skills?: Array<SkillSelection>, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
-export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, 
+export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null,
 /**
  * A refused archive's blocker, typed where the refusal offers a way
  * past it (GEN-69); `error` words it.
@@ -581,7 +581,7 @@ export type SessionArchive = { archivedAtMs: number, reason: ArchiveReason, };
 
 export type ArchiveDelegatedTasks = "afterTheyEnd" | "stopThem";
 
-export type RunningDelegatedTask = { taskId: string, title: string, 
+export type RunningDelegatedTask = { taskId: string, title: string,
 /**
  * The child Session's provider, which may differ from the parent's.
  */
@@ -591,7 +591,7 @@ export type ArchiveBlocker = { "kind": "delegatedTasks", tasks: Array<RunningDel
 
 export type ArchiveWaitState = { "kind": "waiting" } | { "kind": "newWork" } | { "kind": "blocked", reason: string, };
 
-export type ArchiveWait = { 
+export type ArchiveWait = {
 /**
  * The Session's latest Turn when the archive was asked for: the
  * conversation shows the request after it, and its end stays there.
@@ -602,33 +602,33 @@ export type TurnLimit = { resetsAtMs?: number, };
 
 export type LimitContinuation = { turnId: string, automatic: boolean, };
 
-export type SessionLimit = { turnId: string, resetsAtMs?: number, 
+export type SessionLimit = { turnId: string, resetsAtMs?: number,
 /**
  * Present while armed: the Session continues once at this instant.
  */
-autoResumeAtMs?: number, 
+autoResumeAtMs?: number,
 /**
  * Why the last automatic attempt was refused.
  */
 obstacle?: string, };
 
-export type ArchivedSession = { sessionId: string, title: string, projectId: string | null, 
+export type ArchivedSession = { sessionId: string, title: string, projectId: string | null,
 /**
  * The Project's current name, or none when the Session has no Project.
  */
 projectName: string | null, workspace: string, archivedAtMs: number, reason: ArchiveReason, };
 
-export type ArchivedSessionQuery = { 
+export type ArchivedSessionQuery = {
 /**
  * The previous page's `next_cursor`; none reads the first page.
  */
-cursor: string | null, 
+cursor: string | null,
 /**
  * Rows per page; none or 0 reads the default page size.
  */
 limit: number | null, };
 
-export type ArchivedSessionPage = { sessions: Array<ArchivedSession>, 
+export type ArchivedSessionPage = { sessions: Array<ArchivedSession>,
 /**
  * Present when more archived Sessions follow this page.
  */
@@ -636,65 +636,65 @@ nextCursor: string | null, };
 
 export type DelegatedBy = { parentSessionId: string, taskId: string, };
 
-export type ChildRequests = { 
+export type ChildRequests = {
 /**
  * The child Session.
  */
-sessionId: string, 
+sessionId: string,
 /**
  * The child entry in the parent's history.
  */
-itemId: string, requests: number, 
+itemId: string, requests: number,
 /**
  * How many of `requests` are questions.
  */
 questions: number, };
 
-export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, 
+export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus,
 /**
  * What started the latest Turn when it is a compaction (GEN-73): an
  * automatic one that has not failed is silent outside its conversation.
  */
-latestTurnCompaction?: CompactionTrigger, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, 
+latestTurnCompaction?: CompactionTrigger, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number,
 /**
  * Present while the Session is archived; active lists never carry it.
  */
-archive?: SessionArchive, 
+archive?: SessionArchive,
 /**
  * The latest restore, which restarts the inactivity period.
  */
-restoredAtMs?: number, 
+restoredAtMs?: number,
 /**
  * GEN-72: present while the latest Turn has a limit failure.
  */
-limit?: SessionLimit, 
+limit?: SessionLimit,
 /**
  * Present when the Session works in a linked worktree (GEN-74).
  */
-worktree?: SessionWorktree, 
+worktree?: SessionWorktree,
 /**
  * The Session whose agent started this one (GEN-300); absent when the
  * user did.
  */
-createdBySessionId?: string, 
+createdBySessionId?: string,
 /**
  * The delegated task this Session was started for, and its parent
  * Session (GEN-69); absent for any other Session.
  */
-delegatedBy?: DelegatedBy, 
+delegatedBy?: DelegatedBy,
 /**
  * The Requests open in this Session's delegated children, each child
  * counting those of its own children too (GEN-69): the parent shows
  * them in its chat and counts as waiting for the user. Live only, never
  * saved: a restart expires every Request.
  */
-childRequests?: Array<ChildRequests>, 
+childRequests?: Array<ChildRequests>,
 /**
  * A request to archive this Session once its delegated tasks end, or
  * how the latest one ended without an archive (GEN-69). Live only,
  * never saved.
  */
-archiveWait?: ArchiveWait, 
+archiveWait?: ArchiveWait,
 /**
  * How many tasks this Session delegated still run (GEN-69): once its
  * own Turn has ended, its row shows them as background work. Live only,
@@ -722,41 +722,41 @@ export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: str
 
 export type HistoryWorkItem = { delegatedTaskId?: string, title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
 
-export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string, 
+export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string,
 /**
  * The Session whose agent sent this message (GEN-301).
  */
-senderSessionId?: string, 
+senderSessionId?: string,
 /**
  * Present on a delegated child's Request notice (GEN-69).
  */
-childRequest?: ChildRequestNotice, 
+childRequest?: ChildRequestNotice,
 /**
  * Present on a compaction notice (GEN-73).
  */
-compaction?: Compaction, 
+compaction?: Compaction,
 /**
  * The delegated tasks whose results a pushed notice delivered (GEN-69).
  */
 delegatedTaskIds?: Array<string>, };
 
-export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, 
+export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string,
 /**
  * The delegated tasks a delivery Turn delivers (GEN-69).
  */
-delegatedTaskIds?: Array<string>, origin: TurnOrigin, 
+delegatedTaskIds?: Array<string>, origin: TurnOrigin,
 /**
  * Present on a compaction Turn (GEN-73).
  */
-compaction?: CompactionTrigger, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
+compaction?: CompactionTrigger, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue,
 /**
  * The work modes the Turn started with; a Turn in Plan never opens steering.
  */
-workModes?: WorkModes, error: HistoryTextValue | null, failureDetail?: string, 
+workModes?: WorkModes, error: HistoryTextValue | null, failureDetail?: string,
 /**
  * GEN-72: present when the provider stopped this Turn at a usage limit.
  */
-limit?: TurnLimit, 
+limit?: TurnLimit,
 /**
  * GEN-72: present on a Turn that continues a limited one.
  */
@@ -764,7 +764,7 @@ limitContinuation?: LimitContinuation, userMessage: HistoryItem | null, openingN
 
 export type SessionControl = { restartContinuation?: RestartContinuation, checkout?: WorkspaceCheckout, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, pendingRequests: Array<ApprovalRequest>, };
 
-export type HistoryRequest = { id: string, turnId: string, itemId: string | null, position: number, status: RequestStatus, isQuestion: boolean, hasSelectedOption: boolean, responseSubmitted: boolean, uncertain: boolean, title: HistoryTextValue, subject: HistoryTextValue, selectedOptionLabel: HistoryTextValue | null, questionCount: number, hasAnswers: boolean, 
+export type HistoryRequest = { id: string, turnId: string, itemId: string | null, position: number, status: RequestStatus, isQuestion: boolean, hasSelectedOption: boolean, responseSubmitted: boolean, uncertain: boolean, title: HistoryTextValue, subject: HistoryTextValue, selectedOptionLabel: HistoryTextValue | null, questionCount: number, hasAnswers: boolean,
 /**
  * The `subagent` Item whose Request this is, and that child's name when it asked.
  */
@@ -798,35 +798,35 @@ export type WorkspaceChangesSnapshot = { epoch: string, sessionId: string, works
 
 export type BranchTarget = { "kind": "session", sessionId: string, } | { "kind": "draft" };
 
-export type BranchEntry = { name: string, current: boolean, 
+export type BranchEntry = { name: string, current: boolean,
 /**
  * Another linked worktree that has this branch checked out; it cannot be switched to here.
  */
 worktree: string | null, };
 
-export type BranchList = { workspace: string, 
+export type BranchList = { workspace: string,
 /**
  * The current branch; absent when HEAD is detached or nothing could be read.
  */
-current: string | null, 
+current: string | null,
 /**
  * Current first, then most recently committed.
  */
-branches: Array<BranchEntry>, 
+branches: Array<BranchEntry>,
 /**
  * Why nothing is listed: no workspace, not a Git repository, or Git failed.
  */
 unavailable: string | null, };
 
-export type SwitchBranchRequest = { target: BranchTarget, branch: string, 
+export type SwitchBranchRequest = { target: BranchTarget, branch: string,
 /**
  * Create the branch from HEAD, then switch to it.
  */
-create: boolean, 
+create: boolean,
 /**
  * The user accepted switching while other Sessions in the folder are working.
  */
-confirmed: boolean, 
+confirmed: boolean,
 /**
  * The draft's `workModeRevision` the choice was made in; required for the draft
  * target and absent for a Session. A different draft refuses before Git runs.
@@ -837,25 +837,25 @@ export type BranchSwitchOutcome = { "kind": "switched", checkout: WorkspaceCheck
 
 export type WorkspaceChoice = { "kind": "checkout" } | { "kind": "newWorktree", base: string, } | { "kind": "existingWorktree", path: string, };
 
-export type WorktreeEntry = { 
+export type WorktreeEntry = {
 /**
  * The worktree's top folder, canonical.
  */
-path: string, 
+path: string,
 /**
  * The folder's name.
  */
-name: string, 
+name: string,
 /**
  * The checked-out branch; absent when HEAD is detached.
  */
-branch: string | null, 
+branch: string | null,
 /**
  * The checked-out commit, short.
  */
 commit: string, locked: boolean, };
 
-export type WorktreeList = { worktrees: Array<WorktreeEntry>, 
+export type WorktreeList = { worktrees: Array<WorktreeEntry>,
 /**
  * The branch checked out in the draft folder's own checkout, which
  * Current checkout works on; absent when HEAD is detached.
@@ -866,63 +866,63 @@ export type SessionWorktreeState = "provisioning" | "ready" | "notCreated";
 
 export type WorktreeProvenance = { "kind": "created", base: string, baseCommit: string, branch: string, } | { "kind": "reused" };
 
-export type SessionWorktree = { 
+export type SessionWorktree = {
 /**
  * The worktree's top folder, canonical.
  */
-path: string, 
+path: string,
 /**
  * The folder's name.
  */
-name: string, 
+name: string,
 /**
  * The repository's common Git directory.
  */
-commonDir: string, 
+commonDir: string,
 /**
  * The Project's subfolder inside the checkout; empty at the top.
  */
-subfolder: string, 
+subfolder: string,
 /**
  * The folder in the original checkout the Session was started from;
  * a new worktree that was not created is made again from it.
  */
 checkoutFolder: string, provenance: WorktreeProvenance, state: SessionWorktreeState, };
 
-export type SessionDeletionPreview = { sessionId: string, 
+export type SessionDeletionPreview = { sessionId: string,
 /**
  * Present when the Session works in a linked worktree.
  */
 worktree: WorktreeDeletionPreview | null, };
 
-export type WorktreeDeletionPreview = { path: string, name: string, 
+export type WorktreeDeletionPreview = { path: string, name: string,
 /**
  * The branch checked out there, which removal keeps.
  */
-branch: string | null, 
+branch: string | null,
 /**
  * Titles of other Sessions, archived ones included, that use this worktree.
  * While there are any, removal is not offered.
  */
-sharedWith: Array<string>, 
+sharedWith: Array<string>,
 /**
  * Changed tracked files removal would delete.
  */
-changed: number, 
+changed: number,
 /**
  * Untracked files removal would delete.
  */
-untracked: number, locked: boolean, 
+untracked: number, locked: boolean,
 /**
  * The folder is already gone; removal only drops Git's registration.
  */
-missing: boolean, 
+missing: boolean,
 /**
  * Why the counts could not be read; removal still may be chosen.
  */
 unreadable: string | null, };
 
-export type WorktreeRemovalOutcome = { sessionId: string, name: string, path: string, removed: boolean, 
+export type WorktreeRemovalOutcome = { sessionId: string, name: string, path: string, removed: boolean,
 /**
  * Why the worktree stayed.
  */
