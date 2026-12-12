@@ -476,18 +476,40 @@ impl Engine {
             let observer = first_observer.take().unwrap_or_else(|| {
                 super::measurement::TurnObserver::new(&session_id, &turn_id, &workspace)
             });
-            let ingest = |event, confirmed| {
+            // One bounded batch in flight per attachment. Poll the adapter
+            // again only after the commit, keeping its events ahead of its
+            // outcome without making other Tokio tasks wait on SQLite.
+            let target = Arc::new((engine.clone(), session_id.clone(), turn_id.clone()));
+            let ingest = async |batch: Vec<ProviderEvent>, confirmed| {
                 #[cfg(feature = "measure")]
-                observer.observe(&event);
-                if let Some(inner) = engine.upgrade() {
-                    Self(inner).ingest_runtime_event(
-                        &session_id,
-                        &turn_id,
-                        Some(generation),
-                        event,
-                        confirmed,
-                    );
+                for event in &batch {
+                    observer.observe(event);
                 }
+                let target = target.clone();
+                tokio::task::spawn_blocking(move || {
+                    let (engine, session, turn) = target.as_ref();
+                    for event in batch {
+                        let Some(inner) = engine.upgrade() else { break };
+                        Self(inner).ingest_runtime_event(
+                            session,
+                            turn,
+                            Some(generation),
+                            event,
+                            confirmed,
+                        );
+                    }
+                })
+                .await
+                .expect("provider event ingestion failed");
+            };
+            let batch = |first, receiver: &mut mpsc::UnboundedReceiver<ProviderEvent>| {
+                let mut batch = vec![first];
+                while batch.len() < 32
+                    && let Ok(event) = receiver.try_recv()
+                {
+                    batch.push(event);
+                }
+                batch
             };
             let (end, reusable) = {
                 let drive = drive_runtime_turn(
@@ -515,12 +537,12 @@ impl Engine {
                 loop {
                     tokio::select! {
                         biased;
-                        Some(event) = receiver.recv() => ingest(event, true),
+                        Some(event) = receiver.recv() => ingest(batch(event, &mut receiver), true).await,
                         result = &mut guarded => match result {
                             Ok(end) => break end,
                             Err(panic) => {
                                 while let Ok(event) = receiver.try_recv() {
-                                    ingest(event, true);
+                                    ingest(batch(event, &mut receiver), true).await;
                                 }
                                 std::panic::resume_unwind(panic);
                             }
@@ -534,7 +556,7 @@ impl Engine {
             // rather than lost with the attachment (GEN-302, fifth outside
             // review).
             while let Ok(event) = receiver.try_recv() {
-                ingest(event, true);
+                ingest(batch(event, &mut receiver), true).await;
             }
             if !reusable && let Some(inner) = engine.upgrade() {
                 Self(inner).mark_attachment_closing(&session_id, generation, false);
@@ -542,7 +564,7 @@ impl Engine {
             let (outcome, confirmed) = match end {
                 Ok(Some(terminal)) => {
                     if let Some(usage) = terminal.usage {
-                        ingest(ProviderEvent::UsageFinalized { usage }, true);
+                        ingest(vec![ProviderEvent::UsageFinalized { usage }], true).await;
                     }
                     (terminal.outcome, terminal.cessation_confirmed)
                 }
@@ -560,7 +582,7 @@ impl Engine {
                     )
                 }
             };
-            ingest(ProviderEvent::Terminal { outcome }, confirmed);
+            ingest(vec![ProviderEvent::Terminal { outcome }], confirmed).await;
 
             if !reusable || close_received {
                 break;

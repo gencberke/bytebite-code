@@ -1,6 +1,6 @@
 # Delivery recovery
 
-Implementation plan and review record for [GEN-313](https://linear.app/gencberke/issue/GEN-313).
+Status: active. Implementation plan and review record for [GEN-313](https://linear.app/gencberke/issue/GEN-313).
 The scope is the December 11 M2 acceptance review's result-loss paths and the
 related runtime stall. No release, live account traffic or new UI surface.
 
@@ -36,3 +36,28 @@ batch acknowledges nothing, and repeating a confirmation is harmless.
 The wait, push and lookup checks (17) and endpoint suite (21) passed.
 Transport disconnect and discarded engine reply were tested separately.
 Existing agents that skip confirmation can see the same result again.
+
+### Scheduling probe
+
+`eight_streaming_children_do_not_block_the_scheduler_behind_storage`
+uses the current-thread Tokio runtime, a parent and eight scripted children
+sending 32 fragments each, a concurrent Stop on a blocking worker, and an
+external lock holder. The probe releases the holder after the children
+emit and a 10 ms timer fires. A 500 ms watchdog breaks the circular wait
+in the old implementation. A single debug sample with `measure` enabled
+on each revision produced the following figures.
+
+| Observation (ms except count) | Before | After |
+| --- | ---: | ---: |
+| All sends and timer | 585.15 | 12.28 |
+| Lock wait p99 / max | 0.006 / 540.78 | 40.33 / 45.71 |
+| Lock hold p99 / max | 1.95 / 505.05 | 1.66 / 20.24 |
+| History commit p50 / p99 | 1.54 / 7.76 | 1.19 / 1.61 |
+| History commits | 34 | 34 |
+
+The watchdog determined the old stall length. The result demonstrates
+scheduler progress under forced contention. It cannot predict normal app
+latency. More workers can now wait concurrently, so p99 mutex wait rose.
+Each active attachment awaits a single blocking job with up to 32 events
+before polling its driver again. This bounds the new handoff only. Existing
+adapter channels, idle and setup paths, and SQLite serialization remain.

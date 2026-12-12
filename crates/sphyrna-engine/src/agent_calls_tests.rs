@@ -440,6 +440,18 @@ impl ProviderRuntime for Connection {
             }
             return Ok(Some(Outcome::Interrupted.into()));
         }
+        if request.text.starts_with("hold:stream-") {
+            self.script
+                .release_of(&format!("{}#stream", request.text))
+                .notified()
+                .await;
+            for part in 0..32 {
+                let _ = events.send(ProviderEvent::Text {
+                    text: format!("{part} "),
+                });
+            }
+            self.script.release(&format!("{}#sent", request.text));
+        }
         if request.text.starts_with(HOLD)
             || (request.text.starts_with(NOTICE)
                 && self
@@ -2043,3 +2055,72 @@ mod agent_task_wait_tests;
 
 #[path = "delivery_push_tests.rs"]
 mod delivery_push_tests;
+
+/// Force contention on the single Tokio worker. The controller can issue
+/// Stop and timers can still advance while the engine lock is unavailable.
+#[tokio::test]
+async fn eight_streaming_children_do_not_block_the_scheduler_behind_storage() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let mut children = vec![];
+    for n in 0..8 {
+        let brief = format!("hold:stream-{n}");
+        let task = fixture
+            .delegate(&token, agent_delegate_tests::delegate_call(&brief))
+            .await
+            .unwrap();
+        children.push((brief, task.session_id));
+    }
+    let prompts: Vec<_> = children.iter().map(|(brief, _)| brief.as_str()).collect();
+    fixture.received_all(&prompts).await;
+    let stop = Command::Interrupt {
+        command_id: id(),
+        session_id: parent.clone(),
+        turn_id: fixture.working_turn(&parent),
+    };
+    #[cfg(feature = "measure")]
+    crate::measurement::take();
+    let owner = fixture.engine.clone();
+    let (ready, held) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let holder = tokio::task::spawn_blocking(move || {
+        let _guard = owner.0.lock_state().unwrap();
+        ready.send(()).unwrap();
+        wait.recv_timeout(Duration::from_millis(500)).is_ok()
+    });
+    held.await.unwrap();
+    let started = std::time::Instant::now();
+    for brief in &prompts {
+        fixture.script.release(&format!("{brief}#stream"));
+    }
+    let engine = fixture.engine.clone();
+    let stopped = tokio::task::spawn_blocking(move || engine.dispatch(stop));
+    for brief in &prompts {
+        fixture
+            .script
+            .release_of(&format!("{brief}#sent"))
+            .notified()
+            .await;
+    }
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let elapsed = started.elapsed();
+    let _ = release.send(());
+    let responsive = holder.await.unwrap();
+    assert!(stopped.await.unwrap().accepted);
+    fixture.settled(&parent, 0).await;
+    for (_, child) in children {
+        fixture.settled(&child, 0).await;
+    }
+    #[cfg(feature = "measure")]
+    {
+        let m = crate::measurement::take();
+        eprintln!(
+            "scheduler probe {elapsed:?}, lock {:?}, commit {:?}",
+            m.lock_all, m.commit
+        );
+    }
+    assert!(
+        responsive,
+        "timer waited for the lock watchdog: {elapsed:?}"
+    );
+}
