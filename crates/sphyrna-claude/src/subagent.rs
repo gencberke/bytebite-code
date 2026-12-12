@@ -2,6 +2,7 @@
 //! `Agent` call names a child, `task_*` frames report its progress and end, and frames whose
 //! `parent_tool_use_id` names a launching call are its activity.
 
+use crate::hosted_tool::HostedTools;
 use serde_json::Value;
 use sphyrna_contracts::{ItemKind, SubagentState, ToolAction, WorkItem, WorkStatus};
 use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
@@ -29,6 +30,8 @@ pub(crate) struct Subagents {
     /// A background child's open tool calls between Turns: input, title and action for the
     /// result, which carries none of them.
     idle_tools: HashMap<String, (String, String, Option<ToolAction>)>,
+    // A task update can report the child ended before its last hosted result arrives.
+    hosted_tools: HostedTools,
 }
 
 fn text_of(content: &Value) -> String {
@@ -61,6 +64,11 @@ fn non_empty(value: &Value) -> Option<String> {
 }
 
 impl Subagents {
+    /// Hosted calls can finish between Turns, under the same child that started them.
+    pub(super) fn hosted_tool(&mut self, child: &str, block: &Value) -> Option<ProviderEvent> {
+        self.hosted_tools.observe(Some(child), block, IDLE_TOOLS)
+    }
+
     /// The launching call a child frame belongs to, when it names a known launch.
     pub fn child_of(&self, frame: &Value) -> Option<String> {
         frame["parent_tool_use_id"]
@@ -250,7 +258,7 @@ impl Subagents {
                                 "",
                             ));
                         }
-                        _ => {}
+                        _ => events.extend(self.hosted_tool(&child, block)),
                     }
                 }
             }
@@ -366,6 +374,48 @@ mod tests {
                 (ItemKind::Tool, input.clone(), false),
                 (ItemKind::Tool, input, true),
             ]
+        );
+    }
+
+    #[test]
+    fn a_childs_hosted_tool_accepts_its_late_result_once() {
+        let mut subagents = Subagents::default();
+        let child = "agent-b";
+        let workspace = Path::new("/workspace");
+        subagents.launch(child, "Agent", &json!({"run_in_background":true}), None);
+        subagents.observe_task(&json!({"type":"system","subtype":"task_started","task_id":"task-b","tool_use_id":child}));
+        let start = json!({"type":"server_tool_use","id":"advisor-1","name":"advisor","input":{"prompt":"Review"}});
+        let Some(ProviderEvent::ItemUpdated {
+            reference,
+            text,
+            completed: false,
+            ..
+        }) = subagents.hosted_tool(child, &start)
+        else {
+            panic!("the child did not start a hosted call");
+        };
+        subagents.observe_task(&json!({"type":"system","subtype":"task_updated","task_id":"task-b","patch":{"status":"completed"}}));
+        let snapshot = |content: Value| json!({"type":"assistant","parent_tool_use_id":child,"message":{"id":"m","content":content}});
+        let result = |text| json!({"type":"advisor_tool_result","tool_use_id":"advisor-1","content":{"type":"advisor_result","text":text}});
+        let late = subagents.idle_frame(&snapshot(json!([result("Late answer")])), workspace);
+        let [
+            ProviderEvent::Child {
+                child: owner,
+                event,
+            },
+        ] = late.as_slice()
+        else {
+            panic!("expected one update for the child's already-started call: {late:?}");
+        };
+        assert_eq!(owner, child);
+        assert!(matches!(event.as_ref(), ProviderEvent::ItemUpdated {
+            reference: actual, text: input, completed: true, work: Some(work), ..
+        } if *actual == reference && *input == text && work.output == "Late answer"));
+        subagents.observe_task(&json!({"type":"system","subtype":"task_notification","task_id":"task-b","status":"completed"}));
+        let replay = subagents.idle_frame(&snapshot(json!([start, result("Replay")])), workspace);
+        assert!(
+            replay.is_empty(),
+            "a delayed replay cannot reopen or replace the result: {replay:?}"
         );
     }
 }

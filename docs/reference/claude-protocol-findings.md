@@ -344,6 +344,16 @@ pending, process cleanup after Stop, a `control_cancel_request`, hook and MCP
 startup in a normal (non-safe) launch, and descendant cleanup beyond these
 short commands.
 
+## Hosted tools in assistant snapshots
+
+T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, under
+`apps/server/src/orchestration-v2/Adapters/`, handles hosted tool results
+inside assistant messages in `ClaudeAdapterV2.ts`. Its
+`ClaudeAdapterV2.test.ts` pairs an advisor use and its result by tool id,
+including a typed error. The call's outcome is independent of the final
+reply. This is reference behavior, checked on 2026-12-12, without an
+installed Claude observation of those frames.
+
 ## Assumed
 
 - The `interrupt` control request, its receipt and the end of an interrupted

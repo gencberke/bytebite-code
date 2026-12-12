@@ -1180,6 +1180,121 @@ impl Peer {
                     ] {
                         stream(&self.session, event)?;
                     }
+                    let snapshot = |id: &str, content: Value| {
+                        send(
+                            json!({"type":"assistant","uuid":id,"session_id":self.session,
+                            "parent_tool_use_id":null,"message":{"id":id,"content":content}}),
+                        )
+                    };
+                    let variants = self.directory.join("hosted-tool-variants").exists();
+                    snapshot(
+                        "m1",
+                        json!([
+                            {"type":"server_tool_use","id":"s1","name":"advisor","input":{}}
+                        ]),
+                    )?;
+                    snapshot(
+                        "hosted-tools",
+                        json!([
+                            {"type":"server_tool_use","id":"s2","name":"web_search","input":{"query":"Capital of France"}},
+                            {"type":"server_tool_use","id":"s3","name":"advisor","input":{}},
+                            {"type":"server_tool_use","id":"unknown","name":"Agent","input":{"description":"Not a local subagent"}},
+                            {"type":"tool_use","id":"s1","name":"Read","input":{"file_path":"records"}}
+                        ]),
+                    )?;
+                    if variants {
+                        snapshot(
+                            "hosted-variant",
+                            json!([
+                            {"type":"server_tool_use","id":"s4","name":"tool_search_tool_bm25","input":{"query":"lookup"}},
+                            {"type":"server_tool_use","id":"s5","name":"bash_code_execution","input":{"command":"exit 7"}},
+                            {"type":"server_tool_use","id":"s6","name":"text_editor_code_execution","input":{"command":"view","path":"notes.txt"}}
+                            ]),
+                        )?;
+                        snapshot(
+                            "hosted-malformed-results",
+                            json!([
+                            {"type":"advisor_tool_result","tool_use_id":"s3","content":{"type":"advisor_tool_result_error"}},
+                            {"type":"text_editor_code_execution_tool_result","tool_use_id":"s6","content":{"type":"text_editor_code_execution_view_result"}}
+                            ]),
+                        )?;
+                    }
+                    snapshot(
+                        "m1",
+                        json!([
+                            {"type":"advisor_tool_result","tool_use_id":"unrelated","content":{"type":"advisor_result","text":"Unrelated"}},
+                            {"type":"web_search_tool_result","tool_use_id":"s1","content":[]},
+                            {"type":"advisor_tool_result","tool_use_id":"s1","content":{"type":"advisor_result","signature":"missing readable text"}},
+                            {"type":"advisor_tool_result","tool_use_id":"s1","content":{"type":"advisor_result","text":"Looks right.","signature":"hidden advisor signature"}},
+                            {"type":"web_search_tool_result","tool_use_id":"s2","content":[{"type":"web_search_result","title":"Paris","url":"https://example.com/paris","encrypted_content":"hidden search data"}]},
+                            {"type":"advisor_tool_result","tool_use_id":"s3","content":{"type":"advisor_tool_result_error","error_code":"overloaded"}},
+                            {"type":"server_tool_use","id":"s1","name":"advisor","input":{}},
+                            {"type":"advisor_tool_result","tool_use_id":"s1","content":{"type":"advisor_result","text":"Repeated result"}}
+                        ]),
+                    )?;
+                    send(
+                        json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+                        "message":{"content":[{"type":"tool_result","tool_use_id":"s1","content":"12"}]}}),
+                    )?;
+                    if variants {
+                        snapshot(
+                            "hosted-variant-result",
+                            json!([
+                            {"type":"tool_search_tool_result","tool_use_id":"s4","content":{"type":"tool_search_tool_search_result","tool_references":[{"type":"tool_reference","tool_name":"Lookup"}]}},
+                            {"type":"bash_code_execution_tool_result","tool_use_id":"s5","content":{"type":"bash_code_execution_result","return_code":7,"stdout":"Running check","stderr":"Check failed"}},
+                            {"type":"text_editor_code_execution_tool_result","tool_use_id":"s6","content":{"type":"text_editor_code_execution_view_result","file_content":"Notes"}}
+                            ]),
+                        )?;
+                        snapshot("hosted-answer", json!([{"type":"text","text":"Checked."}]))?;
+                        snapshot(
+                            "hosted-answer-replay",
+                            json!([
+                            {"type":"server_tool_use","id":"s1","name":"advisor","input":{}},
+                            {"type":"server_tool_use","id":"unknown","name":"Agent","input":{"description":"Not a local subagent"}}
+                            ]),
+                        )?;
+                    }
+                    result(&self.session, &self.options.model, "Checked.")?;
+                } else if self.directory.join("delegate-result-block").exists() {
+                    let receipt = json!({"task":{"result":"child report ".repeat(128)},
+                        "task_id":"a1b2c3d4-0000-4000-8000-000000000001"});
+                    let text_block = |text: String| json!({"type":"text","text":text});
+                    let delegate = "mcp__bytebite-code__delegate";
+                    let examples = [
+                        (
+                            "delegate",
+                            delegate,
+                            vec![text_block(receipt.to_string())],
+                            false,
+                        ),
+                        (
+                            "other",
+                            "mcp__other__delegate",
+                            vec![text_block("unchanged".into())],
+                            false,
+                        ),
+                        (
+                            "multi",
+                            delegate,
+                            vec![text_block("first".into()), text_block("second".into())],
+                            false,
+                        ),
+                        ("failed", delegate, vec![text_block("denied".into())], true),
+                    ];
+                    let calls: Vec<_> = examples.iter().map(|(id, name, _, _)|
+                        json!({"type":"tool_use","id":id,"name":name,"input":{"wait":true}})
+                    ).collect();
+                    let results: Vec<_> = examples.into_iter().map(|(id, _, content, failed)|
+                        json!({"type":"tool_result","tool_use_id":id,"content":content,"is_error":failed})
+                    ).collect();
+                    send(
+                        json!({"type":"assistant","uuid":"delegate-calls","session_id":self.session,
+                        "parent_tool_use_id":null,"message":{"id":MESSAGE,"content":calls}}),
+                    )?;
+                    send(
+                        json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+                        "message":{"content":results}}),
+                    )?;
                     result(&self.session, &self.options.model, "Checked.")?;
                 } else if self.directory.join("result-after-tool").exists() {
                     send(

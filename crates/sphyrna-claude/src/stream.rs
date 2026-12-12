@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 pub struct Streams {
     messages: HashMap<Option<String>, Message>,
     finished: HashMap<(Option<String>, String), Message>,
+    root_hosted_starts: HashSet<String>,
     root_text_delta: Option<String>,
     final_root_reply_delivered: bool,
 }
@@ -27,9 +28,26 @@ impl Streams {
         self.final_root_reply_delivered
     }
 
-    pub fn root_tool_started(&mut self) {
+    fn root_tool_started(&mut self) {
         self.final_root_reply_delivered = false;
         self.root_text_delta = None;
+    }
+
+    pub fn root_tool_block(&mut self, block: &Value) {
+        match block["type"].as_str() {
+            Some("tool_use") => self.root_tool_started(),
+            // The same hosted start can occur in a delta, snapshot and replay.
+            // Only the first report separates the reply from work.
+            Some("server_tool_use")
+                if block["id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .is_none_or(|id| self.root_hosted_starts.insert(id.into())) =>
+            {
+                self.root_tool_started();
+            }
+            _ => {}
+        }
     }
 
     /// A waiting message began the Turn's next turn: its reply is still to come.
@@ -112,8 +130,8 @@ impl Streams {
                 }
                 message.blocks.insert(index, kind.into());
                 message.kinds.insert(index, kind.into());
-                if parent.is_none() && matches!(kind, "tool_use" | "server_tool_use") {
-                    self.root_tool_started();
+                if parent.is_none() {
+                    self.root_tool_block(&event["content_block"]);
                 }
             }
             Some("content_block_delta") => {
@@ -230,6 +248,12 @@ impl Streams {
             let kind = block["type"]
                 .as_str()
                 .ok_or("Claude assistant block missing type")?;
+            // Hosted snapshots carry their own call ids, even when Claude did not stream that
+            // block. They do not need a text/reasoning reference from the stream.
+            if kind == "server_tool_use" || kind.ends_with("_tool_result") {
+                result.push(String::new());
+                continue;
+            }
             let index = if full_snapshot {
                 position as u64
             } else {

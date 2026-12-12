@@ -19,6 +19,15 @@ const call = (kind: ToolCallView['kind'], target: string, status: ToolCallView['
 
 const runningCommand = call('command', 'cargo test', 'running')
 
+test('a web fetch counts as a page without changing local file and web search counts', () => {
+  const page = call('read', 'https://example.com/docs')
+  assert.equal(
+    toolRunSummary([page, call('read', 'README.md'), call('web', 'docs')], false),
+    'Read 1 web page, read 1 file, searched the web'
+  )
+  assert.equal(toolRunSummary([call('read', 'http://example.com', 'running')], true), 'Reading 1 web page')
+})
+
 test('a folded live run names the command still running when a later read has finished', () => {
   const calls: ToolCallView[] = [
     { ...runningCommand, id: 'command', verb: 'Running', intent: 'Run the test suite' },

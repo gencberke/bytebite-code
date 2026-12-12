@@ -1301,6 +1301,9 @@ use the same setup and run without a live model:
   group in the parent Turn; the foreground child's request card names it and
   is answered; no child text joins the reply; the backgrounded child finishes
   after the Turn; both restore settled after reopening.
+- CS12-hosted: hosted advisor and web search results, one failed advisor and
+  a client tool with a reused id stay distinct. Expand the search to read its
+  input and result, check the saved outcomes and compare the tool run fixture.
 
 `pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
 and existing sign-in. Live calls are never part of default checks; the models

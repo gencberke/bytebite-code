@@ -3,7 +3,7 @@
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 type Status = ToolCallView['status']
-type Family = Exclude<ToolCallKind, 'mcp'>
+type Family = Exclude<ToolCallKind, 'mcp'> | 'webPage'
 
 const tenses = (running: string, done: string, verb: string): Record<Exclude<Status, 'unknown'>, string> => ({
   running,
@@ -16,6 +16,7 @@ const tenses = (running: string, done: string, verb: string): Record<Exclude<Sta
 const verbs: Record<Family, Record<Exclude<Status, 'unknown'>, string>> = {
   command: tenses('Running', 'Ran', 'run'),
   read: tenses('Reading', 'Read', 'read'),
+  webPage: tenses('Reading', 'Read', 'read'),
   list: tenses('Listing', 'Listed', 'list'),
   search: tenses('Searching', 'Searched', 'search'),
   edit: tenses('Editing', 'Edited', 'edit'),
@@ -62,6 +63,7 @@ export function toolCallPath(action: Pick<ToolCallView, 'kind' | 'path'> | undef
 const counted: Record<Family, (n: number) => string> = {
   command: (n) => plural(n, 'command', 'commands'),
   read: (n) => plural(n, 'file', 'files'),
+  webPage: (n) => plural(n, 'web page', 'web pages'),
   list: (n) => plural(n, 'folder', 'folders'),
   search: times,
   edit: (n) => plural(n, 'file', 'files'),
@@ -95,7 +97,7 @@ export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'ta
   const active = new Map<Family, number>()
   for (const call of calls) {
     if (call.status === 'declined' && !allDeclined) continue
-    const kind = family(call.kind)
+    const kind = call.kind === 'read' && /^https?:\/\//i.test(call.target) ? 'webPage' : family(call.kind)
     const tally = live && call.status === 'running' ? active : finished
     tally.set(kind, (tally.get(kind) ?? 0) + 1)
   }

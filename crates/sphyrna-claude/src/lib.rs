@@ -3,6 +3,7 @@ mod background_task;
 mod command_catalog;
 mod compaction;
 mod compatibility;
+mod hosted_tool;
 mod mcp_approval;
 mod model_name;
 mod process_policy;
@@ -1173,6 +1174,7 @@ async fn read_turn_frames(
     let mut tasks = turn_progress::Tasks::default();
     let mut limits = usage_limits::LimitWatch::default();
     let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
+    let mut hosted_tools = hosted_tool::HostedTools::default();
     // A child's frames are read as the parent's are, then reported as that child's (GEN-68).
     let (child_events, mut child_reader) = mpsc::unbounded_channel::<ProviderEvent>();
     // A child's open permission requests, denied when this Turn ends: a background child
@@ -1872,13 +1874,8 @@ async fn read_turn_frames(
                                 let _ = events.send(event);
                             }
                             for (reference, block) in references.into_iter().zip(content) {
-                                if root
-                                    && matches!(
-                                        block["type"].as_str(),
-                                        Some("tool_use" | "server_tool_use")
-                                    )
-                                {
-                                    streams.root_tool_started();
+                                if root {
+                                    streams.root_tool_block(block);
                                 }
                                 match block["type"].as_str() {
                                     Some("text") => {
@@ -1955,7 +1952,15 @@ async fn read_turn_frames(
                                             }),
                                         });
                                     }
-                                    _ => {}
+                                    _ => {
+                                        let event = match &child {
+                                            Some(child) => rt.subagents.hosted_tool(child, block),
+                                            None => hosted_tools.observe(None, block, usize::MAX),
+                                        };
+                                        if let Some(event) = event {
+                                            let _ = events.send(event);
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2014,15 +2019,25 @@ async fn read_turn_frames(
                                                 ("Tool result".to_string(), String::new(), None);
                                             let (name, text, action) =
                                                 tools.get(id).unwrap_or(&fallback);
-                                            let output = match &block["content"] {
-                                                Value::String(s) => s.clone(),
-                                                v => v.to_string(),
-                                            };
                                             let status = match (block["is_error"] == true, denied) {
                                                 (true, true) => WorkStatus::Declined,
                                                 (true, false) => WorkStatus::Failed,
                                                 (false, _) => WorkStatus::Succeeded,
                                             };
+                                            let content = &block["content"];
+                                            // The ByteBite delegate receipt arrives as one MCP text block.
+                                            // Give history its complete text before it pages the body.
+                                            let delegate_text = match content.as_array().map(Vec::as_slice) {
+                                                Some([part]) if name == "mcp__bytebite-code__delegate"
+                                                    && status == WorkStatus::Succeeded
+                                                    && !denied
+                                                    && part["type"] == "text" => part["text"].as_str(),
+                                                _ => None,
+                                            };
+                                            let output = delegate_text
+                                                .or_else(|| content.as_str())
+                                                .map(str::to_owned)
+                                                .unwrap_or_else(|| content.to_string());
                                             let _ = events.send(ProviderEvent::ItemUpdated {
                                                 completed: true,
                                                 reference: id.into(),

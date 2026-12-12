@@ -173,6 +173,48 @@ function ExternalToolRun({ live = false }: { live?: boolean }) {
 export const externalToolsRunning = defineFixture({ render: () => <ExternalToolRun live /> })
 export const externalToolsSettled = defineFixture({ render: () => <ExternalToolRun /> })
 
+const hostedCalls: ToolCallView[] = [
+  { id: 'advice', kind: 'other', verb: 'Used', target: 'advisor', status: 'succeeded', output: 'Looks right.' },
+  {
+    id: 'search',
+    kind: 'web',
+    verb: 'Searched',
+    target: 'Capital of France',
+    status: 'succeeded',
+    input: '{"query":"Capital of France"}',
+    output: 'Paris\nhttps://example.com/paris'
+  },
+  { id: 'retry', kind: 'other', verb: 'Tried to use', target: 'advisor', status: 'failed', output: 'overloaded' },
+  {
+    id: 'read',
+    kind: 'read',
+    verb: 'Read',
+    target: 'records',
+    path: 'records',
+    status: 'succeeded',
+    input: '{"file_path":"records"}',
+    output: '12'
+  }
+]
+
+export const hostedToolDetails = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OpenFileContext.Provider value={openInPanel}>
+        <ToolRun
+          run={{ summary: toolRunSummary(hostedCalls, false), calls: hostedCalls, live: false }}
+          defaultExpanded
+          renderCalls={(expanded) =>
+            expanded
+              ? hostedCalls.map((call) => <ToolLine key={call.id} call={call} defaultExpanded={call.id === 'search'} />)
+              : null
+          }
+        />
+      </OpenFileContext.Provider>
+    </ChatFrame>
+  )
+})
+
 const classifiedCalls: ToolCallView[] = [
   {
     id: 'status',

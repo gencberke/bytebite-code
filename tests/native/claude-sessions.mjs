@@ -3,7 +3,7 @@ import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
 import { ClaudeApp } from './claude-app.mjs'
-import { showModelList, until, alive, showChanges, modelPickerSelector } from './codex-app.mjs'
+import { showModelList, until, alive, showChanges, modelPickerSelector, waitForHistoryContent } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
@@ -105,7 +105,8 @@ const scripted = {
   CS9: 'approval-cancel',
   'CS10-background-continuation': 'text',
   'CS11-skill': 'text',
-  'CS11-subagents': 'subagents'
+  'CS11-subagents': 'subagents',
+  'CS12-hosted': 'result-only'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -119,7 +120,37 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'CS11-skill') {
+        if (id === 'CS12-hosted') {
+          await app.gate('hosted-tool')
+          await app.send('Check the capital of France.')
+          await app.terminal('completed')
+          const session = inspect(app).history.sessions[0]
+          const calls = session.items.filter((item) => item.work)
+          assert.deepEqual(
+            calls.map((item) => item.work.status),
+            ['succeeded', 'succeeded', 'failed', 'succeeded']
+          )
+          assert.doesNotMatch(JSON.stringify(calls), /hidden search data|hidden advisor signature|Unrelated/)
+          const rows = await app.browser.$$('[data-slot="tool-line"]')
+          assert.equal(rows.length, 4, 'the hosted calls and the client call each have one row')
+          assert.match(await rows[0].getText(), /advisor/)
+          assert.match(await rows[2].getText(), /Tried to use\s*advisor/)
+          assert.match(await rows[3].getText(), /records/)
+          const search = rows[1]
+          assert.match(await search.getText(), /Capital of France/)
+          await search.$('button[aria-expanded="false"]').click()
+          await waitForHistoryContent(app.browser)
+          assert.equal(await search.$('pre[aria-label="Tool input"]').getText(), '{"query":"Capital of France"}')
+          assert.match(await search.getText(), /https:\/\/example\.com\/paris/)
+          assert.match(await app.text(), /Checked\./)
+          await app.appearance('hosted-tool-details')
+          await captureFixtures(app, [
+            ['session-timeline/tool-run', 'hostedToolDetails', 'fixture-hosted-tool-details']
+          ])
+          app.result.assertions.push(
+            'Each hosted result updated its own call, the failed advisor did not fail the Turn, and the search disclosed its input and source without opaque metadata'
+          )
+        } else if (id === 'CS11-skill') {
           // GEN-75: Claude's own list, with its project Skill folder marking a Skill, without the
           // names the composer already controls; the Skill starts the message's last text block.
           await writeProjectSkill(app.workspace, '.claude/skills')

@@ -18,6 +18,11 @@ approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
 the GEN-30 checklist). A later visible change is compared with it and needs its
 own acceptance. Existing accepted states retain their baseline.
 
+**Live conversation (2026-12-12).** The existing expanded tool run with a
+hosted search open is a provisional data state, `session-timeline/tool-run:hostedToolDetails`
+([GEN-311](https://linear.app/gencberke/issue/GEN-311)). The queue and guidance
+keep their existing drawings.
+
 **Consolidation before M2 (2026-11-24).** [GEN-250](https://linear.app/gencberke/issue/GEN-250)
 pins the drawings at `7c427ac` for the Turn line, changed-files line, canvas
 tables, background work, Session popover, side-panel tabs, Files tree and file

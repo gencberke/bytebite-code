@@ -1486,9 +1486,10 @@ fn assistant_texts(events: &[ProviderEvent]) -> Vec<(String, bool)> {
 }
 
 #[tokio::test]
-async fn a_hosted_tool_input_delta_allows_the_turn_to_complete() {
+async fn hosted_tool_snapshots_show_each_call_and_its_own_result() {
     let f = Fixture::new("result-only");
     std::fs::write(f.root.join("hosted-tool"), "").unwrap();
+    std::fs::write(f.root.join("hosted-tool-variants"), "").unwrap();
     let (_controls, mut events, task) = f.start();
     task.await.unwrap().unwrap();
     let seen = until_terminal(&mut events).await;
@@ -1501,7 +1502,73 @@ async fn a_hosted_tool_input_delta_allows_the_turn_to_complete() {
         ),
         "{seen:?}"
     );
-    assert_eq!(assistant_texts(&seen), [("Checked.".into(), true)]);
+    assert_eq!(
+        assistant_texts(&seen),
+        [("Checked.".into(), true)],
+        "replayed starts cannot make the final answer appear again"
+    );
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Subagent { .. }))
+    );
+    let calls: Vec<_> = seen
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                reference,
+                text,
+                work: Some(work),
+                completed,
+                ..
+            } => Some((reference.as_str(), text.as_str(), work, *completed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        calls.len(),
+        14,
+        "one start and one result per call: {calls:?}"
+    );
+    let (starts, results) = calls.split_at(7);
+    for (start, end) in starts.iter().zip(results) {
+        assert_eq!(start.0, end.0, "a result updates the same Item");
+        assert_eq!(start.1, end.1, "the result preserves tool input");
+        assert_eq!(start.2.status, WorkStatus::Running);
+        assert!(!start.3);
+        assert!(end.3);
+    }
+    let search = results[1].2;
+    assert_eq!(search.action.as_ref().unwrap().kind, ToolActionKind::Web);
+    assert_eq!(search.action.as_ref().unwrap().target, "Capital of France");
+    assert_ne!(
+        results[0].0, results[3].0,
+        "a hosted id cannot alias a client tool id"
+    );
+    let outcomes = results
+        .iter()
+        .map(|(_, _, work, _)| (work.title.as_str(), work.status, work.output.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes,
+        [
+            ("advisor", WorkStatus::Succeeded, "Looks right."),
+            (
+                "web_search",
+                WorkStatus::Succeeded,
+                "Paris\nhttps://example.com/paris"
+            ),
+            ("advisor", WorkStatus::Failed, "overloaded"),
+            ("Read", WorkStatus::Succeeded, "12"),
+            ("tool_search_tool_bm25", WorkStatus::Succeeded, "Lookup"),
+            (
+                "bash_code_execution",
+                WorkStatus::Failed,
+                "Exit code: 7\nRunning check\nCheck failed"
+            ),
+            ("text_editor_code_execution", WorkStatus::Succeeded, "Notes")
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1523,6 +1590,52 @@ async fn a_reply_carried_only_by_the_result_is_shown_once() {
     // The prompt carried a provider-compatible uuid for Claude Code to echo.
     let prompt = std::fs::read_to_string(f.root.join("prompt-uuid")).unwrap();
     assert!(uuid::Uuid::parse_str(&prompt).is_ok(), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_wrapped_bytebite_delegate_result_preserves_its_full_json() {
+    use serde_json::{Value, json};
+
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("delegate-result-block"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    task.await.unwrap().unwrap();
+    assert!(matches!(
+        seen.last(),
+        Some(ProviderEvent::Terminal {
+            outcome: Outcome::Completed
+        })
+    ));
+    let results: Vec<_> = seen
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                work: Some(work),
+                ..
+            } => Some(work),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results.len(), 4);
+    let delegate = results[0];
+    assert_eq!(delegate.title, "mcp__bytebite-code__delegate");
+    assert_eq!(delegate.status, WorkStatus::Succeeded);
+    let receipt: Value = serde_json::from_str(&delegate.output).unwrap();
+    assert_eq!(receipt["task_id"], "a1b2c3d4-0000-4000-8000-000000000001");
+    assert_eq!(receipt["task"]["result"], "child report ".repeat(128));
+    let text_block = |text| json!({"type":"text","text":text});
+    assert_eq!(
+        results[1].output,
+        json!([text_block("unchanged")]).to_string()
+    );
+    assert_eq!(
+        results[2].output,
+        json!([text_block("first"), text_block("second")]).to_string()
+    );
+    assert_eq!(results[3].status, WorkStatus::Failed);
+    assert_eq!(results[3].output, json!([text_block("denied")]).to_string());
 }
 
 #[tokio::test]
