@@ -185,6 +185,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   })
   const history = useNavigationHistory({
     selected,
+    selectionPending: frame.selectionPending,
     exists: (id) => sessionIds.current.has(id),
     onSelect: (id) => {
       void select(id)

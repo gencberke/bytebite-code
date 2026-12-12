@@ -182,6 +182,16 @@ export async function concurrentSessionControls(app) {
   assert.equal(new Set(started.map(({ threadId }) => threadId)).size, 3, 'three provider threads')
   app.result.participants = started.map(({ name, session, turn, threadId }) => ({ name, session, turn, threadId }))
   await select(browser, alpha)
+  const unsent = 'GEN-311 unsent in Alpha'
+  await browser.$(message).setValue(unsent)
+  await browser.$('button[aria-label="Back"]').click()
+  assert.equal((await ready(browser, charlie)).draft, '')
+  const forward = browser.$('button[aria-label="Forward"]')
+  await forward.waitForEnabled()
+  await forward.click()
+  assert.equal((await ready(browser, alpha)).draft, unsent)
+  await browser.$(message).clearValue()
+  app.result.assertions.push('Back and Forward revisit two live Sessions and preserve the unsent draft in Alpha.')
   await installReadGate(browser, charlie.session, charlie.turn)
   try {
     // This switch reads Charlie through the real host. The first response alone is held.

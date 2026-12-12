@@ -39,6 +39,7 @@ export function step(
 type Options = {
   /** The selected Session; none while the New session draft shows. */
   selected?: string
+  selectionPending: boolean
   exists: (id: string) => boolean
   onSelect: (id: string) => void
   onOpenDraft: () => void
@@ -49,21 +50,25 @@ type Options = {
  * follows every selection, from the sidebar, tabs, search or shortcuts; moving back or forward
  * selects without adding a place.
  */
-export function useNavigationHistory({ selected, exists, onSelect, onOpenDraft }: Options) {
+export function useNavigationHistory({ selected, selectionPending, exists, onSelect, onOpenDraft }: Options) {
   const current = selected ?? null
   const [stored, setStored] = useState(() => startHistory(current))
-  // Follow a selection during render, like the tabs, so the buttons never lag a frame behind.
+  const [destination, setDestination] = useState<ReturnType<typeof step>>()
+  const awaitingSelection = destination !== undefined && selectionPending
+  // Selection can be refused or superseded. Keep the cursor where the user was until
+  // the resulting place is known, ignoring intermediate receipts while switching.
   let history = stored
-  if (stored.places[stored.index] !== current) {
-    history = visit(stored, current)
-    setStored(history)
+  if (!awaitingSelection) {
+    history = destination?.place === current ? destination.history : visit(stored, current)
+    if (history !== stored) setStored(history)
+    if (destination) setDestination(undefined)
   }
   const go = (direction: -1 | 1) => {
     const next = step(history, direction, exists)
-    if (!next) return
-    setStored(next.history)
+    if (!next || (awaitingSelection && next.history.index === destination.history.index)) return
     if (next.place === null) onOpenDraft()
     else onSelect(next.place)
+    setDestination(next)
   }
   return {
     canGoBack: step(history, -1, exists) !== undefined,
