@@ -17,7 +17,7 @@ Foundations, inventory/triage, walking skeleton, first Codex Turn, durable
 history, packages 1a/1b and Project organization have functional delivery records
 in the [archive](archive/README.md). Their package-era limitations are historical;
 current behavior is described by domain, not by replaying those assignments.
-Claude provider support remains required for M1. UI functional delivery does not
+M1 required both Claude Code and Codex. UI functional delivery does not
 establish parity: every visible change follows [UI parity](workflows/ui-parity.md).
 
 ## Journey delivery
@@ -55,8 +55,31 @@ launch remains required. D-39 retains the separate global title model, attachmen
 targets and queue policy. X16 moves from M3 to M2; Keep awake (R7) is also M2.
 App commands in the slash menu (R8) left M2 on 2026-12-06 and are unscheduled:
 the menu offers the provider's own commands first (D-71). C1/C2 remain M1
-independently of the deferred C3. These
-are future requirements, not changes already delivered by the packages below.
+independently of the deferred C3. Inventory placement describes scope.
+Check the delivery record and issue before assuming a capability shipped.
+
+## Stabilization before M3
+
+The owner opened this phase on 2026-12-12
+([D-80](decisions.md#d-80-stabilize-m2-before-starting-m3)). Protect the
+workflows delivered in M2. Keep new M3 capabilities out of this pass.
+
+- **Design.** Start discussions from the current app and approved composite.
+  [GEN-310](https://linear.app/gencberke/issue/GEN-310) collects candidate
+  surfaces. Record the chosen direction before replacing an approved revision.
+- **Reliability.** Trace an affected flow across provider, engine, storage and
+  UI. For example, check what happens to a delegated result if delivery is
+  interrupted, or to queued input across Stop. Verify the assembled behavior
+  on the revision that would reach the owner.
+- **Performance.** Reproduce the workload before optimizing. Compare like
+  builds, data and window sizes. Keep first open, reopen, steady updates and
+  memory after close distinct. Retain failed targets and evidence gaps.
+
+For each assigned outcome use the [existing package](workflows/linear.md)
+and [impact-based checks](testing.md#select-checks-by-change-impact).
+At handoff distinguish integrated fixes, remaining regressions, unverified
+provider paths and owner review. Bring unresolved tradeoffs to the owner
+before moving on to M3. This phase does not schedule the whole backlog.
 
 ### Later milestone work in Linear
 
@@ -82,14 +105,11 @@ work (O15, [GEN-71](https://linear.app/gencberke/issue/GEN-71)) and Project
 file browsing (X17, [GEN-85](https://linear.app/gencberke/issue/GEN-85)). File
 mentions and Session-created files remain separate M3 capabilities.
 
-The [hardening record](plans/structure-revision.md) preserves the sizing,
+The [hardening record](archive/structure-revision.md) preserves the sizing,
 release checks and remaining technical gaps. [GEN-245](https://linear.app/gencberke/issue/GEN-245)
 owns the delivered pre-M2 scope and
-[GEN-285](https://linear.app/gencberke/issue/GEN-285) its follow-up. M2 starts
-after formal M1 acceptance on both installed providers and an owner assignment.
-The acceptance closed on 2026-11-29
-([GEN-29](https://linear.app/gencberke/issue/GEN-29)); each remaining package
-still needs the owner's assignment.
+[GEN-285](https://linear.app/gencberke/issue/GEN-285) its follow-up. M1 installed acceptance closed on 2026-11-29
+([GEN-29](https://linear.app/gencberke/issue/GEN-29)).
 
 ## M2 delivery order
 
@@ -114,43 +134,18 @@ Step 1 was recorded on 2026-12-06 in the four
 [M2 findings documents](reference/README.md), with real Turns on Codex, Claude
 Code and Antigravity, and the owner chose the interface
 ([D-72](decisions.md#d-72-agents-reach-the-app-through-one-local-endpoint-for-every-provider)).
-Each findings document ends with what is still unprobed. The M2 specs are
-still drafts: each is revised from its findings and agreed with the owner when
-its issue starts, before anything is built, and visible work also needs its
-design first. Step 2 was built on 2026-12-06 with its specs revised from T3
-Code and its open choices built as recommended for the owner's review; step 3
-has its spec rewritten from new probes.
-
-Steps 2 to 4 need no new foundation and help as soon as several Sessions run.
-Step 5 carries the largest technical risk, the interface between an agent and
-the app, which is why its research and the owner's choice came first. Steps 3
-and 7 depend on nothing else and can move.
-Of step 7, resource usage and Keep awake
-([GEN-44](https://linear.app/gencberke/issue/GEN-44)) were built on
-2026-12-08 with the owner's variant A; their native cases passed and the
-owner's look remains. Compaction ([GEN-73](https://linear.app/gencberke/issue/GEN-73)) has
-slices 1 to 4 built on 2026-12-08: `/compact` on Codex, Claude Code and
-Antigravity and When you return on all three, without a Compact/Keep choice
-(D-78); its native case and a live Codex run passed the same day. A running
-compaction always finishes since the owner's decision of the same day, which
-removed Send now; the native case is not rerun since. Before the
-cache expires is not offered until Claude Code's cache lifetime is proven on
-the stream the app reads, OpenCode Sessions are not compacted, and the live
-Claude Code and Antigravity cases remain.
-Fork ([GEN-67](https://linear.app/gencberke/issue/GEN-67)) is left until after
-the M2 delivery by the owner's word on 2026-12-08, because it is not a small
-change; its spec and pending design variants stay.
-The Activity view, Session archive and window close were delivered before this
-order was written.
-Step 8 closed on 2026-12-09 with the 0.2.16 release; [status](status.md) lists
-its checks and what stayed open.
+The Activity view, Session archive and window close preceded this order.
+The [December 9 release](archive/m2-delivery-2026-12-09.md) delivered M2
+with gaps. Fork was deferred on December 8 by the owner. Pre-expiry
+compaction depends on evidence of Claude cache lifetime. The
+[spec index](specs/README.md) distinguishes draft choices from accepted
+behavior. Use [status](status.md) for the installed baseline.
 
 ## M1 delivery order
 
-Work proceeds in two phases. First, a verified real-app foundation is rebuilt
-and consolidated (Linear milestone "Foundation cleanup"). Then M1 is completed
-feature by feature, each closing as a real native flow (milestone "M1 — Daily
-use"). Neither phase adds M2 features.
+The following sections preserve the original order, dependencies and entry
+criteria for interpreting historical issue links. M1 closed under GEN-29.
+For current work use the [stabilization scope](#stabilization-before-m3).
 
 ### Remaining M1 work
 

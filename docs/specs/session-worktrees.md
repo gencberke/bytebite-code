@@ -1,6 +1,6 @@
 # Optional Session worktrees
 
-Status: draft; built with the recommendations under Open questions, owner review pending
+Status: draft. Built defaults, visible design accepted December 6. See [GEN-74](https://linear.app/gencberke/issue/GEN-74).
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
 `apps/server/src/worktreesDirectory.ts`, `apps/server/src/vcs/worktreeRemoval.ts`,
 `apps/server/src/vcs/GitVcsDriverCore.ts` (`createWorktree`, `removeWorktree`,
@@ -242,17 +242,17 @@ or approval request and no difference from the main checkout.
    background to a name a text model generates from the first message.
    Recommendation: create `bytebite/<8 hex>` and leave out the rename in GEN-74;
    file generated names (with the global title model) as a follow-up.
-   Built as recommended overnight; owner review pending (GEN-74).
+   Built as recommended overnight (GEN-74).
 2. **Next Send after a failed or stopped provisioning.** T3 clears the thread's
    worktree, so its next send goes to the project's current checkout unless the
    user picks New worktree again. Recommendation: the Session keeps
    "New worktree from <base>" and its next Send provisions again, so work never
    lands in the shared checkout without the user choosing it.
-   Built as recommended overnight; owner review pending (GEN-74).
+   Built as recommended overnight (GEN-74).
 3. **Project rooted in a subfolder of its repository.** T3 runs the thread at
    the worktree's top folder. Recommendation: use the same subfolder inside the
    worktree, so the Session sees the part of the repository its Project names.
-   Built as recommended overnight; owner review pending (GEN-74).
+   Built as recommended overnight (GEN-74).
 4. **Restart while provisioning.** T3 has no answer. Recommendation: treat it as
    a stopped launch: when the reserved folder is a registered worktree of the
    repository on the reserved branch, remove it and the branch with Git; when
@@ -261,9 +261,9 @@ or approval request and no difference from the main checkout.
    since Quit, and the Turn names it. The recorded repository is asked
    directly, so a Project folder gone too still finds the branch. The
    binding becomes `notCreated`.
-   Built as recommended overnight; owner review pending (GEN-74).
+   Built as recommended overnight (GEN-74).
 5. **Removal when another Session uses the worktree.** D-71 item 3 says the
    app does not restrict which worktree a user removes; T3 offers no removal
    while another thread shares the worktree. Recommendation: follow T3, name
    the other Sessions in the dialog and offer no removal.
-   Built as recommended overnight; owner review pending (GEN-74).
+   Built as recommended overnight (GEN-74).

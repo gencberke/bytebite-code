@@ -50,6 +50,33 @@ remove the label and say so in the issue. Milestones follow the
 [roadmap](../roadmap.md): Foundation cleanup, M1, M2, M3. An issue without a
 milestone is unscheduled.
 
+## Resuming work
+
+Read the issue description **and discussion**, its parent or independent
+children where relevant, and the plan in the checkout containing the work.
+Check the current request, latest handoff, branch, dirty paths and test source.
+If a summary says “not started” but the code exists, trace the commits and
+acceptance criteria before scheduling a rebuild. If an issue is Done, do not
+infer that every variant, provider or later build was accepted.
+
+- **Lead → worker.** Pass the authorized outcome, path boundaries, contract
+  writer, target checkout, checks and gaps. The lead owns the combined result
+  unless another completion owner is named. Follow the
+  [working agreement](../working-agreement.md#parallel-sessions).
+- **Worker → lead or successor.** Report the revision and dirty paths,
+  behavior checked, evidence location, open risks and next action. The
+  receiver verifies the revision and contract before continuing. Use the
+  issue summary and trail for a durable handoff. A direct message alone
+  does not update another checkout.
+- **Lead → owner.** Separate what is available in the installed app from
+  branch-only changes. Name the build for visual review and give one action
+  to try. Record the owner's actual answer and its scope.
+
+During authorized tracked work correct stale summaries without losing earlier
+results or sign-offs. In a read-only review, flag the mismatch. If ownership
+is unclear, resolve it before editing shared paths. Use the
+[offline fallback](#when-linear-is-unreachable) only when Linear is unreachable.
+
 ## Working an issue
 
 1. **Start.** Read the issue and the documents it links; [AGENTS](../../AGENTS.md)
@@ -115,7 +142,8 @@ What the user can do when this is finished, in one or two sentences.
 
 ## Current state
 
-What exists today and what is missing. Omit if obvious.
+What exists today and what is missing. Omit if obvious. Replace this section
+with Current when taken and Result at handoff for acceptance or completion.
 
 ## Done when
 

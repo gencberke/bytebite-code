@@ -10,7 +10,7 @@ Features are developed in the real application, with fixture design previews as
 the visual reference (decision D-42). The foundation was rebuilt and consolidated
 into one checkout in November 2026; the
 [archived recovery plan](archive/architecture-recovery-2026-11-15.md) keeps that
-record. Responsibilities are narrowed feature by feature during the rest of M1;
+record. Responsibilities are narrowed feature by feature as work touches each boundary;
 the open changes are listed under
 [planned structure changes](#planned-structure-changes). No broad refactor is
 claimed.
@@ -176,7 +176,7 @@ restoring from them belongs to [exact Revert](https://linear.app/gencberke/issue
 [GEN-66](https://linear.app/gencberke/issue/GEN-66) records earlier sizing
 against the reviewed M1 source. Acceptance of the installed app is tracked in
 [GEN-29](https://linear.app/gencberke/issue/GEN-29). The [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
-carry the remaining work on Session coordination, worktrees and window-close lifetime. The [hardening plan](plans/structure-revision.md)
+record the scope of Session coordination, worktrees and window-close lifetime. The [hardening plan](archive/structure-revision.md)
 records the agreed scope before packaging. [D-56](decisions.md#d-56-hardening-round-choices-before-the-critique)
 sets the conditions for storage experiments and a separate runtime-reuse spec.
 The round keeps one ordered writer and excludes a general event bus, a new UI
@@ -331,6 +331,23 @@ Read at the pinned commit ([README.md](reference/README.md)), mainly `packages/c
 7. **A turn records its model selection.** Within a session, model and option changes follow the provider's capabilities; changing provider within the session is deferred for possible future consideration.
 8. **A turn settles after required follow-up work.** Checkpoint settlement remains a later policy; D-43's current uncommitted Changes reads Git independently of Turn completion and provider receipts. Historical checkpoint comparisons use captured trees when that capability is connected. Sessions without Git remain usable (D-8).
 9. **Restart is a designed path.** After a process loss, effects bound to the dead process (start, steer, interrupt, respond) are not replayed; in-flight turns are closed out and requests that can no longer be answered live are marked so.
+
+## Communication paths
+
+Development sessions coordinate through [handoffs](working-agreement.md#feature-ownership-and-handoffs).
+Inside ByteBite, follow the caller and the direction of the request.
+
+| Caller → recipient | Transport and responsibility | Behavior owner |
+| --- | --- | --- |
+| Desktop → host → engine | Tauri commands carry Rust-defined contracts. The engine validates and commits changes. The UI reconciles snapshots, sequenced events and bounded history reads. | [UI and engine seam](#ui-and-engine-seam), [history contract](specs/paged-history-contract.md) |
+| Engine → provider adapter → CLI | The engine selects by capability. Codex uses its app-server, Claude Code uses stream-JSON, Antigravity and OpenCode use the shared Agent Client Protocol (ACP) client. Adapters translate replies into provider events. | [Codex](specs/codex.md), [Claude Code](specs/claude-code.md), [Antigravity](specs/antigravity.md), [OpenCode](specs/opencode.md) |
+| Agent in a Session → ByteBite | A local HTTP Model Context Protocol (MCP) endpoint accepts tool calls. The engine checks the calling Session's credential, origin and allowed action. The provider transport above still carries the Turn. | [Endpoint](specs/session-delegation.md#agent-endpoint), [permissions](specs/session-delegation.md#permissions-and-ceilings) |
+| Parent → child → parent | A provider can report native child work. ByteBite delegation instead starts a child Session with a task record. Independent Sessions can exchange messages without acquiring that parent-child relationship. | [Native children](specs/provider-subagents.md), [delegated tasks](specs/session-delegation.md#delegated-task-lifecycle), [messages](specs/session-delegation.md#messages-between-sessions) |
+
+For a missing child result, trace the stored task, [delivery](specs/session-delegation.md#result-delivery),
+provider observation and parent timeline separately. A visible child row alone
+does not prove the parent's agent received the result. Check the exact revision
+for retry behavior and distinguish Stop, Quit and process loss.
 
 ## Shape
 
@@ -681,9 +698,9 @@ and technical path boundaries in its active plan when applicable (D-36).
 
 Each is a proposal the owner can reverse.
 
-- **No network protocol.** Commands go over Tauri's command bridge and events over its event channel. We keep the snapshot-plus-sequence subscription, because it is what lets the UI recover from a reload without a special case.
+- **Desktop bridge.** The UI uses no network protocol to contact the engine. Commands go over Tauri's command bridge and events over its event channel. We keep the snapshot-plus-sequence subscription, because it is what lets the UI recover from a reload without a special case.
 - **No clients, environments or wire versions.** One UI, one machine, always the same build as the engine.
-- **Flat before deep.** T3 Code models `Thread > Run > RunAttempt > ExecutionNode` tree. The skeleton models Session > Turn > Item. Attempts arrive with retry and steering. Subagents (O13) and delegated tasks (O14) are kept, so the session tree (a child session with its parent) arrives in milestone M2 (D-16).
+- **Session hierarchy.** A Session holds Turns and Items. Native children and delegated tasks share presentation but have distinct lifecycles.
 - **Entity updates and content fragments.** Metadata/completion updates carry one entity; text and command-output updates carry only appended fragments. No live event carries a whole Session.
 
 ## Orchestration across sessions
@@ -691,13 +708,13 @@ Each is a proposal the owner can reverse.
 T3 Code has three separate mechanisms. Switching providers inside a session is deferred; the other two have separate inventory decisions:
 
 1. **Switch with handoff**: changing providers inside a session and handing context to the new provider is deferred. Model and option changes within the same provider are kept when supported.
-2. **Fork**: start a new session from a point in another on the same provider, with the ability to transfer the result back.
+2. **Fork** ([draft](specs/session-fork.md), deferred past M2): start a new session from a point in another on the same provider, with the ability to transfer the result back.
 3. **Delegated tasks**: an agent uses an app-provided tool to start a child session with a selected provider and model and receive its result. The tools come from the agent endpoint, one local MCP server for every provider (D-72, [agent endpoint](specs/session-delegation.md#agent-endpoint)).
 
 ## Open questions
 
 Checkpoint detection and initial baselines for folders that become Git repositories
-and worktree management remain open. Claude protocol decisions are agreed (D-44)
+remain open. [Session worktrees](specs/session-worktrees.md) shipped in M2. Automatic isolation for delegated children remains separate. Claude protocol decisions are agreed (D-44)
 and the Claude adapter runs through the provider boundary in the production
 host ([GEN-15](https://linear.app/gencberke/issue/GEN-15)).
 

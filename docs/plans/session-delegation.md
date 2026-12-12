@@ -1,6 +1,8 @@
 # Delegated tasks and messages between Sessions
 
-Status: draft
+Status: active. The original slice order below records the build from its
+starting revision. Check the linked issues and [M2 baseline](../status.md)
+before resuming. Earlier review results cover only their named revisions.
 
 Build plan for [GEN-69](https://linear.app/gencberke/issue/GEN-69) (an agent
 hands work to a child on any provider and the user follows it in the parent's
@@ -399,7 +401,11 @@ the narrowest level), and GEN-309's archive rule for provider children.
 
 ## Next step
 
-The owner reviews slice 7's pairs and the wired archive dialog A
-(pictures in `artifacts/night-shift/design/gen-69-archive-wired/`, scripted,
-not native). Run probes P1 to P4; slice 6's steered delivery
-waits for P2, slice 8 for P1. Slice 10's design comes next.
+The December 9 [delivery record](../archive/m2-delivery-2026-12-09.md)
+supersedes the earlier sequence of probes. Mid-Turn delivery is built.
+Check [the remaining scope](../specs/session-delegation.md#what-is-built-and-what-is-missing),
+including child worktrees and sender presentation, against GEN-69 and GEN-301.
+The archive dialog's scripted pairs in
+`artifacts/night-shift/design/gen-69-archive-wired/` are distinct from
+native checks and owner acceptance. For post-release delivery changes
+check [GEN-313](https://linear.app/gencberke/issue/GEN-313) on its own source.

@@ -1,6 +1,6 @@
 # Provider commands and Skills in the slash menu
 
-Status: draft; built with the recommendations under Open questions, owner review pending
+Status: draft. The shipped defaults follow the recommendations below. See [GEN-75](https://linear.app/gencberke/issue/GEN-75).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/chat/ComposerCommandMenu.tsx`, `apps/web/src/components/chat/useComposerMenuItems.ts`, `apps/web/src/components/chat/composerSlashCommandSearch.ts`, `apps/web/src/components/chat/ChatComposer.tsx` (menu selection), `apps/web/src/components/chat/useComposerSend.ts` (`/feedback`), `packages/client-runtime/src/providerSkills.ts`, `packages/client-runtime/src/state/threadFeedback.ts`, `apps/server/src/provider/CodexProvider.ts` (871-879), `apps/server/src/provider/ClaudeProvider.ts`, `apps/server/src/provider/AntigravityProvider.ts`, `apps/server/src/provider/ProviderRegistry.ts`, `apps/server/src/provider/Drivers/ClaudeSkills.ts`, `apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts`, `apps/server/src/provider/Drivers/AntigravitySkills.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` (Skill text, compaction, `/goal`), `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (Skill message blocks), `packages/contracts/src/orchestrationV2.ts` (`parseGoalCommand`, compaction message), `packages/provider-core/src/server/snapshotProbe.ts`. Probes: [provider commands findings](../reference/m2-provider-commands-findings.md).
 
@@ -46,7 +46,7 @@ chosen follows T3 Code (D-50); appearance follows the approved composer design.
 | Provider | Commands | Skills | What refreshes it |
 | --- | --- | --- | --- |
 | Claude Code | The `commands` of the `initialize` reply in that folder, without denied and terminal-only names and without names that are Skills. | Discovery in Claude's project, user and installed-plugin Skill folders marks which listed names are Skills, with `plugin:name` naming, giving path and source; a plugin's install is the user-wide one or the one for this folder. A Skill with `user-invocable: false` is left out even when Claude lists it; a disabled plugin's Skills are not listed by Claude. | Each Turn's launch `initialize` reply and any `system/commands_changed` frame replace the folder's list (the frame also brings MCP prompts). |
-| Codex | None yet: the operation table below is not built. | `skills/list {cwds: [folder]}`; enabled entries with a path only, with scope and plugin as source. | `skills/changed` causes `skills/list` with `forceReload`; one that arrives while a read runs reads again after it. |
+| Codex | The `compact` operation is listed. See the [operation table](#codex-operation-table) for other names. | `skills/list {cwds: [folder]}`; enabled entries with a path only, with scope and plugin as source. | `skills/changed` causes `skills/list` with `forceReload`; one that arrives while a read runs reads again after it. |
 | Antigravity | The latest `available_commands_update` of a conversation in that folder, without names that are Skills. | Discovery in the folder's `.agents/skills`, then `~/.gemini/config/skills` and `~/.gemini/antigravity-cli/skills`, so a Project Skill wins over a User Skill of its name, giving path and source. | Each `available_commands_update` replaces the list. Before any conversation exists, see Open question 6. |
 | OpenCode | The latest `available_commands_update` of a conversation in that folder: OpenCode's own and the user's commands, MCP prompts, `compact`, and the Skills OpenCode found, each as a command, since the list does not say which names are Skills (GEN-302 slice 6, read from the 2.4.5 bundle). | None marked as Skills: they are in the command list. | Each `available_commands_update` replaces the list, also one a Session's runtime reports between Turns, as OpenCode sends when its commands or Skills change. Before any Session, a conversation opened with no prompt, then closed and deleted, so OpenCode's own list of conversations keeps nothing of the read (as Antigravity, Open question 6). |
 
@@ -204,13 +204,13 @@ text.
    alias. The list is fixed: the app does not read `system/init` for it. This
    keeps the Session's model, title and continuation true to what the app
    shows.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight (GEN-75).*
 
 2. **What happens when a hidden name is typed by hand?** T3 Code sends it.
    Recommend refusing at Send with the draft kept and one sentence naming the
    composer control, for the names in question 1 except terminal ones, which
    Claude answers harmlessly itself.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight (GEN-75).*
 
 3. **Codex `goal` now or later?** It needs goal state, a first goal Turn with
    the Session's settings, Stop during activation and the Turns Codex then
@@ -219,19 +219,19 @@ text.
    as its own issue with O15's goal Turns
    ([GEN-303](https://linear.app/gencberke/issue/GEN-303)).
    *`compact` built with compaction (GEN-73); `feedback` is refused as not
-   available yet; `goal` is GEN-303. Owner review pending (GEN-75).*
+   available yet; `goal` is GEN-303. See GEN-75.*
 
 4. **Codex Skill as `$name` text or as a Skill input item?** T3 Code sends
    `$name` text. Both work (probed). Recommend the Skill input item with the
    listed path: it names exactly the Skill the pill shows when two scopes share
    a name, and the model does not see a stray `$name`.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight (GEN-75).*
 
 5. **A Skill found on disk that the provider does not list.** T3 Code shows it.
    Recommend showing only what the running provider lists, as D-71 asks;
    discovery only marks which listed entries are Skills and supplies path and
    source.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight (GEN-75).*
 
 6. **Antigravity before its first Turn.** Its list arrives only in a
    conversation. Recommend opening a conversation with no prompt to read it, if
@@ -239,17 +239,16 @@ text.
    history; otherwise the menu says commands appear after the first message,
    and the live runtime fills the catalog from then on.
    *Built as recommended overnight: once opened, the probe conversation is
-   closed on every path, also when no list arrives in time; owner review
-   pending (GEN-75).*
+   closed on every path, also when no list arrives in time (GEN-75).*
 
 7. **The `$` Skills menu.** T3 Code opens a Skills-only menu on `$` anywhere in
    the text. Recommend leaving it out for now: `/` already offers Skills
    everywhere, and a typed `$name` reaches Codex as Codex reads it.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight (GEN-75).*
 
 8. **Antigravity's own `plan` entry.** D-60 says the composer has no `/plan`
    command, and Antigravity lists a `plan` entry of its own (Claude Code and
    Codex list none). Recommend hiding it, since it may switch Antigravity's
    permission mode behind the Session. No other Antigravity entry is known to
    change the Session's settings.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight (GEN-75).*

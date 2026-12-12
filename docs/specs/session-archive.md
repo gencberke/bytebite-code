@@ -1,10 +1,9 @@
 # Archive and restore Sessions
 
-Status: draft, connected in the app; owner review pending. The engine, store,
-host commands, renderer source and the visible parts (Session menu action,
-automatic archive rows, archived list, restore before sending) are built and
-verified over the scripted engine and native WebKit (`m2-parity`); owner review
-and design approval are pending.
+Status: implemented for the December 5 acceptance on [GEN-45](https://linear.app/gencberke/issue/GEN-45).
+The scripted engine and native WebKit checks covered the Session menu,
+automatic archive settings, archived list and restore before sending.
+Delegated task behavior has [separate criteria](session-delegation.md).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/ThreadSettlementService.ts`, `packages/contracts/src/settings.ts`.
 
@@ -114,7 +113,7 @@ available.
   being marked read) keeps it open. After Restore it is back in both sidebar
   views and takes messages.
 
-Pending composites, not yet approved: `session-list/session-archive`
+Composites for the accepted archive flow (GEN-45): `session-list/session-archive`
 (`menuWithArchive`, `archiveRefused`, `restoreBeforeSending`) and
 `settings/session-archive-settings` (`archiveOff`, `archiveOn`,
 `archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`, `listEmpty`,
@@ -155,15 +154,14 @@ Restore, refused Restore, live changes, failed read and Retry, empty), the
 automatic archive setting (default, prefill, bounds, refused save, Off),
 reading an archived Session until Restore, and preserving its side panel across
 archive and restore while deleting prunes it. Native behavior and fixture pairs
-are verified by `m2-parity`; owner acceptance is pending.
+were verified by `m2-parity`. GEN-45 records owner acceptance on 2026-12-05.
 
-## Open questions
+## Delivered defaults
 
-Which initial policy and restore entry should ship? Off by default, seven
+Automatic archive is off by default, with seven
 days prefilled when turned on, and the Archived sessions list in Settings →
-General: proposed, built as the default. It makes automatic hiding opt-in and
+General. This makes automatic hiding opt-in and
 gives restore a stable home.
 
 Opening an archived Session to read and the Open action on its row are a
-proposal beyond T3 Code, whose archived list offers only Unarchive and Delete:
-proposed, built as the default. Deleting from the archived list is not built.
+ByteBite extension to T3 Code, whose archived list offers only Unarchive and Delete. Deleting from the archived list is not built.

@@ -11,12 +11,27 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Records retired on 2026-12-12
+
+- [M2 delivery snapshot](m2-delivery-2026-12-09.md) preserves the December 9
+  install, checks, skipped cases, earlier progress notes and backup location.
+  Later evidence belongs to the linked issues and the source tested.
+- [First release](release-0.1.0.md) records the rename, packaging choices and
+  [GEN-28](https://linear.app/gencberke/issue/GEN-28). For current packaging
+  use the [command map](../README.md#development-commands) and package script.
+- [Pre-M2 hardening](structure-revision.md) preserves the measurements and
+  reviews for [GEN-62](https://linear.app/gencberke/issue/GEN-62),
+  [GEN-148](https://linear.app/gencberke/issue/GEN-148) and
+  [GEN-187](https://linear.app/gencberke/issue/GEN-187). The last issue's
+  later evidence belongs to its own revision. Use [testing](../testing.md)
+  and [architecture](../architecture.md#planned-structure-changes) for current work.
+
 ## Plans archived 2026-12-07
 
 - [M1 closeout](m1-closeout-2026-12-07.md): the agreed order for connecting,
   packaging and accepting M1, its starting gaps and the 2026-11-20 review.
-  GEN-29 closed on 2026-11-29; the [release plan](../plans/release-0.1.0.md)
-  and [hardening plan](../plans/structure-revision.md) carry what followed.
+  GEN-29 closed on 2026-11-29; the [release plan](release-0.1.0.md)
+  and [hardening plan](structure-revision.md) carry what followed.
 - [One-session work consolidated before M2](pre-m2-chat-runtime-panel-2026-12-07.md):
   runtime lifetime, timeline, changed files, Files panel and parallel
   Sessions, with their reviews and checks (D-62). GEN-245 closed on

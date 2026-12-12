@@ -38,7 +38,10 @@ for planned, substantial work.
    Carry surviving invariants/acceptance into current specs before retiring a spec.
 4. Update navigation with relative Markdown links. Archived paths may retain
    explicitly marked original context; upstream snapshots stay unchanged.
-5. Run `pnpm docs:check` and whitespace checks. If tooling changed, check syntax,
+5. When moving a plan, search for its old path in scripts and active docs.
+   Keep the historical body intact, update inbound links and check that the
+   current owner of any surviving contract is reachable from the map.
+   Run `pnpm docs:check` and whitespace checks. The [commit check](../working-agreement.md#git) still applies before committing. If tooling changed, check syntax,
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.

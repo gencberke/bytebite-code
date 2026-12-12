@@ -185,7 +185,7 @@ The Node suites run one test file at a time, including through the domain runner
 This keeps per-file RSS ceilings from adding up across several concurrent workers.
 
 Run from the repository root. `pnpm docs:check` plus whitespace checks covers
-ordinary documentation changes; changed checker tooling needs its focused checks.
+the documentation-specific checks. The [pre-commit quick check](working-agreement.md#git) still applies. Changed checker tooling needs its focused checks.
 `pnpm check:ui` checks class names against the [style guide](design/STYLEGUIDE.md#verifying-ui-work)
 and belongs to any change of appearance; it reads text and proves nothing about how a
 surface looks or behaves.

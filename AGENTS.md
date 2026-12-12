@@ -1,6 +1,6 @@
 # Sphyrna
 
-A personal desktop app for directing coding agents: T3 Code behavior, a monochrome
+ByteBite Code is a personal desktop app for directing coding agents: T3 Code behavior, a monochrome
 look in Capy's frame built on Orca's primitives, Rust engine. New implementation, not a fork. This is the shared entry
 for every harness; [CLAUDE.md](CLAUDE.md) imports it. The repo is shared memory;
 old chats, private notes and Obsidian are not prerequisites.
@@ -13,6 +13,13 @@ use only the relevant rows below; follow links needed for the task, not every
 linked document. The [map](docs/README.md) is a lookup index. Inspect current
 source and dirty changes before editing: recorded acceptance of an older build
 does not verify today's tree.
+
+For coordination between development sessions, follow the
+[handoff rules](docs/working-agreement.md#feature-ownership-and-handoffs).
+For communication inside the shipping app, use the
+[protocol map](docs/architecture.md#communication-paths).
+If an issue, plan and checkout disagree, [reconcile the evidence](docs/workflows/tracking.md#resuming-work)
+before picking up a path or declaring a result.
 
 **A bounded change in one area** starts with the relevant spec and real entry
 point. Read the package issue if there is one and use the

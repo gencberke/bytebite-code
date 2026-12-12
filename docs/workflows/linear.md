@@ -13,6 +13,12 @@ inventory own product scope. Linear owns the backlog and acceptance.
 
 ## Intake
 
+For stabilization, look up the existing feature and its review or defect
+issues before filing. A design discussion can identify alternatives without
+choosing one. Keep any M3 capability separate from a fix to existing behavior.
+For example, preserving the reader's position in a long conversation and
+adding conversation search have different acceptance criteria.
+
 Search the relevant package and its children first. Add an in-scope item to
 its acceptance checklist when it can share the same delivery and review. For
 example, a file viewer's spacing fix belongs with the viewer. A separately

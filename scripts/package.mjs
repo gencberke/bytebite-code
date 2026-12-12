@@ -1,5 +1,5 @@
 // Builds the signed ByteBite Code.app (GEN-28) and checks it against the contents table in
-// docs/plans/release-0.1.0.md. Any check that fails fails the script.
+// docs/archive/release-0.1.0.md. Any check that fails fails the script.
 //
 //   pnpm package                       sign with the one code-signing identity in the keychain
 //   pnpm package --identity "<name>"   sign with a named identity

@@ -61,8 +61,8 @@ that content are local, in `artifacts/native/2026-11-30T13-47-16.556Z`;
 `olderDateGroups` has a fixture capture only.
 
 **Session archive (2026-11-29).** The connected Session menu, Settings →
-General archive groups and archived reading state have no approved reference.
-They compare with pending composites at `bb546c12`, for owner review on
+General archive groups and archived reading state used the composites
+at `bb546c12`. The owner accepted the wired work on 2026-12-05 under
 [GEN-45](https://linear.app/gencberke/issue/GEN-45):
 `session-list/session-archive:menuWithArchive`, `archiveRefused` and
 `restoreBeforeSending`, and `settings/session-archive-settings:archiveOff`,
@@ -70,9 +70,9 @@ They compare with pending composites at `bb546c12`, for owner review on
 `listEmpty`, `listReadFailed`, `listMore` and `restoreStates`.
 
 **Notifications (2026-12-06).** The connected Notifications page keeps the
-approved `settings/settings:notifications`. Its permission states have no
-approved reference and compare with pending composites at `f50f9e6d`, for
-owner review on [GEN-41](https://linear.app/gencberke/issue/GEN-41):
+approved `settings/settings:notifications`. The owner accepted the wired permission
+states on 2026-12-06. The fixture set at `f50f9e6d` includes unselected
+alternatives. See [GEN-41](https://linear.app/gencberke/issue/GEN-41):
 `settings/notification-settings:askingPermission`, `permissionDenied`,
 `permissionWithdrawn` and `unavailable` (built), with the alternatives
 `askingPermissionSwitchOn`, `askingPermissionSpinner`, `permissionDeniedNote`,
@@ -172,8 +172,8 @@ review has run yet.
 
 **Slash menu and Skills (2026-12-06).** The composer's `/` menu, Skill pills,
 queued and steered messages with Skills and a sent message's Skills have no
-approved reference. They compare with pending composites at `1cdd35b1`, for
-owner review on [GEN-75](https://linear.app/gencberke/issue/GEN-75):
+approved reference. They compare with pending composites at `1cdd35b1`, as
+recorded on [GEN-75](https://linear.app/gencberke/issue/GEN-75):
 `composer/composer:providerMenuOpen`, `providerMenuSkillHint`,
 `providerMenuSkillsInText`, `providerMenuNoMatch`, `providerMenuLoading`,
 `providerMenuFailed`, `providerMenuUnavailable`, `providerMenuEmpty`,
@@ -181,14 +181,13 @@ owner review on [GEN-75](https://linear.app/gencberke/issue/GEN-75):
 `composer/work-control:queueSkills` and `queueEditingSkills`; and
 `session-timeline/user-message:sentWithSkills`, the owner's choice B of
 2026-12-06. The row, section and state alternatives (`providerMenuRowB` to
-`providerMenuStatesC`) wait for the owner. An independent design review ran on
+`providerMenuStatesC`) are alternatives, not additional accepted states. An independent design review ran on
 the menu before this revision.
 
 **Session worktrees (2026-12-06).** The workspace menu in the New session
 headline, the worktree row in Session details, "Creating worktree" on the
-first Turn and the removal choice in the delete dialog have no approved
-reference. They are pending composites, pending owner review on
-[GEN-74](https://linear.app/gencberke/issue/GEN-74), built from the existing
+first Turn and the removal choice in the delete dialog were accepted
+visually on 2026-12-06 under [GEN-74](https://linear.app/gencberke/issue/GEN-74), using the existing
 picker, row, Turn line and dialog recipes. Wired:
 `new-session/new-session:workspaceMenuA` and its open states,
 `session-inspector/session-inspector:worktreeInline`,
@@ -239,15 +238,14 @@ wired states beside the fixtures, light and dark:
 popover's first sample, shared runtime, partial, failed and uncounted-window
 states and Keep awake's refused assertion have no approved reference; the
 measured and idle popover and the On/Agent/Off menu keep theirs. They are
-pending composites at `abe10e5b`, for owner review on
+composites at `abe10e5b`, recorded on
 [GEN-44](https://linear.app/gencberke/issue/GEN-44), in
 `status-bar/resource-keep-awake-states`. The owner chose variant A of
-both on 2026-12-08, and B and C are removed: the pending revision is
+both on 2026-12-08, and B and C are removed: the selected revision is
 `resourcesFirstSampleA`, `resourcesSharedRuntimeA`, `resourcesPartialA`,
 `resourcesReadFailedA`, `resourcesWindowExcludedA`, `keepAwakeFailedA` and
 `keepAwakeFailedAOpen`, drawn by `ResourceUsageIndicator` and
-`KeepAwakeMenu`. The app's bar wires both readouts to them, which waits
-for the owner's look.
+`KeepAwakeMenu`. The app's bar wires both readouts to them. See GEN-44 for the result.
 
 **Design review of the fork, compaction and resource variants
 (2026-12-07).** An independent design review (Claude Opus 5.5,
@@ -269,7 +267,7 @@ resource popover (the agent A, the review C). On the other eight both
 recommend A.
 
 **A delegated child in its parent's chat (2026-12-07).** GEN-69 slice 7
-wires the child-work composite (pending owner review on GEN-68 and GEN-308)
+wires the child-work composite (GEN-68 and GEN-308)
 for a delegated child: it compares with `session-timeline/child-work:delegatedChild`
 for the line and its detail, `waitingForApproval` for the child's approval
 in the parent's dock, and the end lines of `allStates` for the line that

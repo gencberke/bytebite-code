@@ -1,6 +1,6 @@
 # Resume after a provider usage limit
 
-Status: draft; built with the recommendations under Open questions, owner review pending
+Status: draft. Built defaults, visible design accepted December 6. See [GEN-72](https://linear.app/gencberke/issue/GEN-72).
 
 Sources: [GEN-72](https://linear.app/gencberke/issue/GEN-72), inventory row O16,
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior) and
@@ -249,7 +249,7 @@ at reset, the automatic continuation and the Limited row, light and dark.
 
 ## Open questions
 
-Each is built as recommended overnight; owner review pending (GEN-72).
+Each is built as recommended overnight (GEN-72).
 
 1. **Codex reset from the account snapshot.** O16's Keep text says automatic
    resume uses a reset "only when the provider's limit error reports one". The

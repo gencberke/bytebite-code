@@ -29,11 +29,11 @@ Closing the last window keeps work running by default and shows the same window 
 
 Activity view is connected, pending owner review ([GEN-77](https://linear.app/gencberke/issue/GEN-77), [spec](../specs/activity-view.md)): the toggle, ⌘1/⌘2 and Settings → General choose Projects or Activity, the toggle's right-click chooses the Activity order (owner, 2026-11-30), and the choice is saved. Last activity groups by date with working Sessions separately; attention groups into Needs you, Working and Recent, with errors ahead of pending approvals and those ahead of questions (proposed, built as the default). Some child/worktree details need design. Activity cards have three lines: Project with its worktree when the Session runs in one (the worktree's mark and the branch it has checked out; a plain checkout's branch is left to the composer; owner, 2026-11-30), state and time; the title; the latest turn (or why the Session needs the user) with the child count and the harness mark at its end. Like the row, a card shows no age while its Session works, has background tasks or waits for approval or an answer. A card without a Project says "Without a project" in the Project's place. Child Requests surface on the parent. The approved compositions are `session-list/sidebar-views:activityByAttention` and `activityByLastActivity`; the pending states are `session-list/activity-view` and the Sidebar rows on `settings/application-settings`. See [Orca mapping](../reference/orca-screens.md).
 
-Notifications is connected, pending owner review ([GEN-41](https://linear.app/gencberke/issue/GEN-41), [spec](../specs/notifications.md)): Settings → Notifications shows the approved master switch and the Work completes and Input is needed switches with their saved values. Turning it on while macOS asks shows a spinner beside the busy switch and "Asking macOS for permission…"; a denied permission puts how to allow it (System Settings › Notifications › ByteBite Code) in the master row's description, also when it is withdrawn while on; a build that cannot notify shows only the master row with "Unavailable in this build" and no switch. These are proposed, built as the default; `settings/notification-settings` holds them with alternatives for each (a note under the rows or a warning above the group; disabled rows or the group's description; the switch shown on, or a spinner in its place). A click on a notification for a Session that no longer exists opens New session with the existing action error notice, "The session from this notification no longer exists."
+Notification permission states were accepted on 2026-12-06 ([GEN-41](https://linear.app/gencberke/issue/GEN-41), [spec](../specs/notifications.md)): Settings → Notifications shows the approved master switch and the Work completes and Input is needed switches with their saved values. Turning it on while macOS asks shows a spinner beside the busy switch and "Asking macOS for permission…"; a denied permission puts how to allow it (System Settings › Notifications › ByteBite Code) in the master row's description, also when it is withdrawn while on; a build that cannot notify shows only the master row with "Unavailable in this build" and no switch. The fixture `settings/notification-settings` holds them with alternatives for each (a note under the rows or a warning above the group; disabled rows or the group's description; the switch shown on, or a spinner in its place). A click on a notification for a Session that no longer exists opens New session with the existing action error notice, "The session from this notification no longer exists."
 
 A usage-limit stop is connected ([GEN-72](https://linear.app/gencberke/issue/GEN-72), [spec](../specs/limit-recovery.md)): the limited Turn shows one faint line, the owner's choice, with the reset in local time and Resume and Resume at reset inline, or Resumes at with Resume now and Cancel while armed; the row and card show the Usage glyph in the warning tone and the Session stays in Needs you; Settings → General adds the switch "Resume after usage limits", off by default. See the [checkpoint](ui-implementation-checkpoint.md).
 
-Session archive is connected, pending owner review ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both sidebar views; a refusal shows where other sidebar action failures show. Settings → General ends its groups with Archive (a switch, Off by default, seven days proposed when turned on, and the days field while on) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. None of these states is in the approved baseline; the pending composites are `session-list/session-archive` and `settings/session-archive-settings`.
+Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both sidebar views; a refusal shows where other sidebar action failures show. Settings → General ends its groups with Archive (a switch, Off by default, seven days proposed when turned on, and the days field while on) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. None of these states is in the approved baseline; the pending composites are `session-list/session-archive` and `settings/session-archive-settings`.
 
 ## First run
 
@@ -78,7 +78,7 @@ preserves the current reading position.
 
 
 A provider's own subagent is one compact line in the parent's Turn where it was
-launched, pending owner review on [GEN-68](https://linear.app/gencberke/issue/GEN-68)
+launched, as delivered under [GEN-68](https://linear.app/gencberke/issue/GEN-68)
 and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
 ([spec](../specs/provider-subagents.md)): its provider's mark with a state
 badge, its kind and title, then its state and time. It never opens in place:
@@ -215,7 +215,7 @@ branch <name>" for a new name; while the Session's own Turn works the label is
 disabled ([branch switching](../specs/branch-switching.md), D-65). The context
 is in the details' Model section.
 
-Session worktrees are connected, pending owner review
+Session worktree controls were accepted on 2026-12-06
 ([GEN-74](https://linear.app/gencberke/issue/GEN-74),
 [spec](../specs/session-worktrees.md)). In a Git folder the headline's
 checkout word opens the workspace menu (design A): "on main" for the current
@@ -434,7 +434,7 @@ expand the implementation scope above.
 - The resource popover has totals and per-live-Session rows (mark, title, CPU,
   memory); clicking one opens that Session. Keep
   awake's On/Agent/Off menu follows the approved concept; Agent is active only
-  while a Turn runs. Both are assigned to M2 (D-39); implementation/spec gaps are tracked as [GEN-44](https://linear.app/gencberke/issue/GEN-44).
+  while a Turn runs. Both shipped in M2 (D-39), recorded on [GEN-44](https://linear.app/gencberke/issue/GEN-44).
   The popover's first sample, shared Codex runtime, partial, failed and
   uncounted-window states and Keep awake's refused assertion follow variant
   A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states`):
@@ -442,7 +442,7 @@ expand the implementation scope above.
   shared runtime as one row naming its Sessions that opens nothing, the other
   states as notes under the rows; a refused assertion puts a warning mark in
   the dot's place with the reason under the menu header. The app's bar shows
-  both, wired to the engine and the host, waiting for the owner's look.
+  both, wired to the engine and the host.
 
 ## Fixture entry points
 

@@ -1,10 +1,7 @@
 # Resource usage and Keep awake
 
-Status: draft; no open question for the owner. Both are built on `main`
-(2026-12-08) with the owner's variant A for the resource popover's states and
-for a refused assertion: KA1, RU1, RU2 and the native KA2 and RU3 pass, and
-the wired readouts wait for the owner's look
-([GEN-44](https://linear.app/gencberke/issue/GEN-44))
+Status: implemented. The owner chose variant A. KA1, RU1, RU2 and native
+KA2 and RU3 passed for the recorded baseline ([GEN-44](https://linear.app/gencberke/issue/GEN-44)).
 
 Sources: inventory rows X16 and R7, [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
@@ -196,8 +193,8 @@ unobserved on the built app.
 | Surface | Covered by | Needs |
 | --- | --- | --- |
 | Speedometer icon with "Resources · CPU 14% · 1.2 GB" tooltip | Approved concept, fixture `status-bar/status-bar:working` and `resourcesOpen` (`components/status-bar/resource-usage-indicator.tsx`, in the app's bar since 2026-12-08). | Nothing new for the measured state. |
-| Resource popover with Session rows | `status-bar/status-bar:resourcesOpen` (totals, rows with mark, title, CPU, memory; a row opens its Session) and `idle` ("No session is running a provider process."). | First sample, shared Codex runtime, partial coverage, read failure and the uncounted window: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:resources*A`). Wired in the app's bar; waits for the owner's look. |
-| Keep awake cup and menu | Approved concept, fixture `status-bar/status-bar:keepAwakeOpen` and `working` (`components/status-bar/keep-awake-menu.tsx`): On, Agent, Off with their descriptions, "Mode · Active/Inactive", the active dot. | Acquisition failed: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:keepAwakeFailedA`, `keepAwakeFailedAOpen`). Wired in the app's bar; waits for the owner's look. |
+| Resource popover with Session rows | `status-bar/status-bar:resourcesOpen` (totals, rows with mark, title, CPU, memory; a row opens its Session) and `idle` ("No session is running a provider process."). | First sample, shared Codex runtime, partial coverage, read failure and the uncounted window: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:resources*A`). Wired in the app's bar (GEN-44). |
+| Keep awake cup and menu | Approved concept, fixture `status-bar/status-bar:keepAwakeOpen` and `working` (`components/status-bar/keep-awake-menu.tsx`): On, Agent, Off with their descriptions, "Mode · Active/Inactive", the active dot. | Acquisition failed: variant A, the owner's choice of 2026-12-08 (`status-bar/resource-keep-awake-states:keepAwakeFailedA`, `keepAwakeFailedAOpen`). Wired in the app's bar (GEN-44). |
 | Status bar in the app | The real bar shows Settings, provider updates, usage limits, resources and Keep awake (`screens/status-bar-readouts.tsx`). | Done 2026-12-08: both controls joined the bar as the fixture places them. |
 
 ## Build outline
@@ -271,5 +268,4 @@ information):
 ## Open questions
 
 None for the owner. Keep awake starts Off (D-71). The owner chose variant A
-for the new popover and cup states on 2026-12-08; the wired result waits for
-the owner's look.
+for the new popover and cup states on 2026-12-08.

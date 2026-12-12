@@ -1,6 +1,8 @@
 # OpenCode provider adapter
 
-Status: draft
+Status: active. The original slice order below records the build from its
+starting revision. Check the linked issues and [M2 baseline](../status.md)
+before resuming. Earlier review results cover only their named revisions.
 
 Build plan for [GEN-302](https://linear.app/gencberke/issue/GEN-302). The
 behavior is the agreed [OpenCode spec](../specs/opencode.md); the owner's

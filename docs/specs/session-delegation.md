@@ -672,6 +672,9 @@ As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
 
 ### `task_wait`
 
+For lost replies, check the [delivery revision](#result-delivery) before
+assuming which read acknowledges the result.
+
 The owner, 2026-12-08 ([question 8](#open-questions)): a child's result
 waiting until the parent's Turn ends is never acceptable; as in a
 provider's own subagent flow, the model receives its subagent's feedback
@@ -810,6 +813,12 @@ rules above leave a detail open:
   answer 1: the task tools are apart from the Session tools).
 
 ## Result delivery
+
+**Revision boundary.** The December 9 release used the acknowledgement
+rules below. [GEN-313](https://linear.app/gencberke/issue/GEN-313) revisits
+lost wait replies, interrupted delivery and ambiguous pushes. Read this
+section and the recovery plan on the revision under test. The release's
+single-delivery goal alone does not establish what happens after a lost reply.
 
 When a task settles, its outcome goes to the parent's agent once:
 

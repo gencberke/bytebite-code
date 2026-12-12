@@ -1148,10 +1148,10 @@ case rather than by rule.
 Status: accepted
 
 Owner, 2026-11-20, answering the open choices of the draft
-[hardening round](plans/structure-revision.md) plan
+[hardening round](archive/structure-revision.md) plan
 ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). These choices preceded
 the two plan reviews. Later that day the owner adopted the
-[delivery order](plans/structure-revision.md#order-and-ownership) from the
+[delivery order](archive/structure-revision.md#order-and-ownership) from the
 assembled M1 review through hardening, packaging and installed-app acceptance.
 
 1. **The mock world retires.** D-42 stopped it growing; it now goes as a second
@@ -1218,7 +1218,7 @@ Owner, 2026-11-21, after the hardening round and before packaging
    identity.
 3. **A clean start.** Leftover worktrees, local branches, scratch files and
    unused tracked files go before packaging, and what the package contains is
-   planned item by item in the [release plan](plans/release-0.1.0.md).
+   planned item by item in the [release plan](archive/release-0.1.0.md).
 
 Not decided here: the bundle identifier, and how far the rename reaches beyond
 what a person sees (crate and binary names, the repository, the documents).
@@ -1839,3 +1839,14 @@ result, and proposed that an agent know where it runs:
 - **A child may always message its parent** (owner, 2026-12-08): the
   permission ceiling on `send_message` does not hold for a delegated
   child's message to the parent that delegated it, whatever their levels.
+
+## D-80: Stabilize M2 before starting M3
+
+Status: accepted
+
+Owner, 2026-12-12. Revisit existing designs with the owner and address
+reliability and performance of the assembled M2 experience before adding
+M3 capabilities. Start with the development documentation and working
+agreements. The [roadmap](roadmap.md#stabilization-before-m3) defines the
+boundary. Individual backlog items, new designs and release actions still
+need their own scope.

@@ -77,7 +77,8 @@ coordination chat is optional. Technical and design boundaries still apply.
 3. Agree the engine–UI seam early. Update its docs/generated types and notify known
    collaborators before dependent work continues; the recipient checks the change.
    Different worktrees do not synchronize themselves. If direct communication is
-   unavailable, leave a repo handoff and keep the dependent step pending until read;
+   unavailable, record the handoff in the [issue](workflows/tracking.md#resuming-work)
+   with the repo revision and keep the dependent step pending until read;
    do not assume delivery or make the owner relay technical details.
 4. Hand off paths, exact revision/working-tree snapshot, ready behavior, checks and
    evidence, contract deviations, gaps and next action. A solo task uses its normal
@@ -109,7 +110,7 @@ The completion owner checks decisive evidence and the assembled result.
 
 ## Git
 
-`main` is the daily branch and there is one checkout. Push, tag or open a PR
+`main` is the shared daily checkout. Use `git worktree list` to find concurrent checkouts. Push, tag or open a PR
 only when asked.
 
 - Commit your finished work yourself (D-48): the work the owner asked for is
