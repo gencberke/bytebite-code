@@ -4,7 +4,6 @@ import type { ProviderEntryView } from '@/components/settings/provider-managemen
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { ProviderUpdatesView } from '@/components/status-bar/status-bar-view'
 import type { ProviderMarkId, ProviderView } from '@/components/session-list/session-list-view'
-import { providerCapabilitiesLabel } from '../components/settings/provider-management-wording.ts'
 import { providerInstanceName } from '../components/status-bar/provider-update-wording.ts'
 
 export function providerDisplayName(provider: string) {
@@ -60,8 +59,7 @@ export function providerEntry(
             pending: updatePending
           }
         : undefined,
-    manualUpdateCommand: updates?.manualCommands.find((entry) => entry.providerInstance === instance.id)?.command,
-    capabilities: providerCapabilitiesLabel(instance.capabilities)
+    manualUpdateCommand: updates?.manualCommands.find((entry) => entry.providerInstance === instance.id)?.command
   }
 }
 

@@ -104,8 +104,7 @@ test('a name-only Claude account saves without paths and signs in once with its 
       status: 'signed-out',
       catalog: [],
       catalogStale: false,
-      identityLocked: false,
-      capabilities: ''
+      identityLocked: false
     }
     let setInstances: (instances: ProviderEntryView[]) => void = () => undefined
     function Harness() {
@@ -179,8 +178,7 @@ test('a sign-in whose account check then fails says why and offers the check aga
       status: 'signed-out',
       catalog: [],
       catalogStale: false,
-      identityLocked: false,
-      capabilities: ''
+      identityLocked: false
     }
     let setInstances: (instances: ProviderEntryView[]) => void = () => undefined
     function Harness() {

@@ -23,7 +23,6 @@ export type ProviderEntryView = ProviderEntryInput & {
   catalog: string[]
   catalogStale: boolean
   identityLocked: boolean
-  capabilities: string
   /** A newer version and where its update stands (GEN-80). Owner approved (GEN-137). */
   update?: ProviderEntryUpdateView
   manualUpdateCommand?: string

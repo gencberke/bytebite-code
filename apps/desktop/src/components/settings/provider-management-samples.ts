@@ -11,8 +11,7 @@ export const providerEntries: ProviderEntryView[] = [
     version: '0.167.0',
     catalog: ['GPT-6 Luna'],
     catalogStale: false,
-    identityLocked: true,
-    capabilities: 'Questions · Plan · Steering'
+    identityLocked: true
   },
   {
     id: 'claude-default',
@@ -25,8 +24,7 @@ export const providerEntries: ProviderEntryView[] = [
     version: '2.1.311',
     catalog: ['Claude Haiku 5.5'],
     catalogStale: false,
-    identityLocked: false,
-    capabilities: 'Questions · Plan · Steering unavailable'
+    identityLocked: false
   },
   {
     id: 'antigravity',
@@ -39,8 +37,7 @@ export const providerEntries: ProviderEntryView[] = [
     version: '1.5.20',
     catalog: ['Gemini 4 Hydrogen'],
     catalogStale: false,
-    identityLocked: false,
-    capabilities: 'Questions · Plan · Steering unavailable'
+    identityLocked: false
   },
   {
     id: 'opencode',
@@ -53,7 +50,6 @@ export const providerEntries: ProviderEntryView[] = [
     version: '2.4.5',
     catalog: ['opencode/big-pickle', 'opencode/deepseek-v4.1-flash-free'],
     catalogStale: false,
-    identityLocked: false,
-    capabilities: 'Questions · Plan unavailable · Steering unavailable'
+    identityLocked: false
   }
 ]

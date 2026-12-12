@@ -201,8 +201,7 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       status: 'signed-out',
       catalog: [],
       catalogStale: false,
-      identityLocked: false,
-      capabilities: ''
+      identityLocked: false
     }
     const ui = await mount(
       <ProviderManagement namedProfiles instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
