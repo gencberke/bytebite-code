@@ -50,7 +50,7 @@ function deferRepeatedOutput(pre: HTMLPreElement, run: { start: number; end: num
     const em = parseFloat(getComputedStyle(pre).fontSize)
     if (!(width > 0 && height > pre.clientHeight && em > 0 && representative.scrollWidth <= representative.clientWidth))
       return
-    sheet.textContent = measuredRule(pre.id, width, em, selector, `${height}px`)
+    sheet.textContent = measuredRule(pre, width, em, selector, `${height}px`)
     if (key) storeLayout(pre, key, width, em, { selector, height })
     applied = true
     return () => sheet.remove()
@@ -60,11 +60,15 @@ function deferRepeatedOutput(pre: HTMLPreElement, run: { start: number; end: num
   }
 }
 
-function measuredRule(id: string, width: number, em: number, selector: string, height: string) {
+function measuredRule(pre: HTMLPreElement, width: number, em: number, selector: string, height: string) {
   const lower = (width - 1 / 64) / em
   const upper = (width + 1 / 64) / em
+  // The face also changes tracking. Let an already-open log fall back to natural
+  // layout when Settings changes the face without changing the code size.
+  const font = pre.ownerDocument.documentElement.dataset.font
+  const face = font === undefined ? ':not([data-font])' : `[data-font="${CSS.escape(font)}"]`
   return `@container command-output (width: ${width}px) and (${lower}em <= width <= ${upper}em) {
-    #${CSS.escape(id)}${selector} {
+    :root${face} #${CSS.escape(pre.id)}${selector} {
       content-visibility: auto;
       contain-intrinsic-block-size: ${height} !important;
     }
@@ -79,6 +83,7 @@ type BlockLayout = Omit<OutputLayoutKey, 'view'> & {
   em: number
   count: number
   rootStyle: string | null
+  rootFont: string | undefined
   geometry: Geometry
 }
 
@@ -97,7 +102,8 @@ function storeLayout(
     em,
     geometry,
     count: pre.childElementCount,
-    rootStyle: pre.ownerDocument.documentElement.getAttribute('style')
+    rootStyle: pre.ownerDocument.documentElement.getAttribute('style'),
+    rootFont: pre.ownerDocument.documentElement.dataset.font
   })
 }
 
@@ -112,17 +118,18 @@ export function prepareOutputLayout(pre: HTMLPreElement, segments: readonly Segm
     saved.revision === key.revision &&
     saved.dropped === key.dropped &&
     saved.rootStyle === pre.ownerDocument.documentElement.getAttribute('style') &&
+    saved.rootFont === pre.ownerDocument.documentElement.dataset.font &&
     saved.count === pre.childElementCount
   ) {
     const sheet = pre.ownerDocument.createElement('style')
     const { geometry } = saved
     if (geometry instanceof Float64Array) {
-      sheet.textContent = measuredRule(pre.id, saved.width, saved.em, ' > span', 'var(--output-block-height)')
+      sheet.textContent = measuredRule(pre, saved.width, saved.em, ' > span', 'var(--output-block-height)')
       geometry.forEach((height, i) =>
         (pre.children[i] as HTMLElement).style.setProperty('--output-block-height', `${height}px`)
       )
     } else {
-      sheet.textContent = measuredRule(pre.id, saved.width, saved.em, geometry.selector, `${geometry.height}px`)
+      sheet.textContent = measuredRule(pre, saved.width, saved.em, geometry.selector, `${geometry.height}px`)
     }
     pre.ownerDocument.head.append(sheet)
     return () => sheet.remove()

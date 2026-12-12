@@ -119,6 +119,13 @@ test('a reopened numbered log needs a new measurement only after its revision or
     document.documentElement.style.fontSize = '15px'
     openAndClose()
     assert.equal(measurements, 3)
+    document.documentElement.dataset.font = 'geist'
+    openAndClose()
+    openAndClose()
+    assert.equal(measurements, 4, 'a face change at the same size can change line wrapping')
+    delete document.documentElement.dataset.font
+    openAndClose()
+    assert.equal(measurements, 5)
   } finally {
     if (css) Object.defineProperty(globalThis, 'CSS', css)
     else Reflect.deleteProperty(globalThis, 'CSS')

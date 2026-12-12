@@ -11,6 +11,9 @@ const samples: Record<string, string> = {
   rich: richAnswer.text,
   fileLinks: fileLinksAnswer.text,
   inline: answer.text,
+  codeWithNul: '~~~ts\nconst a = "a\u0000b"\nconsole.log(a)\n~~~\nDone.',
+  windowsCode: 'Before\r\n\r\n````ts\r\n\tconst a = "🤖"\r\n```\r\n\r\n   ````\t\r\nAfter.',
+  mixedCode: '~~~\nfirst\r\nsecond\rthird\n\n~~~\r\n**After.**',
   structure: [
     '# Plan',
     '',

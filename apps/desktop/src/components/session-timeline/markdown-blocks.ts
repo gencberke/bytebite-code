@@ -32,6 +32,8 @@ export type MarkdownBlocks = {
   openStart: number
   /** The blocks from `openStart` on: the last block, and before it one whose end is not settled yet. */
   open: string[]
+  /** The opening line and absence of a closing line have already been checked. */
+  openFence?: { bodyStart: number; closing: RegExp }
   /** The last open block, already parsed while finding its boundary. */
   preparedBlock?: PreparedMarkdownBlock
   /** Every single-node block parsed in the latest tail update, keyed by global block index. */
@@ -57,7 +59,7 @@ type Found = {
 type TailRender = { firstBlock: number; components: Components; urlTransform: UrlTransform }
 
 const crossingTypes = new Set(['definition', 'footnoteDefinition'])
-const openFencePattern = /^\n*(`{3,}|~{3,})[^\n]*\n/
+const openFencePattern = /^(?:\r?\n)*(`{3,}|~{3,})[^\r\n]*\r?\n/
 
 /** Capture block boundaries and keep only an eligible terminal tail for the HTML pass. */
 function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) {
@@ -113,23 +115,33 @@ function topLevelBlocks(text: string, tail?: TailRender) {
 /**
  * Extending an unclosed top-level fenced code block cannot open a new block or introduce a
  * crossing definition until a matching closing fence line arrives. Updating its MDAST node
- * directly keeps streaming long code blocks O(1) instead of re-tokenizing the entire fence.
+ * directly avoids re-tokenizing the entire fence. Recheck the last line because a fragment
+ * can finish a closing fence that started in the previous fragment.
  */
 function extendUnclosedCodeBlock(base: MarkdownBlocks, text: string): MarkdownBlocks | undefined {
   if (base.open.length !== 1 || base.preparedBlock?.node.type !== 'code') return undefined
-  const prevTail = base.source.slice(base.openStart)
-  const delta = text.slice(base.source.length)
-  if (prevTail.includes('\r') || delta.includes('\r')) return undefined
-  const openMatch = openFencePattern.exec(prevTail)
-  if (!openMatch) return undefined
-  const fence = openMatch[1]!
-  const closeFence = new RegExp(`^[ ]{0,3}${fence[0]}{${fence.length},}[ \\t]*$`, 'm')
-  if (closeFence.test(prevTail.slice(openMatch[0].length))) return undefined
+  const prevTail = base.open[0]!
+  let openFence = base.openFence
+  if (!openFence) {
+    const match = openFencePattern.exec(prevTail)
+    if (!match) return undefined
+    const fence = match[1]!
+    const closing = new RegExp(`^[ ]{0,3}${fence[0]}{${fence.length},}[ \\t]*$`, 'm')
+    const bodyStart = match[0].length
+    if (closing.test(prevTail.slice(bodyStart))) return undefined
+    openFence = { bodyStart, closing }
+  }
   const tail = text.slice(base.openStart)
-  const checkFrom = Math.max(openMatch[0].length, prevTail.lastIndexOf('\n') + 1)
-  if (closeFence.test(tail.slice(checkFrom))) return undefined
-  const body = tail.slice(openMatch[0].length)
-  const value = body.endsWith('\n') ? body.slice(0, -1) : body
+  const checkFrom = Math.max(openFence.bodyStart, prevTail.lastIndexOf('\n') + 1)
+  if (openFence.closing.test(tail.slice(checkFrom))) return undefined
+  // Match remark's code value: retain interior line endings, strip just the final
+  // line ending and replace NUL, including when CR and LF arrive separately.
+  const body = tail.slice(openFence.bodyStart).replaceAll('\u0000', '\uFFFD')
+  const value = body.endsWith('\r\n')
+    ? body.slice(0, -2)
+    : body.endsWith('\n') || body.endsWith('\r')
+      ? body.slice(0, -1)
+      : body
   const preparedBlock: PreparedMarkdownBlock = {
     index: base.preparedBlock.index,
     node: { ...base.preparedBlock.node, value }
@@ -138,6 +150,7 @@ function extendUnclosedCodeBlock(base: MarkdownBlocks, text: string): MarkdownBl
     ...base,
     source: text,
     open: [tail],
+    openFence,
     preparedBlock,
     preparedBlocks: new Map([[preparedBlock.index, preparedBlock]]),
     terminalTail: undefined
