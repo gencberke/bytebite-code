@@ -166,6 +166,118 @@ for (const unreadable of [false, true]) {
   })
 }
 
+for (const reconnectBeforeRefusal of [false, true]) {
+  test(`a refused selection keeps an explicitly opened archive when reconnect finishes ${reconnectBeforeRefusal ? 'before' : 'after'} the refusal`, async () => {
+    const f = await selected()
+    const held = f.engine.hold(
+      ({ name, args }) =>
+        name === 'dispatch' && args.command.kind === 'selectSession' && args.command.sessionId === 's2'
+    )
+    try {
+      f.engine.emit({ kind: 'sessionChanged', session: f.engine.addSession('s2') })
+      const draft = 'Keep the archived Session draft'
+      f.controller.setDraft(draft)
+      assert.equal((await f.source.sessionArchive.archive('s1')).accepted, true)
+      await f.controller.openArchived('s1')
+      await settle()
+      const previous = f.controller.read().timeline
+      assert.equal(previous.scope.sessionId, 's1')
+      assert.ok(f.controller.read().control.summary.archive)
+
+      const refusal = 'Selection temporarily unavailable'
+      f.engine.decide = (command) =>
+        command.kind === 'selectSession' && command.sessionId === 's2' ? refusal : undefined
+      const selecting = f.controller.select('s2')
+      await settle()
+      assert.equal(f.controller.read().selectionPending, true)
+
+      if (reconnectBeforeRefusal) {
+        f.engine.resync()
+        await settle()
+        assert.equal(f.controller.read().selected, 's1', 'the still-open archive survives a gap during selection')
+      }
+      held.release()
+      await selecting
+      assert.equal(f.controller.read().error, refusal)
+      if (!reconnectBeforeRefusal) f.engine.resync()
+      await settle()
+
+      const state = f.controller.read()
+      assert.equal(state.selected, 's1')
+      assert.ok(state.control.summary.archive)
+      assert.equal(state.timeline.scope.sessionId, 's1')
+      assert.notEqual(state.timeline, previous, 'the archive history was read again after reconnect')
+      assert.equal(f.controller.composer.readDraft(), draft)
+    } finally {
+      held.release()
+      f.close()
+    }
+  })
+}
+
+test('an archive membership update while its Open receipt is pending does not abandon the open', async () => {
+  const f = await selected()
+  try {
+    assert.equal((await f.source.sessionArchive.archive('s1')).accepted, true)
+    const held = f.engine.hold(({ name, args }) => name === 'dispatch' && args.command.kind === 'selectSession')
+    try {
+      const opening = f.controller.openArchived('s1')
+      await settle()
+      assert.equal(f.controller.read().selectionPending, true)
+      // A read-state update for an archived Session is still published as archive membership.
+      f.engine.emit({ kind: 'sessionArchived', sessionId: 's1' })
+      held.release()
+      await opening
+      await settle()
+      assert.equal(f.controller.read().selected, 's1')
+      assert.ok(f.controller.read().control.summary.archive)
+    } finally {
+      held.release()
+    }
+  } finally {
+    f.close()
+  }
+})
+
+for (const deleted of [true, false]) {
+  test(
+    deleted
+      ? 'a missed deletion closes the explicitly opened archive and forgets its draft'
+      : 'an unavailable archive read keeps the open Session and its draft',
+    async () => {
+      const f = await selected()
+      try {
+        const draft = 'Keep until deletion is confirmed'
+        const target = { kind: 'session', id: 's1' }
+        f.controller.setDraft(draft)
+        assert.equal((await f.source.sessionArchive.archive('s1')).accepted, true)
+        await f.controller.openArchived('s1')
+        await settle()
+
+        if (deleted) {
+          // The delete landed while disconnected, so there is no removal event.
+          f.engine.archived.delete('s1')
+          f.engine.turns.delete('s1')
+          f.engine.snapshot = { ...f.engine.snapshot, sequence: f.engine.snapshot.sequence + 1 }
+        }
+        const unavailable = readError('readUnavailable', 'History temporarily unavailable', 's1')
+        const recover = deleted ? undefined : f.engine.fail('read_session_control', unavailable)
+        try {
+          f.engine.resync()
+          await settle()
+          assert.equal(f.controller.read().selected, deleted ? undefined : 's1')
+          assert.equal(f.controller.composer.readDraft(target), deleted ? undefined : draft)
+          if (deleted) assert.equal(f.controller.read().timeline, undefined)
+        } finally {
+          recover?.()
+        }
+      } finally {
+        f.close()
+      }
+    }
+  )
+}
+
 test('a delayed missing-session answer cannot clear a draft after a new epoch', async () => {
   const f = await selected()
   const held = f.engine.hold('read_session_control')

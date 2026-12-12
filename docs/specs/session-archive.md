@@ -114,7 +114,10 @@ available.
   Session: its history and tab title show, it stays out of the sidebar, and
   the composer is read-only with "This session is archived. Restore it before
   sending." and a Restore action. A later `sessionArchived` for it (such as
-  being marked read) keeps it open. After Restore it is back in both sidebar
+  being marked read) keeps it open. Reconnecting during or after a refused
+  selection keeps the accepted archive open. A missing Session confirmed
+  by its current read closes it and forgets the draft. A temporary read
+  failure does neither. After Restore it is back in both sidebar
   views and takes messages.
 
 Pending composites, not yet approved: `session-list/session-archive`
