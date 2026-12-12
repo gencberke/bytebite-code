@@ -7,24 +7,19 @@ old chats, private notes and Obsidian are not prerequisites.
 
 ## Start
 
-Read this file and [status](docs/status.md). For tracked work, use its Linear
-package or issue and [tracking](docs/workflows/tracking.md). Then
-use only the relevant rows below; follow links needed for the task, not every
-linked document. The [map](docs/README.md) is a lookup index. Inspect current
-source and dirty changes before editing: recorded acceptance of an older build
-does not verify today's tree.
+Read this file and [status](docs/status.md). Choose the route for the
+current request. The [map](docs/README.md) is a lookup index.
 
-For coordination between development sessions, follow the
-[handoff rules](docs/working-agreement.md#feature-ownership-and-handoffs).
-For communication inside the shipping app, use the
-[protocol map](docs/architecture.md#communication-paths).
-If an issue, plan and checkout disagree, [reconcile the evidence](docs/workflows/tracking.md#resuming-work)
-before picking up a path or declaring a result.
+- **Prepare a Night Shift** → [unattended work](docs/working-agreement.md#preparing-a-night-shift).
+- **Resume tracked work** → the Linear issue and discussion, then
+  [reconcile the checkout and evidence](docs/workflows/tracking.md#resuming-work).
+- **Change one area** → its issue if tracked, domain spec, real entry point
+  and [affected checks](docs/testing.md#select-checks-by-change-impact).
+- **Trace communication** → [development handoffs](docs/working-agreement.md#feature-ownership-and-handoffs)
+  or [messages inside the app](docs/architecture.md#communication-paths).
 
-**A bounded change in one area** starts with the relevant spec and real entry
-point. Read the package issue if there is one and use the
-[checks for its area](docs/testing.md#select-checks-by-change-impact). The
-table below routes code and visible changes to their specific guidance.
+Use the table below as each activity begins. Inspect source and dirty paths
+before editing. Earlier acceptance cannot verify today's checkout.
 
 ## Core rules
 
@@ -93,10 +88,9 @@ table below routes code and visible changes to their specific guidance.
   adapters do not depend on the engine in production. Generate TypeScript contracts
   from Rust. Use glossary terms; add agreed missing ones with the change. Use
   concept-named files, never `utils`, `helpers`, `common` or `misc` modules.
-- **Memory:** update the owning docs with an authorized change. Keep open work
-  and handoffs in the package or separately tracked issue. Small tasks need
-  no new plan. The repo holds shared facts and Obsidian is optional personal
-  context. Historical permissions do not renew.
+- **Memory:** at [batch boundaries](docs/workflows/tracking.md#working-an-issue)
+  check the diff against the owning docs and the issue. Keep handoffs in
+  Linear. Small tasks need no plan. Historical permissions do not renew.
 - **Reporting:** speak the owner's language; code, commits, UI copy and repo docs
   use English. Explain before/after experience, benefit, observed checks and gaps.
   Show comparable pictures for UI results; reserve code details for questions.

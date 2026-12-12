@@ -115,11 +115,16 @@ is unclear, resolve it before editing shared paths. Use the
    without finishing, move the issue back to Todo, add a "Paused" trail line and
    write in the summary who stopped, why, the exact next step and whether
    uncommitted work is in the tree. Do not post an update per tool call or
-   an artificial daily report. No hook reminds you of this: after each commit,
-   and before you end a turn that leaves changes in the tree, bring every issue
-   the work touches (its state, summary and trail) and the owning documents up
-   to date, or say in one line why nothing applies. A commit that implements a
-   Backlog or Todo issue moves that issue too.
+   an artificial daily report.
+
+   **At each batch boundary**, after each commit and before ending a turn
+   with uncommitted changes, check what changed since the last handoff.
+   Compare the
+   [owning document](documentation.md#which-document-to-update) against
+   the diff and reconcile affected issues (state, summary and trail),
+   including work implemented from Backlog or Todo. Reuse the result's
+   Docs line to explain when no update applies. Skip duplicate reports.
+
 3. **Finish.** Commit the finished work yourself once its checks pass. Commits
    name the issue and follow the [Git rules](../working-agreement.md#git). Then
    replace the summary with a `## Result` of three lines: what the user can now

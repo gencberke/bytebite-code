@@ -1,8 +1,9 @@
 # Status
 
 Updated 2026-12-12. **ByteBite Code has shipped M2. The current focus is
-[stabilization before M3](roadmap.md#stabilization-before-m3).** Start from
-the owner's request. Pick up only the work it covers.
+[stabilization before M3](roadmap.md#stabilization-before-m3).**
+For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
 
 ## What is in the app
 
@@ -28,18 +29,20 @@ and [domain specs](specs/README.md) for provider differences.
 
 ## Before resuming
 
-1. Read the [Linear project](https://linear.app/gencberke/project/sphyrna-e25be85fa014),
-   the relevant issue, its discussion and linked plan. Follow [tracking](workflows/tracking.md)
-   for conflicting records, ownership and handoff. A release can leave review open.
-2. Check `git status -sb`, `git worktree list` and the actual branch differences.
-   At this checkpoint the December 12 [live conversation](https://linear.app/gencberke/issue/GEN-311),
-   [long subagent lists](https://linear.app/gencberke/issue/GEN-312) and
-   [delivery recovery](https://linear.app/gencberke/issue/GEN-313) changes were
-   in `codex/bytebite-night-1212`, outside the December 9 install and main.
-   Read their plans in the checkout that contains them. Verify ancestry again
-   before claiming integration or asking the owner to try a fix.
-3. Match the [check record](testing.md#command-routes) to the source and local
-   changes. For visible work compare the [design revision](design/ui-implementation-checkpoint.md)
-   with the assembled app using [UI parity](workflows/ui-parity.md).
-   Local artifacts and retired worktree manifests under `artifacts/recovery/`
-   may be absent elsewhere. Follow the [Git rules](working-agreement.md#git).
+For [overnight preparation](working-agreement.md#preparing-a-night-shift),
+propose the [first step](roadmap.md#delivery-sequence) in the
+[development app with its own store](README.md#development-commands).
+Check which window-opening tests fit the owner's availability.
+
+At the December 12 checkpoint the following plans were **only in**
+`codex/bytebite-night-1212`. The December 9 install and main lacked these fixes.
+
+| Work | Plan under `docs/plans/` in that checkout |
+| --- | --- |
+| [Live conversation](https://linear.app/gencberke/issue/GEN-311) and [long subagent lists](https://linear.app/gencberke/issue/GEN-312) | `live-conversation.md` |
+| [Interrupted delivery](https://linear.app/gencberke/issue/GEN-313) | `delivery-recovery.md` |
+
+Recheck `git worktree list`, `git status -sb` in each relevant checkout and
+branch ancestry. Match [checks](testing.md#command-routes) and
+[visual comparisons](workflows/ui-parity.md) to the assembled revision.
+Local evidence and retired manifests under `artifacts/recovery/` may be absent.

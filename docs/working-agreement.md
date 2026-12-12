@@ -62,6 +62,27 @@ Review for the owner with its "what to try" line, what is in progress, what
 finished since the last brief, what is stopped on a decision, and the two or
 three tasks that could start now.
 
+### Preparing a Night Shift
+
+When asked to prepare unattended work, stay read-only until the owner
+starts the agreed batch. Use any supplied run brief. The name alone
+grants no permissions. Reuse answers already given for this run.
+
+1. Choose the smallest useful outcome. Check the [handoff](workflows/tracking.md#resuming-work),
+   actual build, dependencies, available resources and which checks can
+   run unattended. Resolve [routine choices](#owner-decisions-and-agent-decisions)
+   yourself. Leave unrelated backlog and implementation guides for later.
+2. Show one short proposal in the owner's language. **What can I try in
+   the morning, and where? What must wait? What decision changes the plan?**
+   Recommend a course and explain its effect. Group related issues by
+   outcome. If installation is outside scope, say what remains in the
+   current app and what will be available only as a candidate.
+3. Settle open choices before departure or exclude the affected work and
+   its dependents. Confirm only missing [authority](workflows/tracking.md#authority)
+   needed for the proposed outcome. If a new blocker appears overnight,
+   continue only independent work already included. Stop at the agreed
+   limit and use the [owner brief](#the-owner-brief).
+
 ## Roles and delegation
 
 [D-81](decisions.md#d-81-delegate-in-small-batches-and-review-the-whole-experience).
