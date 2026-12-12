@@ -1,3 +1,4 @@
+use sphyrna_contracts::Item;
 use std::collections::VecDeque;
 
 /// Retains a live command output tail in a UTF-8-aligned ring buffer so capped
@@ -8,6 +9,16 @@ pub(super) struct LiveOutputTail {
 }
 
 impl LiveOutputTail {
+    /// Keep the live item's metadata and move its only output copy into the ring.
+    pub(super) fn split_item(item: &Item) -> (Item, Option<Self>) {
+        let mut copy = item.clone();
+        let output = copy
+            .work
+            .as_mut()
+            .map(|work| Self::from_string(std::mem::take(&mut work.output)));
+        (copy, output)
+    }
+
     pub(super) fn from_string(output: String) -> Self {
         Self {
             bytes: output.into_bytes().into(),

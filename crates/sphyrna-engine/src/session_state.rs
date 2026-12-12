@@ -141,31 +141,21 @@ impl SessionState {
             && item.kind == ItemKind::AssistantMessage
             && item.work.is_some()
             && item.provider_reference.as_deref().is_none_or(str::is_empty);
-        if item.completed {
+        let live_copy = if item.completed {
             self.live_headers.remove(&item.id);
             self.live_revisions.remove(&item.id);
             self.live_outputs.remove(&item.id);
+            preserve_work.then(|| item.clone())
         } else {
             self.live_revisions
                 .insert(item.id.clone(), LiveRevisions::new(item));
-            if let Some(work) = &item.work {
-                self.live_outputs.insert(
-                    item.id.clone(),
-                    LiveOutputTail::from_string(work.output.clone()),
-                );
+            let (copy, output) = LiveOutputTail::split_item(item);
+            if let Some(output) = output {
+                self.live_outputs.insert(item.id.clone(), output);
             } else {
                 self.live_outputs.remove(&item.id);
             }
-        }
-        let live_copy = |source: &Item| {
-            let mut copy = source.clone();
-            if !copy.completed
-                && let Some(work) = &mut copy.work
-            {
-                work.output.clear();
-                work.output.shrink_to_fit();
-            }
-            copy
+            Some(copy)
         };
         if let Some(index) = self
             .items
@@ -173,22 +163,22 @@ impl SessionState {
             .copied()
             .filter(|index| *index < self.detail.items.len())
         {
-            if item.completed && !preserve_work {
-                self.detail.items.remove(index);
-            } else {
+            if let Some(copy) = live_copy {
                 let previous = &self.detail.items[index];
                 // The indexes key an Item by its id, Turn, reference and
                 // kind; an Item replaced in place with the same ones keeps them.
                 let same_keys = previous.turn_id == item.turn_id
                     && previous.provider_reference == item.provider_reference
                     && previous.kind == item.kind;
-                self.detail.items[index] = live_copy(item);
+                self.detail.items[index] = copy;
                 if same_keys {
                     return;
                 }
+            } else {
+                self.detail.items.remove(index);
             }
-        } else if !item.completed || preserve_work {
-            self.detail.items.push(live_copy(item));
+        } else if let Some(copy) = live_copy {
+            self.detail.items.push(copy);
         }
         self.reindex_items();
     }

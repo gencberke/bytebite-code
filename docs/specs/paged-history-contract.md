@@ -429,7 +429,10 @@ The retained value is the appended text with the stated UTF-8 prefix removed.
 The engine and Codex adapter trim that prefix before growing their live
 buffers. At a fixed output cap the engine advances the head in place. Retained
 bytes stay where they are across equal-size trims and appends, even when the
-tail wraps. The dropped-byte count saturates. Splitting a large provider update must
+tail wraps. When an unfinished Item is replaced, both the Session and the
+pending projection move their own output copy into the ring, leaving only
+metadata in the Work record. The dropped-byte count saturates.
+Splitting a large provider update must
 produce exactly the same retained text/drop count as that operation, with valid
 scalar boundaries at every step. Do not apply the original trim independently to
 each emitted piece.

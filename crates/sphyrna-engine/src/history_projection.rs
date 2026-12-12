@@ -410,14 +410,11 @@ pub(super) fn prepare(
                     )
                     .map_err(|error| error.message)?;
                     if appended.contains(&key) {
-                        let output = item
-                            .work
-                            .as_ref()
-                            .map(|work| LiveOutputTail::from_string(work.output.clone()));
+                        let (item, output) = LiveOutputTail::split_item(item);
                         pending.insert(
                             key,
                             Some(PendingLive {
-                                item: item.clone(),
+                                item,
                                 output,
                                 revisions: revisions.clone(),
                                 header: header.clone(),
