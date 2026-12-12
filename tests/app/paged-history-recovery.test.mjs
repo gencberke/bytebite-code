@@ -133,6 +133,63 @@ test('history-only recovery keeps current controls advancing while its page is d
   }
 })
 
+for (const unreadable of [false, true]) {
+  test(`a missed archive keeps the unsent draft through restore${unreadable ? ' when control is unavailable' : ''}`, async () => {
+    const f = await selected()
+    try {
+      const draft = 'Keep this message for later'
+      f.controller.setDraft(draft)
+      const row = f.engine.snapshot.sessions.find((session) => session.id === 's1')
+      f.engine.archived.set('s1', { ...row, archive: { archivedAtMs: 123, reason: 'manual' } })
+      f.engine.snapshot = {
+        ...f.engine.snapshot,
+        sequence: f.engine.snapshot.sequence + 3,
+        sessions: f.engine.snapshot.sessions.filter((session) => session !== row)
+      }
+      const recover = unreadable
+        ? f.engine.fail('read_session_control', readError('readUnavailable', 'Busy', 's1'))
+        : undefined
+      f.engine.resync()
+      await settle()
+      assert.equal(f.controller.read().selected, undefined)
+      assert.equal(f.controller.read().timeline, undefined)
+      assert.notEqual(f.controller.composer.readDraft(), draft, 'the new session has its own draft')
+      recover?.()
+      assert.equal((await f.source.sessionArchive.restore('s1')).accepted, true)
+      await f.controller.select('s1')
+      await settle()
+      assert.equal(f.controller.read().selected, 's1')
+      assert.equal(f.controller.composer.readDraft(), draft)
+    } finally {
+      f.close()
+    }
+  })
+}
+
+test('a delayed missing-session answer cannot clear a draft after a new epoch', async () => {
+  const f = await selected()
+  const held = f.engine.hold('read_session_control')
+  try {
+    f.controller.setDraft('Kept for later')
+    const initial = f.engine.snapshot
+    f.engine.snapshot = { ...initial, sequence: initial.sequence + 2, sessions: [] }
+    f.engine.resync()
+    await settle()
+    assert.equal(f.controller.read().selected, undefined)
+    assert.equal(f.controller.historyReads.usage(), 1)
+    f.engine.snapshot = { ...initial, epoch: 'another-engine', sequence: 1 }
+    f.engine.resync()
+    await settle()
+    held.release()
+    await settle()
+    assert.equal(f.controller.historyReads.usage(), 0)
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'Kept for later')
+  } finally {
+    held.release()
+    f.close()
+  }
+})
+
 test('fresh resync snapshot reconciles a missed selected Session removal', async () => {
   const f = await selected({ turns: 5 })
   const older = f.engine.hold((call) => call.name === 'read_session_history' && call.args.window.kind === 'before')

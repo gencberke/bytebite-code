@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -527,6 +528,70 @@ export async function historyTraversal(app) {
   app.result.assertions.push(
     'Real 41-Session/2122-Item prepared store opens bounded latest/nested pages with no provider traffic; repeated scrolling stays within cache/node budgets and leaving releases the cache.'
   )
+}
+
+/** A lagged receiver misses the archive event. The next active list alone cannot prove deletion. */
+export async function historyArchiveGap(app) {
+  await app.setup()
+  await app.gate('continue')
+  await completed(app, 'Archive me during the next reconnect')
+  const id = (await app.identity()).session
+  const dispatch = async (kind) => {
+    const [receipt] = await app.browser.execute(
+      async (command) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command })],
+      { kind, commandId: randomUUID(), sessionId: id }
+    )
+    assert.equal(receipt.accepted, true, receipt.error)
+  }
+  const draft = 'Keep this unsent draft through restore 🙂'
+  const field = () => app.browser.$('textarea[aria-label="Message"]')
+  const row = () => app.browser.$(`[data-session-row-id="${id}"]`)
+  await rm(join(app.control, 'continue'))
+  await app.newSession()
+  await app.send('Stream in the background')
+  await until(async () => (await lastStatus(app)) === 'working', 'second Session streaming')
+  const other = (await app.identity()).session
+  await app.selectSession(id)
+  await field().setValue(draft)
+  const pause = join(app.control, 'pause-renderer-events')
+  await writeFile(pause, 'pause\n')
+  try {
+    await app.gate('burst')
+    await until(
+      async () => (await readFile(join(app.control, 'renderer-paused'), 'utf8').catch(() => '')).includes('paused'),
+      'receiver paused before archive'
+    )
+    await dispatch('archiveSession')
+    assert.equal(await row().isExisting(), true)
+    assert.equal(await field().getValue(), draft)
+    await until(async () => (await peer(app)).some((r) => r.stage === 'burst-emitted'), 'real event backlog')
+    await app.gate('continue')
+    await until(
+      () =>
+        app.browser.execute(
+          async (sessionId) =>
+            (await window.__TAURI_INTERNALS__.invoke('read_session_control', { sessionId })).latestTurn.status ===
+            'completed',
+          other
+        ),
+      'host consumed the complete burst while the receiver was paused'
+    )
+  } finally {
+    await rm(pause, { force: true })
+  }
+  await until(async () => !(await row().isExisting()), 'reconnect leaves the archived Session')
+  const gap = JSON.parse((await readFile(join(app.control, 'renderer-resync.jsonl'), 'utf8')).trim().split('\n').at(-1))
+  assert.ok(gap.dropped > 0)
+  assert.equal(await field().getValue(), '', 'the new draft stays separate')
+  await until(
+    async () => (await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__().pendingReads)) === 0,
+    'archive confirmation settled'
+  )
+  await dispatch('restoreSession')
+  await row().waitForDisplayed()
+  await app.selectSession(id)
+  assert.equal(await field().getValue(), draft)
+  app.result.assertions.push(`Archived across a gap of ${gap.dropped} events. Restored exactly the owning draft.`)
 }
 
 /** PH5/PH7: unmodified late IPC cannot cross selection, draft or deletion. */

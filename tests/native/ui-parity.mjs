@@ -54,6 +54,7 @@ import {
   historyResync,
   historyTraversal,
   historySelection,
+  historyArchiveGap,
   historyNestedResync,
   historyFilePages,
   historyMigration,
@@ -108,7 +109,7 @@ const pagedHistoryCases = {
   PH2: ['paging-smoke', 'history-traversal', 'history-nested-resync'],
   PH3: ['large-content', 'large-output'],
   PH4: ['history-diff-revisions', 'history-file-pages', 'history-pressure', 'history-read-retry'],
-  PH5: ['history-selection', 'history-resync', 'history-nested-resync'],
+  PH5: ['history-selection', 'history-resync', 'history-nested-resync', 'history-archive-gap'],
   PH6: ['history-resync', 'chat-scroll'],
   PH7: ['history-multi-restart'],
   PH8: ['history-migration', 'history-corruption'],
@@ -483,6 +484,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await scenario('history-diff-revisions', 'paged-history', (app) => withHistoryResources(app, historyDiffRevisions))
   await scenario('history-resync', 'paged-history', (app) => withHistoryResources(app, historyResync))
   await scenario('history-selection', 'paged-history', historySelection)
+  await scenario('history-archive-gap', 'paged-history', historyArchiveGap)
   await scenario('history-nested-resync', 'paged-history', (app) => withHistoryResources(app, historyNestedResync))
   await scenario('history-file-pages', 'paged-history', (app) => withHistoryResources(app, historyFilePages))
   await scenario('history-pressure', 'paged-history', async (app) => {

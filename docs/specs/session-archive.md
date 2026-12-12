@@ -90,7 +90,10 @@ available.
   and the card's right-click menu, their "···" menu and the tab's menu. On
   success the Session leaves both sidebar views; if it was open, the window
   moves to the New session draft, as on delete, and keeps the Session's
-  composer draft for a restore. Focus that fell to the page moves to the row
+  composer draft for a restore. A reconnect can miss the archive event.
+  A Session absent from the refreshed active list also leaves the window,
+  but its draft is removed only on confirmed deletion. If the control read
+  fails for another reason the draft survives. Focus that fell to the page moves to the row
   that took its place, else the one before. A refusal reads the engine's
   reason where other sidebar action failures show (the open Session's or New
   session's notice, or Settings'); nothing is interrupted. Dismissing the menu

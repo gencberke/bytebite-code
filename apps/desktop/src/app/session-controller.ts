@@ -329,9 +329,10 @@ export class SessionController {
             selected &&
             selected !== this.archivedSelection &&
             !snapshot.sessions.some((session) => session.id === selected)
-          )
-            this.removed(selected)
-          else if (selected) this.openHistory(true)
+          ) {
+            this.leave(selected)
+            void this.reconcileMissingSession(selected, snapshot.epoch)
+          } else if (selected) this.openHistory(true)
         }
       },
       event: (event) => {
@@ -339,8 +340,10 @@ export class SessionController {
         this.childHistories.event(event.sequence, update)
         if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived')
           this.archiveChoice.forget(update.sessionId)
-        if (update.kind === 'sessionRemoved') this.removed(update.sessionId)
-        else if (update.kind === 'worktreeRemoval') {
+        if (update.kind === 'sessionRemoved') {
+          this.forgetSession(update.sessionId)
+          this.leave(update.sessionId)
+        } else if (update.kind === 'worktreeRemoval') {
           const { outcome } = update
           if (!outcome.removed)
             this.setError(`Could not remove ${outcome.name}.${outcome.message ? ` ${outcome.message}` : ''}`)
@@ -931,11 +934,38 @@ export class SessionController {
     const { selected, selectionPending } = this.state
     if (!this.closed && !selectionPending && selected) this.source.editor?.retry(selected)
   }
-  private removed(id: string) {
+
+  /** Archived Sessions also disappear from the active list. Their control remains readable. */
+  private async reconcileMissingSession(id: string, epoch: string) {
+    let release
+    try {
+      release = this.historyReads.acquire()
+      await this.source.historyReader.control(id)
+    } catch (error) {
+      // An unavailable read is not evidence of deletion. Prefer keeping the unsent draft.
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'sessionNotFound' &&
+        'sessionId' in error &&
+        error.sessionId === id &&
+        !this.closed &&
+        !this.awaitingHistorySnapshot &&
+        this.state.snapshot?.epoch === epoch &&
+        this.state.selected !== id &&
+        !this.state.snapshot.sessions.some((session) => session.id === id)
+      )
+        this.forgetSession(id)
+    } finally {
+      release?.()
+    }
+  }
+
+  private forgetSession(id: string) {
     this.source.editor?.remove(id)
     this.composer.removeSession(id)
     this.setActionError(sessionTarget(id))
-    this.leave(id)
   }
 
   /** The Session left the active list: a selection of it gives way to the New session draft. */
