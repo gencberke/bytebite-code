@@ -152,3 +152,24 @@ export function useHistoryText(
     [snapshot.text, snapshot.pending, snapshot.error, advancedOutputDroppedBytes, retry]
   )
 }
+
+/** Keep a mounted assistant message in place while its replacement is being fetched. */
+export function useHoldReply(
+  history: SessionHistoryState,
+  value: HistoryTextValue,
+  ready: boolean,
+  livePrefix: boolean,
+  covered: boolean
+) {
+  // Let the mounted reply keep its own reveal position while Settings covers it.
+  // Only an inline body may outlive its lease on dismissal. Never cache a second body.
+  const shown = useRef<{ history: SessionHistoryState; id: string; inline: boolean }>(undefined)
+  const id = value.textRef.id
+  useLayoutEffect(() => {
+    if (!covered && ready) shown.current = livePrefix ? { history, id, inline: value.complete } : undefined
+    else if (shown.current?.history !== history || shown.current.id !== id || (!covered && !shown.current.inline))
+      shown.current = undefined
+  }, [covered, ready, livePrefix, history, id, value.complete])
+  const previous = shown.current
+  return previous?.history === history && previous.id === id && (covered || previous.inline)
+}
