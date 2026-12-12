@@ -108,9 +108,8 @@ never confirmed says "report not delivered" or "report sent, delivery
 unconfirmed" in the same place (proposed, built as the default). A Request
 the child opens leaves no line of its own: the child's row and the shared
 card show it. Fixture: `session-timeline/child-work:eventLinesReceivedC`.
-Connected; the native pairs of `--ui-parity --case delegation-push`
-(2026-12-08) show the report line and the end line in the working Turn and
-in the settled Turn's opened work. The lines wait for the owner on GEN-69.
+See the [design checkpoint](ui-implementation-checkpoint.md) for the
+installed reference and earlier comparisons.
 
 For supported Codex and Claude Code MCP approvals the shared card displays
 the app or connector name and the provider's message. An automatic decline

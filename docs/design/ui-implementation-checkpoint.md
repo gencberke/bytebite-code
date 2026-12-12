@@ -260,6 +260,15 @@ describes its menu by the reason and keeps B's tint readable and open.
 The December 8 decisions above supersede the conflicting recommendations
 for Compact/Keep and the resource popover.
 
+**Delegated work in the parent chat (2026-12-12).** The owner accepted
+the grouped child rows, approval notice, reports and results in the
+December 9 reinstall (`c4ff0122`, [GEN-69](https://linear.app/gencberke/issue/GEN-69)).
+Use that revision for the installed presentation. The earlier pairs below
+predate the grouping change. For the two accepted Archive refusal messages
+(scheduled resume and provider subagent), see
+[GEN-309](https://linear.app/gencberke/issue/GEN-309). The delegated archive
+dialog has its own comparison below.
+
 **A delegated child in its parent's chat (2026-12-07).** GEN-69 slice 7
 wires the child-work composite (GEN-68 and GEN-308)
 for a delegated child: it compares with `session-timeline/child-work:delegatedChild`
@@ -269,13 +278,11 @@ opens a delivery Turn, which may stack one per delivered task. Native
 pairs from `--ui-parity --case delegation` (2026-12-07) compare
 `waitingForApproval`, `delegatedChild` and `deliveryStackedA` with the real
 app: the child's approval sits in the dock above the composer, and the
-detail's usage line names the model as the call named it ("haiku · Low"),
-waiting for the owner on
-[GEN-69](https://linear.app/gencberke/issue/GEN-69).
+detail's usage line names the model as the call named it ("haiku · Low").
 
 **The child's line, its usage and several deliveries (2026-12-07).** The
 owner's answers of 2026-12-07 revise the child-work composite at
-`f452fb95`, a new pending revision for the owner on GEN-69: the delegated
+`f452fb95`. The delegated
 samples (`delegatedChild`, `narrowColumn`) drop the kind `Task` and show
 the title alone, the detail's usage line reads "claude-opus-5-5 · High",
 and an end line keeps how its child ended in sight beside a long title.
@@ -290,35 +297,33 @@ only a delegated task running uses the approved background-task mark of
 Request notice starts opens with the child's line, not a user's message:
 `session-timeline/child-work:requestNotice` shows it with an end line's
 recipe saying "asked for approval" without a state on the mark, and the
-plain line left when the child is no longer listed. It has no approved
-reference and waits for the owner on GEN-69; pictures are in
+plain line left when the child is no longer listed. Pictures are in
 `artifacts/night-shift/design/gen-69-request-notice/`.
 
 **What the parent's agent received from its child (2026-12-08).** The
 lines a delegated child's report and pushed result leave in its parent's
-working Turn are the pending state
+working Turn use
 `session-timeline/child-work:eventLinesReceivedC` at `aa4ad297`, the
-owner's choice C of 2026-12-08. It has no approved reference. Native pairs
+owner's choice C of 2026-12-08. Native pairs
 from `--ui-parity --case delegation-push` (2026-12-08) compare it with the
 real app after the report, after the pushed result, and with the settled
 Turn folded and opened: the anatomy, order, marks, type and tones match in
 light and dark. The scripted peers run no tools and report no progress or
-usage, so the app's Turn shows the child's lines alone. It waits for the
-owner on GEN-69.
+usage, so the app's Turn shows the child's lines alone.
 
 **Archive with delegated tasks running (2026-12-07).** The choice D-77
 offers when Archive meets running delegated tasks (archive when they end,
 stop and archive, or cancel), the waiting archive and its end have no
 approved reference. The owner chose variant A on 2026-12-07; variant B
 (the Session menu's submenu and the composer tray) was removed. A's states
-in `session-list/delegated-archive` are the pending surface for the
-owner's look: the dialog (`dialogOneTaskA`, `dialogSeveralTasksA`,
+in `session-list/delegated-archive` include the dialog (`dialogOneTaskA`, `dialogSeveralTasksA`,
 `dialogRefusedA`, and `dialogWaitingA` for Archive again while an archive
 waits) and the line after the Turn it was asked at (`waitingA`,
 `notArchivedA`). They are wired on GEN-69; native pairs from
 `--ui-parity --case delegation-archive` (2026-12-07) compare
 `dialogOneTaskA` and `waitingA` with the real app, which match in anatomy
-and copy; `notArchivedA` has no native pair yet.
+and copy. See [GEN-70](https://linear.app/gencberke/issue/GEN-70) for the
+separate `notArchivedA` comparison.
 
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window

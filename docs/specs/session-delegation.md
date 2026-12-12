@@ -101,8 +101,7 @@ Built:
   the user's own message started in a child; a child cut by an unexpected
   restart settling interrupted, as after Quit. The archive dialog A, the
   owner's choice, with the waiting archive's line and its Cancel
-  ([as built](#stop-quit-restart-archive-and-delete)); the UI waits for the
-  owner's look.
+  ([as built](#stop-quit-restart-archive-and-delete)).
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -1181,8 +1180,7 @@ As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
   in place of a user's message bubble: its mark without a state, its title
   and those words, neutral and past since the Request may long be answered,
   opening the child in the Subagents tab. A child no longer listed leaves
-  the same words as a plain line (`child-work:requestNotice`, pending the
-  owner on GEN-69).
+  the same words as a plain line (`child-work:requestNotice`).
 
 ## Messages between Sessions
 

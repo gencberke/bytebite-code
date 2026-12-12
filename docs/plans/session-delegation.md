@@ -28,8 +28,7 @@ the agent endpoint ([plan](agent-endpoint.md), GEN-300) reached slice 4.
 - **Owner answers:** the spec's six [questions](../specs/session-delegation.md#open-questions),
   answered on 2026-12-07 and written into the spec. The slices below were
   marked with the question they waited for.
-- **Completion owner:** the implementer named on GEN-69 in Linear, who also
-  carries GEN-301's slices unless Linear names another. One writer per slice;
+- **Completion owner:** use the active package in Linear. One writer per slice;
   slices 2 and 3 both touch `agent_calls.rs` and the endpoint's tool list, so
   they land one after the other.
 
@@ -404,7 +403,9 @@ the narrowest level), and GEN-309's archive rule for provider children.
 The December 9 [delivery record](../archive/m2-delivery-2026-12-09.md)
 supersedes the earlier sequence of probes. Mid-Turn delivery is built.
 Check [the remaining scope](../specs/session-delegation.md#what-is-built-and-what-is-missing),
-including child worktrees and sender presentation, against GEN-69 and GEN-301.
+including child worktrees and sender presentation, against
+[GEN-70](https://linear.app/gencberke/issue/GEN-70) and
+[GEN-301](https://linear.app/gencberke/issue/GEN-301).
 The archive dialog's scripted pairs in
 `artifacts/night-shift/design/gen-69-archive-wired/` are distinct from
 native checks and owner acceptance. For post-release delivery changes
