@@ -33,7 +33,7 @@ export type MarkdownBlocks = {
   /** The blocks from `openStart` on: the last block, and before it one whose end is not settled yet. */
   open: string[]
   /** The opening line and absence of a closing line have already been checked. */
-  openFence?: { bodyStart: number; closing: RegExp }
+  openFence?: { bodyStart: number; closing: RegExp; hasNul: boolean }
   /** The last open block, already parsed while finding its boundary. */
   preparedBlock?: PreparedMarkdownBlock
   /** Every single-node block parsed in the latest tail update, keyed by global block index. */
@@ -129,19 +129,21 @@ function extendUnclosedCodeBlock(base: MarkdownBlocks, text: string): MarkdownBl
     const closing = new RegExp(`^[ ]{0,3}${fence[0]}{${fence.length},}[ \\t]*$`, 'm')
     const bodyStart = match[0].length
     if (closing.test(prevTail.slice(bodyStart))) return undefined
-    openFence = { bodyStart, closing }
+    openFence = { bodyStart, closing, hasNul: false }
   }
   const tail = text.slice(base.openStart)
   const checkFrom = Math.max(openFence.bodyStart, prevTail.lastIndexOf('\n') + 1)
   if (openFence.closing.test(tail.slice(checkFrom))) return undefined
-  // Match remark's code value: retain interior line endings, strip just the final
-  // line ending and replace NUL, including when CR and LF arrive separately.
-  const body = tail.slice(openFence.bodyStart).replaceAll('\u0000', '\uFFFD')
-  const value = body.endsWith('\r\n')
-    ? body.slice(0, -2)
-    : body.endsWith('\n') || body.endsWith('\r')
-      ? body.slice(0, -1)
-      : body
+  // Keep ordinary code a slice. If NUL appeared, the previous normalized
+  // prefix has the same length in code units. Revisit its withheld line
+  // ending so a split CRLF can become interior text.
+  if (!openFence.hasNul && tail.includes('\u0000', base.openFence ? prevTail.length : openFence.bodyStart))
+    openFence = { ...openFence, hasNul: true }
+  const end = tail.length - (tail.endsWith('\r\n') ? 2 : tail.endsWith('\n') || tail.endsWith('\r') ? 1 : 0)
+  const prefix = base.openFence ? (base.preparedBlock.node.value ?? '') : ''
+  const value = openFence.hasNul
+    ? prefix + tail.slice(openFence.bodyStart + prefix.length, end).replaceAll('\u0000', '\uFFFD')
+    : tail.slice(openFence.bodyStart, end)
   const preparedBlock: PreparedMarkdownBlock = {
     index: base.preparedBlock.index,
     node: { ...base.preparedBlock.node, value }
