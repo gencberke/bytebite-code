@@ -1941,7 +1941,7 @@ async fn read_turn_frames(
                                             completed: false,
                                             reference: tool_id,
                                             item_kind: ItemKind::Tool,
-                                            text: text.clone(),
+                                            text,
                                             work: Some(WorkItem {
                                                 title,
                                                 status: WorkStatus::Running,
