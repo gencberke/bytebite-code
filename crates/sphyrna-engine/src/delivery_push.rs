@@ -209,6 +209,9 @@ impl Engine {
         }
         let mut found = None;
         for entry in &summary.queue.entries {
+            if entry.delivery_turn_id.as_deref() == Some(&turn.id) {
+                continue;
+            }
             let pushable = match (&entry.delegated_task_ids, &entry.child_request_id) {
                 (Some(task_ids), _) => {
                     delegated_tasks::queued_in(state, &entry.id, task_ids).map(|tasks| {

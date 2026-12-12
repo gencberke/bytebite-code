@@ -8,10 +8,10 @@
 //! Turn and owes nothing (no task of its own running, no result delivery
 //! of its own queued and not held). Its settlement, its child entry and its
 //! delivery entry in the parent's queue commit together, so a restart
-//! neither loses nor repeats a result. A parent's working Turn that takes
+//! keeps unconfirmed input available. A parent's working Turn that takes
 //! steering receives the entry pushed (`delivery_push`); otherwise the
-//! entry starts a delivery Turn in queue order; that start records each
-//! task in it delivered. An entry that
+//! entry starts a delivery Turn in queue order. Evidence of provider work
+//! commits delivery and queue removal together. An entry that
 //! leaves the queue unstarted (the user removes it, the parent is stopped or
 //! deleted) disposes its tasks in the same commit. The parent's agent
 //! reading a settled result through `task_status` first acknowledges it:
@@ -663,16 +663,15 @@ pub(super) fn queued_in(
     Ok(tasks)
 }
 
-/// The tasks a queued delivery entry still carries, marked delivered for
-/// the commit that starts its Turn, and that Turn's provider input, led by
+/// Build the input without consuming the queued results. A retry is led by
 /// [`POSSIBLE_REPEAT`] when a push of the entry may have reached the agent.
 pub(super) fn start_delivery(
     state: &State,
     entry_id: &str,
     task_ids: &[String],
     possible_repeat: bool,
-) -> Result<(String, Vec<DelegatedTask>), String> {
-    let mut tasks = queued_in(state, entry_id, task_ids)?;
+) -> Result<(String, Vec<String>), String> {
+    let tasks = queued_in(state, entry_id, task_ids)?;
     if tasks.is_empty() {
         return Err("The delegated task results could not be found".into());
     }
@@ -680,10 +679,7 @@ pub(super) fn start_delivery(
     if possible_repeat {
         prompt = format!("{POSSIBLE_REPEAT}\n{prompt}");
     }
-    for task in &mut tasks {
-        task.delivery = DeliveryState::Delivered;
-    }
-    Ok((prompt, tasks))
+    Ok((prompt, tasks.into_iter().map(|task| task.id).collect()))
 }
 
 /// The tasks of the delivery entry `entry_id` an applied push delivered,
@@ -1120,6 +1116,7 @@ impl Engine {
                     .and_then(|(modes, catalog)| catalog.label(modes))
                     .unwrap_or_else(|| latest.runtime_mode.clone());
                 let mut entry = QueuedMessage {
+                    delivery_turn_id: None,
                     possible_repeat: None,
                     child_request: None,
                     skills: None,

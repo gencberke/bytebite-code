@@ -3234,8 +3234,9 @@ impl Engine {
                                 // and clears its children's Request notices
                                 // (GEN-69); the commit records the disposal.
                                 summary.queue.entries.retain(|entry| {
-                                    entry.delegated_task_ids.is_none()
-                                        && entry.child_request_id.is_none()
+                                    entry.delivery_turn_id.as_deref() == Some(&turn_id)
+                                        || (entry.delegated_task_ids.is_none()
+                                            && entry.child_request_id.is_none())
                                 });
                                 summary.queue = sphyrna_queue::hold_waiting(
                                     &summary.queue,

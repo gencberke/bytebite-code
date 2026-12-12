@@ -189,7 +189,7 @@ The user:
 | Child Session | An ordinary Session whose summary names its task and parent Session (`delegated_by`). It has its own history, composer, queue, Requests, Stop and credential; its first user message is the brief. T3 Code: lineage `subagent` (`OrchestrationV2AppThreadLineage`). |
 | Child entry | The parent's `subagent` Item for a delegated task: the [provider subagents](provider-subagents.md) entity with origin `delegated`, plus the task ID, the child Session ID and the child's provider instance and name. |
 | Agent message | One `send_message`: message ID, sender Session, target Session, literal text, mode and disposition (`started`, `steered`, `queued`), and for a steer its receipt status. In the target's history it is a user message carrying `sender_session_id`; while queued, a queued entry carrying it. |
-| Result delivery | The single transfer of a settled task's outcome to the parent's agent. It ends exactly once: `delivered` (a delivery Turn started or a steer was applied), `acknowledged` (the parent's agent read the result itself first) or `disposed` (the parent was stopped, deleted or archived). Until then it is `pending` or rides in one queued entry. |
+| Result delivery | The single transfer of a settled task's outcome to the parent's agent. It ends exactly once: `delivered` (a delivery Turn produced provider work or a steer was applied), `acknowledged` (the parent's agent read the result itself first) or `disposed` (the parent was stopped, deleted or archived). Until then it is `pending` or rides in one queued entry. |
 
 Task states:
 
@@ -859,7 +859,13 @@ a Turn a provider child's end woke does (GEN-308).
   archive commits. A disposed result stays on its
   child entry and readable through `read_session` and `task_status`.
 - **Restart.** Settlement and its delivery entry commit together, and an entry
-  records which tasks it carries, so a restart neither loses nor repeats one.
+  records which tasks it carries. The entry keeps its attempting Turn ID
+  through launch, Stop, failure, quota and restart. A new attempt warns
+  that it may repeat a result. Resume after a limit retries the saved
+  input while that delivery is owed. The provider's own reply, work,
+  Request or successful completion confirms the attempt, removing the
+  entry and recording delivery together. A child's Request notice follows
+  the same rule while still open. Setup and readiness alone prove nothing.
   Recovery, before any work is admitted, settles a task whose child has no
   active Turn and owes nothing, and queues any delivery still pending.
 
@@ -899,7 +905,7 @@ where the rules above leave a detail open:
   or closed", whatever the parent's last Turn did.
 - **Disposed.** Removing a delivery entry from the queue, the Stop of a
   working Turn in that Session (which takes its delivery entries out of the
-  queue before holding the rest) and deleting the Session dispose the
+  queue before holding the rest, except the active unconfirmed attempt) and deleting the Session dispose the
   deliveries in the same commit. A delivery entry cannot be edited or
   steered, as a background task's cannot.
 - **Quit and restart.** Shutdown records the child's Turn interrupted and

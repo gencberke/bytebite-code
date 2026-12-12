@@ -22,3 +22,10 @@ a late Antigravity rejection. The corrected scripted suites pass (4 Codex
 push cases and 36 Antigravity process cases). The matching Codex input echo
 is a fixture exercising positive correlation. Live peers that provide only
 an empty RPC response take the uncertain path. No live frequency is inferred.
+
+A blocked send reproduced premature Delivered and a missing Request notice.
+The same engine cases now cover failure, user Stop, dropping the engine
+without Quit, reopening on the same store, quota resume and notice retry.
+Ordinary parent Stop still disposes unstarted results. A refused push and
+a completed delivery still settle once. The optional queue field carries
+the attempt across restart without rewriting older histories.

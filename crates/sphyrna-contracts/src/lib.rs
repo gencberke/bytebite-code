@@ -155,6 +155,11 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub child_request: Option<ChildRequestNotice>,
+    /// The Turn attempting this delivery. The queue retains the input until
+    /// the provider confirms work, including across an interrupted launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delivery_turn_id: Option<String>,
     /// A delivery entry whose results were pushed into a working Turn
     /// without the provider confirming it (GEN-69, D-79): the Turn it starts
     /// tells the agent it may have read them already.

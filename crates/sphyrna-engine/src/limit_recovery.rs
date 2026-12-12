@@ -278,7 +278,30 @@ impl Engine {
             receipt.error = Some("Answer the waiting request first.".into());
             return None;
         }
-        let effect = self.send_follow_up(
+        // A limit before provider work left the original input owed.
+        // Keep the usual continuation history, but retry that exact input.
+        let attempt = session
+            .summary
+            .queue
+            .entries
+            .first()
+            .filter(|entry| entry.delivery_turn_id.as_deref() == Some(turn_id));
+        let retry = match attempt {
+            Some(entry) => match &entry.delegated_task_ids {
+                Some(ids) => {
+                    match super::delegated_tasks::start_delivery(state, &entry.id, ids, true) {
+                        Ok((text, _)) => Some(text),
+                        Err(error) => {
+                            receipt.error = Some(error);
+                            return None;
+                        }
+                    }
+                }
+                None => Some(entry.text.clone()),
+            },
+            None => None,
+        };
+        let mut effect = self.send_follow_up(
             state,
             receipt,
             changes,
@@ -288,6 +311,22 @@ impl Engine {
             Vec::new(),
             FollowUp::LimitContinuation,
         )?;
+        if let (
+            Some(text),
+            Effect::Start {
+                turn_id, request, ..
+            },
+        ) = (retry, &mut effect)
+        {
+            request.text = text;
+            for change in changes.iter_mut() {
+                if let EntityUpdate::SessionChanged { session } = change
+                    && let Some(entry) = session.queue.entries.first_mut()
+                {
+                    entry.delivery_turn_id = Some(turn_id.clone());
+                }
+            }
+        }
         for change in changes.iter_mut() {
             match change {
                 EntityUpdate::TurnChanged { turn, .. } => {

@@ -39,6 +39,7 @@ pub(super) fn enqueue(
     // provider still offers, so the queue never holds the entry for a mode
     // no longer supported.
     let mut entry = QueuedMessage {
+        delivery_turn_id: None,
         possible_repeat: None,
         child_request: None,
         skills: None,

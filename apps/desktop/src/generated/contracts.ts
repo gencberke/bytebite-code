@@ -392,6 +392,11 @@ childRequestId?: string,
  */
 childRequest?: ChildRequestNotice,
 /**
+ * The Turn attempting this delivery. The queue retains the input until
+ * the provider confirms work, including across an interrupted launch.
+ */
+deliveryTurnId?: string,
+/**
  * A delivery entry whose results were pushed into a working Turn
  * without the provider confirming it (GEN-69, D-79): the Turn it starts
  * tells the agent it may have read them already.

@@ -2667,6 +2667,7 @@ fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty
     let (session, _, _) = populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        delivery_turn_id: None,
         possible_repeat: None,
         child_request: None,
         skills: None,
@@ -2754,6 +2755,7 @@ fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
     populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        delivery_turn_id: None,
         possible_repeat: None,
         child_request: None,
         skills: None,
@@ -6489,6 +6491,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             let mut summary = state.sessions[&session].summary.clone();
             let instance = summary.provider_instance.clone();
             summary.queue.entries.push(QueuedMessage {
+                delivery_turn_id: None,
                 possible_repeat: None,
                 child_request: None,
                 skills: None,

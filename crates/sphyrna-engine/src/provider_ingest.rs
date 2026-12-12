@@ -124,6 +124,25 @@ impl Engine {
             self.note_leading_continuation(&mut state, session_id, turn_id, *observed_at);
             return;
         }
+        // Setup, conversation binding, readiness and failures alone never
+        // prove the provider processed this input.
+        if child.is_none()
+            && match &event {
+                ProviderEvent::Text { text }
+                | ProviderEvent::TextCompleted { text }
+                | ProviderEvent::ItemDelta { text, .. } => !text.is_empty(),
+                ProviderEvent::Approval { .. }
+                | ProviderEvent::Question { .. }
+                | ProviderEvent::ItemUpdated { work: Some(_), .. }
+                | ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                } => true,
+                _ => false,
+            }
+            && !self.confirm_delivery(&mut state, session_id, turn_id)
+        {
+            return;
+        }
         if !matches!(event, ProviderEvent::VersionDetected { .. })
             && let Some(turn) = state.runtime_turn_mut(session_id)
             && turn.id == turn_id

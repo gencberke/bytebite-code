@@ -1384,3 +1384,128 @@ async fn a_deleted_settled_child_still_delivers_its_result_once() {
     assert_eq!(delivered.len(), 1, "{delivered:?}");
     assert!(delivered[0].contains("reply to quick"), "{delivered:?}");
 }
+
+#[tokio::test]
+async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
+    enum Gap {
+        Failure,
+        Stop,
+        Crash,
+        Limit,
+    }
+    for gap in [Gap::Failure, Gap::Stop, Gap::Crash, Gap::Limit] {
+        let store = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let fixture = fixture_in(workspace.path(), Some(store.path()));
+        fixture.checked().await;
+        let (parent, token) = fixture.session("hold:parent").await;
+        let task = fixture
+            .delegate(&token, titled("hold:child", "Child"))
+            .await
+            .unwrap();
+        fixture.script.release("hold:child");
+        fixture
+            .until_delivery(&parent, &task.task_id, DeliveryState::Queued)
+            .await;
+        let entry = fixture.queue_of(&parent).entries[0].id.clone();
+        fixture
+            .script
+            .block_delivery
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        fixture.script.release("hold:parent");
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            fixture.script.delivery_entered.notified(),
+        )
+        .await
+        .unwrap();
+        let attempt = fixture.working_turn(&parent);
+        let fixture = if matches!(gap, Gap::Crash) {
+            crash(fixture, store.path()).await;
+            let fresh = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
+            fresh.checked().await;
+            fresh
+        } else {
+            match gap {
+                Gap::Stop => fixture.stop_turn(&parent),
+                Gap::Limit => fixture.script.limit_delivery.notify_one(),
+                Gap::Failure => fixture.script.fail_delivery.notify_one(),
+                Gap::Crash => unreachable!(),
+            }
+            fixture.settled(&parent, 1).await;
+            relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await
+        };
+        assert_eq!(
+            fixture.task(&parent, &task.task_id).delivery,
+            DeliveryState::Queued
+        );
+        let queue = fixture.queue_of(&parent);
+        assert!(queue.paused);
+        assert_eq!(queue.entries[0].id, entry);
+        assert_eq!(
+            queue.entries[0].delivery_turn_id.as_deref(),
+            Some(attempt.as_str())
+        );
+        if matches!(gap, Gap::Limit) {
+            fixture.accept(Command::ResumeLimitedTurn {
+                command_id: id(),
+                session_id: parent.clone(),
+                turn_id: attempt,
+            });
+        } else {
+            fixture.resume(&parent);
+        }
+        fixture.settled(&parent, 2).await;
+        let prompts = fixture.script.prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 1);
+        assert!(
+            prompts[0]
+                .1
+                .starts_with(crate::delegated_tasks::POSSIBLE_REPEAT)
+        );
+        assert!(prompts[0].1.ends_with("reply to hold:child"));
+        drop(prompts);
+        assert!(fixture.queue_of(&parent).entries.is_empty());
+        assert_eq!(
+            fixture.task(&parent, &task.task_id).delivery,
+            DeliveryState::Delivered
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_request_notice_stays_queued_while_the_child_still_asks() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    fixture
+        .delegate(&token, titled("question: which crate", "Crate check"))
+        .await
+        .unwrap();
+    until(|| !fixture.queue_of(&parent).entries.is_empty()).await;
+    let request = fixture.queue_of(&parent).entries[0]
+        .child_request_id
+        .clone()
+        .unwrap();
+    fixture
+        .script
+        .block_delivery
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    fixture.script.release("hold:parent");
+    fixture.script.fail_delivery.notify_one();
+    fixture.settled(&parent, 1).await;
+    let queue = fixture.queue_of(&parent);
+    assert_eq!(queue.entries.len(), 1);
+    assert_eq!(queue.entries[0].child_request_id.as_ref(), Some(&request));
+    fixture.resume(&parent);
+    fixture.settled(&parent, 2).await;
+    assert!(fixture.queue_of(&parent).entries.is_empty());
+    assert!(
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, text)| text.starts_with(NOTICE))
+    );
+}

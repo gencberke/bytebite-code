@@ -267,6 +267,7 @@ pub(super) fn waiting_message(
     runtime_mode: String,
 ) -> QueuedMessage {
     QueuedMessage {
+        delivery_turn_id: None,
         possible_repeat: None,
         child_request: None,
         skills: (!skills.is_empty()).then_some(skills),

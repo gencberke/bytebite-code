@@ -19,6 +19,59 @@ impl Drop for QueueKickCompletion {
 }
 
 impl Engine {
+    /// The queue head remains the durable input until this exact Turn
+    /// produces evidence. A crash before this transaction can only replay it.
+    pub(super) fn confirm_delivery(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        turn_id: &str,
+    ) -> bool {
+        let Some(session) = state.sessions.get(session_id) else {
+            return true;
+        };
+        let Some(entry) = session.summary.queue.entries.first().filter(|entry| {
+            entry.delivery_turn_id.as_deref() == Some(turn_id)
+                && session.summary.latest_turn_status == TurnStatus::Working
+                && session
+                    .detail
+                    .turns
+                    .last()
+                    .is_some_and(|turn| turn.id == turn_id)
+        }) else {
+            return true;
+        };
+        let tasks = match &entry.delegated_task_ids {
+            None => vec![],
+            Some(ids) => match super::delegated_tasks::pushed(state, &entry.id, ids) {
+                Ok(tasks) => tasks,
+                Err(error) => {
+                    self.fail_storage_read(state, &error);
+                    return false;
+                }
+            },
+        };
+        let mut summary = session.summary.clone();
+        let notice = summary.queue.entries.remove(0).child_request_id;
+        let records = super::history_store::AgentRecords {
+            request: None,
+            tasks,
+        };
+        if !self.transition_recording(
+            state,
+            vec![EntityUpdate::SessionChanged { session: summary }],
+            None,
+            true,
+            Some(&records),
+        ) {
+            return false;
+        }
+        if let Some(request) = notice {
+            state.reported_requests.report(session_id, &request);
+        }
+        true
+    }
+
     pub(super) fn decide_queue_command(
         &self,
         state: &State,
@@ -74,6 +127,15 @@ impl Engine {
             return None;
         }
         let latest = session.detail.turns.last();
+        if let sphyrna_queue::Command::Remove { entry_id, .. } = &command
+            && let Some(turn) = latest.filter(|turn| turn.status.is_active())
+            && session.summary.queue.entries.iter().any(|entry| {
+                &entry.id == entry_id && entry.delivery_turn_id.as_ref() == Some(&turn.id)
+            })
+        {
+            receipt.error = Some("This delivery is already starting".into());
+            return None;
+        }
         if let sphyrna_queue::Command::Enqueue {
             stopping_turn_id: Some(expected),
             ..
@@ -470,9 +532,7 @@ impl Engine {
             return;
         }
         let head = &session.summary.queue.entries[0];
-        // A delegated task's result is delivered by the start that commits
-        // with its Turn (GEN-69).
-        let mut delivered = vec![];
+        let mut delivering = vec![];
         let background = head.background_task_id.is_some();
         let prompt = match (
             head.background_task_id.as_deref(),
@@ -486,13 +546,13 @@ impl Engine {
                 head.possible_repeat == Some(true),
             )
             .map(|(prompt, tasks)| {
-                delivered = tasks;
+                delivering = tasks;
                 prompt
             }),
             (None, None) => Ok(String::new()),
         };
         let continuation = match prompt {
-            Ok(prompt) if background || !delivered.is_empty() => Some(prompt),
+            Ok(prompt) if background || !delivering.is_empty() => Some(prompt),
             Ok(_) => None,
             Err(reason) => {
                 self.hold_queue_head(&mut state, &session_id, AdmissionVerdict::Pause(reason));
@@ -654,16 +714,16 @@ impl Engine {
         };
         let timestamp = now();
         let context_before = super::compaction::latest_context(session);
-        // A child's Request notice tells the parent's agent of it, so
-        // `task_wait` in the Turn it starts does not report it again.
-        let notice = entry.child_request_id.clone();
+        // Keep the input durable through the gap between commit and prompt.
+        let notice = entry.child_request_id.is_some();
+        let attempt = (notice || !delivering.is_empty()).then(|| entry.clone());
         // A message a delegated child sent its parent reaches the provider
         // as the app's text naming its task (D-79); the Turn opens with
         // the message as written.
         let from_child = entry
             .sender_session_id
             .as_deref()
-            .filter(|_| notice.is_none() && continuation.is_none())
+            .filter(|_| !notice && continuation.is_none())
             .and_then(|sender| {
                 super::delivery_push::from_child(&state, &session_id, sender, &entry.text, false)
             });
@@ -678,8 +738,7 @@ impl Engine {
                 compaction: None,
                 context_before,
                 background_task_id: entry.background_task_id,
-                delegated_task_ids: (!delivered.is_empty())
-                    .then(|| delivered.iter().map(|task| task.id.clone()).collect()),
+                delegated_task_ids: (!delivering.is_empty()).then_some(delivering),
                 session_id: session_id.clone(),
                 turn_position,
                 item_position,
@@ -705,6 +764,15 @@ impl Engine {
             && !request.compaction
         {
             request.text = text;
+        }
+        if let Some(mut attempt) = attempt {
+            attempt.delivery_turn_id = Some(turn.id.clone());
+            if attempt.delegated_task_ids.is_some() {
+                // Keep later settlements separate. A crash can no longer
+                // distinguish a missed send from a lost confirmation.
+                attempt.possible_repeat = Some(true);
+            }
+            summary.queue.entries.insert(0, attempt);
         }
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_turn_compaction = turn.compaction;
@@ -734,14 +802,7 @@ impl Engine {
             self.set_waiting_for_background(&mut state, &session_id, true);
             return;
         }
-        let records = super::history_store::AgentRecords {
-            request: None,
-            tasks: delivered,
-        };
-        if self.transition_recording(&mut state, changes, None, true, Some(&records)) {
-            if let Some(request_id) = notice {
-                state.reported_requests.report(&session_id, &request_id);
-            }
+        if self.transition(&mut state, changes, None, true) {
             let observed_version = result
                 .as_ref()
                 .ok()

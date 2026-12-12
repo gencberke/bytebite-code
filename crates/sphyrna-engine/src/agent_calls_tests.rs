@@ -58,6 +58,11 @@ struct Script {
     releases: Mutex<HashMap<String, Arc<Notify>>>,
     /// When set, the next version check waits for `probe_release`.
     hold_probe: std::sync::atomic::AtomicBool,
+    // Stop or fail after the queue committed but before the peer takes input.
+    block_delivery: std::sync::atomic::AtomicBool,
+    delivery_entered: Notify,
+    fail_delivery: Notify,
+    limit_delivery: Notify,
     /// Whether the peer asks for a provider check, which lists its models.
     checked: bool,
     probe_entered: Notify,
@@ -315,11 +320,31 @@ impl ProviderRuntime for Connection {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
+        if (request.text.starts_with("Delegated task ") || request.text.starts_with(NOTICE))
+            && self
+                .script
+                .block_delivery
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.script.delivery_entered.notify_one();
+            tokio::select! {
+                _ = self.script.limit_delivery.notified() => return Ok(Some(Outcome::Failed {
+                    message: "quota".into(), detail: None, limit: Some(Default::default()),
+                }.into())),
+                _ = self.script.fail_delivery.notified() => return Err("failed before writing".into()),
+                _ = controls.recv() => return Ok(Some(Outcome::Interrupted.into())),
+            }
+        }
         self.script
             .prompts
             .lock()
             .unwrap()
             .push((self.generation, request.text.clone()));
+        if request.text.starts_with(NOTICE) {
+            let _ = events.send(ProviderEvent::Text {
+                text: "Considering request".into(),
+            });
+        }
         if request.text.starts_with(STEERABLE) || request.text.starts_with(ASKING_STEERABLE) {
             let _ = events.send(ProviderEvent::SteeringReady);
         }
