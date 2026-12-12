@@ -1,6 +1,9 @@
 # Branch switching
 
-Status: implemented (D-65, [GEN-263](https://linear.app/gencberke/issue/GEN-263)); reviewed three times on 2026-11-26 (Codex passes 1 to 3), findings fixed
+Status: agreed
+
+D-65 and [GEN-263](https://linear.app/gencberke/issue/GEN-263).
+
 Upstream reference (read-only): T3 Code, `apps/web/src/components/BranchToolbarBranchSelector.tsx`,
 `BranchPicker.tsx`, `apps/server/src/vcs/GitVcsDriverCore.ts` (`switchRef`)
 
@@ -166,3 +169,7 @@ to the label.
   refusal); a late `needsConfirmation` for a draft that moved on opens no
   dialog, and a late `switched`, `refused` or `interrupted` neither sends nor
   reports; a draft reconfigured while its branch switches sends nothing.
+
+## Acceptance
+
+Switch to an existing branch in a disposable workspace. Force a refused switch and verify the picker reports the failure and reflects the actual checkout.

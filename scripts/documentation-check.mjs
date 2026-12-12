@@ -94,14 +94,49 @@ function headings(file) {
   return ids
 }
 
+const specIndex = path.join(root, 'docs/specs/README.md')
+const indexedSpecs = new Map()
+let inIndex = false
+if (existsSync(specIndex)) {
+  linesOf(specIndex).forEach((line, i) => {
+    if (line.startsWith('## ')) inIndex = line === '## Index'
+    if (!inIndex || !line.startsWith('- ')) return
+    const entry = line.match(/^- \[[^\]]+\]\(([^/()#]+\.md)\)$/)
+    if (!entry) return issue(specIndex, i + 1, 'expected a single spec link without status or delivery notes')
+    const name = entry[1]
+    indexedSpecs.set(name, (indexedSpecs.get(name) ?? 0) + 1)
+  })
+}
+
+function checkSpec(file, lines) {
+  if (indexedSpecs.get(path.basename(file)) !== 1) issue(file, 1, 'list the spec exactly once under ## Index')
+  const status = lines.filter((line) => /^Status:/i.test(line))
+  if (status.length !== 1 || !/^Status: (draft|agreed)$/.test(status[0]) || lines.indexOf(status[0]) >= 10)
+    issue(file, 1, 'expected one decision near the top: Status: draft or Status: agreed')
+
+  for (const [label, heading] of [
+    ['Purpose', /^## Purpose( and boundary)?$/],
+    ['Acceptance', /^## (Acceptance( scenarios)?|Verification)$/]
+  ]) {
+    const start = lines.findIndex((line) => heading.test(line))
+    if (start < 0) {
+      issue(file, 1, `missing ${label} section`)
+      continue
+    }
+    let end = start + 1
+    while (end < lines.length && !/^#{1,2} /.test(lines[end])) end++
+    if (!lines.slice(start + 1, end).some((line) => line.trim() && !line.startsWith('#')))
+      issue(file, start + 1, `empty ${label} section`)
+  }
+}
+
 for (const file of sources) {
   const name = relative(file)
   const lines = linesOf(file)
-  if (/^docs\/(specs|plans)\/.+\.md$/.test(name) && path.basename(file) !== 'README.md') {
-    const permitted = name.startsWith('docs/specs/') ? 'draft|agreed|implemented' : 'draft|queued|active|blocked'
-    if (!lines.slice(0, 10).some((line) => new RegExp(`^Status:\\s*(?:${permitted})\\b`, 'i').test(line))) {
-      issue(file, 1, `expected a ${name.startsWith('docs/specs/') ? 'spec' : 'plan'} Status near the top`)
-    }
+  if (name.startsWith('docs/specs/') && file !== specIndex) checkSpec(file, lines)
+  if (name.startsWith('docs/plans/') && path.basename(file) !== 'README.md') {
+    if (!lines.slice(0, 10).some((line) => /^Status:\s*(draft|queued|active|blocked)\b/i.test(line)))
+      issue(file, 1, 'expected a plan Status near the top')
   }
   const edges = new Set()
   graph.set(file, edges)

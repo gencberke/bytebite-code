@@ -1,6 +1,8 @@
 # Resume after a provider usage limit
 
-Status: draft. Built defaults, visible design accepted December 6. See [GEN-72](https://linear.app/gencberke/issue/GEN-72).
+Status: draft
+
+[GEN-72](https://linear.app/gencberke/issue/GEN-72) records the visible design choice.
 
 Sources: [GEN-72](https://linear.app/gencberke/issue/GEN-72), inventory row O16,
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior) and

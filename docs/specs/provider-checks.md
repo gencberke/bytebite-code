@@ -1,6 +1,12 @@
 # Passive provider checks
 
-Status: implemented for passive checks. Built-in and named Codex and Claude
+Status: agreed
+
+## Purpose
+
+Report whether a configured provider can be used without sending a conversation prompt. Keep results tied to the instance checked.
+
+Built-in and named Codex and Claude
 instances check at startup and on relevant settings changes, with explanations
 and Retry.
 
@@ -279,3 +285,7 @@ Sources: [GEN-80](https://linear.app/gencberke/issue/GEN-80),
 `apps/server/src/provider/providerMaintenanceCommandCoordinator.ts`,
 `apps/web/src/components/ProviderUpdateLaunchNotification.logic.ts`,
 `apps/web/src/components/settings/{ProviderInstanceCard,ProviderSettingsPanel}.tsx`).
+
+## Acceptance
+
+Start a passive check, then change the selected profile before the reply. Verify that a stale result cannot replace the new outcome or start a Turn.

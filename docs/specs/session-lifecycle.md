@@ -1,8 +1,12 @@
 # Session lifecycle
 
-Status: implemented. This describes current agreed behavior; past acceptance evidence is in [testing](../testing.md), and this documentation change does not constitute a fresh run.
+Status: agreed
+
+## Purpose
 
 A Session is an app-owned durable conversation in a workspace, with ordered Turns, Items and Requests. Provider ids are references. A Turn has a user message, selection and terminal outcome. Each Session runs at most one active Turn at a time. Multiple Sessions can run concurrently in the same Project folder ([GEN-257](https://linear.app/gencberke/issue/GEN-257)). They share the workspace files, and each Session's Changes panel shows the current uncommitted changes in that folder. Queueing ([queued messages](queued-messages-draft.md)) and steering ([steer an active Turn](session-continuation.md#steer-an-active-turn)) are implemented. [Continuation](session-continuation.md) governs subsequent sends and [Projects and Sessions](projects-and-sessions.md) governs organization.
+
+[Continuation](session-continuation.md) owns the next Turn.
 
 ## Commands and live state
 

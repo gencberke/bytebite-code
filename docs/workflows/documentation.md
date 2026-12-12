@@ -5,6 +5,7 @@ conversations/reviews do not automatically create notes or update status.
 
 ## During a change
 
+- Apply the [spec drift check](spec.md#check-for-drift) to affected behavior.
 - Use the [map](../README.md) to find each affected fact's owner. Update agreed
   behavior with implementation; distinguish stale wording, code defects, missing
   evidence and unresolved decisions. Never turn code or a review suggestion into
@@ -79,6 +80,7 @@ repeat only the failed part. This tests repo comprehension, not actual harness
 startup configuration or application behavior.
 
 `pnpm docs:check` validates owned navigation/anchors, reachability, the Claude
-import and plan/spec statuses. Historical bodies and frozen upstream copies are
+import, plan lifecycle, unique spec index entries, decision status and
+nonempty purpose and acceptance sections. Historical bodies and frozen upstream copies are
 excluded; artifact availability is informational. Semantic/code agreement and
 runtime/visual acceptance still require their own evidence.

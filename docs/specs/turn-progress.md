@@ -1,8 +1,10 @@
 # Turn progress
 
-Status: draft. The engine and provider adapters record reported task progress
-and usage. The desktop conversation projects the reports. Native verification
-and owner review of the pending display states are tracked in GEN-22.
+Status: draft
+
+## Purpose
+
+Show the task snapshot, plan and usage reported for a Turn without mixing them with other work.
 
 Source: [GEN-22](https://linear.app/gencberke/issue/GEN-22),
 [GEN-122](https://linear.app/gencberke/issue/GEN-122),
@@ -98,3 +100,7 @@ explicit Finalizing phase for the conversation to show.
 Deterministic adapter-to-engine tests cover counters, stable tasks and
 reopening SQLite. Installed-provider and conversation UI checks remain
 separate evidence.
+
+## Acceptance
+
+Update a task list in one Turn while another Session works. Check that progress remains with its Turn and omitted usage does not create invented token counts.

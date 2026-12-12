@@ -1,6 +1,8 @@
 # Provider commands and Skills in the slash menu
 
-Status: draft. The shipped defaults follow the recommendations below. See [GEN-75](https://linear.app/gencberke/issue/GEN-75).
+Status: draft
+
+[GEN-75](https://linear.app/gencberke/issue/GEN-75) records the built defaults.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/chat/ComposerCommandMenu.tsx`, `apps/web/src/components/chat/useComposerMenuItems.ts`, `apps/web/src/components/chat/composerSlashCommandSearch.ts`, `apps/web/src/components/chat/ChatComposer.tsx` (menu selection), `apps/web/src/components/chat/useComposerSend.ts` (`/feedback`), `packages/client-runtime/src/providerSkills.ts`, `packages/client-runtime/src/state/threadFeedback.ts`, `apps/server/src/provider/CodexProvider.ts` (871-879), `apps/server/src/provider/ClaudeProvider.ts`, `apps/server/src/provider/AntigravityProvider.ts`, `apps/server/src/provider/ProviderRegistry.ts`, `apps/server/src/provider/Drivers/ClaudeSkills.ts`, `apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts`, `apps/server/src/provider/Drivers/AntigravitySkills.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` (Skill text, compaction, `/goal`), `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (Skill message blocks), `packages/contracts/src/orchestrationV2.ts` (`parseGoalCommand`, compaction message), `packages/provider-core/src/server/snapshotProbe.ts`. Probes: [provider commands findings](../reference/m2-provider-commands-findings.md).
 
@@ -252,3 +254,7 @@ text.
    permission mode behind the Session. No other Antigravity entry is known to
    change the Session's settings.
    *Built as recommended overnight (GEN-75).*
+
+## Acceptance
+
+Choose a provider command and a Skill where supported. Exercise an unavailable catalog and verify that a failed lookup cannot send or discard the draft.

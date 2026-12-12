@@ -415,3 +415,7 @@ a new first page. Ignore marks use repository-local rules for the saved Git
 worktree; ignore rules configured outside the repository are excluded.
 Unrecognized or redirected Git metadata leaves ignore state unknown.
 An animated preview returns a verified still as PNG with `animated` set.
+
+## Acceptance
+
+Open a file from the tree and from a conversation link. Change Sessions during a delayed read and check that late contents cannot replace the selected file.

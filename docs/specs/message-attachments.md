@@ -1,6 +1,12 @@
 # Message attachments
 
-Status: implemented. The desktop connects native pick, drop, paste and
+Status: agreed
+
+## Purpose
+
+Let a user prepare files, send or queue them and reopen retained previews in the conversation.
+
+The desktop connects native pick, drop, paste and
 previews. The [GEN-23 result](https://linear.app/gencberke/issue/GEN-23) records
 both providers' native cases, the real picker and macOS paste. The first Finder
 attempt did not establish the native drop origin. The owner accepted the

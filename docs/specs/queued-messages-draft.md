@@ -1,6 +1,10 @@
 # Queued messages
 
-Status: implemented. D-39 establishes FIFO advancement after normal completion and
+Status: agreed
+
+## Purpose
+
+D-39 establishes FIFO advancement after normal completion and
 retention with pause after Stop, failure, or application restart. D-51 settles
 the desktop queue actions. GEN-293 adds editing a waiting message; reordering
 stays out of scope.
@@ -171,3 +175,7 @@ enqueue checks the request against that setting. A mismatch refuses the enqueue
 so the draft can be submitted again with the current selection. Each accepted
 queue entry retains its captured model and effort through later changes and
 restart. Dispatch uses those choices on the original provider conversation.
+
+## Acceptance
+
+Queue two distinct messages and verify FIFO after normal completion. Stop or restart with one waiting and check that it stays held until Resume.

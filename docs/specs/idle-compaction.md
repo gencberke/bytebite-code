@@ -1,10 +1,8 @@
 # Compact a Session's provider context
 
-Status: draft; slices 1 to 4 built, owner review pending ([GEN-73](https://linear.app/gencberke/issue/GEN-73)): manual
-compaction on Codex, Claude Code and Antigravity, the notice in every state, When you return on
-all three, and the setting. Before the cache expires (slice 5) is not built; of slice 6, the
-native case CP6 and the live Codex case CPL1 are built; see the [build outline](#build-outline). Until slice 5 the setting
-offers When you return and Never only.
+Status: draft
+
+[GEN-73](https://linear.app/gencberke/issue/GEN-73) and the [build outline](#build-outline) distinguish manual and on-return compaction from the proposed pre-expiry mode.
 
 Sources: inventory row O17, [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
 [D-51](../decisions.md#d-51-queued-work-pauses-on-stop-and-recovery),

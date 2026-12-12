@@ -4,7 +4,7 @@ Read when implementing engine behavior. Use the affected domain [spec](../specs/
 and [architecture](../architecture.md) boundaries; ownership follows the
 [working agreement](../working-agreement.md#feature-ownership-and-handoffs).
 
-1. Start from agreed behavior or an authorized extension of an implemented spec.
+1. Start from agreed behavior or an authorized extension of an existing spec.
    Unspecified behavior follows T3 Code (D-50): write it into the spec, which is
    `agreed` once no open question remains ([spec workflow](spec.md)). Ask the
    owner only for a departure from it, where it has no answer, or about scope.
@@ -19,7 +19,7 @@ and [architecture](../architecture.md) boundaries; ownership follows the
 5. Verify the affected native flow on the assembled app; visible changes follow
    [parity](ui-parity.md). Record the selected checks, their results and the gaps
    in the issue's result (D-49).
-   Mark a new spec implemented only after its agreed acceptance is observed.
+   Check for [spec drift](spec.md#check-for-drift). Record observed delivery in Linear.
 6. Finish as [tracking](tracking.md#working-an-issue) step 3 says. An issue with
    nothing visible is then Done; it does not wait for the owner. A slice pass is
    a partial delivery until its shared behavior and applicable parity are verified.

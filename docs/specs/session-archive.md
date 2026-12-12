@@ -1,9 +1,8 @@
 # Archive and restore Sessions
 
-Status: implemented for the December 5 acceptance on [GEN-45](https://linear.app/gencberke/issue/GEN-45).
-The scripted engine and native WebKit checks covered the Session menu,
-automatic archive settings, archived list and restore before sending.
-Delegated task behavior has [separate criteria](session-delegation.md).
+Status: agreed
+
+[GEN-45](https://linear.app/gencberke/issue/GEN-45) covers archive and restore. Delegated tasks have [separate criteria](session-delegation.md).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/ThreadSettlementService.ts`, `packages/contracts/src/settings.ts`.
 

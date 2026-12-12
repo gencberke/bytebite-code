@@ -1,6 +1,10 @@
 # Provider runtime lifetime and background tasks
 
-Status: agreed
+Status: draft
+
+D-64 governs the settled rules. The [open question](#open-questions) covers
+Claude waking after Stop.
+
 Source: [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
 D-30, D-64 (replaces D-31), D-50, D-51; inventory O9 and
 O15. T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
@@ -359,3 +363,7 @@ One question remains (GEN-285, 2026-12-05):
   work its CLI has already begun, which ends the runtime and every other task
   it runs. Proposed: keep T3 Code's behavior and let the Session show the new
   Turn; the owner decides whether a Stop should also hold Claude's wake.
+
+## Acceptance
+
+Follow two compatible Turns and a background task through settlement. Verify the adapter-specific reuse boundary and cleanup after Quit or process loss.

@@ -1,10 +1,9 @@
 # Antigravity
 
-Status: agreed; the first slice is implemented and its live acceptance
-scenarios passed against the installed CLI. It waits for the owner
-([GEN-287](https://linear.app/gencberke/issue/GEN-287)). The owner scheduled it before the remaining M2
-packages and agreed the protocol and mode choices on 2026-11-30
-([D-70](../decisions.md#d-70-antigravity-starts-before-the-remaining-m2-packages)).
+Status: agreed
+
+[D-70](../decisions.md#d-70-antigravity-starts-before-the-remaining-m2-packages) and [GEN-287](https://linear.app/gencberke/issue/GEN-287).
+
 Source: the installed `agy` 1.5.20, the live ACP probes and the live
 acceptance observations recorded in
 [Antigravity protocol findings](../reference/antigravity-protocol-findings.md).

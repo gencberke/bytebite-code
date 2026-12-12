@@ -1,6 +1,8 @@
 # Activity view
 
-Status: draft, connected in the app; owner review pending ([GEN-77](https://linear.app/gencberke/issue/GEN-77)).
+Status: draft
+
+[Activity package](https://linear.app/gencberke/issue/GEN-77).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/Sidebar.tsx`, `apps/web/src/sidebarProjectGrouping.ts`.
 
@@ -47,3 +49,7 @@ R3 specifies an Activity layout beyond T3's Project grouping. Follow the card de
 ## Open questions
 
 How should the remaining states rank? Recommend errors, approvals, then unanswered questions, ordered newest first within each. Include manual-only limits with errors and running background tasks in Working. Default to Projects and use Attention on first entering Activity so unanswered work is easy to find. Proposed, built as the default. A Limited Session ranks with errors (GEN-72); a failed latest Turn ranks with them while the Session is unread and is in Recent once read (GEN-290).
+
+## Acceptance
+
+Switch between Projects and Activity and reopen the saved order. With a working Session and one awaiting an answer, check grouping and navigation to the correct Session.

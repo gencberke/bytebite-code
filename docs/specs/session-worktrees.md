@@ -1,6 +1,9 @@
 # Optional Session worktrees
 
-Status: draft. Built defaults, visible design accepted December 6. See [GEN-74](https://linear.app/gencberke/issue/GEN-74).
+Status: draft
+
+[GEN-74](https://linear.app/gencberke/issue/GEN-74) records the visible design choice.
+
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
 `apps/server/src/worktreesDirectory.ts`, `apps/server/src/vcs/worktreeRemoval.ts`,
 `apps/server/src/vcs/GitVcsDriverCore.ts` (`createWorktree`, `removeWorktree`,

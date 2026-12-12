@@ -1,8 +1,8 @@
 # Usage history
 
-Status: agreed (D-50); engine and adapters implemented under
-[GEN-209](https://linear.app/gencberke/issue/GEN-209). The Settings Usage page
-that shows it is [GEN-210](https://linear.app/gencberke/issue/GEN-210).
+Status: agreed
+
+D-50, [GEN-209](https://linear.app/gencberke/issue/GEN-209) and [GEN-210](https://linear.app/gencberke/issue/GEN-210).
 
 Upstream reference (read-only): T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/user/usage.md`,
@@ -20,7 +20,7 @@ session history files, so they include work done outside Sphyrna. The cost is
 an **estimate of API-equivalent cost, never a bill**: subscriptions, plan
 limits and discounts are not modelled. Plan allowance windows are
 [usage limits](usage-limits.md); one Turn's tokens and context are
-[Turn progress](turn-progress.md).
+[Turn progress](turn-progress.md). For unintended model work, [trace provider attempts](../testing.md#subscription-usage) rather than attributing all local usage to ByteBite.
 
 ## Query
 
@@ -219,3 +219,7 @@ itself is unavailable.
 ## Open questions
 
 None.
+
+## Acceptance
+
+Compare totals with a known history containing duplicates. Exercise partial and unreadable sources, keeping estimated cost distinct from subscription charges.

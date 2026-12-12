@@ -1,6 +1,12 @@
 # Codex
 
-Status: implemented for the normal macOS provider. Historical acceptance and its limits are recorded in [testing](../testing.md); this documentation change is not a fresh acceptance run. Codex 0.167.0 is the floor in the [provider version policy](provider-checks.md#version-compatibility).
+Status: agreed
+
+## Purpose
+
+Run a Session through the local Codex app-server and correlate each command, approval and terminal outcome with the intended thread and Turn.
+
+See the [provider version policy](provider-checks.md#version-compatibility) and [testing](../testing.md) for the recorded baseline.
 
 Codex uses the installed CLI and existing sign-in. Setup detects missing CLI, sign-in or incompatible protocol and reports actionable errors; it neither installs the CLI nor copies credentials or launches a login flow. Passive checks do not create a conversation or launch hooks/MCP work. Setup can be retried. Workspace selection accepts ordinary non-Git folders; the live model catalog and supported effort options determine the effective selection recorded on each Turn, without sending a fixture name or a wire value of `default`. Provider file changes are not checkpoint-derived diffs.
 

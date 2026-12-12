@@ -1,7 +1,12 @@
 # Paged history: engine–UI contract
 
-Status: implemented for the generated Rust wire, host and shared consumer
-of the history foundation accepted on 2026-11-15
+Status: agreed
+
+## Purpose
+
+Define the engine and desktop read boundary for [paged history](paged-history.md), including the consistency of events received during a read.
+
+The generated Rust wire, host and shared consumer belong to the history foundation accepted on 2026-11-15
 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). The
 [completion record](../journeys.md#a4-foundation-completion) pins the PH1–PH9
 native/read-path evidence and measured limits. The
@@ -492,3 +497,7 @@ parity on the assembled native app. The same gate applies when one session owns
 both sides; it does not require a full suite by default.
 No new production bridge is exposed with a handwritten UI approximation, and no
 old full-detail caller remains at final cutover.
+
+## Acceptance
+
+Race a page read with live updates. Check the ordering and stale-read rules against [history acceptance](paged-history.md#acceptance), including Retry after a failed read.

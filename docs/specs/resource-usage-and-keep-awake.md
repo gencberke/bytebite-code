@@ -1,7 +1,8 @@
 # Resource usage and Keep awake
 
-Status: implemented. The owner chose variant A. KA1, RU1, RU2 and native
-KA2 and RU3 passed for the recorded baseline ([GEN-44](https://linear.app/gencberke/issue/GEN-44)).
+Status: agreed
+
+Variant A and the KA/RU checks are recorded on [GEN-44](https://linear.app/gencberke/issue/GEN-44).
 
 Sources: inventory rows X16 and R7, [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
