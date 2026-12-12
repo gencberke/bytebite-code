@@ -66,6 +66,7 @@ export type CallArgs = {
   requestId?: string
   itemId?: string
   collection?: HistoryItemCollection
+  list?: boolean
   window?: HistoryWindow
   input?: MessageAttachmentInput
   [name: string]: unknown
@@ -300,6 +301,14 @@ export type HistoryPageHeader = Pick<
   HistoryPage<unknown>,
   'epoch' | 'sequence' | 'sessionId' | 'parentId' | 'collectionRevision'
 >
+
+/** The list chooses running children first. Direct lookups see the entire Session. */
+export function subagentEntries(items: Map<string, HistoryItem[]>, sessionId: string, list: boolean) {
+  const children = [...items.values()].flat().filter((item) => item.sessionId === sessionId && item.kind === 'subagent')
+  return list
+    ? children.sort((a, b) => Number(a.completed) - Number(b.completed) || b.position - a.position).slice(0, 500)
+    : children
+}
 
 /** A bounded page of up to `size` of `entries` (ordered by position), as the host pages them. */
 export function historyPage<T extends { id: string; position: number }>(
@@ -549,10 +558,8 @@ export class ScriptedEngine implements EngineTransport {
         return this.page(args.sessionId, args.turnId, items, args.window, 100)
       }
       case 'read_session_subagents': {
-        const children = [...this.items.values()]
-          .flat()
-          .filter((item) => item.sessionId === args.sessionId && item.kind === 'subagent')
-        return this.page(args.sessionId, args.sessionId, children, args.window, 100)
+        const entries = subagentEntries(this.items, args.sessionId, !!args.list)
+        return this.page(args.sessionId, args.sessionId, entries, args.window, 100)
       }
       case 'read_subagent_activity': {
         const activity = [...this.items.values()]

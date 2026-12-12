@@ -311,7 +311,13 @@ governs appearance; the owner settled the flow on 2026-12-06:
   Turn and the timeline do not render with the clock. A child's question card,
   its awaiting line and its saved receipt name the child.
 - **Long Sessions (GEN-312):** The shared list and its counts cover at most
-  500 resident children. After filling, it still takes new launches and
+  500 resident children. Even on a fresh visit, take running children first,
+  then the newest settled children that fit. Present that set in launch order.
+  The list has its own cursor scope. It does not restrict the separate detail
+  read. Merge live reports while still paging. Advance from the last source
+  cursor even if a newly settled child displaced a running one. Stop requesting
+  pages after reading 500 rows plus one replacement per settlement observed
+  during the walk, with at most 500 replacements. After filling, the list still takes new launches and
   reactivations, retiring the oldest settled entries first. If all 500 run,
   the oldest gives way. A line outside this window opens its own detail by
   id, with loading and retry feedback. This read retains just that child

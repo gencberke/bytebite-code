@@ -28,6 +28,7 @@ import type {
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
 type CallArgs = { sessionId?: string; taskId?: string; childItemId?: string }
 type Engine = {
+  hold(match: (call: { name: string; args: { window?: { kind: string } } }) => boolean): { release(): void }
   fail(match: (call: { name: string; args: { window?: { kind: string } } }) => boolean, error: unknown): () => void
   snapshot: Snapshot
   addSession(
@@ -508,7 +509,8 @@ test('the newest child stays reachable at the list limit and another child canno
   })
   const turn = engine.latestTurn(session.id)!
   const earlier = `${session.id}-t1`
-  const initial = Array.from({ length: 500 }, (_, index) =>
+  // This child is older than the most recent 500, and sends no event on selection.
+  const initial = Array.from({ length: 520 }, (_, index) =>
     historyItem(session.id, earlier, `old-${index}`, index + 1, {
       kind: 'subagent',
       subagent: subagent({ title: `Child ${index}`, state: 'completed', endedAtMs: Date.now() })
@@ -528,14 +530,18 @@ test('the newest child stays reachable at the list limit and another child canno
   for (let round = 0; round < 6; round++) await ui.act(() => settle())
   const reads = () => engine.calls.filter(({ name }) => name === 'read_session_subagents').length
   assert.equal(reads(), 5)
+  assert.ok(
+    ui.container.querySelector('[data-slot="child-work-row"][data-child-id="old-0"]'),
+    'a cold selection shows running children before their next notification'
+  )
   const launch = (id: string, position: number) =>
     historyItem(session.id, turn.id, id, position, {
       kind: 'subagent',
       completed: false,
       subagent: subagent({ title: id, state: 'running', background: true })
     })
-  const first = launch('Review', 501)
-  const second = launch('Research', 502)
+  const first = launch('Review', 521)
+  const second = launch('Research', 522)
   await ui.act(async () => {
     engine.items.set(turn.id, [first, second])
     for (const item of [first, second]) engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
@@ -675,6 +681,60 @@ test('an older child outside the resident list can retry and keeps its detail th
   assert.equal(history.subagents().entry(reopened.id)?.subagent?.state, 'running')
   assert.ok(detail(), 'even reactivating another older child keeps this detail open')
 })
+
+for (const [transition, total, ending] of [
+  ['a loaded child finishes', 501, 501],
+  ['a child in the pending response finishes', 501, 401],
+  ['a new child first appears settled', 500, 501]
+] as const) {
+  test(`the initial list keeps walking when ${transition} during an earlier read`, async (t) => {
+    const ui = await renderApp(t)
+    const { useSubagentList } = await import('../src/screens/use-session-subagents')
+    const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+    const engine = new ScriptedEngine({})
+    const session = engine.addSession('walk', { summary: { workspace: '/projects/walk', provider: 'Claude' } })
+    const turn = engine.latestTurn(session.id)!
+    const children = Array.from({ length: total }, (_, index) =>
+      historyItem(session.id, turn.id, `child-${index + 1}`, index + 1, {
+        kind: 'subagent',
+        completed: false,
+        subagent: subagent({ title: 'Working', state: 'running', background: true })
+      })
+    )
+    engine.items.set(turn.id, children)
+    const app = await openRealController(engine)
+    t.after(() => app.close())
+    await app.controller.select(session.id)
+    await settle()
+    const history = app.controller.selectedSession.read().timeline!
+    const gate = engine.hold(({ name, args }) => name === 'read_session_subagents' && args.window?.kind === 'before')
+    function List() {
+      const { reading } = useSubagentList(history)
+      return <div>{reading ? 'Loading' : 'Ready'}</div>
+    }
+    await ui.render(<List />)
+    await ui.act(() => settle())
+    const page = history.subagents()
+    assert.equal(page.entries().length, 100)
+    const ended = historyItem(session.id, turn.id, `child-${ending}`, ending, {
+      kind: 'subagent',
+      completed: true,
+      subagent: subagent({ title: 'Done', state: 'completed', endedAtMs: Date.now() })
+    })
+    await ui.act(async () => {
+      children[ending - 1] = ended
+      engine.emit({ kind: 'itemChanged', sessionId: session.id, item: ended })
+      await settle()
+      gate.release()
+    })
+    for (let round = 0; round < 7; round++) await ui.act(() => settle())
+    assert.equal(page.entries().length, 500)
+    assert.equal(page.entries()[0]?.id, 'child-1')
+    assert.equal(page.entry(ended.id), undefined, 'all 500 places belong to active children')
+    assert.equal(ui.container.textContent, 'Ready')
+    assert.ok(engine.calls.filter(({ name }) => name === 'read_session_subagents').length <= 6)
+  })
+}
 
 test('the Session list reads newer children up to its cap too', async (t) => {
   // Gemini round 3, 4: a list whose newest page always says there is a newer one stops at the cap.

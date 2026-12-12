@@ -162,7 +162,7 @@ export class SessionHistoryState {
     const page = new HistoryPageState<HistoryItem>(
       this.scope,
       this.scope.sessionId,
-      (window) => this.reader.subagents(this.scope.sessionId, window),
+      (window) => this.reader.subagents(this.scope.sessionId, window, view === 'list'),
       (update) => (update.kind === 'itemChanged' && update.item.kind === 'subagent' ? update.item : undefined),
       undefined,
       view === 'list' ? { limit: 500, active: (item) => item.subagent?.state === 'running' } : undefined

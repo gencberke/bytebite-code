@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
 import type { SessionHistoryState } from '@/app/session-history-state'
-import { historyEdges } from '@/app/history-window'
 import { missingChildDetail } from '@/components/session-timeline/child-work-wording'
 import type { HistoryItem } from '@/generated/contracts'
 import { useHistoryChild } from './use-history-child'
@@ -11,19 +10,13 @@ export type SubagentList = Pick<HistoryPageState<HistoryItem>, 'subscribe' | 'en
 
 /** The next page the list reads, as a key that changes only when that read does. */
 function nextRead(page: HistoryPageState<HistoryItem>) {
-  if (page.tailFull()) return undefined
-  // Walk on from the newest window and back from the oldest, as a history collection does.
-  const { first, last } = historyEdges(page)
-  const newer = last?.hasNewer ? last.afterCursor : null
-  const older = first?.hasOlder ? first.beforeCursor : null
-  // A child launched after the list was read is read too, as are older pages, up to the cap.
-  return !page.loaded() || page.hasNewerThanEmpty()
-    ? 'latest'
-    : newer
-      ? `after:${newer}`
-      : older
-        ? `before:${older}`
-        : undefined
+  if (!page.loaded()) return 'latest'
+  if (page.tailReadLimitReached()) return undefined
+  const [edge] = page.windows()
+  if (!edge) return undefined
+  if (edge.window.kind !== 'after' && edge.hasOlder && edge.beforeCursor) return `before:${edge.beforeCursor}`
+  if (edge.window.kind !== 'before' && edge.hasNewer && edge.afterCursor) return `after:${edge.afterCursor}`
+  return undefined
 }
 
 /**

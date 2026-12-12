@@ -7,7 +7,7 @@ export const realHistoryReader: HistoryReader = {
   turns: (sessionId, window) => invoke('read_session_history', { sessionId, window }),
   items: (sessionId, turnId, collection, window) =>
     invoke('read_turn_items', { sessionId, turnId, collection, window }),
-  subagents: (sessionId, window) => invoke('read_session_subagents', { sessionId, window }),
+  subagents: (sessionId, window, list) => invoke('read_session_subagents', { sessionId, window, list }),
   subagentActivity: (sessionId, childItemId, window) =>
     invoke('read_subagent_activity', { sessionId, childItemId, window }),
   requests: (sessionId, turnId, window) => invoke('read_turn_requests', { sessionId, turnId, window }),

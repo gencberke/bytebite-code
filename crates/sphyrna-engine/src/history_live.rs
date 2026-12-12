@@ -285,7 +285,20 @@ impl Engine {
         window: HistoryWindow,
     ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
         self.history_read(session_id, |state, store| {
-            store.read_subagents_with(session_id, state.sequence, window, |item| {
+            store.read_subagents_with(session_id, state.sequence, window, false, |item| {
+                live_item(state, session_id, item)
+            })
+        })
+    }
+
+    /// The bounded Session list includes running children even if they launched long ago.
+    pub fn read_session_subagent_list(
+        &self,
+        session_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_subagents_with(session_id, state.sequence, window, true, |item| {
                 live_item(state, session_id, item)
             })
         })

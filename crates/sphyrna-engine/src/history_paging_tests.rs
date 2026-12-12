@@ -669,6 +669,83 @@ fn escaping_heavy_entries_page_within_the_encoded_response_budget() {
 }
 
 #[test]
+fn subagent_list_keeps_running_children_without_scanning_older_settled_work() {
+    let mut steps = Vec::new();
+    for count in [520, 2420] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        let children: Vec<_> = (126..126 + count)
+            .map(|position| {
+                let mut child = item(
+                    &session,
+                    "turn-4",
+                    position,
+                    ItemKind::Subagent,
+                    String::new(),
+                );
+                child.completed = position != 126;
+                child.subagent = Some(
+                    serde_json::from_value(serde_json::json!({
+                        "state": if child.completed { "completed" } else { "running" },
+                        "title": child.id, "startedAtMs": 1, "background": true
+                    }))
+                    .unwrap(),
+                );
+                EntityUpdate::ItemChanged {
+                    session_id: session.clone(),
+                    item: child,
+                }
+            })
+            .collect();
+        store.commit(2, &children, None).unwrap();
+        let read = |window, list| store.read_subagents_with(&session, 2, window, list, Ok);
+        super::history_read::take_read_work();
+        let mut window = HistoryWindow::Latest;
+        let mut positions = Vec::new();
+        for index in 0..5 {
+            let page = read(window, true).unwrap();
+            assert_eq!(page.entries.len(), 100);
+            assert_eq!(page.has_older, index < 4);
+            assert_eq!(page.has_newer, index > 0);
+            positions.extend(page.entries.iter().rev().map(|child| child.position));
+            window = HistoryWindow::Before {
+                cursor: page.before_cursor.unwrap(),
+            };
+        }
+        let work = super::history_read::take_read_work();
+        assert_eq!(work.page_rows, 500);
+        steps.push(work.page_steps);
+        assert_eq!(
+            positions.last(),
+            Some(&126),
+            "an older child still working is present on first visit"
+        );
+        assert_eq!(
+            positions[..499],
+            (126 + count - 499..126 + count).rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            read(window, false).unwrap_err().code,
+            HistoryReadErrorCode::InvalidCursor
+        );
+        let detail = read(
+            HistoryWindow::Around {
+                anchor_id: "item-127".into(),
+            },
+            false,
+        )
+        .unwrap();
+        assert!(detail.entries.iter().any(|entry| entry.position == 127));
+    }
+    println!("GEN-312 cold list SQLite steps (520, 2420 children): {steps:?}");
+    assert!(
+        steps[0] > 0 && steps[1] <= steps[0] * 3 / 2,
+        "cold list query work: {steps:?}"
+    );
+}
+
+#[test]
 fn fixed_size_keyset_reads_stay_bounded_as_saved_history_grows() {
     let mut steps = Vec::new();
     for extra in [100_u32, 2100] {

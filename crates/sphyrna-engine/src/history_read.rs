@@ -15,7 +15,7 @@ use std::{hash::BuildHasher, io};
 #[derive(Clone, Copy, Default)]
 pub(super) struct ReadWork {
     pub page_rows: usize,
-    /// SQLite virtual-machine steps of the page query: grows with the rows it visits, not only those it returns.
+    /// SQLite virtual-machine steps for the page and both edge probes, including skipped rows.
     pub page_steps: usize,
     pub header_bytes: usize,
     pub text_rows: usize,
@@ -28,6 +28,16 @@ thread_local! {
 #[cfg(test)]
 pub(super) fn take_read_work() -> ReadWork {
     READ_WORK.with(|work| work.replace(ReadWork::default()))
+}
+
+#[cfg(test)]
+fn count_page_steps(stmt: &rusqlite::Statement<'_>) {
+    let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+    READ_WORK.with(|work| {
+        let mut value = work.get();
+        value.page_steps += usize::try_from(steps).unwrap_or(0);
+        work.set(value);
+    });
 }
 
 const PAGE_BYTES: usize = 256 * 1024;
@@ -585,15 +595,18 @@ impl HistoryStore {
             collection.table,
             Self::query_filter(collection)
         );
-        self.connection
+        let error =
+            |cause| Self::sql_read_error(cause, Self::storage_error(session, collection.parent_id));
+        let mut stmt = self.connection.prepare(&sql).map_err(error)?;
+        let found = stmt
             .query_row(
-                &sql,
                 params![session, collection.parent_id.unwrap_or(""), position],
                 |r| r.get(0),
             )
-            .map_err(|error| {
-                Self::sql_read_error(error, Self::storage_error(session, collection.parent_id))
-            })
+            .map_err(error)?;
+        #[cfg(test)]
+        count_page_steps(&stmt);
+        Ok(found)
     }
     fn page<T: Serialize>(
         &self,
@@ -783,12 +796,7 @@ impl HistoryStore {
         #[cfg(test)]
         {
             drop(rows);
-            let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
-            READ_WORK.with(|work| {
-                let mut value = work.get();
-                value.page_steps += usize::try_from(steps).unwrap_or(0);
-                work.set(value);
-            });
+            count_page_steps(&stmt);
         }
         if descending {
             positions.reverse();
@@ -1204,18 +1212,32 @@ impl HistoryStore {
         session: &str,
         sequence: u32,
         window: HistoryWindow,
+        list: bool,
         overlay: impl FnMut(HistoryItem) -> Result<HistoryItem, HistoryReadError>,
     ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
         self.require_session(session)?;
+        // Pick at most the renderer's 500 resident positions using the priority index.
+        // The outer page and its edges still use launch order. A direct detail lookup
+        // has the entire history available and cannot reuse the list's cursors.
+        let (name, filter) = if list {
+            (
+                "subagent-list",
+                "AND position IN (
+                SELECT position FROM paging_items WHERE session_id=?1 AND kind='\"subagent\"'
+                ORDER BY completed,position DESC LIMIT 500)",
+            )
+        } else {
+            ("subagents", "AND kind='\"subagent\"'")
+        };
         self.projected_page_map(
             session,
             sequence,
             Collection {
-                name: "subagents",
+                name,
                 table: "paging_items",
                 parent_column: Some("session_id"),
                 parent_id: Some(session),
-                filter: "AND kind='\"subagent\"'",
+                filter,
                 revision: None,
             },
             window,

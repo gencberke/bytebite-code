@@ -342,11 +342,16 @@ async fn read_session_subagents(
     engine: State<'_, Engine>,
     session_id: String,
     window: HistoryWindow,
+    list: Option<bool>,
 ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
     let engine = engine.inner().clone();
     let session = session_id.clone();
     history_worker(session_id, move || {
-        engine.read_session_subagents(&session, window)
+        if list.unwrap_or_default() {
+            engine.read_session_subagent_list(&session, window)
+        } else {
+            engine.read_session_subagents(&session, window)
+        }
     })
     .await
 }

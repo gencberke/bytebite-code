@@ -188,7 +188,7 @@ export class HistoryPageState<T extends Row> {
   private refreshState: { pending: boolean; error?: string } = { pending: false }
   private lastRefresh?: { window: HistoryWindow; minimumSequence: number }
   private visibleAnchor?: string
-  private readonly tail?: TailPolicy<T>
+  private readonly tail?: TailPolicy<T> & { read: number; settled: number }
   private closed = false
   private collectionRevision: string | null | undefined
   private revisionSequence = 0
@@ -212,12 +212,14 @@ export class HistoryPageState<T extends Row> {
     this.readPage = readPage
     this.project = project
     this.changed = changed
-    this.tail = tail
+    this.tail = tail && { ...tail, read: 0, settled: 0 }
     this.unsubscribe = scope.subscribe((event) => this.apply(event))
   }
-  /** A bounded tail stops walking cursors, but keeps taking new rows from live events. */
-  tailFull() {
-    return this.tail !== undefined && this.rows.size >= this.tail.limit
+  /** Bound the walk by rows actually read, independently of live additions.
+   * A child that settles during the walk can free one slot for an earlier
+   * running child. Even continuous turnover can add at most one list's worth. */
+  tailReadLimitReached() {
+    return !!this.tail && this.tail.read >= this.tail.limit + this.tail.settled
   }
   /** The resident rows in order, an immutable snapshot that is replaced when it is read after a change. */
   entries = () => {
@@ -273,7 +275,7 @@ export class HistoryPageState<T extends Row> {
     return [...this.edges.values()]
   }
   loaded() {
-    return this.edges.size > 0 || this.emptyRead !== null || this.tailFull()
+    return this.edges.size > 0 || this.emptyRead !== null
   }
   hasNewerThanEmpty() {
     return this.emptyRead === 'newer'
@@ -321,7 +323,7 @@ export class HistoryPageState<T extends Row> {
     for (const value of edges.values()) bytes += encodedSize(value)
     return { bytes, entries: rows.size + edges.size }
   }
-  private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>, emptyRead = this.emptyRead) {
+  private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>, emptyRead = this.emptyRead, read = 0) {
     if (this.tail && rows.size > this.tail.limit) {
       // Retire the oldest settled rows first. A child can outlive many later launches.
       const { active, limit } = this.tail
@@ -329,10 +331,10 @@ export class HistoryPageState<T extends Row> {
         (a, b) => Number(active(a.value)) - Number(active(b.value)) || a.value.position - b.value.position
       )
       for (const { value } of ordered.slice(0, rows.size - limit)) rows.delete(value.id)
-      edges = new Map([...edges].filter(([, edge]) => edge.ids.every((id) => rows.has(id))))
     }
     const cost = this.cost(rows, edges)
     this.scope.budget.replace(this, cost)
+    if (this.tail) this.tail.read += read
     this.bytes = cost.bytes
     const previous = this.rows
     if (rows !== previous) {
@@ -371,15 +373,20 @@ export class HistoryPageState<T extends Row> {
     const value = this.project(event.update, (id) => this.rows.get(id)?.value)
     if (!value) return
     const previous = this.rows.get(value.id)
-    if (previous && previous.sequence < event.sequence) {
+    if (previous && previous.sequence >= event.sequence) return
+    // A first report can also settle a row in a page still on its way.
+    if (this.tail && !this.tail.active(value) && (!previous || this.tail.active(previous.value))) {
+      this.tail.settled = Math.min(this.tail.limit, this.tail.settled + 1)
+    }
+    if (previous) {
       if (previous.value.position !== value.position) throw new Error('History entity changed its position')
       // Streamed content changes only text values, never what the collection groups or measures by.
       this.replaceValue(previous, { value, sequence: event.sequence }, event.update.kind === 'contentAppended')
-    } else if (!previous) {
-      if (this.tailFull()) {
-        if (this.tail?.active(value) || value.position > this.snapshot.at(-1)!.position) {
-          this.install(new Map(this.rows).set(value.id, { value, sequence: event.sequence }), this.edges)
-        }
+    } else {
+      if (this.tail) {
+        // Membership can change on either side of the cursor. Merge the
+        // actual report without inventing a newer edge the store may omit.
+        this.install(new Map(this.rows).set(value.id, { value, sequence: event.sequence }), this.edges)
         return
       }
       if (this.emptyRead === 'current') {
@@ -423,6 +430,7 @@ export class HistoryPageState<T extends Row> {
     this.visibleAnchor = undefined
     this.collectionRevision = undefined
     this.revisionSequence = 0
+    if (this.tail) this.tail.read = this.tail.settled = 0
     this.install(new Map(), new Map(), null)
   }
   close() {
@@ -589,7 +597,9 @@ export class HistoryPageState<T extends Row> {
           if (previous.sequence < event.sequence) rows.set(value.id, { value, sequence: event.sequence })
         }
         if (navigation && window.kind === 'around' && !ids.has(window.anchorId)) return false
-        const edges = replaceWindow ? new Map<string, Edge>() : new Map(this.edges)
+        // A bounded tail walks in one direction. Its last source cursor stays
+        // valid even if active children displace every row in that response.
+        const edges = replaceWindow || this.tail ? new Map<string, Edge>() : new Map(this.edges)
         const windowKey = JSON.stringify(window)
         if (ids.size) {
           const { entries: _entries, ...edge } = page
@@ -602,7 +612,7 @@ export class HistoryPageState<T extends Row> {
           for (const id of rows.keys()) if (!referenced.has(id)) rows.delete(id)
         }
         if (replaceWindow) this.lifetime++
-        this.install(rows, edges, edges.size ? null : 'current')
+        this.install(rows, edges, edges.size ? null : 'current', ids.size)
         this.collectionRevision = page.collectionRevision
         this.revisionSequence = Math.max(this.revisionSequence, page.sequence)
         for (const event of this.scope.later(ticket, page.sequence)) this.apply(event)

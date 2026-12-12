@@ -255,6 +255,37 @@ function collection(parentId, entries, sequence = 100, collectionRevision = null
   }
 }
 
+test('an older child can resume behind the cursor of a list that is still loading', async () => {
+  const { state } = setup()
+  const list = state.subagents()
+  const latest = historyItem('session', 'turn-2', 'latest', 10, { kind: 'subagent' })
+  const oldest = historyItem('session', 'turn-2', 'oldest', 1, { kind: 'subagent' })
+  const resumed = historyItem('session', 'turn-2', 'resumed', 4, {
+    kind: 'subagent',
+    completed: false,
+    subagent: partialWire({ state: 'running' })
+  })
+  let release
+  readerOf(state).subagents = async (_session, window) => {
+    if (window.kind === 'latest') return { ...collection('session', [latest]), hasOlder: true }
+    await new Promise((resolve) => {
+      release = resolve
+    })
+    return collection('session', [oldest])
+  }
+  await list.request({ kind: 'latest' })
+  const earlier = list.request({ kind: 'before', cursor: 'before' })
+  await setImmediate()
+  state.event(101, { kind: 'itemChanged', sessionId: 'session', item: resumed })
+  release()
+  await earlier
+  assert.deepEqual(
+    list.entries().map((item) => item.id),
+    ['oldest', 'resumed', 'latest']
+  )
+  state.close()
+})
+
 test('nested pages are lazy, isolated by parent and collection, and retained by Turn', async () => {
   const { state, budget } = setup()
   let calls = 0

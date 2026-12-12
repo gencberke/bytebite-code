@@ -17,7 +17,15 @@ import type {
   TurnOverview,
   TurnStatus
 } from '../../apps/desktop/src/generated/contracts.ts'
-import { gate, historyPage, readError, sessionSummary, textValue, turnOverview } from './scripted-engine-connection.ts'
+import {
+  gate,
+  historyPage,
+  readError,
+  sessionSummary,
+  subagentEntries,
+  textValue,
+  turnOverview
+} from './scripted-engine-connection.ts'
 import type { Gate } from './scripted-engine-connection.ts'
 
 // A `HistoryReader` a test scripts directly, for app modules that take a reader
@@ -293,13 +301,10 @@ export class ScriptedHistoryReader implements HistoryReader {
     })
   }
 
-  subagents(sessionId: string, window: HistoryWindow) {
-    return this.serve('subagents', [sessionId, window], () => {
+  subagents(sessionId: string, window: HistoryWindow, list: boolean) {
+    return this.serve('subagents', [sessionId, window, list], () => {
       this.turnsOf(sessionId)
-      const children = [...this.history.items.values()]
-        .flat()
-        .filter((item) => item.sessionId === sessionId && item.kind === 'subagent')
-        .sort((a, b) => a.position - b.position)
+      const children = subagentEntries(this.history.items, sessionId, list)
       return this.page(sessionId, sessionId, null, children, window, 100)
     })
   }

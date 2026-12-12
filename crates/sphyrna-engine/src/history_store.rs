@@ -541,6 +541,8 @@ impl HistoryStore {
              WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending';
              CREATE INDEX IF NOT EXISTS paging_items_own
                ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;
+             CREATE INDEX IF NOT EXISTS paging_subagent_priority
+               ON paging_items(session_id,completed,position DESC) WHERE kind='\"subagent\"';
              CREATE INDEX IF NOT EXISTS delegated_tasks_running_parent
                ON delegated_tasks(parent_session_id) WHERE state='running';
              CREATE INDEX IF NOT EXISTS delegated_tasks_running_child
