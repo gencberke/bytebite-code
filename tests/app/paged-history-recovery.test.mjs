@@ -166,6 +166,32 @@ for (const unreadable of [false, true]) {
   })
 }
 
+test('an archived middle selection cannot win while the first is delayed and the last is refused', async () => {
+  const f = await selected()
+  const held = f.engine.hold(
+    ({ name, args }) => name === 'dispatch' && args.command.kind === 'selectSession' && args.command.sessionId === 's2'
+  )
+  try {
+    for (const id of ['s2', 's3', 's4']) f.engine.emit({ kind: 'sessionChanged', session: f.engine.addSession(id) })
+    f.engine.decide = (command) =>
+      command.kind === 'selectSession' && command.sessionId === 's4' ? 'Refused last choice' : undefined
+    const first = f.controller.select('s2')
+    await settle()
+    const middle = f.controller.select('s3')
+    const last = f.controller.select('s4')
+    assert.equal((await f.source.sessionArchive.archive('s3')).accepted, true)
+    held.release()
+    await Promise.all([first, middle, last])
+    await settle()
+    assert.equal(f.controller.read().error, 'Refused last choice')
+    assert.equal(f.controller.read().selected, 's2')
+    assert.equal(f.controller.read().timeline.scope.sessionId, 's2')
+  } finally {
+    held.release()
+    f.close()
+  }
+})
+
 for (const reconnectBeforeRefusal of [false, true]) {
   test(`a refused selection keeps an explicitly opened archive when reconnect finishes ${reconnectBeforeRefusal ? 'before' : 'after'} the refusal`, async () => {
     const f = await selected()
@@ -248,7 +274,6 @@ for (const deleted of [true, false]) {
       const f = await selected()
       try {
         const draft = 'Keep until deletion is confirmed'
-        const target = { kind: 'session', id: 's1' }
         f.controller.setDraft(draft)
         assert.equal((await f.source.sessionArchive.archive('s1')).accepted, true)
         await f.controller.openArchived('s1')
@@ -266,7 +291,7 @@ for (const deleted of [true, false]) {
           f.engine.resync()
           await settle()
           assert.equal(f.controller.read().selected, deleted ? undefined : 's1')
-          assert.equal(f.controller.composer.readDraft(target), deleted ? undefined : draft)
+          assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), deleted ? undefined : draft)
           if (deleted) assert.equal(f.controller.read().timeline, undefined)
         } finally {
           recover?.()

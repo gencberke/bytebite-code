@@ -115,7 +115,9 @@ available.
   the composer is read-only with "This session is archived. Restore it before
   sending." and a Restore action. A later `sessionArchived` for it (such as
   being marked read) keeps it open. Reconnecting during or after a refused
-  selection keeps the accepted archive open. A missing Session confirmed
+  selection keeps the accepted archive open. Archiving also cancels an
+  ordinary pending selection, including one queued behind a delayed receipt.
+  An explicit Open from the archive remains valid. A missing Session confirmed
   by its current read closes it and forgets the draft. A temporary read
   failure does neither. After Restore it is back in both sidebar
   views and takes messages.

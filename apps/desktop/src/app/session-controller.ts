@@ -135,7 +135,7 @@ export type ComposerView = {
   block?: SendBlock
 }
 
-type SelectionRequest = { id?: string; fromArchive: boolean; removed: boolean }
+type SelectionRequest = { id?: string; fromArchive: boolean }
 
 const sessionTarget = (id: string): AttachmentTarget => ({ kind: 'session', id })
 
@@ -211,7 +211,7 @@ export class SessionController {
   /** An accepted archive opening, kept until another selection succeeds or the Session leaves. */
   private archivedSelection?: string
   private desiredProjectId: string | null = null
-  private inFlightSelection?: SelectionRequest
+  private pendingSelections = new Set<SelectionRequest>()
   private knownProjects = new Set<string>()
   private sessionIds: string[] = []
   private selectedSummaryIndex = -1
@@ -363,12 +363,8 @@ export class SessionController {
         } else {
           // An archive leaves the active list: the window leaves the Session as it would a deleted
           // one, but keeps its drafts for a restore. An archived Session opened to read stays open.
-          if (update.kind === 'sessionArchived' && update.sessionId !== this.archivedSelection) {
-            const openingArchive = [this.inFlightSelection, this.desiredSelection].some(
-              (request) => request?.fromArchive && !request.removed && request.id === update.sessionId
-            )
-            if (!openingArchive) this.leave(update.sessionId)
-          }
+          if (update.kind === 'sessionArchived' && update.sessionId !== this.archivedSelection)
+            this.leave(update.sessionId, true)
           this.childRequests.event(event.sequence, update)
           this.currentHistory?.event(event.sequence, update)
         }
@@ -992,10 +988,12 @@ export class SessionController {
   }
 
   /** The Session left the window: cancel its selection without disturbing another Session. */
-  private leave(id: string) {
+  private leave(id: string, archived = false) {
     if (this.archivedSelection === id) this.archivedSelection = undefined
-    if (this.inFlightSelection?.id === id) this.inFlightSelection.removed = true
-    if (this.desiredSelection?.id === id) this.desiredSelection.removed = true
+    // A middle request may still be waiting behind another selection's receipt.
+    for (const request of this.pendingSelections) {
+      if (request.id === id && !(archived && request.fromArchive)) this.pendingSelections.delete(request)
+    }
     if (this.state.selected !== id) return
     this.update({ selected: undefined })
     this.clearHistory()
@@ -1006,43 +1004,40 @@ export class SessionController {
 
   private selectSession(id?: string, fromArchive = false): Promise<void> {
     if (this.closed) return Promise.resolve()
-    const request = { id, fromArchive, removed: false }
+    const request = { id, fromArchive }
+    this.pendingSelections.add(request)
     this.desiredSelection = request
     const generation = ++this.selectionGeneration
     this.update({ selectionPending: true })
     this.selectionQueue = this.selectionQueue
       .catch(() => {})
       .then(async () => {
-        if (this.closed || request.removed) return
-        this.inFlightSelection = request
-        try {
-          const receipt = await this.source.submit({
-            kind: 'selectSession',
-            commandId: this.commandId(),
-            sessionId: id ?? null
-          })
-          if (this.closed || request.removed) return
-          if (!receipt.accepted) {
-            if (generation === this.selectionGeneration) this.setError(receipt.error ?? 'Selection was rejected')
-            return
-          }
-          if (fromArchive || id !== this.archivedSelection)
-            this.archivedSelection =
-              fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
-          this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
-          await this.connection.select(id)
-          this.historyResyncs = 0
-          // A renewal still in flight stays pending: its snapshot rereads this
-          // Session's control, which may report Requests this read missed.
-          this.openHistory()
-        } finally {
-          if (this.inFlightSelection === request) this.inFlightSelection = undefined
+        if (this.closed || !this.pendingSelections.has(request)) return
+        const receipt = await this.source.submit({
+          kind: 'selectSession',
+          commandId: this.commandId(),
+          sessionId: id ?? null
+        })
+        if (this.closed || !this.pendingSelections.has(request)) return
+        if (!receipt.accepted) {
+          if (generation === this.selectionGeneration) this.setError(receipt.error ?? 'Selection was rejected')
+          return
         }
+        if (fromArchive || id !== this.archivedSelection)
+          this.archivedSelection =
+            fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
+        this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
+        await this.connection.select(id)
+        this.historyResyncs = 0
+        // A renewal still in flight stays pending: its snapshot rereads this
+        // Session's control, which may report Requests this read missed.
+        this.openHistory()
       })
       .catch((error: unknown) => {
         if (generation === this.selectionGeneration) this.setError(String(error))
       })
       .finally(() => {
+        this.pendingSelections.delete(request)
         if (generation !== this.selectionGeneration) return
         this.desiredSelection = undefined
         this.update({ selectionPending: false })
@@ -1283,7 +1278,8 @@ export class SessionController {
         // Reject navigation from a first-message receipt after the launch identity changed.
         const desired = this.desiredSelection
         if (currentTarget()) void this.select(sessionId)
-        else if (desired && !desired.removed) void this.selectSession(desired.id, desired.fromArchive)
+        else if (desired && this.pendingSelections.has(desired))
+          void this.selectSession(desired.id, desired.fromArchive)
         else void this.select(this.state.selected)
       }
     }
