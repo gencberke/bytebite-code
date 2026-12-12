@@ -213,6 +213,45 @@ async fn fifo_captures_selection_and_runs_in_background_after_cleanup() {
 }
 
 #[tokio::test]
+async fn first_message_queued_during_stop_waits_even_when_completion_wins() {
+    let h = Harness::new("queue-complete-on-stop");
+    let session = h.start("first").session_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    assert!(h.stop("stop", &session).accepted);
+    assert_eq!(h.session(&session).turns[0].status, TurnStatus::Stopping);
+    assert!(h.queue("q", &session, "second", "model-a").accepted);
+    assert!(h.session(&session).queue.paused);
+    h.release("continue-first");
+    h.wait(|| h.session(&session).turns[0].status == TurnStatus::Completed)
+        .await;
+    let held = h.session(&session);
+    assert!(held.queue.paused);
+    assert_eq!(
+        held.queue.pause_reason.as_deref(),
+        Some("Stopped by the user")
+    );
+    assert_eq!(held.queue.entries[0].text, "second");
+    assert_eq!(held.turns.len(), 1);
+    assert!(
+        h.engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    h.release("continue-second");
+    h.wait(|| h.settled(&session, 2)).await;
+    assert_eq!(h.session(&session).turns[1].status, TurnStatus::Completed);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn stop_after_terminal_before_cleanup_pauses_queue_until_resume() {
     let h = Harness::new("queue-cleanup");
     let first = h.start("first");

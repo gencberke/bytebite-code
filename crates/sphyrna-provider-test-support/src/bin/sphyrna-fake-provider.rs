@@ -275,10 +275,11 @@ async fn main() {
     }
     if scenario.starts_with("queue") {
         let gate = format!("continue-{text}");
-        if !script.gate(&gate, &mut input, true).await {
+        let completion_wins = scenario == "queue-complete-on-stop";
+        if !script.gate(&gate, &mut input, !completion_wins).await {
             return;
         }
-        let outcome = if script.interrupted {
+        let outcome = if script.interrupted && !completion_wins {
             Outcome::Interrupted
         } else if text.starts_with("fail") {
             Outcome::Failed {

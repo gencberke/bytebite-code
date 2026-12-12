@@ -98,6 +98,12 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 model_selection: selection,
                 runtime_mode: input.runtime_mode.expect("Session has a Turn").into(),
             });
+            // Stop can find an empty queue. Hold the first arrival in the same
+            // transaction, even if the provider then reports normal completion.
+            if input.latest_status == Some(TurnStatus::Stopping) && !queue.paused {
+                queue.paused = true;
+                queue.pause_reason = Some("Stopped by the user".into());
+            }
             last_activity_at_ms = Some(timestamp);
             Some(Effect::Kick)
         }

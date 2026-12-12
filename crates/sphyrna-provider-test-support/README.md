@@ -70,6 +70,7 @@ The peer accepts `--scenario NAME` and optional `--control-dir DIRECTORY`:
 | `success` | Wait for `continue`, then final text + completed (or interrupted if Stop arrives first). |
 | `delayed-interrupt` | Wait for Interrupt, then `terminal`, then interrupted + deliberately late text. |
 | `complete-on-stop` | Wait for Interrupt, then `terminal`, then completed + deliberately late text. |
+| `queue-complete-on-stop` | Confirm the conversation, then complete on `continue-<text>` even if Interrupt arrives first. |
 | `reported-failure` | Wait for `continue`, then a reported failure. |
 | `unexpected-exit` | Wait for `continue`, then exit 23 without a terminal frame. |
 | `malformed` | Wait for `continue`, then malformed JSON. |

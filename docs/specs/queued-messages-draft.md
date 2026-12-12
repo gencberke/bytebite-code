@@ -39,7 +39,8 @@ accepted while the head's start is still being checked cancels that check, as
 Remove does, and the queue checks the edited head again. Once the entry started
 a Turn or was removed, the edit is refused with "Queued message is no longer
 queued". While a Steer of the entry is pending, the edit is refused until it
-settles; a background-task follow-up cannot be edited.
+settles. A background-task follow-up, a delegated task result and a child's
+Request notice offer neither Edit nor user-initiated Steer. They can be removed.
 
 The desktop offers explicit Resume for a paused queue with waiting entries and
 has no separate Pause action. Enqueueing never clears a pause that holds
@@ -47,7 +48,9 @@ entries or that `PauseQueue` set. The engine's
 programmatic `PauseQueue` command holds waiting work without interrupting the
 active Turn. A Stop accepted while a Turn is working, or after its terminal
 event while that Turn is still the latest and entries remain queued, pauses the
-queue even if completion wins the terminal race. Stop, failure and restart
+queue even if completion wins the terminal race. A message queued while the
+Turn is Stopping enters the same hold immediately, even when the queue was
+empty at Stop. Stop, failure and restart
 recovery pause only waiting entries: with none waiting they pause nothing, and a
 pause already in place keeps its reason. A pause that follows the user's Stop
 reads "Stopped by the user" however the Stop settles, also when a background
