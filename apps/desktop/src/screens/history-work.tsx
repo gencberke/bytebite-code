@@ -500,7 +500,17 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
-  const childTasks = new Set(rows.flatMap((item) => (item.subagent?.taskId ? [item.subagent.taskId] : [])))
+  const childTasks = new Set<string>()
+  for (const item of rows) {
+    const child = item.subagent
+    if (
+      item.childItemId === owner.childItemId &&
+      item.kind === 'subagent' &&
+      child?.origin === 'delegated' &&
+      child.taskId
+    )
+      childTasks.add(child.taskId)
+  }
   let adjacentTools = false
   let adjacentChildren = false
   for (const item of rows) {

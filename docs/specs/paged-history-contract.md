@@ -133,8 +133,11 @@ Turn overviews is not evidence that any of its work collections is fully loaded.
 `HistoryItem` contains the existing app ids, Session/Turn ids, immutable position,
 kind, completion, timestamp and `text: HistoryTextValue`; optional work contains
 `title: HistoryTextValue`, status, `output: HistoryTextValue`, the existing
-`outputDroppedBytes`/saturation meaning, and `changeCount`. It contains no inline
-file-change array. Provider references remain engine metadata, not UI ordering
+`outputDroppedBytes`/saturation meaning, and `changeCount`. A successful
+ByteBite delegation may add `delegatedTaskId` to that work header. This
+optional id is derived before paging the result and links the call to a
+resident child in the same work. A work header contains no inline file-change
+array. Provider references remain engine metadata, not UI ordering
 keys. Large command titles/text must also use the text-value representation.
 
 `HistoryRequest` contains id, Turn id, optional Item id, immutable Request

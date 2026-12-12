@@ -1019,7 +1019,11 @@ The child entry is the provider subagents entry
   ([below](#telling-the-parents-agent-its-child-asks)).
 - **Several children.** Children delegated in one Turn are siblings in launch
   order; children delegated together may share one group header as provider
-  children do.
+  children do. The child stands for a successful ByteBite `delegate` call
+  when both are present in the same work and their task ids match. The
+  history header carries the id even when a waiting call returns a result
+  longer than its preview. For older headers, only a complete result can
+  supply that id. A failed or unrelated tool keeps its own line (GEN-312).
 - **Where a child Session is listed** ([answer 3](#open-questions), D-77):
   not in the sidebar or anywhere outside its parent; the Session info
   popover and the side panel lead to it. A child whose parent is no longer

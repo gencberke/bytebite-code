@@ -910,11 +910,23 @@ async fn main() {
                             if thread_state.prompt_count == 1 && !thread_state.resumed {
                                 let server = agent_servers.iter().find(|(owner, _)| owner == thread).map(|(_, server)| server.clone()).unwrap_or_default();
                                 let arguments = std::fs::read_to_string(dir.join("delegate.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_else(|| json!({"brief":"Write approved.txt."}));
+                                let held = dir.join("delegate-hold").exists();
+                                let mut call = json!({"id":"delegate-1","type":"mcpToolCall","server":"bytebite-code","tool":"delegate","arguments":arguments,"status":"inProgress"});
+                                if held {
+                                    notify("item/started",json!({"threadId":thread,"turnId":turn,"item":call})).await;
+                                }
                                 let reply = agent_endpoint::call(&server, "delegate", arguments);
+                                if held {
+                                    // Put the real receipt beyond the preview boundary, as with a long waiting result.
+                                    let output = format!("{:>513}", reply["body"]["result"]["structuredContent"].to_string());
+                                    call["status"] = json!("completed");
+                                    call["result"] = json!({"content":[{"type":"text","text":output}]});
+                                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":call})).await;
+                                }
                                 journal(&dir,"delegate-call",json!({"thread":thread,"reply":reply}));
                                 // The Turn goes on working, so what its child sends
                                 // is pushed into it; `finish-turn` ends it.
-                                if dir.join("delegate-hold").exists() { continue; }
+                                if held { continue; }
                             } else {
                                 journal(&dir,"delegate-prompt",json!({"thread":thread,"turn":turn,"input":p["input"]}));
                             }

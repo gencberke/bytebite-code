@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
+import { inspect } from './durable-history.mjs'
 import { alive, exists, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
 
 // GEN-69 on the assembled app: a scripted Codex parent calls `delegate` through the app's own
@@ -306,6 +307,12 @@ export async function delegationPushStates(app, { shot }) {
   assert.equal((await turns(app)).length, 1, 'no Turn of its own for the report')
   assert.equal(await turnStatus(), 'working')
   assert.equal((await browser.$$('[data-slot="user-message"]')).length, 1, "only the user's own message")
+  const saved = inspect(app).history.sessions.find((session) => session.id === ids.parent)
+  const call = saved.items.find((item) => item.work?.title === 'bytebite-code.delegate')
+  assert.ok(call?.work.output.length > 512, 'the saved delegate result needed paging')
+  assert.equal(JSON.parse(call.work.output).task_id, ids.task)
+  assert.equal((await browser.$$('[data-slot="child-work-row"]')).length, 1)
+  assert.equal((await browser.$$('[data-slot="tool-line"]')).length, 0, 'the child represents the delegate call')
   await shot(app, 'delegation-push-reported', { extraRegions })
 
   // The child ends: its result is pushed into the same Turn and shows as the child's end line.
@@ -338,6 +345,7 @@ export async function delegationPushStates(app, { shot }) {
   if (await bar.isExisting()) await bar.click()
   await until(async () => (await lineTexts()).length === 2, 'the opened work keeps both lines')
   observed.linesSettled = await lineTexts()
+  assert.equal((await browser.$$('[data-slot="tool-line"]')).length, 0, 'the call stays folded after settlement')
   await shot(app, 'delegation-push-opened', { extraRegions })
 }
 

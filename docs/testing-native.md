@@ -1412,7 +1412,10 @@ the dialog with Cancel focused, Archive when it ends with its waiting line,
 then the archive once the child's approval is answered, with no delivery; then
 Stop and archive for a second parent, one interrupt to its child and its Turn
 Interrupted.
-`--case delegation-push` keeps the parent's first Turn working after
+`--case delegation-push` also sends the actual delegation receipt as an MCP
+tool result padded beyond the history preview, checks that the store keeps
+it and that the child alone represents it during and after the Turn. It
+keeps the parent's first Turn working after
 `delegate` (`delegate-hold`; `finish-turn` ends it, `inject-read` has the
 parent step after each note) and runs the child on the scripted Claude
 peer's `text` scenario at its parent's level, where `report-parent` has it

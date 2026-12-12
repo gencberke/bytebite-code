@@ -500,6 +500,68 @@ fn unfinished_bodies_never_reach_the_new_chunk_tables() {
 }
 
 #[test]
+fn long_delegation_results_keep_their_task_identity_in_the_bounded_header() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let task = uuid::Uuid::new_v4().to_string();
+    let output = serde_json::json!({
+        "task": {"result": "long answer ".repeat(300)},
+        "task_id": task
+    })
+    .to_string();
+    let changes = [
+        ("bytebite-code.delegate", WorkStatus::Succeeded),
+        ("other.delegate", WorkStatus::Succeeded),
+        ("bytebite-code.delegate", WorkStatus::Failed),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(offset, (title, status))| {
+        let mut call = item(
+            &session,
+            "turn-4",
+            126 + offset as u32,
+            ItemKind::McpToolCall,
+            String::new(),
+        );
+        call.work = Some(WorkItem {
+            title: title.into(),
+            status,
+            output: output.clone(),
+            output_dropped_bytes: 0,
+            changes: vec![],
+            action: None,
+        });
+        EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: call,
+        }
+    })
+    .collect::<Vec<_>>();
+    store.commit(2, &changes, None).unwrap();
+    let page = store
+        .read_items(
+            &session,
+            "turn-4",
+            2,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let calls = page
+        .entries
+        .iter()
+        .filter(|item| item.position >= 126)
+        .map(|item| serde_json::to_value(item.work.as_ref().unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0]["output"]["complete"], false);
+    assert_eq!(calls[0]["delegatedTaskId"], task);
+    assert!(calls[1].get("delegatedTaskId").is_none());
+    assert!(calls[2].get("delegatedTaskId").is_none());
+}
+
+#[test]
 fn changed_file_list_invalidates_old_cursors_and_removed_text() {
     let mut store = HistoryStore::memory().unwrap();
     let (session, _, _) = populated(&mut store);

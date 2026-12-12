@@ -11,6 +11,29 @@ use uuid::Uuid;
 const PREVIEW_BYTES: usize = 512;
 const PART_BYTES: usize = 64 * 1024;
 
+// A waiting delegation can return the child's entire result. Read only the
+// top-level id while the full output is already in hand, before paging it.
+fn delegation_id(kind: ItemKind, work: &sphyrna_contracts::WorkItem) -> Option<String> {
+    if !matches!(kind, ItemKind::Tool | ItemKind::McpToolCall)
+        || work.status != sphyrna_contracts::WorkStatus::Succeeded
+        || work.output_dropped_bytes != 0
+        || !matches!(
+            work.title.as_str(),
+            "bytebite-code.delegate" | "mcp__bytebite-code__delegate"
+        )
+    {
+        return None;
+    }
+    #[derive(Deserialize)]
+    struct Receipt<'a> {
+        task_id: &'a str,
+    }
+    serde_json::from_str::<Receipt>(&work.output)
+        .ok()
+        .filter(|receipt| Uuid::try_parse(receipt.task_id).is_ok())
+        .map(|receipt| receipt.task_id.to_owned())
+}
+
 const SCHEMA: &str = r#"
 CREATE TABLE paging_positions (
     session_id TEXT PRIMARY KEY, next_turn INTEGER NOT NULL DEFAULT 0,
@@ -673,6 +696,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         };
         (
             Some(HistoryWorkItem {
+                delegated_task_id: delegation_id(item.kind, work),
                 title: put_text(tx, session, owner, "title", &work.title)?,
                 status: work.status,
                 output: put_text(tx, session, owner, "output", &work.output)?,

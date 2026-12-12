@@ -73,13 +73,16 @@ export function delegatedChild(item: HistoryItem) {
  * line stands for that call, so the call leaves no row of its own and children delegated one
  * after another share one header, as T3 Code hides a delegation whose task has a child card.
  * A failed call, or one whose result names no task, keeps its row. Each provider titles the call
- * its own way (`mcp__bytebite-code__delegate`, `bytebite-code.delegate`), so it is known by name.
+ * its own way. Older saved headers have only the preview, which must be complete to read the id.
  */
 export function delegatedTaskOf(item: HistoryItem): string | undefined {
   const work = item.work
-  if (work?.status !== 'succeeded' || !work.output.complete) return undefined
-  const name = `${work.action?.target ?? ''} ${work.title.preview}`.toLowerCase()
-  if (!name.includes('delegate')) return undefined
+  if ((item.kind !== 'tool' && item.kind !== 'mcpToolCall') || work?.status !== 'succeeded' || work.outputDroppedBytes)
+    return undefined
+  if (!work.title.complete || !['bytebite-code.delegate', 'mcp__bytebite-code__delegate'].includes(work.title.preview))
+    return undefined
+  if (work.delegatedTaskId) return work.delegatedTaskId
+  if (!work.output.complete) return undefined
   const output = work.output.preview.trim()
   if (!output.startsWith('{') || !output.includes('"task_id"')) return undefined
   try {

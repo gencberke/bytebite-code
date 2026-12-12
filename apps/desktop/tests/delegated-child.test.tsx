@@ -736,14 +736,21 @@ test('children delegated one after another share one header, their delegate call
     })
   const started = (taskId: string) =>
     JSON.stringify({ provider: 'Codex', session_id: `${taskId}-session`, task_id: taskId, turn_id: 'turn' })
+  const longCall = delegateCall('call-b', 4, 'succeeded', '{"task":{"result":"' + 'x'.repeat(493))
+  longCall.work!.delegatedTaskId = 'task-b'
+  longCall.work!.output = { ...longCall.work!.output, complete: false, byteLength: '8000' }
+  const unrelated = delegateCall('call-d', 1, 'succeeded', started('task-a'))
+  unrelated.work!.title = textValue('call-d-title', 'mcp__other__delegate')
+  unrelated.work!.action = { kind: 'mcp', target: 'other.delegate' }
   engine.items.set(turn.id, [
-    delegateCall('call-a', 1, 'succeeded', started('task-a')),
-    child('child-a', 2, 'task-a', 'Engine review'),
-    delegateCall('call-b', 3, 'succeeded', started('task-b')),
-    child('child-b', 4, 'task-b', 'UI review'),
-    delegateCall('call-c', 5, 'failed', 'No such provider instance')
+    unrelated,
+    delegateCall('call-a', 2, 'succeeded', started('task-a')),
+    child('child-a', 3, 'task-a', 'Engine review'),
+    longCall,
+    child('child-b', 5, 'task-b', 'UI review'),
+    delegateCall('call-c', 6, 'failed', 'No such provider instance')
   ])
-  engine.changeTurn({ ...turn, itemCount: 6 })
+  engine.changeTurn({ ...turn, itemCount: 7 })
   const app = await openRealController(engine)
   t.after(() => app.close())
   await ui.render(<SessionScreen controller={app.controller} />)
@@ -758,5 +765,5 @@ test('children delegated one after another share one header, their delegate call
   assert.match(groups[0]!.textContent!, /2 subagents/)
   assert.equal(work.querySelectorAll('[data-slot="child-work-row"]').length, 2, 'each child keeps its own line')
   const calls = [...work.querySelectorAll('[data-item-id]')].map((call) => call.getAttribute('data-item-id'))
-  assert.deepEqual(calls, ['call-c'], 'a call that started no child keeps its row; the others stand behind their lines')
+  assert.deepEqual(calls, ['call-d', 'call-c'], 'failed and unrelated tools keep their rows')
 })
