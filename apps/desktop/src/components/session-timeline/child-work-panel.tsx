@@ -1,5 +1,5 @@
 import { ArrowCurvedRightIcon, ArrowLeftIcon } from '@/components/ui/icons'
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
@@ -136,16 +136,13 @@ export function SubagentsPanel({
     )
   }
 
+  const rememberRetry = (event: MouseEvent<HTMLDivElement>) => {
+    const button = (event.target as Element).closest('[data-slot="history-content"] button')
+    if (button && button === document.activeElement) returnTo.current = { from: button }
+  }
   if (emptyWithFeedback)
     return (
-      <div
-        ref={list}
-        tabIndex={-1}
-        onClickCapture={(event) => {
-          const button = (event.target as Element).closest('button')
-          if (button && button === document.activeElement) returnTo.current = { from: button }
-        }}
-      >
+      <div ref={list} tabIndex={-1} onClickCapture={rememberRetry}>
         {feedback}
       </div>
     )
@@ -159,7 +156,12 @@ export function SubagentsPanel({
   }
 
   return (
-    <div ref={list} data-slot="subagents-panel" className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
+    <div
+      ref={list}
+      data-slot="subagents-panel"
+      onClickCapture={rememberRetry}
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2"
+    >
       <section className="flex flex-col">
         <SubagentListHeading>{childWorkWording.activeHeading(active.length)}</SubagentListHeading>
         {active.length ? (

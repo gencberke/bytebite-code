@@ -710,6 +710,34 @@ test('a child detail can load while the Session list fails, and a late detail ca
   assert.equal(engine.calls.filter(exact('Second')).length, 1, 'a resident child needs no separate read')
 })
 
+test('retrying a later subagent page keeps focus in the populated list', async (t) => {
+  const ui = await renderApp(t)
+  const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')
+  const { HistoryContent } = await import('../src/components/session-timeline/history-content')
+  function Pane() {
+    const [failed, setFailed] = React.useState(true)
+    return (
+      <SubagentsPanel
+        entries={[{ child: { id: 'visible', title: 'Visible', state: 'running' } }]}
+        onSelect={() => {}}
+        onBack={() => {}}
+        feedback={
+          failed ? (
+            <HistoryContent view={{ pending: false, error: 'Page unavailable' }} onRetry={() => setFailed(false)} />
+          ) : undefined
+        }
+      />
+    )
+  }
+  await ui.render(<Pane />)
+  const retry = ui.container.querySelector<HTMLButtonElement>('[data-slot="history-content"] button')!
+  await ui.act(async () => {
+    retry.focus()
+    retry.click()
+  })
+  assert.equal(ui.document.activeElement?.getAttribute('data-child-id'), 'visible')
+})
+
 test('Back focuses the first visible row when the child opened from the list was evicted', async (t) => {
   const ui = await renderApp(t)
   const { SubagentsPanel } = await import('../src/components/session-timeline/child-work-panel')

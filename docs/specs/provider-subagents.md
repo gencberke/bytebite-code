@@ -323,10 +323,11 @@ governs appearance; the owner settled the flow on 2026-12-06:
   id, even if a list page is still loading or failed. Keep Back available
   through loading, failure and Retry. Back restores focus to the opening
   row or, if it has left the list, the first visible one. An empty failed
-  list focuses Retry. A keyboard retry returns focus to the loaded list
-  unless the reader moved it elsewhere. A late reply cannot replace a newer
-  selection. This read retains just that child
-  until the reader leaves it, without displacing rows in the shared list.
+  list focuses Retry. A keyboard retry on the first or a later page returns
+  focus to a visible row unless the reader moved it elsewhere.
+  A late reply cannot replace a newer selection. This read retains just
+  that child until the reader leaves it, without displacing rows in the
+  shared list.
 - **Always presented as subagent work:** Even when a provider or backend tracks
   a long-running/detached subagent as a background task, the UI presents it as
   subagent work (never as a generic background task).
