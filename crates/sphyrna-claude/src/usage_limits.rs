@@ -142,7 +142,10 @@ fn read_window(
         kind,
         scope: scope.map(str::to_owned),
         used_percent: clamp_percent(used),
-        resets_at_ms: window["resets_at"].as_str().and_then(iso_ms),
+        resets_at_ms: window["resets_at"]
+            .as_str()
+            .and_then(sphyrna_provider::usage_history::parse_timestamp_ms)
+            .map(|ms| ms as f64),
         window_duration_mins: Some(duration),
     })
 }
@@ -328,12 +331,6 @@ fn slug(name: &str) -> String {
         }
     }
     slug.trim_end_matches('_').to_owned()
-}
-
-fn iso_ms(value: &str) -> Option<f64> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|time| time.timestamp_millis() as f64)
 }
 
 fn clamp_percent(value: f64) -> f64 {

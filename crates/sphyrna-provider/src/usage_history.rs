@@ -61,60 +61,9 @@ pub struct UsageHistorySource {
 /// An epoch-millisecond timestamp from an RFC 3339 string with a `Z` or
 /// numeric offset, as both providers write them.
 pub fn parse_timestamp_ms(value: &str) -> Option<i64> {
-    let bytes = value.as_bytes();
-    let number = |range: std::ops::Range<usize>| -> Option<i64> {
-        let text = value.get(range)?;
-        text.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| text.parse().ok())?
-    };
-    if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[13] != b':' {
-        return None;
-    }
-    if !matches!(bytes[10], b'T' | b't' | b' ') || bytes[16] != b':' {
-        return None;
-    }
-    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
-    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
-        return None;
-    }
-    if second > 60 {
-        return None;
-    }
-    let mut index = 19;
-    let mut millis = 0;
-    if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        let digits = &value[start..index];
-        if digits.is_empty() {
-            return None;
-        }
-        let padded = format!("{:0<3}", &digits[..digits.len().min(3)]);
-        millis = padded.parse::<i64>().ok()?;
-    }
-    let offset_minutes = match bytes.get(index)? {
-        b'Z' | b'z' if index + 1 == bytes.len() => 0,
-        sign @ (b'+' | b'-') if index + 6 == bytes.len() && bytes[index + 3] == b':' => {
-            let minutes = number(index + 1..index + 3)? * 60 + number(index + 4..index + 6)?;
-            if *sign == b'+' { minutes } else { -minutes }
-        }
-        _ => return None,
-    };
-    // Days from the civil date (Howard Hinnant's algorithm).
-    let shifted_year = if month <= 2 { year - 1 } else { year };
-    let era = shifted_year.div_euclid(400);
-    let year_of_era = shifted_year - era * 400;
-    let month_index = (month + 9) % 12;
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    let days = era * 146_097 + day_of_era - 719_468;
-    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_minutes * 60;
-    Some(seconds * 1_000 + millis)
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|time| time.timestamp_millis())
 }
 
 /// A non-negative whole token count, or zero for anything else.
@@ -143,5 +92,21 @@ mod tests {
         assert_eq!(parse_timestamp_ms("2026-11-20"), None);
         assert_eq!(parse_timestamp_ms("2026-13-20T10:15:30Z"), None);
         assert_eq!(parse_timestamp_ms("not a time at all, really"), None);
+    }
+
+    #[test]
+    fn usage_timestamps_reject_impossible_dates_and_offsets() {
+        assert_eq!(
+            parse_timestamp_ms("2024-02-29t01:00:00.125678+01:00"),
+            Some(1_709_164_800_125)
+        );
+        for value in [
+            "2026-02-29T00:00:00Z",
+            "2026-02-31T00:00:00Z",
+            "2026-11-20T10:15:30+01:60",
+            "2026-11-20T10:15:30-24:00",
+        ] {
+            assert_eq!(parse_timestamp_ms(value), None, "{value}");
+        }
     }
 }

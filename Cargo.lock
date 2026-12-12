@@ -3729,7 +3729,6 @@ version = "0.2.16"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
- "chrono",
  "rusqlite",
  "serde_json",
  "sphyrna-agent-endpoint",
@@ -3855,6 +3854,7 @@ name = "sphyrna-provider"
 version = "0.2.16"
 dependencies = [
  "async-trait",
+ "chrono",
  "serde",
  "serde_json",
  "sphyrna-contracts",

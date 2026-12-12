@@ -49,7 +49,9 @@ Every provider instance in the registry whose adapter reports a history source
 is read: the built-in instances and every active named profile, whether or not
 its check passed. Each source is a directory and a line parser; adapters own
 the file format, the engine owns listing, caching, deduplication, bucketing and
-pricing.
+pricing. Both providers' transcript times and Claude's ISO limit resets
+use the same RFC 3339 parser. Impossible dates and offsets are invalid
+and cannot move usage into another day.
 
 - **Codex**: `.jsonl` rollouts anywhere under `<home>/sessions`, where the home
   is the instance's configuration directory: a named profile's `CODEX_HOME`,
