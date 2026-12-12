@@ -1146,6 +1146,13 @@ Both drive the assembled real app against the external scripted Codex peer and
 inspect its disposable store/traffic. They do not establish installed-provider
 queue fidelity or later model/mode/steering support.
 
+`--ui-parity --case concurrent-session-controls` streams three Sessions in
+different Projects. It delays delivery of one real history response between
+the host and renderer while another Session answers and a third stops. It
+checks the queue and a rejected Steer against each Session, including after
+late delivery. The artificial hold is separate from the measured host round
+trip. This case does not measure contention inside a SQLite read.
+
 The [journey record](journeys.md) keeps build identities, failed attempts and
 historical mock/real visual comparisons.
 

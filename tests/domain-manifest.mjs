@@ -381,6 +381,12 @@ export const DOMAINS = [
         description: 'Automatic hold and Resume recovery across restart'
       },
       {
+        id: 'concurrent-session-controls',
+        args: ['--ui-parity', '--case', 'concurrent-session-controls'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Answer and Stop during a pending history read with isolated queued work and Steer failure'
+      },
+      {
         id: 'work-modes-live',
         args: ['--work-modes', '--live'],
         evidenceTier: 'native-live-provider',

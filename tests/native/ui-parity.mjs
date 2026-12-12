@@ -48,6 +48,7 @@ import { turnChanges } from './turn-changes.mjs'
 import { backgroundTasksUi, pagedBackgroundTask } from './background-tasks-ui.mjs'
 import { largeContent, retainedLargeOutput } from './large-content.mjs'
 import { historyReadRetry } from './history-read-retry.mjs'
+import { concurrentSessionControls, prepareConcurrentSessionControls } from './concurrent-session-controls.mjs'
 import {
   historyDiffRevisions,
   historyResync,
@@ -128,6 +129,7 @@ const controlCases = [
   'next-model',
   'queue',
   'queue-recovery',
+  'concurrent-session-controls',
   'questions',
   'codex-progress',
   'claude-progress',
@@ -503,6 +505,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.gate('extended-model-catalog')
   })
   await scenario('queue-recovery', 'ordinary', queuedRecovery)
+  await scenario(
+    'concurrent-session-controls',
+    'measure-stream',
+    concurrentSessionControls,
+    prepareConcurrentSessionControls
+  )
   await scenario('questions', 'question-number', questionAnswers)
   await scenario('question-stop', 'question-number', questionStop)
   await scenario('question-restart', 'question-number', questionRestart)
