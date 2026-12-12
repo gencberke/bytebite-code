@@ -62,6 +62,12 @@ editor, as its control does.
 
 ## Conversation and Requests
 
+In a folded live tool run the trailing target or intent belongs to the latest
+call still running. A later call that has finished does not displace it.
+Open a call to read its captured arguments above its output in the same well.
+A shell command keeps its literal command there. A call without details has
+no disclosure ([GEN-311](https://linear.app/gencberke/issue/GEN-311)).
+
 Accepted by the owner on 2026-12-05 ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
 when an open Session's provider account is signed out, missing or failing its
 check, a warning above the composer says so in the provider version notice's

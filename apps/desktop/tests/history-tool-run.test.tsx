@@ -6,6 +6,8 @@ import type {
   HistoryFileChange,
   HistoryItem,
   HistoryPage,
+  HistoryTextChunk,
+  HistoryTextRef,
   HistoryTextValue,
   HistoryWindow,
   TurnOverview
@@ -66,6 +68,7 @@ type Script = {
   separator?: number
   workItems?: HistoryItem[]
   files?: HistoryFileChange[]
+  textBodies?: Record<string, string>
 }
 
 async function openTurn(script: Script) {
@@ -113,6 +116,7 @@ async function openTurn(script: Script) {
   let total = script.total,
     mounted = false
   const reads: HistoryWindow[] = []
+  const textReads: string[] = []
   const page = (from: number, to: number): HistoryPage<HistoryItem> => ({
     epoch: 'epoch',
     sequence: 1,
@@ -157,6 +161,26 @@ async function openTurn(script: Script) {
     },
     async changes(_session: string, itemId: string) {
       return { ...page(0, total), parentId: itemId, entries: script.files ?? [] }
+    },
+    async text(sessionId: string, textRef: HistoryTextRef): Promise<HistoryTextChunk> {
+      textReads.push(textRef.id)
+      const body = script.textBodies?.[textRef.id]
+      assert.ok(body, `unexpected text read for ${textRef.id}`)
+      const length = String(Buffer.byteLength(body))
+      return {
+        epoch: 'epoch',
+        sequence: 1,
+        sessionId,
+        textRef,
+        startByte: '0',
+        endByte: length,
+        totalBytes: length,
+        text: body,
+        beforeCursor: null,
+        afterCursor: null,
+        hasEarlier: false,
+        hasLater: false
+      }
     }
   } as unknown as HistoryReader
   const history = new SessionHistoryState(
@@ -282,6 +306,7 @@ async function openTurn(script: Script) {
       })
     },
     reads,
+    textReads,
     inView,
     readsOf: (kind: string) =>
       reads.filter((read) => read.kind === kind).map((read) => ('cursor' in read ? read.cursor : '')),
@@ -390,6 +415,55 @@ test('history tool titles show the command target and named or counted file chan
     await turn.click(filesRow)
     assert.match(turn.container.textContent, /Edited\s*README\.md/)
     assert.match(turn.container.textContent, /Created\s*todo\.md/)
+  } finally {
+    await turn.close()
+  }
+})
+
+test('saved tool inputs can be read on demand and a shell row keeps its command', async () => {
+  const input = JSON.stringify({ query: 'find this detail '.repeat(40) })
+  const tool = {
+    ...item(1),
+    kind: 'tool',
+    text: { ...text('lookup:input', input.slice(0, 512)), complete: false, byteLength: String(input.length) },
+    work: { ...item(1).work!, title: text('lookup:title', 'Lookup') }
+  } satisfies HistoryItem
+  const command = 'git status --short'
+  const shell = {
+    ...item(2),
+    kind: 'tool',
+    text: text('shell:input', JSON.stringify({ command })),
+    work: {
+      ...item(2).work!,
+      title: text('shell:title', command),
+      action: { kind: 'command', target: 'git status' }
+    }
+  } satisfies HistoryItem
+  const withoutInput = {
+    ...item(3),
+    kind: 'tool',
+    work: { ...item(3).work!, title: text('empty:title', 'Image view') }
+  } satisfies HistoryItem
+  const turn = await openTurn({
+    total: 4,
+    settled: true,
+    workItems: [tool, shell, withoutInput],
+    textBodies: { [tool.text.textRef.id]: input }
+  })
+  try {
+    const row = (item: HistoryItem) =>
+      turn.container.querySelector(`[data-item-id="${item.id}"] [data-slot="tool-line"]`)!
+    assert.deepEqual(turn.textReads, [])
+    await turn.expand()
+    assert.deepEqual(turn.textReads, [], 'opening the run does not read a folded call’s input')
+    assert.equal(row(withoutInput).querySelector('button'), null)
+    const lookup = row(tool).querySelector('button')
+    assert.ok(lookup, 'captured input alone makes the call expandable')
+    await turn.click(lookup)
+    assert.equal(row(tool).querySelector('pre[aria-label="Tool input"]')?.textContent, input)
+    assert.deepEqual(turn.textReads, [tool.text.textRef.id])
+    await turn.click(row(shell).querySelector('button')!)
+    assert.equal(row(shell).querySelector('pre')?.textContent, command)
   } finally {
     await turn.close()
   }

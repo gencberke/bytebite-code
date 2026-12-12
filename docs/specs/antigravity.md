@@ -211,7 +211,7 @@ stays declined. A shutdown leaves them to startup recovery.
 | `agent_thought_chunk` | Reasoning |
 | `tool_call` / `tool_call_update` with kind `edit` | File change, with the `diff` content as the change: a block without old text shows the new file's body, any other a patch between its old and new text. Line numbers count from the start of the text the agent sent |
 | `tool_call` / `tool_call_update` with kind `execute` | Command, with its output from `rawOutput` |
-| Other tool calls | Tool activity, titled from `title` |
+| Other tool calls | Tool activity, titled from `title`. Expand to read captured input and output. The shared ACP adapter keeps up to 8,000 bytes of serialized input, including a notice counting any omitted bytes. |
 | `plan`, or `tool_call` / `tool_call_update` named `update_steps` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60). `update_steps` is not shown as a tool item |
 | `usage_update {used, size}` | Latest context usage |
 | Prompt result `usage` | Turn usage, summed over the prompts of a Turn that took input. Antigravity counts in Gemini's way (read from T3 Code): cached reads are added to input and thinking to output |

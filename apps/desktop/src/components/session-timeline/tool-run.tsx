@@ -40,7 +40,7 @@ export function ToolRun({
   const interrupted = run.calls.filter((call) => call.status === 'interrupted').length
   const declined = run.calls.filter((call) => call.status === 'declined').length
   const Icon = runIcon(new Set(run.calls.map((call) => call.kind)))
-  const latest = run.calls.at(-1)
+  const running = run.live && run.calls.findLast((call) => call.status === 'running')
 
   return (
     <div data-slot="tool-run" className="flex flex-col">
@@ -52,8 +52,8 @@ export function ToolRun({
           onToggle={() => setExpanded(!expanded)}
           icon={<Icon aria-hidden="true" className="size-3.5" />}
           trailing={
-            run.live && latest ? (
-              <span className="min-w-0 max-w-md truncate text-xs">{latest.intent ?? latest.target}</span>
+            running ? (
+              <span className="min-w-0 max-w-md truncate text-xs">{running.intent ?? running.target}</span>
             ) : undefined
           }
         >

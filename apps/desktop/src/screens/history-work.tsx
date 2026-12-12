@@ -26,9 +26,15 @@ import { isSteerItem } from './steer-mapping'
 import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
 import { DelegatedEndLines, SubagentLines } from './subagent-lines'
 
-const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
 const groupedTool = (item: HistoryItem) =>
-  !!item.work && (item.kind === 'tool' || item.kind === 'commandExecution' || hasToolInput(item.kind))
+  !!item.work &&
+  (item.kind === 'tool' || item.kind === 'commandExecution' || item.kind === 'mcpToolCall' || item.kind === 'webSearch')
+
+const hasToolInput = (item: HistoryItem) =>
+  groupedTool(item) &&
+  item.kind !== 'commandExecution' &&
+  item.work?.action?.kind !== 'command' &&
+  item.text.byteLength !== '0'
 
 function callHeader(item: HistoryItem, active: boolean, title = item.work?.title.preview ?? ''): ToolCallView {
   const status = item.work?.status
@@ -145,12 +151,7 @@ const Tool = memo(function Tool({
       {fileChange || title.text !== undefined ? (
         <ToolLine
           call={{ ...header, command }}
-          hasContent={
-            !!command ||
-            (hasToolInput(item.kind) && item.text.byteLength !== '0') ||
-            work.output.byteLength !== '0' ||
-            work.changeCount > 0
-          }
+          hasContent={!!command || hasToolInput(item) || work.output.byteLength !== '0' || work.changeCount > 0}
           renderDetails={() => (
             <>
               <Output
@@ -184,7 +185,7 @@ function Output({
 }) {
   const work = item.work!
   const output = useHistoryText(history, work.output, sequence, true, item.completed, true)
-  const input = useHistoryText(history, item.text, sequence, hasToolInput(item.kind), item.completed, true)
+  const input = useHistoryText(history, item.text, sequence, hasToolInput(item), item.completed, true)
   const current = output.text !== undefined && !output.pending && !output.error
   const droppedBytes = output.advancedOutputDroppedBytes ?? work.outputDroppedBytes
   const layoutKey = useMemo(

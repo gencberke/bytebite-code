@@ -163,7 +163,7 @@ pub fn item_titled(
             };
             let input = match &tool["rawInput"] {
                 Value::Null => String::new(),
-                input => head(&input.to_string()).to_owned(),
+                input => tool_input(input),
             };
             let title = if title.is_empty() {
                 "Tool"
@@ -229,6 +229,18 @@ fn relative(path: &str, workspace: &Path) -> String {
         Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
         _ => path.to_owned(),
     }
+}
+
+/// The retained prefix is shown in the transcript. Include the notice within
+/// the same budget and count omitted bytes from the actual UTF-8 boundary.
+fn tool_input(input: &Value) -> String {
+    let text = input.to_string();
+    if text.len() <= TEXT_LIMIT {
+        return text;
+    }
+    let notice = |bytes| format!("\n[Input truncated: {bytes} bytes omitted]");
+    let end = text.floor_char_boundary(TEXT_LIMIT - notice(text.len()).len());
+    format!("{}{}", &text[..end], notice(text.len() - end))
 }
 
 /// The start of a long text, cut at a character.
@@ -314,6 +326,23 @@ mod tests {
         );
         assert_eq!(kind, ItemKind::FileChange);
         assert_eq!(located.changes[0].diff, "");
+    }
+
+    #[test]
+    fn a_clipped_input_discloses_the_omission_without_splitting_a_character() {
+        let input = json!({"query": "🦈".repeat(2_100)});
+        let (_, shown, _) = read(json!({"kind":"search","rawInput":input}), false);
+        let full = input.to_string();
+        let (kept, notice) = shown.split_once('\n').expect("a visible truncation notice");
+        assert!(full.starts_with(kept));
+        assert!(shown.len() <= TEXT_LIMIT);
+        assert_eq!(
+            notice,
+            format!(
+                "[Input truncated: {} bytes omitted]",
+                full.len() - kept.len()
+            )
+        );
     }
 
     #[test]

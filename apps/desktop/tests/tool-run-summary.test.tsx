@@ -3,8 +3,10 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { OpenFileContext } from '../src/components/session-timeline/file-reference'
 import { ToolLine } from '../src/components/session-timeline/tool-line'
+import { ToolRun } from '../src/components/session-timeline/tool-run'
 import type { ToolAction } from '../src/generated/contracts'
 import { toolCallPath, toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
 import type { ToolCallView } from '../src/components/session-timeline/timeline-view'
@@ -16,6 +18,16 @@ const call = (kind: ToolCallView['kind'], target: string, status: ToolCallView['
 })
 
 const runningCommand = call('command', 'cargo test', 'running')
+
+test('a folded live run names the command still running when a later read has finished', () => {
+  const calls: ToolCallView[] = [
+    { ...runningCommand, id: 'command', verb: 'Running', intent: 'Run the test suite' },
+    { ...call('read', 'already-read.md'), id: 'read', verb: 'Read' }
+  ]
+  const header = renderToStaticMarkup(<ToolRun run={{ calls, live: true, summary: toolRunSummary(calls, true) }} />)
+  assert.match(header, /Run the test suite/)
+  assert.doesNotMatch(header, /already-read\.md/)
+})
 
 test('a folded run lists what it did with commas and no closing "and" (D-62)', () => {
   const reads = ['a.rs', 'b.rs', 'c.rs', 'd.rs'].map((path) => call('read', path))
