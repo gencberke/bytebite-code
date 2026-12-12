@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// Token counts of one model request. `input` excludes cache reads and cache
 /// writes; `reasoning` is part of `output`, never added to it again.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct UsageTokens {
     pub input: u64,
     pub cache_read: u64,

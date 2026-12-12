@@ -381,8 +381,8 @@ impl Tally {
 
 /// Session ids of shared-session providers whose records appear in more than
 /// one file: only those records are compared by content.
-fn sessions_in_several_files(scanned: &[ScannedSource]) -> HashSet<(String, String)> {
-    let mut first_file: HashMap<(String, String), (usize, usize)> = HashMap::new();
+fn sessions_in_several_files(scanned: &[ScannedSource]) -> HashSet<(&str, &str)> {
+    let mut first_file: HashMap<(&str, &str), (usize, usize)> = HashMap::new();
     let mut shared = HashSet::new();
     for (source_index, source) in scanned.iter().enumerate() {
         if !source.shared_sessions {
@@ -393,7 +393,7 @@ fn sessions_in_several_files(scanned: &[ScannedSource]) -> HashSet<(String, Stri
                 .iter()
                 .filter(|record| !record.session_id.is_empty())
             {
-                let key = (source.provider.clone(), record.session_id.clone());
+                let key = (source.provider.as_str(), record.session_id.as_str());
                 match first_file.get(&key) {
                     None => {
                         first_file.insert(key, (source_index, file_index));
@@ -460,34 +460,34 @@ pub(super) fn read<Tz: TimeZone>(
     };
 
     let several_files = sessions_in_several_files(&scanned);
-    let mut seen: HashSet<(String, String)> = HashSet::new();
+    // Borrow from the immutable scan until the final report is assembled. Never
+    // copy a request ID or serialize token counts just to compare two records.
+    let mut seen = HashSet::new();
+    let mut copies = HashSet::new();
     let mut total = Tally::default();
-    let mut providers: BTreeMap<String, (Tally, HashSet<String>)> = BTreeMap::new();
-    let mut models: BTreeMap<(String, String), (Tally, HashSet<String>)> = BTreeMap::new();
-    let mut buckets: Vec<BTreeMap<String, Tally>> =
+    let mut providers: BTreeMap<&str, (Tally, HashSet<&str>)> = BTreeMap::new();
+    let mut models: BTreeMap<(&str, &str), (Tally, HashSet<&str>)> = BTreeMap::new();
+    let mut buckets: Vec<BTreeMap<&str, Tally>> =
         window.starts.iter().map(|_| BTreeMap::new()).collect();
     for source in &scanned {
-        providers.entry(source.provider.clone()).or_default();
+        let name = source.provider.as_str();
+        let (provider, sessions) = providers.entry(name).or_default();
         for (_, records) in &source.files {
             // Equal events within one file are distinct requests, so moved
             // copies are keyed with their occurrence in the file.
-            let mut occurrences: HashMap<String, u32> = HashMap::new();
+            let mut occurrences: HashMap<_, u32> = HashMap::new();
             for record in records.iter() {
-                let copied_session =
-                    several_files.contains(&(source.provider.clone(), record.session_id.clone()));
-                let key = if copied_session {
-                    let content = format!(
-                        "{}\u{0}{}\u{0}{}\u{0}{:?}",
-                        record.session_id, record.timestamp_ms, record.model, record.tokens
-                    );
-                    let occurrence = occurrences.entry(content.clone()).or_default();
+                let session = record.session_id.as_str();
+                let model = record.model.as_str();
+                if several_files.contains(&(name, session)) {
+                    let content = (session, record.timestamp_ms, model, &record.tokens);
+                    let occurrence = occurrences.entry(content).or_default();
                     *occurrence += 1;
-                    Some(format!("{content}\u{0}{occurrence}"))
-                } else {
-                    record.dedupe_key.clone()
-                };
-                if let Some(key) = key
-                    && !seen.insert((source.provider.clone(), key))
+                    if !copies.insert((name, content, *occurrence)) {
+                        continue;
+                    }
+                } else if let Some(key) = &record.dedupe_key
+                    && !seen.insert((name, key))
                 {
                     continue;
                 }
@@ -497,30 +497,27 @@ pub(super) fn read<Tz: TimeZone>(
                 let priced = price_request(&record.model, &record.tokens)
                     .map(|priced| (priced.cost, priced.cache_savings_usd));
                 total.add(&record.tokens, priced);
-                let (provider, sessions) = providers.entry(source.provider.clone()).or_default();
                 provider.add(&record.tokens, priced);
-                let (model, model_sessions) = models
-                    .entry((source.provider.clone(), record.model.clone()))
-                    .or_default();
+                let (model, model_sessions) = models.entry((name, model)).or_default();
                 model.add(&record.tokens, priced);
-                if !record.session_id.is_empty() {
-                    sessions.insert(record.session_id.clone());
-                    model_sessions.insert(record.session_id.clone());
+                if !session.is_empty() {
+                    sessions.insert(session);
+                    model_sessions.insert(session);
                 }
                 buckets[bucket]
-                    .entry(source.provider.clone())
+                    .entry(name)
                     .or_default()
                     .add(&record.tokens, priced);
             }
         }
     }
 
-    let count = |set: &HashSet<String>| u32::try_from(set.len()).unwrap_or(u32::MAX);
+    let count = |set: &HashSet<&str>| u32::try_from(set.len()).unwrap_or(u32::MAX);
     let mut models: Vec<UsageModelHistory> = models
         .into_iter()
         .map(|((provider, model), (tally, sessions))| UsageModelHistory {
-            provider,
-            model,
+            provider: provider.to_owned(),
+            model: model.to_owned(),
             sessions: count(&sessions),
             tokens: tally.token_totals(),
             cost_usd: tally.priced.then(|| tally.cost_usd()),
@@ -555,7 +552,7 @@ pub(super) fn read<Tz: TimeZone>(
                         files: u32::try_from(source.files.len()).unwrap_or(u32::MAX),
                     })
                     .collect(),
-                provider: name,
+                provider: name.to_owned(),
                 sessions: count(&sessions),
                 totals: tally.totals(),
             })
@@ -576,7 +573,7 @@ pub(super) fn read<Tz: TimeZone>(
                     providers: by_provider
                         .into_iter()
                         .map(|(provider, tally)| UsageBucketProvider {
-                            provider,
+                            provider: provider.to_owned(),
                             tokens: tally.token_totals(),
                             cost_usd: tally.cost_usd(),
                         })
