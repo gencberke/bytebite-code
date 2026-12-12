@@ -192,11 +192,13 @@ An inline preview is already the prefix range of that same revision; a head
 chunk replaces/merges overlapping bytes and is never concatenated after the
 preview as duplicate text.
 
-An unfinished assistant message can opt into `livePrefix {byteOffset}`. The
-engine authenticates the requested byte length against the live message's append
+An unfinished assistant message or open live command output can opt into
+`livePrefix {byteOffset}`. The engine authenticates the requested byte length against that field's append
 lineage and reads that exact revision's bounded prefix even if newer fragments
 have arrived. A replacement, trim or retired live body invalidates the old
-revision. Other text reads retain exact revision and cursor matching.
+revision. While pages are pending, disjoint new tail ranges count against
+the shared history budget. Copy waits for a complete current body. Other
+text reads retain exact revision and cursor matching.
 
 Initial engineering budgets, enforced by the engine and verified by encoding
 tests (not user settings):

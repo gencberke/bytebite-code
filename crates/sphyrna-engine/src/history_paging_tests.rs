@@ -5640,6 +5640,119 @@ fn b2_assistant_text_fragments_are_bounded_and_complete_with_new_revision() {
 }
 
 #[test]
+fn live_output_prefix_survives_only_uninterrupted_appends() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    let reference = "live-command";
+    let append = |text: &str, trim_start_bytes| {
+        engine.ingest(
+            &session,
+            &turn,
+            ProviderEvent::OutputDelta {
+                reference: reference.into(),
+                text: text.into(),
+                trim_start_bytes,
+            },
+        );
+    };
+    let output = || {
+        engine
+            .read_turn_items(
+                &session,
+                &turn,
+                HistoryItemCollection::All,
+                HistoryWindow::Latest,
+            )
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|item| item.kind == ItemKind::CommandExecution)
+            .unwrap()
+            .work
+            .unwrap()
+            .output
+    };
+    let window = |offset: usize| HistoryTextWindow::LivePrefix {
+        byte_offset: offset.to_string(),
+    };
+    let body = "α😀Z".repeat(23_000);
+    append(&body, 0);
+    let old = output().text_ref;
+    let mut reconstructed = String::new();
+    for _ in 0..3 {
+        // New output commits before the engine even sees the older page request.
+        append(" more 🙂", 0);
+        let page = engine
+            .read_history_text(&session, old.clone(), window(reconstructed.len()))
+            .unwrap();
+        assert_eq!(page.text_ref, old);
+        assert_eq!(page.total_bytes, body.len().to_string());
+        assert_eq!(page.start_byte, reconstructed.len().to_string());
+        assert!(!page.text.is_empty() && page.text.len() <= 64 * 1024);
+        reconstructed.push_str(&page.text);
+    }
+    assert_eq!(reconstructed, body);
+    let stale = |reference, window| {
+        assert_eq!(
+            engine
+                .read_history_text(&session, reference, window)
+                .unwrap_err()
+                .code,
+            HistoryReadErrorCode::StaleContent
+        );
+    };
+    stale(old.clone(), HistoryTextWindow::Head);
+    let mut altered = old.clone();
+    let (epoch, signature) = old.revision.split_once(':').unwrap();
+    let (_, check) = signature.split_once(':').unwrap();
+    altered.revision = format!("{epoch}:0:{check}");
+    stale(altered, window(0));
+    let recent = output().text_ref;
+    append("ZZ", 2);
+    stale(old, window(0));
+    stale(recent, window(0));
+    let trimmed = output();
+    append("next", 0);
+    let prefix = engine
+        .read_history_text(&session, trimmed.text_ref.clone(), window(0))
+        .unwrap();
+    assert!(prefix.text.starts_with("😀Z"));
+    assert_eq!(prefix.total_bytes, trimmed.byte_length);
+    let replacement = |completed| ProviderEvent::ItemUpdated {
+        completed,
+        reference: reference.into(),
+        item_kind: ItemKind::CommandExecution,
+        text: String::new(),
+        work: Some(WorkItem {
+            title: "shell".into(),
+            status: if completed {
+                WorkStatus::Succeeded
+            } else {
+                WorkStatus::Running
+            },
+            output: body.clone(),
+            output_dropped_bytes: 0,
+            changes: vec![],
+            action: None,
+        }),
+    };
+    engine.ingest(&session, &turn, replacement(false));
+    stale(trimmed.text_ref, window(0));
+    let same_length = output().text_ref;
+    engine.ingest(&session, &turn, replacement(false));
+    stale(same_length, window(0));
+    let live = output().text_ref;
+    engine.ingest(&session, &turn, replacement(true));
+    stale(live, window(0));
+    assert_eq!(
+        engine
+            .read_history_text(&session, output().text_ref, window(0))
+            .unwrap()
+            .total_bytes,
+        body.len().to_string()
+    );
+}
+
+#[test]
 fn live_assistant_prefix_reads_remain_exact_until_replacement() {
     let (_dir, engine, session, turn_id) = live_engine_fixture();
     let reference = "live-reply";

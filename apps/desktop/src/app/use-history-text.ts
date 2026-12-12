@@ -20,10 +20,12 @@ export function useHistoryText(
   value: HistoryTextValue,
   sequence: number,
   enabled = true,
-  completed = false,
-  deferAppend = false,
-  live = false,
-  livePrefix = false
+  {
+    completed = false,
+    deferAppend = false,
+    live = false,
+    livePrefix = false
+  }: { completed?: boolean; deferAppend?: boolean; live?: boolean; livePrefix?: boolean } = {}
 ) {
   const key = value.textRef.id
   const inline = enabled && value.complete

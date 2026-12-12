@@ -320,28 +320,29 @@ impl Epochize for HistoryQuestionSelection {
 
 pub(super) enum LiveText<'a> {
     Str(&'a str),
-    Output(&'a LiveOutputTail),
+    /// The authenticated prefix can end before the latest tail.
+    Output(&'a LiveOutputTail, usize),
 }
 
 impl LiveText<'_> {
     fn len(&self) -> usize {
         match self {
             Self::Str(text) => text.len(),
-            Self::Output(tail) => tail.len(),
+            Self::Output(_, length) => *length,
         }
     }
 
     fn is_char_boundary(&self, index: usize) -> bool {
         match self {
             Self::Str(text) => text.is_char_boundary(index),
-            Self::Output(tail) => tail.is_char_boundary(index),
+            Self::Output(tail, _) => tail.is_char_boundary(index),
         }
     }
 
     fn slice(&self, start: usize, end: usize) -> String {
         match self {
             Self::Str(text) => text[start..end].to_string(),
-            Self::Output(tail) => tail.slice(start, end),
+            Self::Output(tail, _) => tail.slice(start, end),
         }
     }
 }

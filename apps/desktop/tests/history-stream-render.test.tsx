@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
+import React from 'react'
 import type {
   HistoryItem,
   HistoryPage,
@@ -139,7 +140,6 @@ async function openHistory(
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
 
-  const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SessionView } = await import('../src/components/session-view/session-view')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
@@ -179,7 +179,6 @@ async function openHistory(
   const container = window.document.getElementById('root')!
   const root = createRoot(container)
   return {
-    React,
     act: React.act,
     window,
     root,
@@ -216,7 +215,7 @@ async function openHistory(
 
 test('streaming into one message renders that message and nothing around it', async () => {
   const view = await openHistory()
-  const { React, act, window, container, history, runFrame, clearRenders, HistoryWork } = view
+  const { act, window, container, history, runFrame, clearRenders, HistoryWork } = view
   const turn = {
     id: 'turn',
     sessionId: 'session',
@@ -365,7 +364,7 @@ test('a mounted reply keeps streaming when its body outgrows the inline preview 
       hasLater: false
     }
   })
-  const { React, act, history, runFrame, HistoryWork } = view
+  const { act, history, runFrame, HistoryWork } = view
   const turn = {
     id: 'turn',
     sessionId: 'session',
@@ -463,7 +462,6 @@ test('covered streaming crosses inline preview into leased text and shows the co
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
 
-  const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SessionView } = await import('../src/components/session-view/session-view')
   const { HistoryWork } = await import('../src/screens/history-work')
@@ -611,6 +609,106 @@ test('covered streaming crosses inline preview into leased text and shows the co
   }
 })
 
+test('opening paged live output finishes even when every response trails a new fragment', async () => {
+  const id = 'busy-command'
+  let body = ('x'.repeat(79) + '\n').repeat(900)
+  let revision = 0
+  const output = () => ({
+    ...text(id + ':output', body.slice(0, 512), String(revision)),
+    complete: false,
+    byteLength: String(Buffer.byteLength(body))
+  })
+  const command: HistoryItem = {
+    ...item(1),
+    id,
+    kind: 'commandExecution',
+    completed: false,
+    text: text(id + ':text', ''),
+    work: {
+      title: text(id + ':title', 'script'),
+      status: 'running',
+      output: output(),
+      outputDroppedBytes: 0,
+      changeCount: 0
+    }
+  }
+  const reads: { start: number; release(): void }[] = []
+  const view = await openHistory([item(0), command], async (sessionId, textRef, request) => {
+    const bytes = Buffer.from(body)
+    const start = 'byteOffset' in request ? Number(request.byteOffset) : 0
+    const end = Math.min(start + 65536, bytes.length)
+    const sequence = revision + 1
+    await new Promise<void>((release) => reads.push({ start, release }))
+    return {
+      epoch: 'epoch',
+      sessionId,
+      textRef,
+      sequence,
+      startByte: String(start),
+      endByte: String(end),
+      totalBytes: String(bytes.length),
+      text: bytes.subarray(start, end).toString(),
+      beforeCursor: null,
+      afterCursor: null,
+      hasEarlier: start > 0,
+      hasLater: end < bytes.length
+    }
+  })
+  const { act, window, container, history, runFrame, HistoryWork } = view
+  const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
+  const turn = { id: 'turn', sessionId: 'session', status: 'working' } as TurnOverview
+  let copied: string | undefined
+  Object.defineProperty(window.navigator, 'clipboard', {
+    value: {
+      async writeText(text: string) {
+        copied = text
+      }
+    }
+  })
+  const copy = () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy output"]')
+  try {
+    await view.render(
+      <TimelineDetailContext.Provider value={{ reasoning: 'folded', toolCalls: 'open', commandOutput: 'open' }}>
+        <HistoryWork history={history} turn={turn} active />
+      </TimelineDetailContext.Provider>
+    )
+    for (const [index, fragment] of ['first ✓\n', 'second 🙂  '].entries()) {
+      assert.equal(reads.length, index + 1)
+      assert.ok(!copy() || copy()!.disabled, 'partial output cannot be copied')
+      await act(async () => {
+        body += fragment
+        const previousRevision = String(revision++)
+        history.event(1 + revision, {
+          kind: 'contentAppended',
+          sessionId: 'session',
+          itemId: id,
+          field: 'output',
+          previousRevision,
+          value: output(),
+          fragment,
+          trimStartBytes: 0,
+          outputDroppedBytes: 0
+        })
+        runFrame()
+      })
+      await act(async () => {
+        reads[index]!.release()
+        await setImmediate()
+      })
+    }
+    await act(async () => runFrame())
+    assert.deepEqual(
+      reads.map(({ start }) => start),
+      [512, 512 + 65536]
+    )
+    assert.ok(copy() && !copy()!.disabled)
+    await act(async () => copy()!.click())
+    assert.ok(copied === body, 'Copy joins both pages and both live fragments exactly once')
+  } finally {
+    await view.close()
+  }
+})
+
 test('open command output crosses the inline limit on the next frame without reading history', async (t) => {
   const id = 'live-command'
   const textId = `${id}:output`
@@ -643,7 +741,7 @@ test('open command output crosses the inline limit on the next frame without rea
     reads.push(textRef.id)
     throw new Error('The inline output and append already cover this revision')
   })
-  const { React, act, window, container, history, runFrame, HistoryWork } = view
+  const { act, window, container, history, runFrame, HistoryWork } = view
   const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
   const turn = { id: 'turn', sessionId: 'session', status: 'working' } as TurnOverview
   let copied: string | undefined
@@ -748,7 +846,7 @@ for (const kind of ['reply', 'command output'] as const) {
         hasLater: false
       }
     })
-    const { React, act, window, container, history, runFrame } = view
+    const { act, window, container, history, runFrame } = view
     const { HistoryTurn } = await import('../src/screens/history-turn')
     const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
     let copied: string | undefined
@@ -843,8 +941,7 @@ for (const kind of ['reply', 'command output'] as const) {
 
 for (const mode of ['inline', 'paced', 'paged'] as const)
   test(`a covered ${mode} reply stays visible while its final read waits without offering stale Copy`, () =>
-    coveredReplacement(mode)
-  )
+    coveredReplacement(mode))
 
 async function coveredReplacement(mode: 'inline' | 'paced' | 'paged') {
   const user = item(0)
@@ -885,7 +982,7 @@ async function coveredReplacement(mode: 'inline' | 'paced' | 'paged') {
       hasLater: false
     }
   })
-  const { React, act, window, container, history } = view
+  const { act, window, container, history } = view
   const { HistoryTurn } = await import('../src/screens/history-turn')
   const { ReplyCoveredContext } = await import('../src/components/session-timeline/use-paced-text')
   let copied: string | undefined
@@ -962,7 +1059,7 @@ async function coveredReplacement(mode: 'inline' | 'paced' | 'paged') {
 test('expanded Work keeps a focused non-final reply mounted when its Turn settles', async () => {
   const interim = { ...item(1), text: text('item-1:text', '[Read the details](https://example.test)'), completed: true }
   const view = await openHistory([item(0), interim])
-  const { React, HistoryWork, history, window, container } = view
+  const { HistoryWork, history, window, container } = view
   const { SessionTurn } = await import('../src/components/session-timeline/session-turn')
   const { ReplyPlacement } = await import('../src/components/session-timeline/reply-placement')
   const final = item(2)
@@ -1005,7 +1102,7 @@ test('expanded Work keeps a focused non-final reply mounted when its Turn settle
 
 test('the viewport captures a nested question answer outside an Item', async () => {
   const view = await openHistory()
-  const { React, act, root, container, window } = view
+  const { act, root, container, window } = view
   const { SessionView } = await import('../src/components/session-view/session-view')
   const { HistoryEntry } = await import('../src/components/session-timeline/history-content')
   const viewports: import('../src/components/session-view/session-view').HistoryViewport[] = []

@@ -180,10 +180,18 @@ function Output({
   failed: boolean
 }) {
   const work = item.work!
-  const output = useHistoryText(history, work.output, sequence, true, item.completed, true, !item.completed)
+  const output = useHistoryText(history, work.output, sequence, true, {
+    completed: item.completed,
+    deferAppend: true,
+    live: !item.completed,
+    livePrefix: !item.completed
+  })
   const command = commandItem(item)
   const request = toolInput(item)
-  const input = useHistoryText(history, request ?? item.text, sequence, !!request, item.completed, true)
+  const input = useHistoryText(history, request ?? item.text, sequence, !!request, {
+    completed: item.completed,
+    deferAppend: true
+  })
   const current = output.text !== undefined && !output.pending && !output.error
   const droppedBytes = output.advancedOutputDroppedBytes ?? work.outputDroppedBytes
   const layoutKey = useMemo(

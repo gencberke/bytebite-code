@@ -26,7 +26,12 @@ export function HistoryText({
   children(text: string, ready: boolean): ReactNode
 }) {
   const covered = useContext(ReplyCoveredContext)
-  const content = useHistoryText(history, value, sequence, true, completed, covered || rowPaced, live, livePrefix)
+  const content = useHistoryText(history, value, sequence, true, {
+    completed,
+    deferAppend: covered || rowPaced,
+    live,
+    livePrefix
+  })
   const ready = !content.pending && !content.error && content.text !== undefined
   const hold = useHoldReply(history, value, ready, livePrefix, covered)
   const displayed = content.text ?? (hold ? '' : undefined)

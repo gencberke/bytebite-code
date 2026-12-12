@@ -25,49 +25,63 @@ pub(super) struct SessionState {
 }
 #[derive(Clone)]
 pub(super) struct LiveRevisions {
-    pub text: String,
-    text_prefix_key: Option<RandomState>,
-    pub output: String,
+    pub text: LiveFieldRevision,
+    pub output: LiveFieldRevision,
     pub files: String,
 }
+
 impl LiveRevisions {
     pub(super) fn new(item: &Item) -> Self {
-        let text_prefix_key = (item.kind == ItemKind::AssistantMessage).then(RandomState::new);
-        let text = Self::text_revision(text_prefix_key.as_ref(), item.text.len());
         Self {
-            text,
-            text_prefix_key,
-            output: uuid::Uuid::new_v4().to_string(),
+            text: LiveFieldRevision::new(
+                (item.kind == ItemKind::AssistantMessage).then_some(item.text.len()),
+            ),
+            output: LiveFieldRevision::new(item.work.as_ref().map(|work| work.output.len())),
             files: uuid::Uuid::new_v4().to_string(),
         }
     }
+}
 
-    fn text_revision(key: Option<&RandomState>, byte_length: usize) -> String {
+/// A field's token identifies the immutable prefix preceding any later appends.
+/// The key belongs to a single field of a single unfinished Item.
+#[derive(Clone)]
+pub(super) struct LiveFieldRevision {
+    pub token: String,
+    prefix_key: Option<RandomState>,
+}
+
+impl LiveFieldRevision {
+    fn new(prefix_length: Option<usize>) -> Self {
+        let prefix_key = prefix_length.map(|_| RandomState::new());
+        Self {
+            token: Self::revision(prefix_key.as_ref(), prefix_length.unwrap_or_default()),
+            prefix_key,
+        }
+    }
+
+    fn revision(key: Option<&RandomState>, byte_length: usize) -> String {
         match key {
             Some(key) => format!("{byte_length}:{:016x}", key.hash_one(byte_length)),
             None => uuid::Uuid::new_v4().to_string(),
         }
     }
 
-    pub(super) fn append_text(&mut self, byte_length: usize, append_only: bool) {
-        if !append_only && self.text_prefix_key.is_some() {
-            self.text_prefix_key = Some(RandomState::new());
+    pub(super) fn advance(&mut self, byte_length: usize, append_only: bool) {
+        if !append_only && self.prefix_key.is_some() {
+            self.prefix_key = Some(RandomState::new());
         }
-        self.text = Self::text_revision(self.text_prefix_key.as_ref(), byte_length);
+        self.token = Self::revision(self.prefix_key.as_ref(), byte_length);
     }
 
-    /// Authenticate the old byte length within this Item's uninterrupted append lineage.
-    /// A replacement retires the key. No older body or revision needs to be retained.
-    pub(super) fn text_prefix<'a>(&self, revision: &str, text: &'a str) -> Option<&'a str> {
-        let key = self.text_prefix_key.as_ref()?;
+    /// A replacement or head trim retires the key. No older body needs to be retained.
+    pub(super) fn prefix_length(&self, revision: &str) -> Option<usize> {
+        let key = self.prefix_key.as_ref()?;
         let (length, _) = revision.split_once(':')?;
-        let byte_length = length.parse().ok()?;
-        if Self::text_revision(Some(key), byte_length) != revision {
-            return None;
-        }
-        text.get(..byte_length)
+        let bytes = length.parse().ok()?;
+        (Self::revision(Some(key), bytes) == revision).then_some(bytes)
     }
 }
+
 impl SessionState {
     pub fn new(summary: SessionSummary) -> Self {
         let detail = Session {

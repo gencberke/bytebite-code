@@ -11,6 +11,29 @@ use sphyrna_contracts::{
     HistoryWindow, Item, SessionControl, TurnOverview,
 };
 
+/// Bound the view itself to a verified earlier prefix, including for a wrapped
+/// output ring. Unknown tokens fall through to the ordinary stale-content check.
+fn live_field<'a>(
+    value: LiveText<'a>,
+    revision: &session_state::LiveFieldRevision,
+    requested: Option<&str>,
+) -> (LiveText<'a>, String) {
+    if let Some(token) = requested
+        && let Some(end) = revision.prefix_length(token)
+    {
+        match value {
+            LiveText::Str(text) if text.is_char_boundary(end) => {
+                return (LiveText::Str(&text[..end]), token.to_owned());
+            }
+            LiveText::Output(tail, length) if end <= length && tail.is_char_boundary(end) => {
+                return (LiveText::Output(tail, end), token.to_owned());
+            }
+            _ => {}
+        }
+    }
+    (value, revision.token.clone())
+}
+
 pub(super) fn live_value(
     stored: &HistoryTextValue,
     text: &str,
@@ -89,7 +112,7 @@ pub(super) fn project_live_item(
     epoch: &str,
 ) -> Result<HistoryItem, HistoryReadError> {
     let invalid = || HistoryStore::storage_error(&item.session_id, Some(&item.id));
-    header.text = live_value(&header.text, &item.text, epoch, &versions.text);
+    header.text = live_value(&header.text, &item.text, epoch, &versions.text.token);
     // A running child's latest progress and usage exist only in live state.
     if header.subagent.is_some() {
         header.subagent.clone_from(&item.subagent);
@@ -97,8 +120,15 @@ pub(super) fn project_live_item(
     match (&mut header.work, &item.work) {
         (Some(projected), Some(work)) => {
             projected.output = match output {
-                Some(tail) => live_output_value(&projected.output, tail, epoch, &versions.output),
-                None => live_value(&projected.output, &work.output, epoch, &versions.output),
+                Some(tail) => {
+                    live_output_value(&projected.output, tail, epoch, &versions.output.token)
+                }
+                None => live_value(
+                    &projected.output,
+                    &work.output,
+                    epoch,
+                    &versions.output.token,
+                ),
             };
             projected.output_dropped_bytes = work.output_dropped_bytes;
         }
@@ -135,14 +165,21 @@ pub(super) fn project_live_append(
             return Err(HistoryStore::storage_error(&item.session_id, Some(item_id)).message);
         }
         (ContentField::Text, _, _) => {
-            let value = live_value(&header.text, &item.text, epoch, &revisions.text);
+            let value = live_value(&header.text, &item.text, epoch, &revisions.text.token);
             (&mut header.text, value, None)
         }
         (ContentField::Output, Some(projected), Some(work)) => {
             projected.output_dropped_bytes = work.output_dropped_bytes;
             let value = match output_tail {
-                Some(tail) => live_output_value(&projected.output, tail, epoch, &revisions.output),
-                None => live_value(&projected.output, &work.output, epoch, &revisions.output),
+                Some(tail) => {
+                    live_output_value(&projected.output, tail, epoch, &revisions.output.token)
+                }
+                None => live_value(
+                    &projected.output,
+                    &work.output,
+                    epoch,
+                    &revisions.output.token,
+                ),
             };
             (
                 &mut projected.output,
@@ -472,29 +509,27 @@ impl Engine {
                         .live_revisions
                         .get(&item_id)
                         .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&item_id)))?;
+                    let requested = text_ref
+                        .revision
+                        .split_once(':')
+                        .filter(|(epoch, _)| {
+                            *epoch == state.epoch
+                                && matches!(window, HistoryTextWindow::LivePrefix { .. })
+                        })
+                        .map(|(_, token)| token);
                     let (value, revision) = match (field.as_str(), file) {
                         ("text", None) => {
-                            // A live-prefix read may see newer appends while queued. Its
-                            // authenticated old length describes an exact immutable slice.
-                            if matches!(window, HistoryTextWindow::LivePrefix { .. })
-                                && let Some((epoch, requested)) = text_ref.revision.split_once(':')
-                                && epoch == state.epoch
-                                && let Some(prefix) = versions.text_prefix(requested, &item.text)
-                            {
-                                (LiveText::Str(prefix), requested.to_owned())
-                            } else {
-                                (LiveText::Str(item.text.as_str()), versions.text.clone())
-                            }
+                            live_field(LiveText::Str(&item.text), &versions.text, requested)
                         }
                         ("output", None) => {
                             let work = item.work.as_ref().ok_or_else(|| {
                                 HistoryStore::storage_error(session_id, Some(&item_id))
                             })?;
-                            let text = match session.live_outputs.get(&item_id) {
-                                Some(tail) => LiveText::Output(tail),
-                                None => LiveText::Str(work.output.as_str()),
+                            let value = match session.live_outputs.get(&item_id) {
+                                Some(tail) => LiveText::Output(tail, tail.len()),
+                                None => LiveText::Str(&work.output),
                             };
-                            (text, versions.output.clone())
+                            live_field(value, &versions.output, requested)
                         }
                         ("diff", Some((file, position))) => {
                             let change = item

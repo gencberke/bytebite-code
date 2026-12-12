@@ -153,6 +153,7 @@ async function transport(app, gateCommand, match = '') {
             hasNewer: data.hasNewer,
             entries: data.entries?.map((r) => ({ id: r.id, position: r.position })),
             textRef: data.textRef,
+            startByte: data.startByte,
             text: typeof data.text === 'string' ? data.text.slice(0, 150) : undefined
           })
           if (command === state.gateCommand && (!state.match || encoded.includes(state.match)) && !state.released) {

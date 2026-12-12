@@ -1264,6 +1264,11 @@ with the first retained call or file below the top of the viewport. Both the
 loading state and the inserted page must keep that row within two pixels of
 its initial reading position. The previous page must remain reachable.
 
+`history-pressure` holds the first page of a running command while a
+final 1 KiB append brings its output to 7 MiB. Copy must stay unavailable
+until hydration, the reader must advance without repeating offsets, and
+the complete copy must match the source before resync and trimming.
+
 Only external provider peers are scripted. Native tests drive actual UI/IPC,
 engine, adapter and SQLite, delay actual requests/responses without changing
 their payload, cause genuine broadcast lag through an acceptance-only receiver

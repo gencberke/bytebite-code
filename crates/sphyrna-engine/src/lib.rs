@@ -474,24 +474,23 @@ impl State {
                 match field {
                     ContentField::Text => {
                         item.text.push_str(fragment);
-                        revisions.append_text(
+                        revisions.text.advance(
                             item.text.len(),
                             !fragment.is_empty() && *trim_start_bytes == 0,
                         );
                     }
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {
-                            if !s
-                                .live_outputs
-                                .entry(item_id.clone())
-                                .or_default()
-                                .append(fragment, *trim_start_bytes)
-                            {
+                            let tail = s.live_outputs.entry(item_id.clone()).or_default();
+                            if !tail.append(fragment, *trim_start_bytes) {
                                 return Err("Live output trim is outside the output".into());
                             }
                             work.output_dropped_bytes =
                                 work.output_dropped_bytes.saturating_add(*trim_start_bytes);
-                            revisions.output = id();
+                            revisions.output.advance(
+                                tail.len(),
+                                !fragment.is_empty() && *trim_start_bytes == 0,
+                            );
                         }
                     }
                 }

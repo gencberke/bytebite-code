@@ -534,6 +534,7 @@ struct ScriptedThread {
     paging_burst: bool,
     paging_revision: u32,
     pressure_source_emitted: bool,
+    pressure_tail_emitted: bool,
     pressure_more_emitted: bool,
     streamed_more: bool,
     measure: Option<MeasureStream>,
@@ -1101,7 +1102,7 @@ async fn main() {
                                 pressure_stream(&thread_state.workspace, "pressure-a.txt", "pressure-a", thread, turn).await;
                                 pressure_stream(&thread_state.workspace, "pressure-b.txt", "pressure-b", thread, turn).await;
                                 thread_state.pressure_source_emitted = true;
-                                journal(&dir,"pressure-source-emitted",json!({"aBytes":8*1024*1024,"bBytes":7*1024*1024}));
+                                journal(&dir,"pressure-source-emitted",json!({"aBytes":8*1024*1024,"bBytes":7*1024*1024-1024}));
                             }
                             if dir.join("many-items").exists() { paging_items(&thread_state.workspace, thread, turn).await; }
                             if dir.join("live-diff").exists() {
@@ -1574,6 +1575,11 @@ async fn main() {
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&thread_state.workspace, 2)})).await;
                             thread_state.paging_revision=2;
                             journal(&dir,"diff-replaced",json!({"revision":2}));
+                        }
+                        if thread_state.pressure_source_emitted && !thread_state.pressure_tail_emitted && dir.join("pressure-tail").exists() {
+                            pressure_stream(&thread_state.workspace, "pressure-tail.txt", "pressure-b", thread, turn).await;
+                            thread_state.pressure_tail_emitted = true;
+                            journal(&dir,"pressure-tail-emitted",json!({"bytes":1024}));
                         }
                         if thread_state.pressure_source_emitted && !thread_state.pressure_more_emitted && dir.join("pressure-more").exists() {
                             pressure_stream(&thread_state.workspace, "pressure-more.txt", "pressure-b", thread, turn).await;

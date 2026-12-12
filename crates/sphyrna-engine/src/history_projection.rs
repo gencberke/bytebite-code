@@ -2,7 +2,7 @@
 use super::history_store::HistoryStore;
 use super::live_output::LiveOutputTail;
 use super::session_state::LiveRevisions;
-use super::{Engine, State, history_live, id, live_fragments};
+use super::{Engine, State, history_live, live_fragments};
 use sphyrna_contracts::{
     ContentField, EngineEvent, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
 };
@@ -170,7 +170,7 @@ fn append_piece(
     match field {
         ContentField::Text => {
             live.item.text.push_str(&fragment);
-            live.revisions.append_text(
+            live.revisions.text.advance(
                 live.item.text.len(),
                 !fragment.is_empty() && trim_start_bytes == 0,
             );
@@ -182,7 +182,9 @@ fn append_piece(
                 return Err("Invalid provider output trim".into());
             }
             work.output_dropped_bytes = work.output_dropped_bytes.saturating_add(trim_start_bytes);
-            live.revisions.output = id();
+            live.revisions
+                .output
+                .advance(tail.len(), !fragment.is_empty() && trim_start_bytes == 0);
         }
     }
     live.header = history_live::project_live_item(

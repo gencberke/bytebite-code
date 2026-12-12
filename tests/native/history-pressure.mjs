@@ -210,7 +210,8 @@ export async function historyPressure(app) {
   app.result.pressureSources = [a, b, more].map((bytes) => ({ bytes: bytes.length, sha256: digest(bytes) }))
   await Promise.all([
     writeFile(join(app.workspace, 'pressure-a.txt'), a),
-    writeFile(join(app.workspace, 'pressure-b.txt'), b),
+    writeFile(join(app.workspace, 'pressure-b.txt'), b.subarray(0, -1024)),
+    writeFile(join(app.workspace, 'pressure-tail.txt'), b.subarray(-1024)),
     writeFile(join(app.workspace, 'pressure-more.txt'), more)
   ])
   await app.setup()
@@ -232,12 +233,32 @@ export async function historyPressure(app) {
     })
     return found.a && found.b ? found : false
   }, 'both actual pressure command headers')
-  await transport(app)
+  await transport(app, 'read_history_text', 'B fixed output ')
   try {
     for (const id of [ids.a, ids.b]) {
       const button = app.browser.$(`${rowSelector(id)} button[aria-expanded]`)
       if ((await button.getAttribute('aria-expanded')) === 'false') await button.click()
     }
+    await until(
+      async () => (await app.browser.execute(() => window.__pagedAcceptance.held)) > 0,
+      'the first live B page is in flight'
+    )
+    await app.gate('pressure-tail')
+    await until(
+      async () =>
+        app.browser.execute(
+          (id, size) => {
+            const output = window.__SPHYRNA_HISTORY_METRICS__().displayed?.activeOutputs.find((o) => o.id === id)
+            return output?.byteLength === String(size)
+          },
+          ids.b,
+          b.length
+        ),
+      'the B append reached the renderer before releasing its first page'
+    )
+    const earlyCopy = app.browser.$(`${rowSelector(ids.b)} button[aria-label="Copy output"]`)
+    assert.ok(!(await earlyCopy.isExisting()) || !(await earlyCopy.isEnabled()), 'an incomplete B cannot be copied')
+    await release(app)
     await until(
       async () =>
         await app.browser.execute(
@@ -261,10 +282,17 @@ export async function historyPressure(app) {
     await exactCopy(app, app.browser.$(`${rowSelector(ids.b)} button[aria-label="Copy output"]`), b.toString('utf8'))
     const refs = await app.browser.execute(() => {
       const reads = window.__pagedAcceptance.reads.filter((r) => r.command === 'read_history_text')
-      const find = (name) => reads.find((r) => r.text?.includes(`PRESSURE_${name}_`))?.textRef
-      return { a: find('A'), b: find('B'), count: window.__pagedAcceptance.reads.length }
+      const find = (name) => reads.findLast((r) => r.text?.includes(`${name} fixed output `))?.textRef
+      const b = find('B')
+      const starts = reads.filter((r) => r.textRef?.id === b?.id).map((r) => r.startByte)
+      return { a: find('A'), b, starts, count: window.__pagedAcceptance.reads.length }
     })
     assert.ok(refs.a?.id && refs.b?.id && refs.a.id !== refs.b.id, 'both exact read references observed')
+    assert.equal(refs.starts[0], '512', 'skip the inline preview')
+    assert.equal(new Set(refs.starts).size, refs.starts.length, 'an append did not restart the first B page')
+    app.result.assertions.push(
+      'A live 7 MiB command read advanced across a delayed page and an intervening append. Copy was exact and every page offset was read once.'
+    )
     await app.browser.execute((ids) => {
       const row = (id) => document.querySelector(`[data-item-id="${id}"] [data-slot="tool-line"]`)
       const outer = document.querySelector('[data-slot="history-scroll"]')
