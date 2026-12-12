@@ -38,6 +38,11 @@ export function OpenSessionDock({
   const backgroundTasks = controller.source.backgroundTasks
   const { answer } = controller
   const turn = view.control?.latestTurn ?? undefined
+  const stopRequested = useSyncExternalStore(controller.composerView.subscribe, () => {
+    const composer = controller.composerView.read()
+    return composer.stopRequested && composer.selected === selected && composer.turn?.id === turn?.id
+  })
+  const queueTurn = stopRequested && turn ? { ...turn, status: 'stopping' as const } : turn
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
   const activeTasks = turnTaskList(activeProgress?.tasks)
   const native = controller.composer.native
@@ -46,7 +51,7 @@ export function OpenSessionDock({
   const edit = selected ? controller.composer.editing({ kind: 'session', id: selected }) : undefined
   const workView =
     control && selected && !storageError
-      ? workControlView(control, turn, modelLabel, {
+      ? workControlView(control, queueTurn, modelLabel, {
           followUp,
           providerName: providerDisplayName(view.control?.summary.provider ?? ''),
           thumbnail: (queuedMessageId, attachmentId) =>
@@ -161,7 +166,8 @@ export function OpenSessionDock({
               : undefined
           }
           onSteer={(id) => {
-            if (turn) void controller.steerQueued(selected, id, turn.id)
+            if (queueTurn?.status === 'working' && !controller.stopRequested)
+              void controller.steerQueued(selected, id, queueTurn.id)
           }}
         />
       ) : null}

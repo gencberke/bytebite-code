@@ -54,8 +54,6 @@ export type SessionControllerState = {
   conversation?: ConversationState
   workControl?: WorkControlState
   questionDrafts: Record<string, QuestionDraft>
-  /** A Stop the user asked for whose Turn the engine still reports as working. */
-  stopRequest?: { sessionId: string; turnId: string }
 }
 
 /**
@@ -204,7 +202,7 @@ export class SessionController {
   private knownProjects = new Set<string>()
   private sessionIds: string[] = []
   private selectedSummaryIndex = -1
-  private stopTimer?: ReturnType<typeof setTimeout>
+  private readonly stopRequests = new Map<string, { turnId: string; timer: ReturnType<typeof setTimeout> }>()
   /** Continue and queued-message steering in flight, per Session. */
   private readonly pendingWork = new Set<string>()
   /** The Session of each question draft, so deletion can discard drafts of unselected Sessions. */
@@ -1312,34 +1310,52 @@ export class SessionController {
   }
   /** A Stop applies while the engine still shows its Turn working; its own update then takes over. */
   get stopRequested() {
-    const { stopRequest, control } = this.state
+    const { selected, control } = this.state
     const turn = control?.latestTurn
     return (
-      !!stopRequest &&
-      control?.sessionId === stopRequest.sessionId &&
-      turn?.id === stopRequest.turnId &&
-      turn.status === 'working'
+      selected !== undefined &&
+      control?.sessionId === selected &&
+      turn?.status === 'working' &&
+      this.stopRequests.get(selected)?.turnId === turn.id
     )
   }
   /** One interrupt per Session and Turn until the engine answers; a refusal offers Stop again. */
   stop = async () => {
-    const session = this.state.control?.summary
-    const turn = this.state.control?.latestTurn
-    if (this.closed || !session || turn?.status !== 'working' || this.stopRequested) return
-    const request = { sessionId: session.id, turnId: turn.id }
+    const { selected: sessionId, control } = this.state
+    const turn = control?.latestTurn
+    if (
+      this.closed ||
+      !sessionId ||
+      control?.sessionId !== sessionId ||
+      turn?.status !== 'working' ||
+      this.stopRequested
+    )
+      return
+    clearTimeout(this.stopRequests.get(sessionId)?.timer)
     const release = () => {
-      if (this.state.stopRequest === request) this.update({ stopRequest: undefined })
+      if (this.stopRequests.get(sessionId) !== request) return
+      clearTimeout(request.timer)
+      this.stopRequests.delete(sessionId)
+      if (this.state.selected === sessionId) this.publish()
     }
-    clearTimeout(this.stopTimer)
-    this.stopTimer = setTimeout(release, STOP_ACKNOWLEDGE_MS)
-    this.update({ stopRequest: request })
-    const accepted = await this.action({
-      kind: 'interrupt',
-      commandId: this.commandId(),
-      sessionId: request.sessionId,
-      turnId: request.turnId
-    })
-    if (!accepted) release()
+    const request = { turnId: turn.id, timer: setTimeout(release, STOP_ACKNOWLEDGE_MS) }
+    this.stopRequests.set(sessionId, request)
+    this.publish()
+    let error: string | undefined
+    try {
+      const receipt = await this.source.submit({
+        kind: 'interrupt',
+        commandId: this.commandId(),
+        sessionId,
+        turnId: request.turnId
+      })
+      if (!receipt.accepted) error = receipt.error ?? 'Action was rejected'
+    } catch (failure) {
+      error = String(failure)
+    }
+    if (this.stopRequests.get(sessionId) !== request) return
+    this.setActionError(sessionTarget(sessionId), error)
+    if (error !== undefined) release()
   }
 
   configure = (
@@ -1463,7 +1479,8 @@ export class SessionController {
   close() {
     // Teardown releases history and sources without publishing to listeners.
     this.closed = true
-    clearTimeout(this.stopTimer)
+    for (const { timer } of this.stopRequests.values()) clearTimeout(timer)
+    this.stopRequests.clear()
     this.clearHistory()
     this.composer.close()
     this.childRequests.close()

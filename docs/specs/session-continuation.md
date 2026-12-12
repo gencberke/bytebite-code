@@ -149,13 +149,27 @@ works" (`general.followUpBehavior`, `"queue"` or `"steer"`) swaps the two keys,
 as T3 Code's `followUpBehavior` does: with Steer, Enter steers and Mod+Enter
 queues. A missing or unrecognized value queues, which keeps the behavior from
 before the setting (T3 Code defaults to Steer). A draft that cannot steer
-(attachments, a Turn that accepts no guidance, Stop) still only queues. The queue shows Steer on an accepted message during the
-same window. Claude and Codex Plan use the ordinary queue controls. Steering
+(attachments, a Turn that accepts no guidance, Stop) still only queues. A missing
+next-message model catalog blocks fresh Queue, but either shortcut assigned to Steer
+can still reach a ready Turn. The queue shows Steer on an ordinary accepted
+message during the same window. Claude and Codex Plan use the ordinary queue controls. Steering
 targets the Turn shown when the action is taken. A refused admission keeps the
 composer draft and shows the refusal. The guidance appears as the user's
 message inside the steered Turn's work and folds with it; its delivery state,
 and for the latest steer the provider's reason, show under it. The composer
 shows no steer receipt (owner, 2026-11-27).
+
+As soon as the user requests Stop, fresh drafts can only queue and the tray
+no longer offers Steer. The empty composer explains that the queued message
+waits for Resume after Stop. Each Session tracks its own Turn until the host takes
+over, refuses the request or fails to acknowledge it within five seconds.
+An unresolved Steer submission keeps its original shortcut blocked during
+that wait. A retry on the same working Turn uses the original command id,
+so a lost receipt cannot turn that shortcut into a second queued message.
+Repeating a Queue whose receipt is missing uses the captured command even
+while the next model catalog is loading. An alternate Queue leaves Enter
+available for Steer. A plain Send whose receipt is missing keeps Enter for
+its retry when the accepted Turn starts working.
 
 Admission records the guidance as submitting. An acknowledgement for the exact
 native Turn marks it applied, which means the provider accepted the input. A

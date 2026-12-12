@@ -41,6 +41,9 @@ export const savingEditReason = 'Saving the queued message…'
 /** Delete and Edit wait while this message is being steered into the Turn. */
 export const steeringPendingReason = 'Wait for this message to finish steering.'
 
+/** The original Steer shortcut waits while Stop is pending. */
+export const steerAfterStopReason = 'Wait for Stop to settle before steering.'
+
 /**
  * Why a message waits for background tasks: a new runtime must take it and running tasks pin the
  * old one (provider-runtime-lifetime spec). Names the task when one runs. A subagent's carrier

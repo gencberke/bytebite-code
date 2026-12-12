@@ -103,8 +103,8 @@ export function workControlView(
       .filter((message) => !message.backgroundTaskId || control.paused)
       .map((message) => {
         const steering = control.steer?.status === 'submitting' && control.steer.queueMessageId === message.id
-        // A task's follow-up or a delegated child's Request notice starts as its own Turn as sent.
-        const fixed = !!message.backgroundTaskId || !!message.childRequestId
+        // Task follow-ups, results and Request notices keep their generated content.
+        const fixed = !!(message.backgroundTaskId || message.delegatedTaskResult || message.childRequestId)
         const obstacle =
           fixed || steering ? undefined : steerObstacle(control, turn, providerName, !!message.attachments?.length)
         return {

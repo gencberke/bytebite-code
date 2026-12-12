@@ -15,6 +15,7 @@ type SendButtonProps = {
   /** The modifier is held: the button names the alternate action. */
   modifierHeld: boolean
   disabledReason?: string
+  alternateDisabledReason?: string
   /** The disabled reason is a short wait: a drafted message shows progress in place of Send. */
   pending?: boolean
   onSend: (mode: SendMode) => void
@@ -40,10 +41,12 @@ export function SendButton({
   alternateMode,
   modifierHeld,
   disabledReason,
+  alternateDisabledReason,
   pending,
   onSend,
   onStop
 }: SendButtonProps) {
+  const availableAlternateMode = alternateDisabledReason === undefined ? alternateMode : undefined
   if (turn !== 'idle') {
     const stopping = turn === 'stopping'
     const button = (
@@ -59,31 +62,32 @@ export function SendButton({
     )
     if (stopping || !hasDraft) return button
 
-    // A draft that cannot go yet keeps Stop and says why in place of the keys.
+    // Stop shows the reason for a blocked primary action and the shortcuts that can still send.
     return (
       <Tooltip>
         <TooltipTrigger asChild>{button}</TooltipTrigger>
         <TooltipContent side="top">
-          {disabledReason ??
-            `Enter to ${modeLabel[sendMode].label.toLowerCase()}${
-              alternateMode ? ` · ${modKeyLabel}Enter to ${modeLabel[alternateMode].label.toLowerCase()}` : ''
-            }`}
+          {disabledReason ?? `Enter to ${modeLabel[sendMode].label.toLowerCase()}`}
+          {availableAlternateMode
+            ? ` · ${modKeyLabel}Enter to ${modeLabel[availableAlternateMode].label.toLowerCase()}`
+            : ''}
         </TooltipContent>
       </Tooltip>
     )
   }
 
-  const disabled = !hasDraft || disabledReason !== undefined
-  const alternate = modifierHeld && alternateMode !== undefined && !disabled
+  const alternate = modifierHeld && alternateMode !== undefined
   const mode = alternate ? alternateMode : sendMode
+  const reason = alternate ? alternateDisabledReason : disabledReason
+  const disabled = !hasDraft || reason !== undefined
   const { label, icon: Icon } = modeLabel[mode]
   // Whether Enter or a click sent it, the waiting message is named in the slot itself.
-  const waiting = pending && hasDraft && disabledReason !== undefined
+  const waiting = pending && hasDraft && reason !== undefined
 
   const button = (
     <Button
       size="icon"
-      aria-label={waiting ? disabledReason : label}
+      aria-label={waiting ? reason : label}
       aria-busy={waiting || undefined}
       className="size-control-lg rounded-full p-0"
       disabled={disabled}
@@ -101,11 +105,11 @@ export function SendButton({
   )
 
   const hint =
-    disabledReason ??
+    reason ??
     (alternate
       ? label
-      : alternateMode
-        ? `${label} · ${modKeyLabel}↵ to ${modeLabel[alternateMode].label.toLowerCase()}`
+      : availableAlternateMode
+        ? `${label} · ${modKeyLabel}↵ to ${modeLabel[availableAlternateMode].label.toLowerCase()}`
         : undefined)
   if (!hint) return button
 

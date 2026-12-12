@@ -16,7 +16,7 @@ import {
   restoreBeforeSending
 } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
-import { savingEditReason } from '@/components/composer/queue-wording'
+import { savingEditReason, steerAfterStopReason } from '@/components/composer/queue-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
@@ -84,7 +84,7 @@ export function ComposerPane({
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
   useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
   const { selected, session, turn, work: control, configuring } = view
-  const { configure, openDraft, send, stop, setDraft } = controller
+  const { configure, openDraft, stop, setDraft } = controller
   const composerStatus = controller.composerStatus
   // A queued message being edited takes the box; the Session's own draft waits untouched.
   const edit = controller.composer.editing()
@@ -104,8 +104,8 @@ export function ComposerPane({
       ? controller.configureWork(patch)
       : workSource?.configureDraft &&
         void controller.workAction(() => workSource.configureDraft!(patch, controller.commandId()))
-  const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
-  const queueMode = !!control && (workingTurn || control.queue.length > 0)
+  const turnState = view.stopRequested ? 'stopping' : composerTurn(turn)
+  const queueMode = !!control && (turnState !== 'idle' || control.queue.length > 0)
   const followUp = useFollowUpBehavior(controller.source.settings)
   const attached = controller.draftAttachments
   // The provider's own commands and Skills for this instance and folder (GEN-75).
@@ -150,9 +150,20 @@ export function ComposerPane({
       : undefined
   // A queued message being edited shows and changes its own Skills.
   const draftSkills = edit ? edit.skills : controller.composer.readSkills()
-  const { sendMode, alternateMode } = edit
-    ? { sendMode: 'save' as const, alternateMode: undefined }
-    : followUpModes(followUp, queueMode, !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn))
+  // Keep a same-Turn retry on its own shortcut, including when Stop temporarily blocks it.
+  const retrySteer = !!turn && turnState !== 'idle' && controller.composer.canRetrySteer(turn.id)
+  const steerShortcut =
+    !attached.length &&
+    !!workSource?.steerCommand &&
+    (retrySteer || (turnState === 'working' && canSteerTurn(control, turn)))
+  const followUpKeys = followUpModes(followUp, queueMode, steerShortcut)
+  const queueRetry = controller.composer.queueRetryShortcut()
+  // Resolve receipt retries before applying the reasons a new action cannot start.
+  const primaryRetry =
+    retrySteer && followUpKeys.sendMode === 'steer' ? 'steer' : controller.composer.retryPrimaryMode()
+  const sendMode = edit ? 'save' : (primaryRetry ?? followUpKeys.sendMode)
+  const alternate = followUpKeys.alternateMode ?? (queueRetry === 'alternate' ? 'queue' : undefined)
+  const alternateMode = !edit && alternate !== sendMode ? alternate : undefined
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
   const archived = restoreBeforeSending(block)
@@ -250,9 +261,13 @@ export function ComposerPane({
             }
           : undefined
       }
-      turn={!storageError && view.stopRequested ? 'stopping' : composerTurn(storageError ? undefined : turn)}
+      turn={storageError ? 'idle' : turnState}
       sendMode={sendMode}
       alternateMode={alternateMode}
+      modeDisabledReasons={{
+        queue: queueRetry ? undefined : control?.selectionReason,
+        steer: turnState === 'stopping' ? steerAfterStopReason : undefined
+      }}
       disabledReason={
         edit?.saving
           ? savingEditReason
@@ -262,8 +277,7 @@ export function ComposerPane({
               ? composerBlockText(block)
               : edit
                 ? undefined
-                : // The model catalog matters only to Queue; steering never reads it.
-                  (attachmentReason ?? (sendMode === 'queue' ? control?.selectionReason : undefined))
+                : attachmentReason
       }
       readOnly={composerReadOnly(block)}
       pending={edit?.saving || composerWaiting(block)}
@@ -336,16 +350,9 @@ export function ComposerPane({
           />
         ) : undefined
       }
-      onSend={(mode, modifiedEnter) => {
+      onSend={(mode) => {
         if (edit) return void controller.composer.saveEdit()
-        if (mode === 'save') return
-        // A pending Steer can temporarily remove the steer action while the same Turn submits it;
-        // the key that steers under the setting retries it.
-        const steerKey = followUp === 'steer' ? !modifiedEnter : modifiedEnter
-        if (steerKey && turn?.status === 'working' && controller.composer.canRetrySteer(turn.id))
-          return void send('steer', turn.id)
-        // A receipt can be missing even as the accepted command changes the live Send/Queue mode.
-        void send(mode === sendMode ? (controller.composer.retryPrimaryMode() ?? mode) : mode, turn?.id)
+        if (mode !== 'save') void controller.composer.send(mode, turn?.id, mode === alternateMode)
       }}
       onStop={() => void stop()}
       autoFocus

@@ -1137,8 +1137,11 @@ transactions or retry a product command.
 
 Run `pnpm test:native --ui-parity --case queue` for enqueue/delete, captured
 model/runtime settings, FIFO continuation and drafting while Settings is open.
+Its one-message trays compare with `composer/work-control` fixtures `queueOne`
+and `queueInsteadOfSteer`. The latter uses Claude for its example, while the
+scripted peer exercises a saved Codex Plan Session.
 Run `pnpm test:native --ui-parity --case queue-recovery` for Stop, paused queue
-persistence, passive-only restart, provider failure and explicit Resume.
+persistence, the Resume hint, passive-only restart, provider failure and explicit Resume.
 Both drive the assembled real app against the external scripted Codex peer and
 inspect its disposable store/traffic. They do not establish installed-provider
 queue fidelity or later model/mode/steering support.

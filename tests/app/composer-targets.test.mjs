@@ -342,6 +342,55 @@ test('Stop clicked twice sends one interrupt, shows progress, and never stays wa
   }
 })
 
+test('overlapping Stops keep their own deadline and a stale refusal cannot release a newer Stop', async (t) => {
+  const f = await controllerFor([
+    { id: 'a', turn: 'working' },
+    { id: 'b', turn: 'working' }
+  ])
+  const interrupts = () => of(f.engine.dispatched, 'interrupt')
+  const requested = () => f.controller.composerView.read().stopRequested
+  f.engine.hold = (command) => command.kind === 'interrupt'
+  try {
+    await f.select('a')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const stopA = f.controller.stop()
+    t.mock.timers.tick(1000)
+    await f.select('b')
+    assert.equal(requested(), false)
+    const stopB = f.controller.stop()
+    assert.equal(requested(), true)
+    await f.select('a')
+    assert.equal(requested(), true, "another Session's Stop leaves this Stop in progress")
+    const repeatA = f.controller.stop()
+    await tick()
+    assert.equal(interrupts().length, 2)
+    await repeatA
+
+    t.mock.timers.tick(4000)
+    assert.equal(requested(), false, "Session A's Stop expires first")
+    const retryA = f.controller.stop()
+    assert.equal(requested(), true)
+    const firstStopId = interrupts()[0].commandId
+    f.engine.refuse = (command) => (command.commandId === firstStopId ? 'Old Stop was refused.' : undefined)
+    f.engine.held.shift()?.()
+    await stopA
+    assert.equal(requested(), true, 'the old receipt cannot release the newer Stop')
+    assert.equal(shownError(f.controller), undefined)
+
+    await f.select('b')
+    assert.equal(requested(), true)
+    t.mock.timers.tick(1000)
+    assert.equal(requested(), false, "Session B's own deadline releases it")
+    await f.select('a')
+    assert.equal(requested(), true)
+    f.engine.releaseHeld()
+    await Promise.all([stopB, retryA])
+  } finally {
+    f.engine.releaseHeld()
+    f.close()
+  }
+})
+
 test('an action that fails after switching Sessions shows its error only in its own Session', async () => {
   const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
   f.engine.refuse = (command) =>

@@ -129,11 +129,6 @@ async function steerReceipt(app, status, text) {
 
 const modelPopover = '[data-slot="popover-content"]'
 const queuePanel = '[data-slot="queued-messages"]'
-const fixtureStates = [
-  ['model-effort', 'codexSessionEffortPanel', modelPopover],
-  ['queue-steer', 'workingQueueAndSteer', queuePanel],
-  ['queue-only', 'workingQueueWithoutSteer', queuePanel]
-]
 
 async function captureRegion(app, id, selector, source = 'app') {
   const { browser } = app
@@ -170,7 +165,7 @@ async function captureRegion(app, id, selector, source = 'app') {
   }
 }
 
-async function captureWorkControlFixtures(app, file = 'composer/composer', states = fixtureStates) {
+async function captureWorkControlFixtures(app, file, states) {
   const { browser } = app
   const origin = await browser.getUrl()
   try {
@@ -206,6 +201,7 @@ export async function queuedWork(app) {
   await app.partial()
   const id = (await app.identity()).session
   await enqueue(app, 'First durable follow-up', 1)
+  await captureRegion(app, 'queue-steer', queuePanel)
   await enqueue(app, 'Delete this follow-up', 2)
   await enqueue(app, 'Second durable follow-up', 3)
   const before = stored(app, id)
@@ -274,7 +270,6 @@ export async function queuedWork(app) {
   await chooseModel(app, 'Scripted Codex model')
   await until(() => stored(app, id).nextModelSelection?.model === 'scripted-model', 'original model restored')
   await message(app).setValue('Preserve this unsent draft')
-  await captureRegion(app, 'queue-steer', queuePanel)
   await app.appearance('queue-captured')
   await resize(app, 760, 850)
   await app.appearance('queue-narrow')
@@ -323,7 +318,13 @@ export async function queuedWork(app) {
   )
   await app.gate('continue')
   await lastTurn(app, 5, 'completed')
-  await captureWorkControlFixtures(app)
+  await captureWorkControlFixtures(app, 'composer/composer', [
+    ['model-effort', 'codexSessionEffortPanel', modelPopover]
+  ])
+  await captureWorkControlFixtures(app, 'composer/work-control', [
+    ['queue-steer', 'queueOne', queuePanel],
+    ['queue-only', 'queueInsteadOfSteer', queuePanel]
+  ])
 
   app.result.assertions.push(
     'Native enqueue/delete captures durable selection and work modes; changing next permission mode preserves accepted entries and their provider policy; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts',
@@ -344,6 +345,8 @@ export async function queuedRecovery(app) {
   await message(app).setValue('Preserve my draft through Stop')
   await app.browser.$('button[aria-label="Stop the agent"]').click()
   await lastTurn(app, 1, 'stopping')
+  assert.match(await message(app).getAttribute('placeholder'), /Resume/)
+  assert.equal(await queue(app).$('button=Steer').isExisting(), false)
   assert.equal(await app.browser.$('button=Resume').isEnabled(), false)
   assert.equal((await starts(app)).length, 1)
   assert.equal(stored(app, id).queue.paused, true)

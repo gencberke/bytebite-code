@@ -86,6 +86,8 @@ type UnconfirmedSend = {
   command: Command
   /** The action the user chose; only the same action resends this command. */
   mode: ComposerSendMode
+  /** An alternate Queue does not take over the primary shortcut. */
+  viaAlternate?: true
   text: string
   attachmentIds: string[]
   /** The Skills sent, by name; a changed selection is another message. */
@@ -523,7 +525,7 @@ export class ComposerFlow {
     let mode: PrimarySendMode | undefined
     if (attempts)
       for (const pending of attempts.values()) {
-        if (pending.mode !== 'steer' && this.unchanged(target, pending)) mode = pending.mode
+        if (pending.mode !== 'steer' && !pending.viaAlternate && this.unchanged(target, pending)) mode = pending.mode
       }
     return mode
   }
@@ -532,7 +534,12 @@ export class ComposerFlow {
     return this.retryOf(this.target, 'steer', turnId) !== undefined
   }
 
-  send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string) => {
+  queueRetryShortcut() {
+    const pending = this.retryOf(this.target, 'queue')
+    return pending && (pending.viaAlternate ? 'alternate' : 'primary')
+  }
+
+  send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string, viaAlternate = false) => {
     const context = this.context()
     const { target, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
     const key = attachmentTargetKey(target)
@@ -592,6 +599,7 @@ export class ComposerFlow {
           commandId,
           command,
           mode,
+          viaAlternate: viaAlternate && mode === 'queue' ? true : undefined,
           text,
           attachmentIds: attachments.map((item) => item.id),
           skillNames: skills.length ? skills.map((skill) => skill.name) : undefined,
@@ -784,6 +792,6 @@ const editAttachmentReason = 'Attachments cannot be added while editing a queued
 
 function sendErrorText(error: unknown) {
   return error instanceof UnconfirmedCommand
-    ? `The message may not have been sent (${error.message}). Send again to retry it.`
+    ? `The message may not have been sent (${error.message}). Repeat the same action to retry it.`
     : String(error)
 }

@@ -46,6 +46,7 @@ function projectWork(
       id: entry.id,
       text: entry.text,
       ...(entry.backgroundTaskId ? { backgroundTaskId: entry.backgroundTaskId } : {}),
+      ...(entry.delegatedTaskIds ? { delegatedTaskResult: true } : {}),
       ...(entry.childRequestId ? { childRequestId: entry.childRequestId } : {}),
       ...(entry.childRequest ? { childRequest: entry.childRequest } : {}),
       ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),

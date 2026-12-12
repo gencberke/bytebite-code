@@ -25,6 +25,8 @@ type Engine = {
   changeTurn(turn: TurnOverview): void
   emit(update: EngineUpdate): void
   invoke(name: string, args: { command?: Command }): Promise<unknown>
+  decide(command: Command): string | Partial<CommandReceipt> | undefined
+  hold(match: (call: { name: string; args: { command?: Command } }) => boolean): { release(): void }
   handlers: Map<string, (args: unknown) => unknown>
 }
 type Harness = {
@@ -53,10 +55,13 @@ async function withComposer(
     activate(control: HTMLButtonElement): Promise<void>
     hasButton(label: string): boolean
     changeTurn(turnId: string): Promise<void>
+    selectSession(id: string): Promise<void>
+    updateEngine(update: () => void): Promise<void>
     editDraft(text: string): Promise<void>
     type(text: string): Promise<void>
     key(key: string): Promise<void>
     visible(): string
+    hint(): string
     draft(): string
     attempted: Command[]
     accepted: Command[]
@@ -126,11 +131,17 @@ async function withComposer(
     const id = 'open'
     let session = engine.addSession(id, { turns: 1, status, summary: { steerableTurnId: 'open-t1' } })
     engine.controls.set(id, { runtimePresent: status === 'working' })
+    const publishSession = () => {
+      engine.snapshot = {
+        ...engine.snapshot,
+        sessions: engine.snapshot.sessions.map((row) => (row.id === id ? session : row))
+      }
+      engine.emit({ kind: 'sessionChanged', session })
+    }
     const setSteerableTurn = (turnId: string) => {
       session = { ...session, latestTurnStatus: 'working', steerableTurnId: turnId }
-      engine.snapshot = { ...engine.snapshot, sessions: [session] }
       engine.controls.set(id, { runtimePresent: true })
-      engine.emit({ kind: 'sessionChanged', session })
+      publishSession()
     }
     const invoke = engine.invoke.bind(engine)
     // Persist the receipts before losing their replies. The normal scripted engine still
@@ -166,8 +177,7 @@ async function withComposer(
             ]
           }
         }
-        engine.snapshot = { ...engine.snapshot, sessions: [session] }
-        engine.emit({ kind: 'sessionChanged', session })
+        publishSession()
       }
       if (command.kind === 'steerTurn' && receipt.accepted) {
         session = {
@@ -268,10 +278,21 @@ async function withComposer(
           }),
         hasButton: (label) => Boolean(button(label)),
         changeTurn,
+        selectSession: (sessionId) =>
+          React.act(async () => {
+            await app.controller.select(sessionId)
+            await settle()
+          }),
+        updateEngine: (update) =>
+          React.act(async () => {
+            update()
+            await settle()
+          }),
         editDraft,
         type,
         key,
         visible: () => container.textContent ?? '',
+        hint: () => input().placeholder,
         draft: () => input().value,
         attempted,
         accepted
@@ -289,22 +310,29 @@ async function withComposer(
   }
 }
 
-test('a second Enter resolves Send after its committed Turn starts working', async () => {
-  await withComposer('completed', async ({ enter, visible, draft, attempted, accepted }) => {
-    await enter()
-    assert.match(visible(), /may not have been sent/)
-    assert.equal(draft(), 'Check the failing test')
+for (const followUp of ['queue', 'steer']) {
+  test(`a second Enter resolves Send after its committed Turn starts working with ${followUp} preferred`, async () => {
+    await withComposer(
+      'completed',
+      async ({ enter, visible, draft, attempted, accepted }) => {
+        await enter()
+        assert.match(visible(), /may not have been sent/)
+        assert.equal(draft(), 'Check the failing test')
 
-    await enter()
-    assert.deepEqual(
-      attempted.map((command) => command.kind),
-      ['sendMessage', 'sendMessage']
+        await enter()
+        assert.deepEqual(
+          attempted.map((command) => command.kind),
+          ['sendMessage', 'sendMessage']
+        )
+        assert.deepEqual(attempted[1], attempted[0])
+        assert.equal(accepted.length, 1)
+        assert.equal(draft(), '')
+      },
+      1,
+      { 'general.followUpBehavior': followUp }
     )
-    assert.deepEqual(attempted[1], attempted[0])
-    assert.equal(accepted.length, 1)
-    assert.equal(draft(), '')
   })
-})
+}
 
 test('ordinary Enter queues an edited draft after an unconfirmed Send', async () => {
   await withComposer('completed', async ({ enter, click, editDraft, attempted, accepted }) => {
@@ -367,6 +395,107 @@ test('Mod+Enter still retries the Steer receipt while the same Turn is submittin
   })
 })
 
+test('the same Turn can retry a missing Steer receipt during a model catalog check', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, draft, attempted, accepted }) => {
+      await enter(true)
+      assert.equal(draft(), 'Check the failing test')
+      await enter(true)
+      assert.deepEqual(attempted, [attempted[0], attempted[0]])
+      assert.equal(attempted[0]?.kind, 'steerTurn')
+      assert.equal(accepted.length, 1)
+      assert.equal(draft(), '')
+    },
+    1,
+    {},
+    (engine) => {
+      engine.snapshot = {
+        ...engine.snapshot,
+        providerChecks: engine.snapshot.providerChecks.map((check) => ({ ...check, checking: true }))
+      }
+    }
+  )
+})
+
+test('Stop immediately hides tray Steer and queues drafts while its refusal is held', async () => {
+  let held: { release(): void }
+  await withComposer(
+    'working',
+    async ({ enter, click, selectSession, updateEngine, type, visible, hint, draft, hasButton, attempted }) => {
+      await enter(true)
+      assert.equal(hasButton('Steer'), true)
+      await click('Stop the agent')
+      assert.equal(hasButton('Stopping…'), true)
+      assert.match(hint(), /Resume/)
+      const stoppingTrayHasSteer = hasButton('Steer')
+      assert.equal(hasButton('Edit in the composer'), true)
+
+      await selectSession('other')
+      assert.equal(hasButton('Stop the agent'), true, 'a Stop only affects its own Session')
+      assert.equal(hasButton('Stopping…'), false)
+      await selectSession('open')
+      assert.equal(hasButton('Stopping…'), true)
+      await type('Follow-up during Stop')
+      assert.equal(draft(), 'Follow-up during Stop', 'the stopping composer remains editable')
+      await enter()
+      assert.deepEqual(
+        { stoppingTrayHasSteer, kinds: attempted.map((command) => command.kind) },
+        { stoppingTrayHasSteer: false, kinds: ['queueMessage', 'queueMessage'] }
+      )
+      assert.equal(draft(), '')
+
+      await updateEngine(() => held.release())
+      assert.match(visible(), /Stop was refused/)
+      assert.equal(hasButton('Stop the agent'), true)
+      assert.equal(hasButton('Steer'), true, 'a refused Stop restores tray steering')
+      await type('New guidance')
+      await enter()
+      assert.equal(attempted.at(-1)?.kind, 'steerTurn')
+    },
+    0,
+    { 'general.followUpBehavior': 'steer' },
+    (engine) => {
+      engine.addSession('other', { turns: 1, status: 'working', summary: { steerableTurnId: 'other-t1' } })
+      engine.decide = (command) => (command.kind === 'interrupt' ? 'Stop was refused.' : undefined)
+      held = engine.hold(({ args }) => args?.command?.kind === 'interrupt')
+    }
+  )
+})
+
+test('Stop keeps an uncertain Steer draft until its original shortcut can retry the same command', async (t) => {
+  let held: { release(): void }
+  await withComposer(
+    'working',
+    async ({ enter, click, updateEngine, visible, draft, hasButton, attempted, accepted }) => {
+      await enter()
+      assert.match(visible(), /may not have been sent/)
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      await click('Stop the agent')
+      assert.equal(hasButton('Stopping…'), true)
+      await enter()
+      assert.equal(attempted.length, 1, 'the Steer shortcut sends nothing while Stop is pending')
+      assert.equal(draft(), 'Check the failing test')
+      assert.match(visible(), /Wait for Stop to settle before steering/)
+
+      await updateEngine(() => t.mock.timers.tick(5000))
+      assert.equal(hasButton('Stop the agent'), true, 'an expired Stop restores the shortcut')
+      await enter()
+      assert.deepEqual(attempted, [attempted[0], attempted[0]])
+      assert.equal(attempted[0]?.kind, 'steerTurn')
+      assert.equal(accepted.length, 1)
+      assert.equal(draft(), '')
+      await updateEngine(() => held.release())
+    },
+    1,
+    { 'general.followUpBehavior': 'steer' },
+    (engine) => {
+      engine.decide = (command) => (command.kind === 'interrupt' ? 'Stop was refused.' : undefined)
+      held = engine.hold(({ args }) => args?.command?.kind === 'interrupt')
+    }
+  )
+})
+
 test('with Steer chosen in Settings, Enter steers the working Turn and Mod+Enter queues', async () => {
   await withComposer(
     'working',
@@ -387,6 +516,83 @@ test('with Steer chosen in Settings, Enter steers the working Turn and Mod+Enter
     { 'general.followUpBehavior': 'steer' }
   )
 })
+
+test('with Steer preferred, Enter can steer after a Mod+Enter Queue receipt is lost', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, visible, draft, attempted, accepted }) => {
+      await enter(true)
+      assert.match(visible(), /may not have been sent/)
+      assert.equal(draft(), 'Check the failing test')
+
+      await enter()
+      assert.deepEqual(
+        attempted.map((command) => command.kind),
+        ['queueMessage', 'steerTurn']
+      )
+      assert.notEqual(attempted[1]?.commandId, attempted[0]?.commandId)
+      assert.equal(accepted.length, 2)
+      assert.equal(draft(), '')
+    },
+    1,
+    { 'general.followUpBehavior': 'steer' }
+  )
+})
+
+for (const outcome of ['accepted', 'refused']) {
+  test(`a lost ${outcome} alternate Queue receipt can be retried while the model catalog is checking`, async () => {
+    let engine: Engine
+    await withComposer(
+      'working',
+      async ({ enter, updateEngine, editDraft, visible, draft, attempted, accepted }) => {
+        await enter(true)
+        assert.equal(attempted[0]?.kind, 'queueMessage')
+        assert.match(visible(), /may not have been sent/)
+
+        const check = engine.snapshot.providerChecks[0]!
+        await updateEngine(() =>
+          engine.emit({
+            kind: 'providerCheckChanged',
+            check: { ...check, checking: true }
+          })
+        )
+        await enter(true)
+        assert.equal(draft(), 'Check the failing test', 'a second lost receipt keeps the draft')
+        await enter(true)
+        assert.deepEqual(attempted, [attempted[0], attempted[0], attempted[0]])
+        if (outcome === 'accepted') {
+          assert.equal(accepted.length, 1)
+          assert.equal(draft(), '')
+          await editDraft('Queue another follow-up')
+        } else {
+          assert.equal(accepted.length, 0)
+          assert.match(visible(), /The original queue request was refused/)
+          assert.equal(draft(), 'Check the failing test')
+        }
+
+        await enter(true)
+        assert.equal(attempted.length, 3, 'a fresh Queue waits for the model catalog')
+        assert.match(visible(), /Provider model catalog is unavailable/)
+        await updateEngine(() => engine.emit({ kind: 'providerCheckChanged', check }))
+        await enter(true)
+        assert.equal(attempted[3]?.kind, 'queueMessage')
+        assert.notEqual(attempted[3]?.commandId, attempted[0]?.commandId)
+        assert.equal(draft(), '')
+      },
+      2,
+      { 'general.followUpBehavior': 'steer' },
+      (scripted) => {
+        engine = scripted
+        let refuse = outcome === 'refused'
+        scripted.decide = (command) => {
+          if (command.kind !== 'queueMessage' || !refuse) return
+          refuse = false
+          return 'The original queue request was refused.'
+        }
+      }
+    )
+  })
+}
 
 test('with Steer chosen, Enter in a Claude Code Session queues and the queued row says why it did not steer', async () => {
   await withComposer(
@@ -591,24 +797,69 @@ test('a refused save of a message that left the queue puts the edited text in th
   )
 })
 
-test('with Steer chosen, Enter steers while the provider model catalog is being checked', async () => {
+for (const followUp of ['queue', 'steer']) {
+  test(`with ${followUp} chosen, only the Steer key works while the provider model catalog is being checked`, async () => {
+    await withComposer(
+      'working',
+      async ({ enter, draft, visible, attempted }) => {
+        const queueKeyIsModified = followUp === 'steer'
+        await enter(queueKeyIsModified)
+        assert.equal(draft(), 'Check the failing test')
+        assert.match(visible(), /Provider model catalog is unavailable/)
+        assert.equal(attempted.length, 0, 'the Queue key does not send while the catalog is unavailable')
+
+        await enter(!queueKeyIsModified)
+        assert.equal(draft(), '')
+        assert.deepEqual(
+          attempted.map((command) => command.kind),
+          ['steerTurn']
+        )
+      },
+      0,
+      { 'general.followUpBehavior': followUp },
+      (engine) => {
+        engine.snapshot = {
+          ...engine.snapshot,
+          providerChecks: engine.snapshot.providerChecks.map((check) => ({ ...check, checking: true }))
+        }
+      }
+    )
+  })
+}
+
+test('a queued delegated result offers Delete while a regular message also offers Edit and Steer', async () => {
   await withComposer(
     'working',
-    async ({ enter, draft, accepted }) => {
-      await enter()
-      assert.equal(draft(), '')
-      assert.deepEqual(
-        accepted.map((command) => command.kind),
-        ['steerTurn'],
-        'steering never reads the model catalog'
-      )
+    async () => {
+      const queue = document.querySelector('[data-slot="queued-messages"]')!
+      const controls = (text: string) =>
+        Array.from(queue.querySelectorAll('li'))
+          .find((row) => row.textContent?.includes(text))
+          ?.querySelectorAll('button')
+      const actions = (text: string) =>
+        Array.from(controls(text) ?? [], (button) => button.getAttribute('aria-label') ?? button.textContent)
+      assert.deepEqual(actions('A delegated task ended'), ['Delete queued message'])
+      assert.deepEqual(actions('Run the slow tests next'), ['Steer', 'Edit in the composer', 'Delete queued message'])
     },
     0,
-    { 'general.followUpBehavior': 'steer' },
+    {},
     (engine) => {
-      engine.snapshot = {
-        ...engine.snapshot,
-        providerChecks: engine.snapshot.providerChecks.map((check) => ({ ...check, checking: true }))
+      const addSession = engine.addSession.bind(engine)
+      engine.addSession = (id, options) => {
+        const session = addSession(id, options)
+        const entry = { modelSelection: session.latestModelSelection, runtimeMode: 'Default', workModes: null }
+        const changed = {
+          ...session,
+          queue: {
+            ...session.queue,
+            entries: [
+              { ...entry, id: 'delivery', text: 'A delegated task ended', delegatedTaskIds: ['task'] },
+              { ...entry, id: 'regular', text: 'Run the slow tests next' }
+            ]
+          }
+        }
+        engine.snapshot = { ...engine.snapshot, sessions: [changed] }
+        return changed
       }
     }
   )

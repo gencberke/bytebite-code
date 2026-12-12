@@ -29,6 +29,8 @@ type ComposerProps = {
   alternateMode?: SendMode
   /** Why nothing can be sent now. Shown on Send. */
   disabledReason?: string
+  /** An action can be unavailable while the other shortcut can still send. */
+  modeDisabledReasons?: Partial<Record<SendMode, string>>
   /** Typing is pointless: the box shows `disabledReason` in place of the placeholder. */
   readOnly?: boolean
   /** `disabledReason` is a short wait, such as a message being sent: Send shows progress. */
@@ -66,7 +68,7 @@ type ComposerProps = {
    */
   locationControls?: ReactNode
   placeholder?: string
-  onSend: (mode: SendMode, modifiedEnter?: boolean) => void
+  onSend: (mode: SendMode) => void
   onStop: () => void
   /**
    * A queued message is loaded into the box: a line names it with Cancel, Enter saves (`sendMode`
@@ -80,7 +82,7 @@ type ComposerProps = {
 function messageHint(turn: ComposerTurnState, mode: SendMode, slashMenu?: SlashMenuView) {
   if (mode === 'save') return 'Edit the queued message'
   if (mode === 'queue' && turn === 'working') return 'Queue a message'
-  if (mode === 'queue' && turn === 'stopping') return 'Queue a message to run after the stop'
+  if (turn === 'stopping') return 'Queue a message, then choose Resume'
   if (mode === 'steer') return 'Steer the current turn'
   return slashMenu ? 'Ask anything, @ to mention files, / for commands' : 'Ask anything'
 }
@@ -96,6 +98,7 @@ export function Composer({
   sendMode,
   alternateMode,
   disabledReason,
+  modeDisabledReasons,
   readOnly,
   pending,
   onStartNewSession,
@@ -141,12 +144,15 @@ export function Composer({
       (attachment) => attachment.status === 'ready' || (allowPendingAttachments && attachment.status === 'pending')
     )
   const modifierHeld = useModifierHeld(turn === 'idle' && alternateMode !== undefined)
-  const canSend = hasDraft && disabledReason === undefined
+  const reasonForMode = (mode: SendMode) => disabledReason ?? modeDisabledReasons?.[mode]
+  const primaryReason = reasonForMode(sendMode)
+  const alternateReason = alternateMode && reasonForMode(alternateMode)
   // Enter on a draft a working Turn cannot take says why, until that reason changes; the draft stays.
   const [heldReason, setHeldReason] = useState<string>()
-  if (heldReason !== undefined && heldReason !== disabledReason) setHeldReason(undefined)
+  if (heldReason !== undefined && heldReason !== primaryReason && heldReason !== alternateReason)
+    setHeldReason(undefined)
   // A read-only box says why in place of its placeholder; a draft kept in it hides that, so the reason shows here.
-  const shownReason = hasDraft && (readOnly || heldReason === disabledReason) ? disabledReason : undefined
+  const shownReason = hasDraft ? (readOnly ? disabledReason : heldReason) : undefined
 
   // The `/` menu is open while the caret ends a `/query` that starts the draft or follows
   // whitespace, until Esc dismisses it for that `/query`: typing on keeps it closed, while a new
@@ -284,15 +290,18 @@ export function Composer({
 
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      if (!canSend) {
+      const modified = hasModKey(event)
+      const mode = modified && alternateMode ? alternateMode : sendMode
+      const reason = reasonForMode(mode)
+      if (!hasDraft || reason !== undefined) {
         // The reason is said beside the draft: Stop holds the send slot while a Turn works, and an
         // idle Send names it only on hover (GEN-285). A read-only box already shows it in place of
         // the placeholder, and a short wait shows its progress in the send slot.
-        if (hasDraft && !readOnly && !pending) setHeldReason(disabledReason)
+        if (hasDraft && !readOnly && !pending) setHeldReason(reason)
         return
       }
-      const modified = hasModKey(event)
-      onSend(modified && alternateMode ? alternateMode : sendMode, modified)
+      setHeldReason(undefined)
+      onSend(mode)
       return
     }
 
@@ -408,7 +417,8 @@ export function Composer({
       sendMode={sendMode}
       alternateMode={alternateMode}
       modifierHeld={modifierHeld}
-      disabledReason={disabledReason}
+      disabledReason={primaryReason}
+      alternateDisabledReason={alternateReason}
       pending={pending}
       onSend={onSend}
       onStop={onStop}
