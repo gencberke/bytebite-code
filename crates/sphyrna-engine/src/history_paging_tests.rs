@@ -1798,7 +1798,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
             status: work.status,
             output: complete_text(store, session, &work.output),
             output_dropped_bytes: work.output_dropped_bytes,
-            action: None,
+            action: work.action.clone(),
             changes,
         }
     });
@@ -1826,6 +1826,8 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
 
 #[test]
 fn normalized_records_roundtrip_every_field_and_completed_replacements() {
+    use sphyrna_contracts::{ToolAction, ToolActionKind};
+
     let mut store = HistoryStore::memory().unwrap();
     let (session, _, _) = populated(&mut store);
     let mut turn = turn(&session, 0);
@@ -1848,12 +1850,14 @@ fn normalized_records_roundtrip_every_field_and_completed_replacements() {
     );
     record.created_at_ms = 987.125;
     record.provider_reference = Some(String::new());
+    let mut action = ToolAction::new(ToolActionKind::Edit, "α/🐟.rs", Some("Update the parser"));
+    action.path = Some("α/🐟.rs".into());
     record.work = Some(WorkItem {
         title: String::new(),
         status: WorkStatus::Failed,
         output: "out\0é".repeat(14000),
         output_dropped_bytes: u32::MAX,
-        action: None,
+        action: Some(action),
         changes: vec![
             FileChange {
                 path: "α/🐟.rs".into(),
@@ -1932,6 +1936,9 @@ fn normalized_records_roundtrip_every_field_and_completed_replacements() {
     work.output = String::new();
     work.output_dropped_bytes = 0;
     work.changes.reverse();
+    let mut action = ToolAction::new(ToolActionKind::Create, "last", Some("Write the final file"));
+    action.path = Some("last".into());
+    work.action = Some(action);
     store
         .commit(
             3,

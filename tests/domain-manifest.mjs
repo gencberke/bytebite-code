@@ -847,7 +847,11 @@ export const DOMAINS = [
       'tests/tooling/rust-boundaries.test.mjs',
       'tests/tooling/test-suite.test.mjs'
     ],
-    engineSuites: ['sphyrna-contracts::sphyrna_contracts', 'sphyrna-contracts::wire_representation'],
+    engineSuites: [
+      'sphyrna-contracts::sphyrna_contracts',
+      'sphyrna-contracts::tool_action',
+      'sphyrna-contracts::wire_representation'
+    ],
     nativeCases: [],
     measureCases: [],
     enabled: true
