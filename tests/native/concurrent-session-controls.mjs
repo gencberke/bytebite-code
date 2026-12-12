@@ -124,12 +124,14 @@ async function startWhileLeaving(app, prompt, previous) {
       const url = String(args[0])
       if (state.resuming && url === ipc('read_session_history')) state.reads++
       const response = await original.apply(this, args)
-      if (url === ipc('dispatch') && response.ok) {
+      if (url === ipc('dispatch') && response.ok && typeof args[1]?.body === 'string') {
         const command = JSON.parse(args[1].body).command
         if (command.kind === 'startSession') {
           state.created = (await response.clone().json()).sessionId
           await gate
-        } else if (state.resuming && command.kind === 'selectSession') state.restored = command.sessionId
+        } else if (state.resuming && command.kind === 'selectSession') {
+          state.restored = { id: command.sessionId, accepted: (await response.clone().json()).accepted }
+        }
       }
       return response
     }
@@ -143,7 +145,12 @@ async function startWhileLeaving(app, prompt, previous) {
       window.__firstReceipt.release()
     })
     const restored = await until(() => browser.execute(() => window.__firstReceipt.restored), 'selection restored')
-    assert.equal(restored, previous.session)
+    assert.deepEqual(restored, { id: previous.session, accepted: true })
+    // Keep observing through another rendered fragment after the IPC reply.
+    const replyLength = () =>
+      browser.execute(() => document.querySelector('[data-slot="assistant-message"]')?.textContent.length ?? 0)
+    const before = await replyLength()
+    await until(async () => (await replyLength()) > before, 'another fragment reached the open Session')
     await ready(browser, previous)
     assert.equal(await browser.execute(() => window.__firstReceipt.reads), 0, 'the reader kept the loaded history')
     app.result.assertions.push('A late first-message receipt kept the other Project open without reloading history.')
