@@ -8,6 +8,7 @@ import type {
 import {
   HistoryCacheBudget,
   type HistoryCacheCost,
+  HistoryCacheLimitError,
   HistoryReadPool,
   HISTORY_CACHE_BYTES,
   historyEncodedBytes,
@@ -128,14 +129,21 @@ export class HistoryTextState {
     for (const chunk of body.chunks) bytes += this.encodedSize(chunk)
     return bytes
   }
-  private replaceBody(id: string, body?: Body) {
+  private replaceBody(id: string, body?: Body, optionalTail = false): void {
     const previous = this.bodies.get(id)
     const charge = {
       bytes: this.charge.bytes - this.bodyBytes(previous) + this.bodyBytes(body),
       entries: this.charge.entries - (previous ? previous.chunks.length + 1 : 0) + (body ? body.chunks.length + 1 : 0)
     }
     // Publish only after admission so reentrant listeners see the matching body and charge.
-    this.budget.replace(this, charge)
+    try {
+      this.budget.replace(this, charge)
+    } catch (error) {
+      if (!optionalTail || !body || !(error instanceof HistoryCacheLimitError)) throw error
+      // The new descriptor is authoritative, but the tail is only an optimization.
+      // Retire the old read and let this lease load again or offer its own Retry.
+      return this.replaceBody(id, { ...body, prefixLifetime: undefined, chunks: [] })
+    }
     if (body) this.bodies.set(id, body)
     else this.bodies.delete(id)
     this.charge = charge
@@ -310,7 +318,7 @@ export class HistoryTextState {
     const priorNotification = this.notifyingAppend
     this.notifyingAppend = update
     try {
-      this.replaceBody(textRef.id, {
+      const next: Body = {
         value: update.value,
         sequence,
         lifetime: ++this.lifetime,
@@ -318,7 +326,8 @@ export class HistoryTextState {
         appendFrom: previous.value.textRef.revision,
         chunks,
         chunksDiscarded: previous.chunksDiscarded
-      })
+      }
+      this.replaceBody(textRef.id, next, prefixLifetime !== undefined && chunks.length > 0)
     } finally {
       this.notifyingAppend = priorNotification
     }

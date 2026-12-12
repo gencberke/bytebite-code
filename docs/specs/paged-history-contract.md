@@ -197,7 +197,9 @@ An unfinished assistant message or open live command output can opt into
 lineage and reads that exact revision's bounded prefix even if newer fragments
 have arrived. A replacement, trim or retired live body invalidates the old
 revision. While pages are pending, disjoint new tail ranges count against
-the shared history budget. Copy waits for a complete current body. Other
+the shared history budget. If the tail cannot fit, retire the incomplete
+read and reload that body at its new revision, with a local Retry if needed.
+Copy waits for a complete current body. Other
 text reads retain exact revision and cursor matching.
 
 Initial engineering budgets, enforced by the engine and verified by encoding

@@ -154,6 +154,57 @@ test('a late-mounted assistant reply fills its live body while every read overla
   assert.deepEqual(f.budget.usage(), { bytes: 0, entries: 0 })
 })
 
+test('a pending live tail that cannot fit keeps the conversation current and retries only that body', async () => {
+  const f = await fixture('x'.repeat(70000))
+  const before = await f.descriptor()
+  const blocker = {}
+  const held = gate()
+  const started = gate()
+  const read = f.reader.text.bind(f.reader)
+  f.reader.text = async (session, ref, window) => {
+    const page = await read(session, ref, window)
+    if (ref.revision === before.textRef.revision) {
+      started.release()
+      await held.promise
+    }
+    return page
+  }
+  const lease = f.view.ordinaryText.acquire(before, 1, false, true)
+  try {
+    await started.promise
+    f.budget.replace(blocker, { bytes: HISTORY_CACHE_BYTES - f.budget.usage().bytes - 512, entries: 1 })
+    const fragment = 'more ✓'.repeat(300)
+    f.item.text += fragment
+    const value = await f.descriptor()
+    f.view.event(2, {
+      kind: 'contentAppended',
+      sessionId: f.item.sessionId,
+      itemId: f.item.id,
+      field: 'text',
+      previousRevision: before.textRef.revision,
+      value,
+      fragment,
+      trimStartBytes: 0,
+      outputDroppedBytes: null
+    })
+    assert.deepEqual(f.errors, [], 'pressure on one live read must not freeze the conversation')
+    held.release()
+    const failed = await settled(lease)
+    assert.equal(failed.revision, value.textRef.revision)
+    assert.equal(failed.text, undefined)
+    assert.match(failed.error, /retained window/)
+    f.budget.replace(blocker, { bytes: 0, entries: 0 })
+    lease.retry()
+    assert.ok((await settled(lease)).text === f.item.text)
+    assert.equal(f.view.text.usage().pending, 0)
+  } finally {
+    held.release()
+    lease.close()
+    f.view.close()
+  }
+  assert.deepEqual(f.budget.usage(), { bytes: 0, entries: 0 })
+})
+
 test('a replacement hides a previously requested live prefix even if its exact read returns', async () => {
   const f = await fixture('old α😀'.repeat(400))
   const value = await f.descriptor()
