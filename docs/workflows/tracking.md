@@ -249,6 +249,32 @@ Put structure work in the package that needs it. [GEN-55](https://linear.app/gen
 indexes earlier structure work. A separately tracked change can block the feature
 that depends on it.
 
+### Keep reviews current
+
+At a design change, build handoff, owner decision or milestone audit, the
+lead checks open reviews for the affected surface or flow, including parent
+and child cards. Compare the issue discussion and trail with the
+[design checkpoint](../design/ui-implementation-checkpoint.md), current
+fixture, actual app and build being offered. A different version number,
+elapsed time or an installation alone cannot settle a review.
+
+- Keep **one owner question per decision** on the card for the current
+  revision. Name the build or fixture, the change since the last decision
+  and what to try. A later draft alone cannot replace the agreed design.
+- For an explicit acceptance, record its date, evidence and exact scope.
+  Close completed work. Return outstanding implementation or missing
+  comparisons to unassigned Todo with a next action. Keep a decision on
+  an independent surface separate from the rest of the package.
+- When a newer design replaces an older one, link the successor, move
+  surviving obligations and retain the original result and trail. If the
+  whole request was replaced, use Canceled with the reason, or Duplicate
+  for the same request tracked elsewhere. Never record that as acceptance.
+  If only part changed, narrow the existing review to the remaining delta.
+- Before handing off, check both directions. Every owner assignment must
+  still have an answerable question. Each unresolved decision has one
+  home. Update changed design pins or behavior decisions in their owning
+  documents and link to Linear for review state.
+
 ## Authority
 
 An issue is a record, not permission. Backlog and Todo work starts when the

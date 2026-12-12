@@ -1,6 +1,6 @@
 # Window close and explicit Quit
 
-Status: draft
+Status: agreed
 
 [GEN-76](https://linear.app/gencberke/issue/GEN-76) covers the window-close and confirmation scenarios.
 
@@ -47,7 +47,7 @@ A failed preference write shows the saved switch and reports the error. A failed
 
 ## Confirmation
 
-The confirmation is the one new visible state, built with the dialog primitive and its recipe: "Stop running work and quit?", a sentence that names the consequence and the setting, Cancel and a destructive Quit. Focus moves into it and stays there, and returns to where it was when it closes; Escape means Cancel. It is a pending composite, `app-shell/close-window-dialog:confirmation`, waiting for owner review on GEN-76.
+The confirmation is the one new visible state, built with the dialog primitive and its recipe: "Stop running work and quit?", a sentence that names the consequence and the setting, Cancel and a destructive Quit. Focus moves into it and stays there, and returns to where it was when it closes; Escape means Cancel. See the [confirmation reference](../design/ui-implementation-checkpoint.md).
 
 ## Differences from the reference
 

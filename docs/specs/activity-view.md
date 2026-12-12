@@ -1,6 +1,6 @@
 # Activity view
 
-Status: draft
+Status: agreed
 
 [Activity package](https://linear.app/gencberke/issue/GEN-77).
 
@@ -12,7 +12,7 @@ GEN-77 (R3) makes Sessions discoverable by attention or recent activity across P
 
 ## Entities
 
-One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
+The default is Projects with Attention on first entering Activity. One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
 
 ## States and transitions
 
@@ -21,7 +21,7 @@ One saved sidebar view (Projects or Activity) and Activity order (Last activity 
 | Projects | Toggle, ⌘2 or Settings | Show Activity in its saved order without changing the selected Session. |
 | Any view | Right-click the toggle, choose an order | Save the order and show Activity in it; the menu marks the saved order. |
 | Activity | Choose Last activity | Show Working separately. Group remaining Sessions by local calendar date, newest group and activity first. |
-| Activity | Choose Attention | Place actionable Sessions in Needs you, running work in Working, and the rest in Recent. Errors precede approval Requests. See open choice for remaining priorities. |
+| Activity | Choose Attention | Place actionable Sessions in Needs you, running work in Working, and the rest in Recent. Rank errors, unread failures and limits first, then approvals, questions and paused queues. Sort newest first within each rank. |
 | Visible card | State changes | Move once to its new section. On completion leave Working and use the completion time. Use Today, Yesterday and descending older local dates. Refresh date labels across local midnight. |
 | Any view | Open card, or switch back with ⌘1 | Open the same Session through existing navigation or restore Projects ordering. Settings and keyboard changes agree. |
 
@@ -48,7 +48,7 @@ R3 specifies an Activity layout beyond T3's Project grouping. Follow the card de
 
 ## Open questions
 
-How should the remaining states rank? Recommend errors, approvals, then unanswered questions, ordered newest first within each. Include manual-only limits with errors and running background tasks in Working. Default to Projects and use Attention on first entering Activity so unanswered work is easy to find. Proposed, built as the default. A Limited Session ranks with errors (GEN-72); a failed latest Turn ranks with them while the Session is unread and is in Recent once read (GEN-290).
+None for the ordering and defaults agreed on [GEN-77](https://linear.app/gencberke/issue/GEN-77).
 
 ## Acceptance
 

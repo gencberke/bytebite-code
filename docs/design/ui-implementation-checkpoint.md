@@ -34,29 +34,26 @@ file viewer highlighting. The linked issues identify the revisions compared.
 live content. Stopping retains explicit feedback. Steering delivery uses
 `session-timeline/user-message:steerDelivery` and the composer keeps the
 separate main-agent task tray. The changed fixtures in `9a55f174` are the
-working reference pending owner review on [GEN-282](https://linear.app/gencberke/issue/GEN-282).
+reference for the chat flow accepted on [GEN-282](https://linear.app/gencberke/issue/GEN-282).
 The working revision for the sidebar harness mark and default model picker
 pane is `17d94e34` ([GEN-280](https://linear.app/gencberke/issue/GEN-280)).
 
 **Activity view (2026-11-29).** The connected sidebar compares with
 `session-list/sidebar-views:projectView`, `activityByAttention` and
 `activityByLastActivity` from the shared baseline. The states those
-compositions do not show compare with pending composites at `bb546c12`,
-for owner review on [GEN-77](https://linear.app/gencberke/issue/GEN-77):
+compositions did not show were first drawn at `bb546c12`
+for [GEN-77](https://linear.app/gencberke/issue/GEN-77):
 `session-list/activity-view:projectlessCards`, `olderDateGroups` and `empty`,
 and `settings/application-settings:sidebarRows` and `sidebarSaveFailed`.
-The owner's second round (2026-11-30) revises the Session row and card in
-place: one-line Projects rows (harness mark, title, state and time), cards with a
-worktree (not a plain branch) beside the Project, titles that fade and no age while a Session works
-or waits (as on its row), and the Activity order on the view toggle's
-right-click instead of Settings.
-The revised `sidebar-views` compositions are the working reference, pending
-owner review on GEN-77.
-That round also changes the cards in the pending
-`session-list/activity-view:projectlessCards` and `olderDateGroups`, the sidebar
-settings in `settings/application-settings:sidebarRows` and `sidebarSaveFailed`,
-and the Session rows in the `session-list/session-archive` compositions, so
-review these at `8ed59279` instead of `bb546c12`. The `m2-parity` captures for
+For the November 30 revision use `8ed59279` for those states and the rows in
+`session-list/session-archive`. It introduced one-line Projects rows, a
+worktree beside the Project, fading titles and ordering from the view
+toggle's context menu. The owner accepted Activity, the sidebar revisions
+and their defaults on December 5 (GEN-77).
+[GEN-290](https://linear.app/gencberke/issue/GEN-290) supersedes the
+November age rule with icon-only states. The later
+[settled-card time choice](https://linear.app/gencberke/issue/GEN-304)
+is a separate change. The `m2-parity` captures for
 that content are local, in `artifacts/native/2026-11-30T13-47-16.556Z`;
 `olderDateGroups` has a fixture capture only.
 
@@ -91,8 +88,8 @@ from the accepted baseline; the owner accepted them on 2026-12-05
 ([GEN-296](https://linear.app/gencberke/issue/GEN-296)).
 
 **Queue tray (2026-12-05).** The queue above the composer, its edit state and
-the reasons a queued row cannot steer have no approved reference. They compare
-with composites the owner accepted on 2026-12-05
+the reasons a queued row cannot steer compare with composites the owner
+accepted on 2026-12-05
 in [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 [GEN-292](https://linear.app/gencberke/issue/GEN-292) and
 [GEN-293](https://linear.app/gencberke/issue/GEN-293)):
@@ -103,13 +100,12 @@ in [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 
 **Sidebar Show more (2026-12-05).** A Project or Recents that lists only its
 newest five Sessions, the ones waiting past them, and its Show more and Show
-less rows have no approved reference. They compare with composites the owner accepted on 2026-12-05,
+less rows compare with composites the owner accepted on 2026-12-05,
 in [GEN-290](https://linear.app/gencberke/issue/GEN-290):
 `session-list/sidebar-views:projectShowMore` and `projectShowLess`.
 
 **Queue paused (2026-12-05).** A Session whose held queue waits for Resume
-shows Queue paused on its row, card and tab. It has no approved reference and
-compares with composites at `28f09ffe`, accepted by the owner on 2026-12-05 in
+shows Queue paused on its row, card and tab. It compares with composites at `28f09ffe`, accepted by the owner on 2026-12-05 in
 [GEN-245](https://linear.app/gencberke/issue/GEN-245):
 `session-list/session-card:queuePaused` and the held-queue row in
 `session-list/session-row:readUnreadAndStates`.
@@ -127,8 +123,8 @@ native pairs on 2026-12-05 ([GEN-290](https://linear.app/gencberke/issue/GEN-290
 [D-75](../decisions.md#d-75-fixtures-show-todays-design) every fixture that
 shows the composer, New session, the side panel, the status bar or the Session
 details shows today's design, and the superseded fixtures are retired. A pin
-below that names a retired fixture still holds at its commit. The moved
-states keep their names and wait for owner review on
+below that names a retired fixture still holds at its commit. For the moved
+states and comparison against the current gallery, see
 [GEN-307](https://linear.app/gencberke/issue/GEN-307).
 
 **OpenCode provider rows (2026-12-07).** OpenCode, with its own mark (owner,
@@ -261,10 +257,8 @@ compaction setting drawn; resource C added, the first sample's header and
 note reworded, B's retried failure no longer red and no empty CPU cell;
 Keep awake says "computer", marks a refusal by shape, not color alone,
 describes its menu by the reason and keeps B's tint readable and open.
-Recommendations differ on two surfaces, for the owner to choose: the
-Compact/Keep choice (the drawing agent recommends A, the review B) and the
-resource popover (the agent A, the review C). On the other eight both
-recommend A.
+The December 8 decisions above supersede the conflicting recommendations
+for Compact/Keep and the resource popover.
 
 **A delegated child in its parent's chat (2026-12-07).** GEN-69 slice 7
 wires the child-work composite (GEN-68 and GEN-308)
@@ -329,7 +323,8 @@ and copy; `notArchivedA` has no native pair yet.
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.
-It is pending owner review on [GEN-76](https://linear.app/gencberke/issue/GEN-76).
+The owner accepted the dialog, closing and reopening on December 5
+under [GEN-76](https://linear.app/gencberke/issue/GEN-76).
 
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
