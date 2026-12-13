@@ -73,17 +73,17 @@ test('a compaction Item shows its notice in every state', async () => {
         )
       )
     const state = () => container.querySelector('[data-slot="compaction-notice"]')?.getAttribute('data-state')
-    const spinner = () => !!container.querySelector('[data-slot="spinner"]')
+    const mark = () => !!container.querySelector('[data-slot="pending-icon"]')
 
     await show(notice({ trigger: 'onReturn', state: 'running' }))
     assert.equal(state(), 'running')
     assert.match(container.textContent!, /Compacting context…/)
-    const automaticSpinner = spinner()
-    // A manual compaction's Turn line already says it works, so its line has no spinner.
+    const automaticMark = mark()
+    // A manual compaction's Turn line already says it works, so its line has no mark.
     await show(notice({ trigger: 'manual', state: 'running' }))
     assert.equal(state(), 'running')
-    assert.equal(spinner(), false)
-    assert.equal(automaticSpinner, true, 'an automatic one has no Turn line and keeps its spinner')
+    assert.equal(mark(), false)
+    assert.equal(automaticMark, true, 'an automatic one has no Turn line and keeps its mark')
 
     await show(
       notice({ trigger: 'manual', state: 'completed', tokensBefore: 29516, tokensAfter: 9196 })

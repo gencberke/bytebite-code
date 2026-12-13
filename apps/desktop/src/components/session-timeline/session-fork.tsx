@@ -5,7 +5,7 @@ import { BranchAltIcon, DotsHorizontalIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { DisclosureRow } from './disclosure-row'
 import { PlainNotice } from './notice-row'
@@ -36,7 +36,7 @@ type ForkReplyActionProps = {
 
 /**
  * Variant A: Fork from this response as its own quiet icon after the reply's Copy and time. Busy swaps the
- * icon for the spinner and names the wait; the button keeps focus and ignores further clicks.
+ * icon for the wait mark and names the wait; the button keeps focus and ignores further clicks.
  */
 export function ForkReplyAction({ view, onFork, revealed }: ForkReplyActionProps) {
   const busy = view.state === 'busy'
@@ -54,7 +54,7 @@ export function ForkReplyAction({ view, onFork, revealed }: ForkReplyActionProps
         busy && 'cursor-default'
       )}
     >
-      {busy ? <Spinner /> : <BranchAltIcon />}
+      {busy ? <PendingIcon /> : <BranchAltIcon />}
     </IconButton>
   )
 }
@@ -83,7 +83,7 @@ export function ForkReplyMenu({
         aria-busy
         className="cursor-default text-chat-foreground-faint"
       >
-        <Spinner />
+        <PendingIcon />
       </IconButton>
     )
   return (

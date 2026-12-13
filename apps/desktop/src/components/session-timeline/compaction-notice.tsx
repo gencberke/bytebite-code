@@ -1,7 +1,7 @@
 // A compaction in the conversation (GEN-73, docs/specs/idle-compaction.md, "What is visible"):
 // variant A, the one the owner chose.
 import { useState } from 'react'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { PlainNotice, TonedNotice } from './notice-row'
 import type { CompactionNoticeView } from './compaction-notice-view'
 import { compactionFailedTitle, compactionLine } from './compaction-notice-wording'
@@ -19,18 +19,18 @@ type NoticeProps = {
   view: CompactionNoticeView
   /**
    * A running manual compaction already shows "Working for …" on its Turn line, its one working
-   * sign, so the line drops its spinner; an automatic one has no Turn line and keeps it.
+   * sign, so the line drops its wait mark; an automatic one has no Turn line and keeps it.
    */
   turnLineShown?: boolean
 }
 
-/** The spinner while running and nothing once settled; the real "Context compacted" line has no icon. */
+/** The wait mark while running and nothing once settled; the real "Context compacted" line has no icon. */
 function noticeIcon(view: CompactionNoticeView, turnLineShown: boolean) {
-  return view.state === 'running' && !turnLineShown ? <Spinner /> : undefined
+  return view.state === 'running' && !turnLineShown ? <PendingIcon /> : undefined
 }
 
 /**
- * One faint line in every state but failed, the spinner while running unless the Turn line
+ * One faint line in every state but failed, the wait mark while running unless the Turn line
  * already says so. Stop stays where every running Turn has it, in the
  * composer's send slot. A line that was running when it appeared stays a status region, so its
  * settling is announced; a settled line of the history read back is not one, so reading history

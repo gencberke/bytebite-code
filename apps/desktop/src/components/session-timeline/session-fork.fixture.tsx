@@ -71,7 +71,7 @@ const [firstTurn, forkPointTurn] = inheritedTurns as [(typeof inheritedTurns)[nu
 
 /**
  * Variant A (recommended): its own quiet icon after Copy and the time, shown while the reply is hovered or
- * focused (Tab reaches it; its name is the tooltip), the spinner while the fork is created, and
+ * focused (Tab reaches it; its name is the tooltip), the wait mark while the fork is created, and
  * absent where the Turn is no fork point or the row is inherited.
  */
 export const replyActionA = defineFixture({

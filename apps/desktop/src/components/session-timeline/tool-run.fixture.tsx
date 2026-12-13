@@ -4,6 +4,7 @@ import { OpenFileContext } from './file-reference'
 import { ReasoningRow } from './reasoning-row'
 import { cleanRun, editedRun, liveRun, reasoning, settledRun } from './timeline-samples'
 import { ToolLine } from './tool-line'
+import { TurnLine } from './turn-line'
 import { ToolRun } from './tool-run'
 import { toolCallVerb, toolRunSummary } from './tool-call-wording'
 import type { ToolCallView } from './timeline-view'
@@ -267,3 +268,49 @@ export const classifiedRun = defineFixture({
     </ChatFrame>
   )
 })
+
+// GEN-316. The current thought stays outside the earlier, interleaved work.
+function CompactActivity({ expanded, running = false }: { expanded: boolean; running?: boolean }) {
+  const calls: ToolCallView[] = [
+    {
+      id: 'check',
+      kind: 'command',
+      status: 'succeeded',
+      verb: 'Ran',
+      target: 'scripts/check.mjs',
+      command: 'node scripts/check.mjs --quick'
+    },
+    { id: 'verify', kind: 'command', status: 'succeeded', verb: 'Ran', target: 'git status', command: 'git status' }
+  ]
+  if (running) calls[1] = { ...calls[1]!, status: 'running', verb: 'Running' }
+  const thought = (text: string) => <ReasoningRow reasoning={{ label: 'Thinking', text }} />
+  return (
+    <ChatFrame>
+      <div className="flex flex-col gap-3">
+        <TurnLine bar={{ status: 'working', durationLabel: '3m 12s' }} />
+        <div className="flex flex-col gap-1">
+          <ToolRun
+            run={{ calls, live: running, summary: toolRunSummary(calls, running) }}
+            currentCall={running ? <ToolLine call={calls[1]!} /> : undefined}
+            defaultExpanded={expanded}
+            renderCalls={(open, separateId) =>
+              open && (
+                <>
+                  {thought('Compare the results.')}
+                  {thought('Check the output.')}
+                  <ToolLine call={calls[0]!} />
+                  {thought('Review the command.')}
+                  {!separateId && <ToolLine call={calls[1]!} />}
+                </>
+              )
+            }
+          />
+          {!running && thought('Check the files.')}
+        </div>
+      </div>
+    </ChatFrame>
+  )
+}
+export const compactActivity = defineFixture({ render: () => <CompactActivity expanded={false} /> })
+export const expandedActivity = defineFixture({ render: () => <CompactActivity expanded /> })
+export const runningActivity = defineFixture({ render: () => <CompactActivity expanded={false} running /> })

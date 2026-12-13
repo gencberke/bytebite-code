@@ -197,7 +197,7 @@ keeps it.
   that could not be read each add one plain line. When another Session uses
   the worktree, the dialog names it ("“<title>” also uses this worktree, so it
   stays.") and offers no removal. While the preview is read, the dialog says
-  "Reading the worktree…" with a spinner, in the space the checkbox will take,
+  "Reading the worktree…" with a still clock, in the space the checkbox will take,
   and Delete still deletes without removal.
 
 ## Acceptance

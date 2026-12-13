@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import type { HistoryContentView } from './history-content-view'
 import { useHistoryLayout } from '@/components/session-view/history-layout'
 
@@ -34,7 +34,7 @@ export function HistoryContent({
           </>
         ) : (
           <>
-            <Spinner className="size-3.5" />
+            <PendingIcon className="size-3.5" />
             Loading content…
           </>
         )}

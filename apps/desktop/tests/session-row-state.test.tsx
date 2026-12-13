@@ -249,6 +249,10 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
     const resumed = { ...held, paused: false }
     // Read when it settled: a Done or Failed mark would fade 30 seconds later; a held queue's does not.
     const summaries = (queue: SessionSummary['queue']) => [
+      sessionSummary('blocked', {
+        continuationUnavailableReason: 'Provider profile removed.',
+        lastActivityAtMs: finishedAt
+      }),
       sessionSummary('stopped', { queue, lastActivityAtMs: finishedAt }),
       sessionSummary('failed', { queue, latestTurnStatus: 'failed', lastActivityAtMs: finishedAt }),
       sessionSummary('tasks', { queue, lastActivityAtMs: finishedAt }),
@@ -305,6 +309,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
       // Resume: the queue no longer holds, and each Session shows its own state again.
       await render(resumed)
       assert.deepEqual(marks('failed'), [undefined, undefined], 'a read failure has faded by now')
+      assert.deepEqual(marks('blocked'), ['Error', 'Error'], 'a Session that cannot continue still needs attention')
       assert.deepEqual(marks('tasks'), ['Background tasks running', 'Background tasks running'])
       assert.deepEqual(marks('stopped'), [undefined, undefined])
       assert.deepEqual(marks('interrupted'), [undefined, undefined])

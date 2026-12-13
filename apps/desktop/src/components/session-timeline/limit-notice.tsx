@@ -1,4 +1,4 @@
-import { SpeedometerLatencySpeedIcon } from '@/components/ui/icons'
+import { ActivityMark } from '@/components/ui/activity-mark'
 import { Button } from '@/components/ui/button'
 import { PlainNotice } from './notice-row'
 import type { LimitNoticeActions, LimitNoticeView } from './limit-notice-view'
@@ -33,7 +33,7 @@ export function LimitNotice({ view, ...actions }: Props) {
   const buttons = limitActions(view, actions)
   return (
     <div data-slot="limit-notice">
-      <PlainNotice icon={<SpeedometerLatencySpeedIcon className="text-chat-warning" />}>
+      <PlainNotice icon={<ActivityMark state="limited" />}>
         <span className="mr-1">
           {limitTitle}. {body(view)}
         </span>

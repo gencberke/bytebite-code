@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { PlainNotice, TonedNotice } from './notice-row'
 
 /**
@@ -158,7 +158,7 @@ export function ProviderStatusNotice({
 export function ProviderUpdatingNotice({ provider, version }: { provider: string; version: string }) {
   return (
     <div data-slot="provider-updating-notice">
-      <PlainNotice icon={<Spinner />}>
+      <PlainNotice icon={<PendingIcon />}>
         Updating {provider} to {version}. New messages to {provider} can be sent once its update finishes.
       </PlainNotice>
     </div>

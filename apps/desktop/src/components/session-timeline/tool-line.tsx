@@ -9,7 +9,6 @@ import {
   ToolsIcon
 } from '@/components/ui/icons'
 import { useContext, useId, useLayoutEffect, useMemo, useRef } from 'react'
-import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from './copy-button'
@@ -35,9 +34,7 @@ export const toolKindIcon: Record<ToolCallKind, typeof ToolsIcon> = {
 
 function ToolCallResult({ call }: { call: ToolCallView }) {
   if (call.status === 'running') {
-    return (
-      <Spinner role="img" aria-hidden={false} aria-label="Running" className="size-3.5 text-chat-foreground-faint" />
-    )
+    return call.intent ? <span className="shrink-0 text-xs">running</span> : null
   }
   const failedExit = call.exitCode !== undefined && call.exitCode !== 0
   return (
@@ -94,7 +91,7 @@ export function ToolLine({
   const icon = <Icon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />
 
   return (
-    <div data-slot="tool-line" className="flex flex-col">
+    <div data-slot="tool-line" aria-busy={call.status === 'running' || undefined} className="flex flex-col">
       {hasDetail ? (
         <DisclosureRow
           expanded={expanded}

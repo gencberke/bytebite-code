@@ -296,7 +296,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   await click(stopAndSend)
   assert.equal(engine.dispatched.at(-1)?.kind, 'stopAllBackgroundTasks')
   assert.ok(stopAndSend.disabled)
-  assert.ok(stopAndSend.querySelector('[data-slot="spinner"]'))
+  assert.ok(stopAndSend.querySelector('[data-slot="pending-icon"]'))
   await ui.act(async () => {
     gate.release()
     await settle()
@@ -616,7 +616,7 @@ test('the held queue preserves attachment inspection, captions, settings and del
   assert.deepEqual(actions, ['note:file', 'note', 'stop'])
   await render(true)
   assert.ok(stop.disabled)
-  assert.ok(stop.querySelector('[data-slot="spinner"]'))
+  assert.ok(stop.querySelector('[data-slot="pending-icon"]'))
   assert.match(ui.container.textContent!, /Sends when they end\./)
 })
 

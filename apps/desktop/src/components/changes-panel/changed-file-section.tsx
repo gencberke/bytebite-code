@@ -6,7 +6,7 @@ import { DiffLines } from '@/components/session-timeline/diff-lines'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChangedFileView } from './changes-view'
@@ -91,7 +91,7 @@ export function ChangedFileSection({
           <p className="px-3 py-3 text-xs text-muted-foreground">Binary file changed. A line diff is not available.</p>
         ) : file.availability === 'loading' ? (
           <p role="status" className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
-            <Spinner className="size-3.5" />
+            <PendingIcon className="size-3.5" />
             Loading file diff…
           </p>
         ) : file.availability === 'large' ||

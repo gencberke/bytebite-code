@@ -7,6 +7,7 @@ import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
 import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { DeferredFileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
+import { useTimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { ToolLine, ToolDetailContent } from '@/components/session-timeline/tool-line'
 import {
@@ -493,7 +494,11 @@ function WorkRows({
   const checkedItems = useRef(new WeakSet<HistoryItem>())
   const taskItems = useBackgroundTaskItems(history.scope.sessionId, owner.turnId, false)
   const liveTasks = useBackgroundTaskItems(history.scope.sessionId, owner.turnId, true)
-  const isOrdinaryTool = (item: HistoryItem) => groupedTool(item) && !taskItems.has(item.id)
+  const detail = useTimelineDetail()
+  // Keep the current thought separately readable until the provider finishes it. Earlier
+  // thoughts belong to the same disclosure as the calls they explain, in arrival order.
+  const partOfRun = (item: HistoryItem) =>
+    item.kind === 'reasoning' ? !active || item.completed : groupedTool(item) && !taskItems.has(item.id)
   const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
   const gaps = new Set(
     historyGaps(page)
@@ -517,13 +522,18 @@ function WorkRows({
     )
       childTasks.add(child.taskId)
   }
-  let adjacentTools = false
+  let adjacentWork = false
   let adjacentChildren = false
   for (const item of rows) {
     // A subagent's own work is read by the child, in the Subagents tab (GEN-308); a child never
     // lists itself, so a malformed self-reference cannot loop.
     if (item.childItemId !== owner.childItemId || item.id === owner.childItemId) continue
-    if (gaps.has(item.id)) adjacentTools = adjacentChildren = false
+    if (gaps.has(item.id)) adjacentWork = adjacentChildren = false
+    if (
+      item.kind === 'reasoning' &&
+      (detail.reasoning === 'hidden' || (item.completed && item.text.complete && !item.text.preview.trim()))
+    )
+      continue
     // The child's line stands for the `delegate` call that started it, so children delegated one
     // after another still share one header.
     const delegated = delegatedTaskOf(item)
@@ -538,7 +548,7 @@ function WorkRows({
       if (adjacentChildren) groups.at(-1)!.push(item)
       else groups.push([item])
       adjacentChildren = true
-      adjacentTools = false
+      adjacentWork = false
       continue
     }
     adjacentChildren = false
@@ -549,19 +559,19 @@ function WorkRows({
         ((item.kind === 'notice' && !isSteerItem(item) && !pushedResult(item)) || item.kind === 'plan')) ||
       (owner.finalId !== undefined && item.id === owner.finalId)
     ) {
-      adjacentTools = false
+      adjacentWork = false
       continue
     }
-    const tool = isOrdinaryTool(item)
-    if (tool && adjacentTools) groups.at(-1)!.push(item)
+    const inRun = partOfRun(item)
+    if (inRun && adjacentWork) groups.at(-1)!.push(item)
     else groups.push([item])
-    adjacentTools = tool
+    adjacentWork = inRun
   }
   const claimed = new Set<string>()
   const identified = groups.map((items) => {
     const first = items[0]!,
       last = items.at(-1)!
-    const tools = items.every(isOrdinaryTool)
+    const tools = items.every(partOfRun) && (items.length > 1 || first.kind !== 'reasoning')
     const prior = tools
       ? previous.current.find(
           (range) => !claimed.has(range.key) && range.first <= last.position && range.last >= first.position
@@ -603,32 +613,43 @@ function WorkRows({
           )}
         </HistoryEntry>
       )
-    const calls = group.items.map((item) => callHeader(item, active))
+    const calls = group.items.filter(groupedTool).map((item) => callHeader(item, active))
+    const hasThoughts = calls.length < group.items.length
     const live = calls.some((call) => call.status === 'running')
+    const last = group.items.at(-1)!
+    const separateLast =
+      live && last.work?.status === 'running' && (hasThoughts || calls.some((call) => call.status !== 'running'))
+    const renderItem = (item: HistoryItem, expanded: boolean) => {
+      if (item.kind === 'reasoning')
+        return expanded ? (
+          <HistoryEntry key={item.id} id={item.id}>
+            <LiveItem history={history} page={page} item={item} active={active} />
+          </HistoryEntry>
+        ) : null
+      return (
+        <div
+          key={item.id}
+          data-history-entry={expanded ? item.id : undefined}
+          data-item-id={item.id}
+          data-work-status={callHeader(item, active).status}
+        >
+          {expanded && (
+            <LiveTool history={history} page={page} item={item} active={active} checkedItems={checkedItems.current} />
+          )}
+        </div>
+      )
+    }
     return (
       <ToolRun
         key={group.key}
         historyEntryId={first.id}
+        defaultExpanded={
+          (calls.length > 0 && detail.toolCalls === 'open') || (hasThoughts && detail.reasoning === 'open')
+        }
         run={{ calls, summary: toolRunSummary(calls, live), live }}
-        renderCalls={(expanded) =>
-          group.items.map((item) => (
-            <div
-              key={item.id}
-              data-history-entry={expanded ? item.id : undefined}
-              data-item-id={item.id}
-              data-work-status={callHeader(item, active).status}
-            >
-              {expanded ? (
-                <LiveTool
-                  history={history}
-                  page={page}
-                  item={item}
-                  active={active}
-                  checkedItems={checkedItems.current}
-                />
-              ) : null}
-            </div>
-          ))
+        currentCall={separateLast ? renderItem(last, true) : undefined}
+        renderCalls={(expanded, separateId) =>
+          group.items.map((item) => (item.id === separateId ? null : renderItem(item, expanded)))
         }
       />
     )

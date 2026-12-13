@@ -168,7 +168,7 @@ the reset reached and the current run's timer.
 ## Display
 
 - The limited Turn shows a notice where its failure notice would be: one faint
-  line with the Usage glyph in the warning tone, "Usage limit reached." and the
+  line with a clock in the warning tone, "Usage limit reached." and the
   reset, with its actions inline (owner choice on 2026-12-06 of three compared
   placements). The reset is given the reset in local time without a zone,
   as the app shows other times: the time alone today, else the short date and
@@ -184,8 +184,8 @@ the reset reached and the current run's timer.
   An obstacle is shown in the notice.
 - A continuation Turn started automatically says so in its opening: "Resumed
   automatically after the usage limit reset."
-- The Session row shows a Limited state, "Usage limit reached", as the Usage
-  glyph in a warning tone, armed or not. In Activity a limited Session is in
+- The Session row shows a Limited state, "Usage limit reached", as a clock
+  in a warning tone, armed or not. In Activity a limited Session is in
   Needs you whether read or not, ranked with failures.
 - The held queue shows the reason "Usage limit reached".
 - Settings → General has the switch "Resume after usage limits": "Continue a

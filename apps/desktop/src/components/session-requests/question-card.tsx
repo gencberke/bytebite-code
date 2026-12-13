@@ -1,4 +1,5 @@
-import { CheckLgIcon, PencilIcon, QuestionMarkCircleIcon } from '@/components/ui/icons'
+import { ActivityMark } from '@/components/ui/activity-mark'
+import { CheckLgIcon, PencilIcon } from '@/components/ui/icons'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -125,7 +126,7 @@ export function QuestionCard({
   return (
     <RequestCardFrame
       label="Question from the agent"
-      icon={<QuestionMarkCircleIcon aria-hidden="true" className="size-4" />}
+      icon={<ActivityMark state="needs-answer" />}
       title={question.prompt}
       onCancel={onCancel}
       onKeyDown={onKeyDown}

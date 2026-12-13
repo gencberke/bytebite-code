@@ -14,13 +14,14 @@ export type ChildWorkVisualState = 'running' | 'waiting' | 'done' | 'failed'
 
 /**
  * The badge on a child's mark: the visual state, except that only a completed child is green; a
- * stopped, unreported or lost child reads "done" beside a neutral dot (owner, 2026-12-06).
+ * stopped, unreported or lost child reads "done" beside a neutral ring (owner, 2026-12-06).
  */
-export type ChildWorkBadge = 'running' | 'waiting' | 'done' | 'neutral' | 'failed'
+export type ChildWorkBadge = 'running' | 'background' | 'needs-answer' | 'needs-approval' | 'done' | 'neutral' | 'failed'
 
-export function childWorkBadge(state: ChildWorkState): ChildWorkBadge {
-  const visual = childWorkVisualState(state)
-  return visual === 'done' && state !== 'completed' ? 'neutral' : visual
+export function childWorkBadge({ state, waitingFor, background }: ChildWorkView): ChildWorkBadge {
+  if (state === 'waiting') return waitingFor === 'answer' ? 'needs-answer' : 'needs-approval'
+  if (state === 'running') return background ? 'background' : 'running'
+  return state === 'completed' ? 'done' : state === 'failed' ? 'failed' : 'neutral'
 }
 
 export function childWorkVisualState(state: ChildWorkState): ChildWorkVisualState {

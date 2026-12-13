@@ -528,6 +528,83 @@ test('a command target lets the run open without reading the folded command', as
   }
 })
 
+test('Thinking and tool activity fold together up to a reply and keep live work and failures visible', async () => {
+  const thought = (position: number, completed = true): HistoryItem => ({
+    ...item(position),
+    kind: 'reasoning',
+    completed,
+    text: text(`thought-${position}`, `Inspect result ${position}.`),
+    work: null
+  })
+  const failed = item(7)
+  failed.work!.status = 'failed'
+  const workItems: HistoryItem[] = [
+    thought(1),
+    item(2),
+    thought(3),
+    item(4),
+    { ...item(5), kind: 'assistantMessage', text: text('update', 'Checking results.'), work: null },
+    thought(6),
+    failed,
+    thought(8, false)
+  ]
+  const turn = await openTurn({ total: 9, workItems })
+  try {
+    assert.equal(turn.headers().length, 2)
+    assert.match(turn.headers()[0]!.textContent, /Ran 2 commands/)
+    assert.match(turn.container.textContent, /Checking results.*failed.*Thinking/)
+    assert.equal(turn.container.querySelectorAll('[data-slot="reasoning-row"]').length, 1)
+    await turn.expand()
+    const group = turn.container.querySelector('[data-slot="tool-run"]')!
+    assert.match(group.textContent!, /Thinking.*history part 0001.*Thinking.*history part 0003/)
+    await turn.click(group.querySelector<HTMLButtonElement>('[data-slot="reasoning-row"] button')!)
+    assert.match(group.textContent!, /Inspect result 1/)
+    assert.doesNotMatch(group.textContent!, /Inspect result 3/)
+  } finally {
+    await turn.close()
+  }
+})
+
+test('the first command after Thinking opens independently from the thought', async () => {
+  const running = item(2)
+  running.work!.status = 'running'
+  running.completed = false
+  const thought: HistoryItem = { ...item(1), kind: 'reasoning', text: text('thought', 'Read status.'), work: null }
+  const turn = await openTurn({ total: 3, workItems: [thought, running] })
+  try {
+    assert.equal(turn.headers()[0]?.textContent, 'Thinking')
+    const command = turn.container.querySelector<HTMLButtonElement>('[data-work-status="running"] button')
+    assert.ok(command)
+    await turn.click(command)
+    assert.match(turn.container.textContent, /history part 0001/)
+    assert.doesNotMatch(turn.container.textContent, /Read status/)
+    await turn.expand()
+    assert.equal(command.getAttribute('aria-expanded'), 'true')
+  } finally {
+    await turn.close()
+  }
+})
+
+test('the running command stays visible below the earlier activity when that history opens', async () => {
+  const running = item(3)
+  running.work!.status = 'running'
+  running.completed = false
+  const turn = await openTurn({ total: 4, workItems: [item(1), item(2), running] })
+  try {
+    const current = () => turn.container.querySelector<HTMLButtonElement>('[data-work-status="running"] button')!
+    assert.match(current().textContent, /Running.*history part 0002/)
+    await turn.click(current())
+    const detail = current()
+    assert.equal(detail.getAttribute('aria-expanded'), 'true')
+    await turn.expand()
+    assert.equal(current(), detail)
+    assert.equal(current().getAttribute('aria-expanded'), 'true')
+    assert.match(turn.container.textContent, /history part 0000.*history part 0001.*Running.*history part 0002/)
+  } finally {
+    await turn.close()
+  }
+})
+
 test('saved blank reasoning has no disclosure and readable reasoning still opens', async () => {
   const reasoning = ['', '  \n\t', 'Compare the results.'].map((body, index): HistoryItem => ({
     ...item(index + 1),
@@ -564,9 +641,9 @@ test('a new command in a folded live run keeps the transcript still while its hi
   })
   const workItems = Array.from({ length: 15 }, (_, index): HistoryItem => ({
     ...item(index + 1),
-    kind: 'reasoning',
+    kind: 'assistantMessage',
     work: null,
-    text: text(`thought-${index}`, 'Inspect the result.')
+    text: text(`message-${index}`, 'Inspecting the result.')
   }))
   const turn = await openTurn({ total: workItems.length + 2, workItems, newerGate })
   try {

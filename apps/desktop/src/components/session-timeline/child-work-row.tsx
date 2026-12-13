@@ -2,7 +2,7 @@ import { ChevronRightMdIcon, RobotIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
-import { WorkingRing } from '@/components/ui/spinner'
+import { ActivityMark } from '@/components/ui/activity-mark'
 import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
 import type { ChildWorkView } from './child-work-view'
@@ -45,7 +45,7 @@ const STACKED_MARKS = 5
  * The leading subagent icon (GEN-308): the provider's monochrome harness mark (RobotIcon where
  * there is none) with a small state badge at its bottom-right corner, cut out of the mark so it
  * reads on any surface. Completed is green; a child that stopped, ended unreported or was lost
- * has a neutral dot (owner, 2026-12-06).
+ * has a neutral ring (owner, 2026-12-06).
  */
 export function ChildWorkMark({
   state,
@@ -66,20 +66,10 @@ export function ChildWorkMark({
       <span className={cn('flex size-4 items-center justify-center', state && 'badge-cutout')}>
         {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
       </span>
-      {state === 'running' ? (
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center">
-          <WorkingRing className="size-2 text-agent-working" />
-        </span>
-      ) : state ? (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'absolute -right-px -bottom-px size-1.5 rounded-full',
-            state === 'waiting' && 'bg-agent-question',
-            state === 'failed' && 'bg-destructive',
-            state === 'done' && 'bg-status-success',
-            state === 'neutral' && 'bg-muted-foreground'
-          )}
+      {state ? (
+        <ActivityMark
+          state={state === 'neutral' ? 'pending' : state === 'running' ? 'working' : state}
+          className="absolute -right-0.5 -bottom-0.5 size-2.5"
         />
       ) : null}
     </span>
@@ -263,7 +253,7 @@ export function ChildWorkRow({
         )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
-          <ChildWorkMark state={childWorkBadge(child.state)} providerMark={providerMark} />
+          <ChildWorkMark state={childWorkBadge(child)} providerMark={providerMark} />
           <ChildWorkLabel child={child} inGroup={inGroup} />
         </span>
         {child.state === 'running' && child.progress && !child.stop ? (
@@ -294,9 +284,13 @@ export type ChildWorkGroupItem = {
   elapsed?: ReactNode
 }
 
-function groupBadge(children: Pick<ChildWorkView, 'state'>[]): ChildWorkBadge {
-  if (children.some((child) => child.state === 'waiting')) return 'waiting'
-  if (children.some((child) => child.state === 'running')) return 'running'
+function groupBadge(children: ChildWorkView[]): ChildWorkBadge {
+  const waiting =
+    children.find((child) => child.state === 'waiting' && child.waitingFor === 'approval') ??
+    children.find((child) => child.state === 'waiting')
+  if (waiting) return childWorkBadge(waiting)
+  if (children.some((child) => child.state === 'running' && !child.background)) return 'running'
+  if (children.some((child) => child.state === 'running')) return 'background'
   if (children.some((child) => child.state === 'failed')) return 'failed'
   return children.every((child) => child.state === 'completed') ? 'done' : 'neutral'
 }
@@ -421,7 +415,7 @@ export function ChildWorkEndLine({
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={neutral ? undefined : childWorkBadge(child.state)} providerMark={providerMark} />
+        <ChildWorkMark state={neutral ? undefined : childWorkBadge(child)} providerMark={providerMark} />
         {/* A long title truncates; how the child ended stays in sight. */}
         <span className="flex min-w-0 flex-1 items-baseline">
           {kind ? <span className="shrink-0 whitespace-pre">{`${kind} `}</span> : null}

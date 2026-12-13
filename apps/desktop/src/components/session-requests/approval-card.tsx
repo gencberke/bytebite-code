@@ -1,8 +1,9 @@
-import { ChevronRightMdIcon, ShieldKeyIcon } from '@/components/ui/icons'
+import { ActivityMark } from '@/components/ui/activity-mark'
+import { ChevronRightMdIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { RequestCardFrame } from './request-card-frame'
 import type { ApprovalRequestView } from './request-view'
@@ -25,7 +26,7 @@ export function ApprovalCard({ request, submittingOptionId, defaultDetailsOpen =
   return (
     <RequestCardFrame
       label="Approval request"
-      icon={<ShieldKeyIcon aria-hidden="true" className="size-4" />}
+      icon={<ActivityMark state="needs-approval" />}
       title={request.title}
       busy={busy}
     >
@@ -96,7 +97,7 @@ export function ApprovalCard({ request, submittingOptionId, defaultDetailsOpen =
               disabled={busy}
               onClick={() => onChoose?.(option.id)}
             >
-              {sending && <Spinner />}
+              {sending && <PendingIcon />}
               {option.label}
             </Button>
           )

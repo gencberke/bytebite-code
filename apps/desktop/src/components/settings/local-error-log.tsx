@@ -1,6 +1,6 @@
 import { ExclamationMarkCircleIcon, FileDocumentIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import {
   Dialog,
   DialogContent,
@@ -46,7 +46,7 @@ export function LocalErrorLog({
         </DialogHeader>
         {view.status === 'loading' ? (
           <p role="status" className="flex items-center gap-2 text-row text-muted-foreground">
-            <Spinner />
+            <PendingIcon />
             Reading log…
           </p>
         ) : view.status === 'error' ? (

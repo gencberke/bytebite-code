@@ -1,9 +1,11 @@
-import { PencilIcon, SearchIcon, TerminalIcon, ToolsIcon } from '@/components/ui/icons'
+import { BrainIcon, PencilIcon, SearchIcon, TerminalIcon, ToolsIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { DisclosureRow } from './disclosure-row'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ToolCallKind, ToolRunView } from './timeline-view'
+import { reasoningLabel } from './turn-wording'
+import { toolRunSummary } from './tool-call-wording'
 import { ToolLine, toolKindIcon } from './tool-line'
 
 const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
@@ -13,6 +15,7 @@ const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
  * files is an edit, one that only explored files is a search, otherwise commands or general tools.
  */
 function runIcon(kinds: Set<ToolCallKind>) {
+  if (!kinds.size) return BrainIcon
   if (kinds.size === 1) return toolKindIcon[[...kinds][0]!]
   if (kinds.has('edit') || kinds.has('create')) return PencilIcon
   if (kinds.has('read') || kinds.has('search') || kinds.has('list')) return SearchIcon
@@ -20,27 +23,41 @@ function runIcon(kinds: Set<ToolCallKind>) {
   return ToolsIcon
 }
 
-/** Consecutive tool calls under one header sentence, folded or open as the detail setting says (X20). */
+/** Tools and interleaved thoughts under one header sentence, folded or open as the detail setting says (X20). */
 export function ToolRun({
   run,
   defaultExpanded,
   renderCalls,
+  currentCall,
   historyEntryId
 }: {
   run: ToolRunView
   defaultExpanded?: boolean
   /** Renders the calls itself, given whether the run is open; the run keeps the indented column. */
-  renderCalls?: (expanded: boolean) => ReactNode
+  renderCalls?: (expanded: boolean, separateId?: string) => ReactNode
+  /** A trailing running tool to keep below the disclosure when earlier work exists. */
+  currentCall?: ReactNode
   /** A paging marker belongs to the header, never the whole expanded run. */
   historyEntryId?: string
 }) {
   const level = useTimelineDetail().toolCalls
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
-  const failed = run.calls.filter((call) => call.status === 'failed').length
-  const interrupted = run.calls.filter((call) => call.status === 'interrupted').length
-  const declined = run.calls.filter((call) => call.status === 'declined').length
-  const Icon = runIcon(new Set(run.calls.map((call) => call.kind)))
-  const running = run.live && run.calls.findLast((call) => call.status === 'running')
+  // Keep a trailing live call mounted across toggles. A parallel command followed by a
+  // finished call stays in chronological order, with its target on the folded header.
+  const last = run.calls.at(-1)
+  const separate =
+    run.live &&
+    last?.status === 'running' &&
+    (renderCalls ? currentCall : run.calls.some((call) => call.status !== 'running'))
+      ? last
+      : undefined
+  const calls = separate ? run.calls.slice(0, -1) : run.calls
+  const running = run.live && calls.findLast((call) => call.status === 'running')
+  const summary = !calls.length ? reasoningLabel : separate ? toolRunSummary(calls, !!running) : run.summary
+  const failed = calls.filter((call) => call.status === 'failed').length
+  const interrupted = calls.filter((call) => call.status === 'interrupted').length
+  const declined = calls.filter((call) => call.status === 'declined').length
+  const Icon = runIcon(new Set(calls.map((call) => call.kind)))
 
   return (
     <div data-slot="tool-run" className="flex flex-col">
@@ -57,8 +74,8 @@ export function ToolRun({
             ) : undefined
           }
         >
-          <span data-slot="tool-run-summary" className={cn('truncate', run.live && 'text-chat-foreground')}>
-            {run.summary}
+          <span data-slot="tool-run-summary" className={cn('truncate', running && 'text-chat-foreground')}>
+            {summary}
           </span>
           {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
           {interrupted > 0 && <span className="shrink-0 text-xs">· {interrupted} interrupted</span>}
@@ -67,16 +84,17 @@ export function ToolRun({
       {declined > 0 && <span className="text-xs text-chat-foreground-faint">{declined} declined</span>}
       {renderCalls ? (
         // Rendered folded too: a screen keeps per-call state subscriptions alive under the fold.
-        <div className={expanded ? callsClass : undefined}>{renderCalls(expanded)}</div>
+        <div className={expanded ? callsClass : undefined}>{renderCalls(expanded, separate?.id)}</div>
       ) : (
         expanded && (
           <div className={callsClass}>
-            {run.calls.map((call) => (
+            {calls.map((call) => (
               <ToolLine key={call.id} call={call} />
             ))}
           </div>
         )
       )}
+      {separate ? (currentCall ?? <ToolLine key={separate.id} call={separate} />) : null}
     </div>
   )
 }

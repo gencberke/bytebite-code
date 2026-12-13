@@ -72,7 +72,7 @@ records the original implementation plan.
 
 1. Opening a long Session shows its latest 2–3 Turns; start with three.
 2. Scrolling to the top of the loaded conversation requests the preceding Turn.
-   A small spinner and/or short loading message appears at that top edge only.
+   A short loading message with a still clock appears at that top edge only.
 3. The older Turn is prepended in ordinary conversation order. Preserve the
    current visible message and its viewport offset; do not reset the conversation
    or jump to the bottom. Continuing upward repeats the same interaction.

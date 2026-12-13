@@ -95,9 +95,11 @@ export async function appearanceSettings(app) {
   await app.send('Keep working while I change the motion setting')
   await app.partial()
   const ring = browser.$('[data-slot="session-state-icon"] [data-slot="working-ring"]')
-  const workingLabel = browser.$('[data-slot="turn-line"] .text-breathe')
+  const workingLabel = browser.$('[data-slot="turn-line"] > span')
+  const dot = browser.$('[data-slot="session-tab"][data-current] [data-activity="working"] path:first-child')
   await ring.waitForExist()
-  assert.notEqual((await ring.$('circle').getCSSProperty('stroke-dasharray')).value, 'none')
+  assert.equal(await browser.$('[data-slot="turn-line"] svg').isExisting(), false, 'working time is text alone')
+  assert.equal((await dot.getCSSProperty('animation-name')).value, 'none')
   assert.equal((await ring.getCSSProperty('animation-name')).value, 'none')
   assert.equal((await workingLabel.getCSSProperty('animation-name')).value, 'none')
   const systemReduced = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -105,11 +107,13 @@ export async function appearanceSettings(app) {
   await openAppearance()
   await chooseMotion('System', null)
   await closeSettings()
-  assert.equal((await workingLabel.getCSSProperty('animation-name')).value === 'none', systemReduced)
+  assert.equal((await dot.getCSSProperty('animation-name')).value === 'none', systemReduced)
   await openAppearance()
   await chooseMotion('Full', 'full')
   await closeSettings()
-  assert.notEqual((await workingLabel.getCSSProperty('animation-name')).value, 'none')
+  assert.equal((await workingLabel.getCSSProperty('animation-name')).value, 'none')
+  assert.equal((await dot.getCSSProperty('animation-name')).value, 'work-arrival')
+  assert.equal((await dot.getCSSProperty('animation-iteration-count')).value, 1)
   assert.equal((await ring.getCSSProperty('animation-name')).value, 'none')
   // A working Turn has no closing ring line (owner, 2026-11-27); the sidebar keeps the ring.
   await browser.$('[data-slot="session-state-icon"]').saveScreenshot(join(app.output, 'app-working-ring.png'))
@@ -156,6 +160,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the elapsed-time label; the dashed working ring stays still, and Reduced persists across restart. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the one-shot working dot. The time and sidebar stay still, and Reduced persists across restart. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

@@ -170,7 +170,7 @@ fn paging_file(workspace: &std::path::Path, revision: u32) -> Value {
     json!({"id":"paging-change","type":"fileChange","status":"completed","changes":changes})
 }
 
-async fn titled_work(workspace: &std::path::Path, thread: &str, turn: &str) {
+async fn titled_work(dir: &std::path::Path, workspace: &std::path::Path, thread: &str, turn: &str) {
     let item = |item: &Value| json!({"threadId":thread,"turnId":turn,"item":item});
     let reasoning =
         |id, summary| json!({"id":id,"type":"reasoning","summary":summary,"content":[]});
@@ -209,6 +209,11 @@ async fn titled_work(workspace: &std::path::Path, thread: &str, turn: &str) {
         })),
     )
     .await;
+    if dir.join("hold-activity").exists() {
+        while !dir.join("finish-first").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
     notify(
         "item/completed",
         item(&json!({
@@ -216,6 +221,45 @@ async fn titled_work(workspace: &std::path::Path, thread: &str, turn: &str) {
         })),
     )
     .await;
+    // The native case inspects the compact live group before the Turn folds.
+    if dir.join("hold-activity").exists() {
+        notify(
+            "item/completed",
+            item(&reasoning("review", json!(["Review the command."]))),
+        )
+        .await;
+        notify(
+            "item/started",
+            item(&json!({
+                "id":"verify","type":"commandExecution","command":"git status","cwd":workspace,
+                "status":"inProgress","commandActions":[{"type":"unknown","command":"git status"}]
+            })),
+        )
+        .await;
+        while !dir.join("finish-command").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        notify(
+            "item/completed",
+            item(&json!({
+                "id":"verify","type":"commandExecution","status":"completed","exitCode":0
+            })),
+        )
+        .await;
+        let thought = reasoning("latest", json!([]));
+        notify("item/started", item(&thought)).await;
+        notify(
+            "item/reasoning/summaryTextDelta",
+            json!({
+                "threadId":thread,"turnId":turn,"itemId":"latest","delta":"Check the files."
+            }),
+        )
+        .await;
+        while !dir.join("finish-activity").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        notify("item/completed", item(&thought)).await;
+    }
     notify("item/completed", item(&json!({
         "id":"created","type":"fileChange","status":"completed",
         "changes":[{"path":workspace.join("docs/notes.md"),"kind":{"type":"add"},"diff":"notes\n"}]
@@ -1070,7 +1114,7 @@ async fn main() {
                             continue;
                         }
                         if scenario == "titled-work" {
-                            titled_work(&thread_state.workspace, thread, turn).await;
+                            titled_work(&dir, &thread_state.workspace, thread, turn).await;
                             thread_state.active = false;
                             continue;
                         }

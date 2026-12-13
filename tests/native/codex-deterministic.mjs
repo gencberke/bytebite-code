@@ -187,7 +187,40 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   })
   await scenario('C1-titled-work', 'titled-work', async (app) => {
     await app.setup()
+    await app.gate('hold-activity')
     await app.send()
+    const { browser } = app
+    const run = '[data-slot="tool-run"]'
+    const thoughts = '[data-slot="reasoning-row"]'
+    const liveSelector = `${run} [data-work-status="running"] [data-slot="tool-line"]`
+    await browser.$(liveSelector).waitForDisplayed()
+    assert.match(await browser.$(liveSelector).getText(), /Running\s*scripts\/check\.mjs/)
+    assert.equal(await browser.$(`${run} > span > button`).getText(), 'Thinking')
+    await app.gate('finish-first')
+    await until(async () => (await browser.$(run).getText()).includes('git status'), 'second command running')
+    const live = browser.$(liveSelector)
+    assert.match(await live.getText(), /Running\s*git status/)
+    assert.equal(await browser.$('[data-slot="turn-line"] svg').isExisting(), false)
+    await app.appearance('current-tool')
+    const toggle = browser.$(`${run} > span > button`)
+    await toggle.click()
+    assert.ok(await live.isDisplayed())
+    assert.match(await browser.$(run).getText(), /scripts\/check.mjs[\s\S]*Running\s*git status/)
+    await toggle.click()
+    await app.gate('finish-command')
+    await until(
+      async () => (await browser.$('[data-slot="turn-work"]').getText()).includes('Ran 2 commands'),
+      'two commands in one disclosure'
+    )
+    await until(async () => (await browser.$(thoughts).getText()) === 'Thinking', 'latest thought')
+    assert.equal((await browser.$$(run)).length, 1)
+    assert.equal((await browser.$$(thoughts)).length, 1)
+    assert.equal(await browser.$(`${run} > span > button`).getAttribute('aria-expanded'), 'false')
+    await app.appearance('compact')
+    await browser.$(`${run} > span > button`).click()
+    await until(async () => (await browser.$$(`${run} ${thoughts}`)).length === 3, 'earlier thoughts expanded')
+    await app.appearance('expanded')
+    await app.gate('finish-activity')
     await app.terminal('completed')
     const command = app.browser.$('[data-slot="tool-run"]').$('[data-slot="tool-line"]').$('button')
     assert.match(await command.getText(), /^Ran\s*scripts\/check\.mjs$/)
@@ -198,16 +231,31 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'full command visible in detail'
     )
     const rows = await app.browser.$$('[data-slot="reasoning-row"]')
-    assert.equal(rows.length, 2)
+    assert.equal(rows.length, 4)
     const paragraphs = []
     for (const row of rows) {
       await row.$('button').click()
       paragraphs.push(await row.$('p').getText())
     }
-    assert.deepEqual(paragraphs, ['Compare the results.', 'Check the output.'])
+    assert.deepEqual(paragraphs, [
+      'Compare the results.',
+      'Check the output.',
+      'Review the command.',
+      'Check the files.'
+    ])
     await app.capture('work-details')
+    const origin = await browser.getUrl()
+    for (const state of ['compactActivity', 'expandedActivity', 'runningActivity']) {
+      await browser.url(
+        new URL(`/fixtures.html?file=components/session-timeline/tool-run&state=${state}&bare=1`, origin).href
+      )
+      await browser.$('[data-fixture-root]').waitForExist()
+      await app.appearance('fixture-' + state)
+    }
+    await browser.url(origin)
+    await browser.$('[data-engine-ready="true"]').waitForExist()
     app.result.assertions.push(
-      'Command detail retained the full shell line. Only the two nonempty reasoning rows appeared.'
+      'Command detail retained the full shell line. One live group kept the latest thought visible and restored four readable thoughts on expansion.'
     )
   })
   await scenario('C1-send-retry', 'ordinary', composerRetry)

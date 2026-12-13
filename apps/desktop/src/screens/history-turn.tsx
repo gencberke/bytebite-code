@@ -165,6 +165,7 @@ export function HistoryTurn({
           }
           bar={{
             status,
+            limited: !!limit,
             duration,
             model: model.text === undefined ? undefined : modelLabel(model.text),
             tokensLabel,

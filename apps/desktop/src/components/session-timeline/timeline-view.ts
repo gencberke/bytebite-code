@@ -30,7 +30,7 @@ export type AssistantMessageView = {
 
 export type ReasoningView = {
   text: string
-  /** "Thought for 12s", or "Thought" when the duration is unknown. */
+  /** The Thinking disclosure label. */
   label: string
 }
 
@@ -64,6 +64,7 @@ export type ToolRunView = {
 
 export type TurnBarView = {
   status: 'working' | 'stopping' | 'completed' | 'interrupted' | 'failed'
+  limited?: boolean
   /** A preformatted duration, such as "12s" or "1m 2s". */
   durationLabel?: string
   /** Timestamp-based duration. A Turn without a recorded end can show a live elapsed time. */

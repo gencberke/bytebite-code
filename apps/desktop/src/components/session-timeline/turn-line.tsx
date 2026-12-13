@@ -1,3 +1,4 @@
+import { ActivityMark } from '@/components/ui/activity-mark'
 import { ChevronRightMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -27,7 +28,7 @@ type TurnLineProps = {
 /**
  * The line that heads a Turn under the user's message: "Worked for 22s · GPT-6.2 · 18k tokens"
  * at the reply's left edge, quiet and without rules, so the answer leads (D-62). A live line
- * breathes and does not fold; a settled one is a disclosure whose text and chevron answer the
+ * keeps its time still and does not fold; a settled one is a disclosure whose text and chevron answer the
  * pointer. A failed Turn says so in the destructive step.
  */
 export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
@@ -45,13 +46,21 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
   const text = parts.join(' · ')
   const className = cn(
     'flex min-h-control-md min-w-0 items-center gap-1 px-1 text-sm tabular-nums',
-    bar.status === 'failed' ? 'text-destructive' : 'text-chat-foreground-faint'
+    bar.status === 'failed' && !bar.limited ? 'text-destructive' : 'text-chat-foreground-faint'
   )
+
+  const mark =
+    bar.status === 'failed' ? (
+      <ActivityMark state={bar.limited ? 'limited' : 'failed'} />
+    ) : bar.status === 'completed' ? (
+      <ActivityMark state="done" />
+    ) : null
 
   if (live || !onToggle) {
     return (
-      <div data-slot="turn-line" className={className}>
-        <span className={cn('min-w-0 truncate', live && durationLabel && 'text-breathe')}>{text}</span>
+      <div data-slot="turn-line" className={cn(className, 'w-full justify-start text-left')}>
+        {mark}
+        <span className="min-w-0 truncate">{text}</span>
       </div>
     )
   }
@@ -64,6 +73,7 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
       onClick={onToggle}
       className={cn(className, 'w-auto max-w-full self-start hover:text-chat-foreground')}
     >
+      {mark}
       <span className="min-w-0 truncate">{text}</span>
       <ChevronRightMdIcon
         aria-hidden="true"

@@ -30,7 +30,7 @@ export async function externalToolActivity(app, shot) {
     'release notes'
   ])
     assert.ok(active.includes(input), `running tool shows ${input}`)
-  assert.equal(await browser.$$(`${run} [aria-label="Running"]`).length, 3)
+  assert.equal(await browser.$$(`${run} [data-slot="tool-line"][aria-busy="true"]`).length, 3)
   await shot(app, 'external-tools-running')
   await app.gate('finish-external-tools')
   await app.terminal('completed', { expand: false })

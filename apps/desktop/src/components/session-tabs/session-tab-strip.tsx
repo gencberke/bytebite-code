@@ -90,7 +90,7 @@ export function SessionTabStrip({
               'group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control',
               // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
               current
-                ? 'bg-sidebar-row-current text-sidebar-foreground'
+                ? 'bg-sidebar-row-current text-sidebar-foreground work-arrival'
                 : 'can-hover:hover:bg-sidebar-row-hover has-data-[state=open]:bg-sidebar-row-hover'
             )}
           >

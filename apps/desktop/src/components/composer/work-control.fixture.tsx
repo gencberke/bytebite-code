@@ -99,7 +99,7 @@ export const queueUnavailable = defineFixture({
     </ChatFrame>
   )
 })
-// GEN-285: Stop was clicked and the engine has not reported it yet. Stop shows the spinner and takes
+// GEN-285: Stop was clicked and the engine has not reported it yet. Stop shows the wait mark and takes
 // no second click; the draft stays.
 export const stopRequested = defineFixture({
   render: () => (

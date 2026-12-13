@@ -307,7 +307,7 @@
     0 0 0 1px rgb(0 0 0 / 0.02), 0 2px 6px -1px rgb(0 0 0 / 0.06), 0 14px 36px -6px rgb(0 0 0 / 0.16);
   --ai-action-accent: var(--color-violet-500);
   --agent-question: var(--color-orange-600);
-  /* Darker than yellow-500 so the working spinner keeps 3:1 on light surfaces. */
+  /* Darker than yellow-500 so the working mark keeps 3:1 on light surfaces. */
   --agent-working: color-mix(in oklch, var(--color-yellow-600) 60%, var(--color-yellow-700));
   --agent-question-text: var(--color-orange-700);
   /*
@@ -802,46 +802,20 @@
   }
 }
 
-/*
- * Work in progress moves at a low rate, in steps, and nothing moves at rest (GEN-264). A
- * continuous loop asks WebKit for a new frame 60 times a second for as long as it is drawn;
- * a stepped one changes only at its steps. Only opacity and transform move: a light crossing
- * the text repainted every frame and cost a quarter of a core in the transparent window
- * (GEN-193). With reduced motion both stand still.
- *
- * `text-breathe` is the live text of a working Turn ("Working for 12s"), the Turn's one working
- * sign (GEN-282): it dims and returns in four steps over two seconds, about two changes a second.
- */
-@utility text-breathe {
+/* Only the inner dot of the active tab signals arrival. No animation on the clock,
+ * background tasks or sidebar. The first path of RecordIcon is its solid center. */
+@utility work-arrival {
   @variant motion-safe {
-    animation: text-breathe 2s step-end infinite;
+    & [data-activity='working'] > path:first-child {
+      transform-origin: center;
+      animation: work-arrival 420ms ease-in-out 1;
+    }
   }
 }
 
-@keyframes text-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  25%,
-  75% {
-    opacity: 0.8;
-  }
+@keyframes work-arrival {
   50% {
-    opacity: 0.6;
-  }
-}
-
-/* `Spinner` turns in eight steps a second. */
-@utility spin-stepped {
-  @variant motion-safe {
-    animation: spin-stepped 1s steps(8, end) infinite;
-  }
-}
-
-@keyframes spin-stepped {
-  to {
-    transform: rotate(360deg);
+    transform: scale(0.58);
   }
 }
 

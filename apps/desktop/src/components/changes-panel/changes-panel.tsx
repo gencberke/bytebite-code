@@ -3,7 +3,7 @@ import { Fragment, useState, type ReactNode } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { ChangedFileSection } from './changed-file-section'
 import type { ChangedFileView, ChangesState } from './changes-view'
 import { changeLayerHeadings } from './changes-wording'
@@ -77,7 +77,7 @@ export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branc
         <ScrollViewContext.Provider value={scrollView}>
           {state.kind === 'loading' ? (
             <PanelMessage>
-              <Spinner />
+              <PendingIcon />
               Loading changes
             </PanelMessage>
           ) : state.kind === 'error' || state.kind === 'unavailable' ? (
@@ -159,7 +159,7 @@ function PanelMessage({ children }: { children: ReactNode }) {
 export function ChangesRefreshButton({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) {
   return (
     <PanelIconButton size="sm" label="Refresh changes" busy={refreshing} onClick={() => !refreshing && onRefresh()}>
-      {refreshing ? <Spinner /> : <ArrowRotateCwIcon />}
+      {refreshing ? <PendingIcon /> : <ArrowRotateCwIcon />}
     </PanelIconButton>
   )
 }

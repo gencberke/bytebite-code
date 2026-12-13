@@ -340,11 +340,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   provider's full-size monochrome harness mark (`ProviderMark`) on the leading
   side (`RobotIcon` only where a provider has no mark), with a small state
   badge at the bottom-right corner, cut out of the mark (`badge-cutout`) so it
-  reads on translucent surfaces: stationary dashed `WorkingRing` while running
-  (low-power, no spinning animation), orange dot (`agent-question`) while
-  waiting, green dot (`status-success`) when completed, a neutral dot when it
-  stopped, ended unreported or was lost (its label stays `done`), and red dot
-  (`destructive`) on failure. The trailing side shows the 4-state label (`running`,
+  reads on translucent surfaces. Use the Session rings for running, background,
+  approval, answer, completed and failed states. A neutral empty ring identifies
+  a child that stopped, ended unreported or was lost (its label stays `done`). The trailing side shows the 4-state label (`running`,
   `awaiting approval` / `awaiting answer`, `done`, `failed`) beside the
   elapsed duration.
 

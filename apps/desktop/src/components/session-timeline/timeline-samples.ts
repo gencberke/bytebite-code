@@ -26,7 +26,7 @@ export const longPrompt: UserMessageView = {
 }
 
 export const reasoning: ReasoningView = {
-  label: 'Thought for 12s',
+  label: 'Thinking',
   text: 'The user wants three steps in order. `ls /nope` will fail, which is expected; I should report it rather than retry. Then `git log -3` and a read of README.md.'
 }
 

@@ -1,6 +1,6 @@
 import { ArrowRotateCwIcon, ChevronDownUpIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 
 export function FilesActions({
   refreshing,
@@ -23,7 +23,7 @@ export function FilesActions({
         onClick={() => !refreshing && refresh()}
         className="text-muted-foreground"
       >
-        {refreshing ? <Spinner /> : <ArrowRotateCwIcon />}
+        {refreshing ? <PendingIcon /> : <ArrowRotateCwIcon />}
       </IconButton>
       <IconButton
         size="sm"

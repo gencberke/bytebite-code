@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
 import {
@@ -129,7 +129,7 @@ export function ProviderManagement({
               disabled={!checkable.length || checking || updating}
               onClick={() => checkable.forEach((instance) => onCheck(instance.id))}
             >
-              {checking ? <Spinner /> : <ArrowRotateCwIcon />}
+              {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
               {checking ? 'Checking…' : 'Check again'}
             </Button>
             {onSave ? (
@@ -235,7 +235,7 @@ export function ProviderManagement({
                   <span className="flex shrink-0 items-center gap-3 self-start">
                     <span className="flex min-h-control-sm items-center gap-1.5 text-xs text-foreground">
                       {instance.status === 'checking' ? (
-                        <Spinner className="size-3.5" />
+                        <PendingIcon className="size-3.5" />
                       ) : (
                         <StatusIcon className={cn('size-3.5', status.className)} />
                       )}
@@ -557,7 +557,7 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
     <div className="flex flex-col gap-2 text-xs">
       <p className="flex items-center gap-1.5 text-foreground">
         {update.state === 'updating' ? (
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
         ) : update.state === 'failed' ? (
           <ExclamationMarkCircleIcon className="size-3.5 text-destructive" />
         ) : update.state === 'outdated' ? (
@@ -648,7 +648,7 @@ function SignInStatus({
   return (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="flex items-center gap-1.5 text-foreground" aria-live="polite">
-        <Spinner className="size-3.5" />
+        <PendingIcon className="size-3.5" />
         Finish signing in to {provider} in your browser.
       </p>
       <span className="flex flex-wrap items-center gap-3">
@@ -735,14 +735,14 @@ export function AccountSignInDialog({
           ) : signIn?.running ? (
             <>
               <p className="flex items-center gap-2 text-foreground">
-                <Spinner className="size-4" />
+                <PendingIcon className="size-4" />
                 Finish signing in to {provider} in your browser.
               </p>
               <SignInPageLink url={signIn.url} />
             </>
           ) : (
             <p className="flex items-center gap-2 text-muted-foreground">
-              <Spinner className="size-4" />
+              <PendingIcon className="size-4" />
               {instance?.status === 'checking' ? 'Checking the account…' : 'Preparing the account…'}
             </p>
           )}

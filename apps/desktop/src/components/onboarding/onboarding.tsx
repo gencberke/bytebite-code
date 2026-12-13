@@ -15,7 +15,7 @@ import { SettingsChoice, SettingsGroup, SettingsRow } from '@/components/setting
 import type { PaletteSetting, ThemeSetting } from '@/components/settings/settings-sections'
 import type { ChoiceView } from '@/components/settings/settings-view'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { agentCanStart, onboardingSteps, type OnboardingAgentView, type OnboardingStep } from './onboarding-view'
 
@@ -229,7 +229,7 @@ function AgentsStep({
         </ul>
         <div className="flex items-center gap-3 px-4">
           <Button variant="outline" size="sm" onClick={onCheckAgain} disabled={checking}>
-            {checking ? <Spinner /> : <ArrowRotateCwIcon />}
+            {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
             Check again
           </Button>
           <p className="text-xs text-muted-foreground">
@@ -280,7 +280,7 @@ function AgentRow({
             {detail ? <span className="text-xs text-muted-foreground">{detail}</span> : null}
           </div>
           <span className={cn('flex shrink-0 items-center gap-1.5 text-xs', status.className)}>
-            {Icon ? <Icon className="size-3.5" /> : <Spinner className="size-3.5" />}
+            {Icon ? <Icon className="size-3.5" /> : <PendingIcon className="size-3.5" />}
             {status.label}
           </span>
         </div>
@@ -292,7 +292,7 @@ function AgentRow({
         ) : null}
         {onOpenSettings ? (
           <Button variant="outline" size="xs" className="w-fit" disabled={finishing} onClick={onOpenSettings}>
-            {finishing ? <Spinner /> : null}
+            {finishing ? <PendingIcon /> : null}
             Open Settings
           </Button>
         ) : null}
@@ -346,7 +346,7 @@ function BasicsStep({
           </Button>
           <Button onClick={onFinish} disabled={finishing}>
             Start using ByteBite Code
-            {finishing ? <Spinner /> : <ArrowRightIcon />}
+            {finishing ? <PendingIcon /> : <ArrowRightIcon />}
           </Button>
         </>
       }

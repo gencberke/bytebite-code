@@ -28,7 +28,7 @@ function SubagentListRow({ entry, onOpen }: { entry: SubagentListEntry; onOpen: 
       className="h-control-md w-full gap-2 rounded-none px-3 text-xs"
     >
       <ChildWorkMark
-        state={childWorkBadge(child.state)}
+        state={childWorkBadge(child)}
         providerMark={entry.providerMark}
         className="text-muted-foreground"
       />
@@ -249,7 +249,7 @@ export function ChildWorkPanel({
           {child ? (
             <>
               <ChildWorkMark
-                state={childWorkBadge(child.state)}
+                state={childWorkBadge(child)}
                 providerMark={providerMark}
                 className="text-muted-foreground"
               />

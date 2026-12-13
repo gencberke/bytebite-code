@@ -1,13 +1,14 @@
 import { useState } from 'react'
+import { ActivityMark, type ActivityState } from '@/components/ui/activity-mark'
 import { RowButton } from '@/components/ui/row-button'
-import { ChevronDownMdIcon, CheckCircleIcon, EmptyCircleIcon, RecordIcon, TasksIcon } from '@/components/ui/icons'
+import { ChevronDownMdIcon, TasksIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import type { TaskListView, TaskStatus } from './timeline-view'
 
-const statusIcon: Record<TaskStatus, { icon: typeof EmptyCircleIcon; className: string; label: string }> = {
-  pending: { icon: EmptyCircleIcon, className: 'text-chat-foreground-faint', label: 'To do' },
-  'in-progress': { icon: RecordIcon, className: 'text-agent-working', label: 'In progress' },
-  done: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Done' }
+const statusIcon: Record<TaskStatus, { state: ActivityState; label: string }> = {
+  pending: { state: 'pending', label: 'To do' },
+  'in-progress': { state: 'working', label: 'In progress' },
+  done: { state: 'done', label: 'Done' }
 }
 
 export function taskProgress(list: TaskListView) {
@@ -18,10 +19,9 @@ export function taskProgress(list: TaskListView) {
 /** One task: a status icon and its text. Done tasks fade; the current one reads strongest. */
 export function TaskRow({ task }: { task: TaskListView['tasks'][number] }) {
   const status = statusIcon[task.status]
-  const Icon = status.icon
   return (
     <li className="flex items-start gap-2">
-      <Icon aria-label={status.label} className={cn('mt-0.5 size-4 shrink-0', status.className)} />
+      <ActivityMark state={status.state} label={status.label} className="mt-0.5" />
       <span
         className={cn(
           'min-w-0 flex-1',

@@ -10,7 +10,7 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { FolderGit2Icon, WarningIcon } from '@/components/ui/icons'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
@@ -86,7 +86,7 @@ export function DeleteSessionDialog({
         {worktree === 'loading' ? (
           // As tall as the unticked checkbox and worktree name it gives way to, so nothing jumps.
           <p data-slot="worktree-removal" className="flex min-h-10 items-start gap-2 text-sm text-muted-foreground">
-            <Spinner className="mt-0.5" />
+            <PendingIcon className="mt-0.5" />
             Reading the worktree…
           </p>
         ) : view ? (

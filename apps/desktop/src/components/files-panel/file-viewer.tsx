@@ -4,14 +4,14 @@ import { FileMarkdownPreview } from './file-markdown-preview'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { deferComponent } from '@/lib/defer-component'
 import type { FileCodePosition, FileLineView, FileViewerView } from './files-view'
 
 const FileCodeView = deferComponent(
   () => import('./file-code-view').then(({ FileCodeView }) => FileCodeView),
-  <Spinner />
+  <PendingIcon />
 )
 
 type FileViewerProps = {
@@ -151,7 +151,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             </figure>
           ) : state.kind === 'loading' ? (
             <ViewerMessage>
-              <Spinner />
+              <PendingIcon />
               Loading file
             </ViewerMessage>
           ) : state.kind === 'deleted' ? (

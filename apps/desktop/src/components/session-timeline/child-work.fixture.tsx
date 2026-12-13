@@ -107,7 +107,7 @@ export const allStates = defineFixture({
   render: () => (
     <ChatFrame>
       <div className="flex flex-col gap-4">
-        <Labeled name="Active (running with stationary WorkingRing, waiting with orange dot)">
+        <Labeled name="Active (working, background, approval and answer)">
           <ChildWorkRow child={childWork.pingRunning} providerMark={codexMark} />
           <ChildWorkRow child={childWork.exploreBackground} providerMark={claudeMark} />
           <ChildWorkRow child={childWork.pingWaiting} providerMark={codexMark} />
@@ -335,7 +335,7 @@ export const severalChildren = defineFixture({
   render: () => <InteractiveGroupSplit initialSelectedId={severalLive[0]!.id} />
 })
 
-/** Waiting for approval: compact row with orange dot + shared approval card naming the child. */
+/** Waiting for approval: compact row with orange lock + shared approval card naming the child. */
 export const waitingForApproval = defineFixture({
   render: () => (
     <SplitSessionFrame
@@ -370,7 +370,7 @@ export const waitingForApproval = defineFixture({
   )
 })
 
-/** Waiting for answer: compact row with orange dot + shared question card naming the child. */
+/** Waiting for answer: compact row with orange question mark + shared question card naming the child. */
 export const awaitingAnswer = defineFixture({
   render: () => (
     <ChatFrame>

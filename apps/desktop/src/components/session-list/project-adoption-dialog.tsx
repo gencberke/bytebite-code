@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   Dialog,
@@ -146,7 +146,7 @@ export function ProjectAdoptionDialog({
               ) : null}
               {moving ? (
                 <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Spinner className="size-3.5" />
+                  <PendingIcon className="size-3.5" />
                   Moving files and updating the session…
                 </p>
               ) : null}

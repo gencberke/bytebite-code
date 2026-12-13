@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Switch } from '@/components/ui/switch'
 import { SettingsGroup, SettingsRow } from './settings-rows'
 import type { NotificationSettingsValue, NotificationSettingsView } from './notification-settings-view'
@@ -54,7 +54,7 @@ export function NotificationSettings({
     <SettingsGroup title={labels.group} description={labels.groupDescription}>
       <SettingsRow label={labels.master} description={masterDescription}>
         <div className="flex shrink-0 items-center gap-2">
-          {asking ? <Spinner className="size-3.5 text-muted-foreground" /> : null}
+          {asking ? <PendingIcon className="size-3.5 text-muted-foreground" /> : null}
           <Switch
             aria-label={labels.master}
             aria-busy={asking || undefined}

@@ -221,9 +221,9 @@ export function SessionViewSettings({
       title="Detail level"
       description="How much of the agent's work the timeline shows before you open it."
     >
-      <SettingsRow label="Reasoning" description="The agent's thinking, when the provider shares it.">
+      <SettingsRow label="Thinking" description="The agent's thinking, when the provider shares it.">
         <SettingsChoice
-          label="Reasoning"
+          label="Thinking"
           value={detail.reasoning}
           choices={reasoningChoices}
           onValueChange={(reasoning) => onDetailChange({ ...detail, reasoning })}

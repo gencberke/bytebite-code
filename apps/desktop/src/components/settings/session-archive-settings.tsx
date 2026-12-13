@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Switch } from '@/components/ui/switch'
 import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import type { ArchivedSessionsView, AutomaticArchiveView } from './session-archive-view'
@@ -139,7 +139,7 @@ export function ArchivedSessionsGroup({
           <SettingsRow
             label={
               <span role="status" className="flex items-center gap-2 text-muted-foreground">
-                <Spinner className="size-3.5" />
+                <PendingIcon className="size-3.5" />
                 {labels.loading}
               </span>
             }
@@ -186,7 +186,7 @@ export function ArchivedSessionsGroup({
                       onRestore(row.id)
                     }}
                   >
-                    {row.restoring ? <Spinner /> : null}
+                    {row.restoring ? <PendingIcon /> : null}
                     {labels.restore}
                   </Button>
                 </div>
@@ -196,7 +196,7 @@ export function ArchivedSessionsGroup({
             {view.hasMore && !view.error ? (
               <div className="px-4 py-3">
                 <Button variant="outline" size="sm" disabled={view.loadingMore} onClick={onShowMore}>
-                  {view.loadingMore ? <Spinner /> : null}
+                  {view.loadingMore ? <PendingIcon /> : null}
                   {labels.showMore}
                 </Button>
               </div>

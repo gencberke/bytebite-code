@@ -19,6 +19,14 @@ real app was compared with them natively and the owner accepted the pairs on
 
 ## Shell and sidebar
 
+[GEN-316](https://linear.app/gencberke/issue/GEN-316), selected December 13.
+Use the Tasks ring across Session rows, cards, tabs and search results.
+Working, background and failed use a yellow, grey and red center respectively.
+Done uses a green check, Error a red cross, approval an orange lock, answer
+an orange question mark, paused a grey pause and limited a warning clock.
+Only the current tab's working dot pulses once. Preserve the state's accessible
+name and the existing read timeout. Pending operations use a still clock.
+
 Back and Forward move only when the destination opens. While a selection
 is pending, keep the previous position. A refusal leaves both directions
 intact. If a later selection wins, record only the place actually opened.
@@ -29,13 +37,13 @@ The shell follows Capy's frame. A darker chrome holds the window bar and the sid
 
 The Session tabs are one strip, after Capy's window tabs; Capy's second, inner strip is not taken. A tab shows its provider's mark, the Session's title fading at its end as a sidebar row's does, and at its end the Session's state as the row's icon, by the row's rules (owner, 2026-12-03). With a pointer, its close button and "···" show only while the tab is hovered, keyboard-focused or its menu is open, in the state's place. The New session draft is one tab at most. Choosing a Session anywhere shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside it. Closing the current tab selects the tab that takes its place, else the one before; the strip is never empty. Tabs are view state ([Projects and Sessions](../specs/projects-and-sessions.md#ui)).
 
-A Session row in Projects view is one line: the harness mark, the title, then its state as an icon alone, with no latest Turn; the Activity card carries it (owner, 2026-11-30, GEN-77). Project rows have no age. A settled Activity card shows its last activity time beside the state on the top line (GEN-304). Neither view shows a state label; the icon's name is for assistive technology (owner, 2026-12-03, [GEN-290](https://linear.app/gencberke/issue/GEN-290)). Under a Project the mark starts at the Project name's edge. A child count, when a Session has children, sits before the state. Working, background tasks, an approval or a question keep their mark while they last, read or not. So does a held queue: when Stop, a failure or a restart pauses a queue that still has messages (D-51), the Session shows Queue paused, the composer's pause glyph in the secondary text step, until Resume; it ranks below a Request, a working Turn and Failed (a failure also holds the queue; the row says Failed and the open Session's queue says Queue paused) and above background tasks and Done ([GEN-245](https://linear.app/gencberke/issue/GEN-245); T3 Code's sidebar has no such state). Done and Failed are news: their mark stays while the Session is unread and goes 30 seconds after it is read, or after it finished if it was read already, after T3 Code's unseen completion ([GEN-258](https://linear.app/gencberke/issue/GEN-258), GEN-290). Titles, project names and the Activity card's last line fade out at their end instead of ending in an ellipsis, after the Codex sidebar ([GEN-259](https://linear.app/gencberke/issue/GEN-259)). Idle has no state icon. Pinned rows omit the Project. A Project group header is folder and name only, with no count or chevron; clicking it folds the group, and the folder aligns with the section label ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Sessions without a Project sit in a Recents section below Projects. New projectless Sessions use app-managed workspaces without a folder picker (D-39). The Project picker shows “Without a project”. The saved Session shows its workspace path above the conversation. Existing workspaces remain. The mock adoption design previews a merge into an existing Project, with conflict choices. That move is deferred beyond M1 (D-41). The center action bar stays title-less.
+A Session row in Projects view is one line: the harness mark, the title, then its state as an icon alone, with no latest Turn; the Activity card carries it (owner, 2026-11-30, GEN-77). Project rows have no age. A settled Activity card shows its last activity time beside the state on the top line (GEN-304). Neither view shows a state label; the icon's name is for assistive technology (owner, 2026-12-03, [GEN-290](https://linear.app/gencberke/issue/GEN-290)). Under a Project the mark starts at the Project name's edge. A child count, when a Session has children, sits before the state. Working, background tasks, an approval or a question keep their mark while they last, read or not. So does a held queue: when Stop, a failure or a restart pauses a queue that still has messages (D-51), the Session shows Queue paused, the circled pause glyph in the secondary text step, until Resume; it ranks below a Request, a working Turn and Failed (a failure also holds the queue; the row says Failed and the open Session's queue says Queue paused) and above background tasks and Done ([GEN-245](https://linear.app/gencberke/issue/GEN-245); T3 Code's sidebar has no such state). Done and Failed are news: their mark stays while the Session is unread and goes 30 seconds after it is read, or after it finished if it was read already, after T3 Code's unseen completion ([GEN-258](https://linear.app/gencberke/issue/GEN-258), GEN-290). Titles, project names and the Activity card's last line fade out at their end instead of ending in an ellipsis, after the Codex sidebar ([GEN-259](https://linear.app/gencberke/issue/GEN-259)). Idle has no state icon. Pinned rows omit the Project. A Project group header is folder and name only, with no count or chevron; clicking it folds the group, and the folder aligns with the section label ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Sessions without a Project sit in a Recents section below Projects. New projectless Sessions use app-managed workspaces without a folder picker (D-39). The Project picker shows “Without a project”. The saved Session shows its workspace path above the conversation. Existing workspaces remain. The mock adoption design previews a merge into an existing Project, with conflict choices. That move is deferred beyond M1 (D-41). The center action bar stays title-less.
 
 Closing the last window keeps work running by default and shows the same window again from the Dock ([GEN-76](https://linear.app/gencberke/issue/GEN-76), [spec](../specs/window-close-and-quit.md)). With "Keep sessions running when the window closes" off, a close that would stop live work asks first in a dialog: "Stop running work and quit?", Cancel and a destructive Quit, after the dialog recipe; Escape is Cancel and focus returns where it was. See the [dialog reference](ui-implementation-checkpoint.md).
 
 Activity view ([GEN-77](https://linear.app/gencberke/issue/GEN-77), [spec](../specs/activity-view.md)): the toggle, ⌘1/⌘2 and Settings → General choose Projects or Activity, the toggle's right-click chooses the Activity order (owner, 2026-11-30), and the choice is saved. Last activity groups by date with working Sessions separately; Attention groups into Needs you, Working and Recent in the order defined by the spec. Activity cards have three lines: Project with its worktree when the Session runs in one (the worktree's mark and the branch it has checked out; a plain checkout's branch is left to the composer; owner, 2026-11-30), state icon; the title; the latest turn (or why the Session needs the user) with the child count and the harness mark at its end. A card without a Project says "Without a project" in the Project's place. Child Requests surface on the parent. See the [Activity references](ui-implementation-checkpoint.md). See [Orca mapping](../reference/orca-screens.md).
 
-Notification permission states were accepted on 2026-12-06 ([GEN-41](https://linear.app/gencberke/issue/GEN-41), [spec](../specs/notifications.md)): Settings → Notifications shows the approved master switch and the Work completes and Input is needed switches with their saved values. Turning it on while macOS asks shows a spinner beside the busy switch and "Asking macOS for permission…"; a denied permission puts how to allow it (System Settings › Notifications › ByteBite Code) in the master row's description, also when it is withdrawn while on; a build that cannot notify shows only the master row with "Unavailable in this build" and no switch. The fixture `settings/notification-settings` holds them with alternatives for each (a note under the rows or a warning above the group; disabled rows or the group's description; the switch shown on, or a spinner in its place). A click on a notification for a Session that no longer exists opens New session with the existing action error notice, "The session from this notification no longer exists."
+Notification permission states were accepted on 2026-12-06 ([GEN-41](https://linear.app/gencberke/issue/GEN-41), [spec](../specs/notifications.md)): Settings → Notifications shows the approved master switch and the Work completes and Input is needed switches with their saved values. Turning it on while macOS asks shows a still clock beside the busy switch and "Asking macOS for permission…"; a denied permission puts how to allow it (System Settings › Notifications › ByteBite Code) in the master row's description, also when it is withdrawn while on; a build that cannot notify shows only the master row with "Unavailable in this build" and no switch. The fixture `settings/notification-settings` holds them with alternatives for each (a note under the rows or a warning above the group; disabled rows or the group's description; the switch shown on, or a still clock in its place). A click on a notification for a Session that no longer exists opens New session with the existing action error notice, "The session from this notification no longer exists."
 
 A usage-limit stop is connected ([GEN-72](https://linear.app/gencberke/issue/GEN-72), [spec](../specs/limit-recovery.md)): the limited Turn shows one faint line, the owner's choice, with the reset in local time and Resume and Resume at reset inline, or Resumes at with Resume now and Cancel while armed; the row and card show the Usage glyph in the warning tone and the Session stays in Needs you; Settings → General adds the switch "Resume after usage limits", off by default. See the [checkpoint](ui-implementation-checkpoint.md).
 
@@ -68,8 +76,16 @@ editor, as its control does.
 
 ## Conversation and Requests
 
-In a folded live tool run the trailing target or intent belongs to the latest
-call still running. A later call that has finished does not displace it.
+The live Turn starts with still, left-aligned text alone, such as “Working for
+12s”. Completion and failure can carry their outcome mark. Show provider
+reasoning as “Thinking”, including the Session view setting. Fold consecutive
+thoughts and ordinary tool calls into a single summary between messages.
+Opening it reveals the original order. Preserve detail preferences and show
+failures, interruptions and declines on the folded group. Keep requests,
+plans, file changes, background tasks and subagents separate.
+A streaming thought or the trailing running call after completed calls stays
+visible below the group. If a later parallel call finishes, keep the running
+target or intent on the header and preserve chronological order inside.
 Open a call to read its captured arguments above its output in the same well.
 A shell command keeps its literal command there. A call without details has
 no disclosure ([GEN-311](https://linear.app/gencberke/issue/GEN-311)).
@@ -163,7 +179,7 @@ A on all six. Fixtures: `session-timeline/session-fork`,
 A compaction shows as variant A, the owner's choice, built and waiting for
 the owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73)
 ([spec](../specs/idle-compaction.md)). Every state is one faint line without
-an icon, with the spinner while an automatic compaction runs (a manual one's
+an icon, with the still clock while an automatic compaction runs (a manual one's
 Turn line already says so) and the tokens when reported; a failure is the
 toned notice with Details. An automatic compaction is its notice alone,
 without a Turn line. Stop stays in the composer
@@ -198,7 +214,7 @@ the draft's column, and Stop's tooltip names the same reason
 `composer/work-control:queueUnavailable`).
 An idle Session that cannot send says why the same way on Enter (GEN-285),
 except for a short wait, whose progress shows in the send slot.
-Stop shows the Stopping spinner from the click, before the engine's update
+Stop shows the Stopping clock from the click, before the engine's update
 arrives (fixture `composer/work-control:stopRequested`).
 The draft reads at message prose's size on a proportional line, and its
 attachments and skill pills sit above it on the text's leading edge. A ready
@@ -285,7 +301,7 @@ and the [GEN-19 behavior result](https://linear.app/gencberke/issue/GEN-19).
 
 D-38's clarification rejects the broad eight-state draft. The intended flow
 opens the latest 2–3 Turns; reaching the loaded top displays a small loading
-message/spinner, then prepends the preceding Turn without moving the reading
+message and clock, then prepends the preceding Turn without moving the reading
 anchor. No separate message/diff navigator or changed copy/approval UI is agreed.
 The [historical preview](paging-states.md) shows that flow. The accepted scope
 is on [GEN-11](https://linear.app/gencberke/issue/GEN-11), with later visual
@@ -303,7 +319,7 @@ these connected states remains open.
 - Changes shows current uncommitted workspace changes grouped under Conflicts, Staged, Unstaged and Untracked headings, no Turn scope picker or rollup (D-43). The headings replace the label each row repeated (2026-12-05, [GEN-296](https://linear.app/gencberke/issue/GEN-296)); an expanded file mounts its diff only while it is near the visible part of the list. The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh, a Session switch, window focus and settled work refresh the list, and a switch keeps showing that Session's last list while it reads; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
 - The real status bar shows Settings and, when there is an update state to
   report, the provider update icon (D-54). It shows an arrow for a newer
-  version, a spinner for a running installer, a green check for success, a red
+  version, a still clock for a running installer, a green check for success, a red
   mark for failure or amber when the version is still old or unverified. The popover lists
   the providers and versions, offers one update action for eligible installs
   and shows the command for installs requiring a manual update. Running Turns
@@ -352,7 +368,7 @@ expand the implementation scope above.
   version, warning on an unsupported one and holding new messages while the provider
   updates (owner approved 2026-11-20, GEN-137).
   General contains sidebar view/order and separately specified Session policies.
-  Session detail levels are reasoning Hidden/Folded/Open, tools and command output
+  Session detail levels are Thinking Hidden/Folded/Open, tools and command output
   Folded/Open. Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.

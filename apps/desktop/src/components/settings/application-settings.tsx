@@ -3,7 +3,7 @@ import { effortLabel } from '@/components/composer/effort-wording'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
@@ -234,7 +234,7 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
     >
       {view.status === 'saving' || view.status === 'loading' ? (
         <>
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
           {view.status === 'loading' ? 'Reading settings…' : 'Saving…'}
         </>
       ) : view.status === 'read-error' ? (

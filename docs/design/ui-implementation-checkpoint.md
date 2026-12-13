@@ -8,6 +8,14 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
+The owner selected grouped Thinking and tools, task-style rings and an
+icon-free working time on December 13. The new references are
+`session-timeline/tool-run:compactActivity`, `expandedActivity`,
+`runningActivity` and `session-list/session-state-icon:allStates`.
+They supersede earlier motion and glyph choices for these states and remain
+provisional until the owner accepts the connected views.
+
 **December 13 follow-up (GEN-299, GEN-310, GEN-307).** The earlier pins
 stand. Pending review are the General index and fixed save feedback in
 `settings/application-settings` (generalNavigation, pinnedSessionView,

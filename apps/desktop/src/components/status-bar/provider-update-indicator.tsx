@@ -4,7 +4,7 @@ import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { StatusBarIcon } from './status-bar'
 import { outdatedUpdateLabel } from './provider-update-wording'
 import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView } from './status-bar-view'
@@ -144,7 +144,7 @@ function StateIcon({ state }: { state: ProviderUpdateState }) {
     case 'available':
       return <UpgradeIcon />
     case 'updating':
-      return <Spinner />
+      return <PendingIcon />
     case 'updated':
       return <CheckCircleIcon className="text-status-success" />
     case 'failed':
@@ -237,7 +237,7 @@ function EntryStatus({ entry }: { entry: ProviderUpdateEntryView }) {
     case 'updating':
       return (
         <>
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
           Updating to {entry.latestVersion}
         </>
       )

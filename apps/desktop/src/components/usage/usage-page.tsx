@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
 import { dotClass, UsageChart } from './usage-chart'
@@ -118,7 +118,7 @@ export function UsagePage({
             ) : null
           ) : (
             <IconButton label={refreshHistoryLabel} onClick={onRefreshHistory} disabled={history.reading}>
-              {history.reading ? <Spinner /> : <ArrowRotateCwIcon />}
+              {history.reading ? <PendingIcon /> : <ArrowRotateCwIcon />}
             </IconButton>
           )}
         </div>
@@ -179,7 +179,7 @@ function HistoryPanel({
       return <ReadError message={`${readFailedLabel} ${history.error}`} onRetry={onRetry} />
     return (
       <p role="status" className="flex items-center gap-2 text-row text-muted-foreground">
-        <Spinner />
+        <PendingIcon />
         {readingLabel}
       </p>
     )

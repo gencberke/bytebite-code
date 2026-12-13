@@ -36,6 +36,7 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
   if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
   // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
   if (hasBackgroundTasks || session.runningDelegatedTasks) return 'background'
+  if (session.continuationUnavailableReason) return 'error'
   return status === 'completed' ? 'done' : 'idle'
 }
 
