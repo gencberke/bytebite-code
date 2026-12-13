@@ -194,9 +194,16 @@ const TerminalMarkdown = memo(function TerminalMarkdown({ text, markup }: { text
  * streamed text whose meaning crosses blocks (reference-style links, footnotes).
  */
 export function ChatMarkdownDocument({ text, className }: ChatMarkdownProps) {
+  // A settled paragraph without markup, indentation, hard breaks or GFM
+  // links has the same one text node as the full document renderer.
+  const plain =
+    /^[\p{L}\p{N}]/u.test(text) &&
+    !/[^\p{L}\p{M}\p{N} ,.!?'’"\n]/u.test(text) &&
+    !/www\.|^\d+\.| \n|\n[ \n]/im.test(text)
+  const paragraph = plain ? text.trimEnd() : undefined
   return (
     <div data-slot="chat-markdown" className={cn('min-w-0 break-words', className)}>
-      <MarkdownSource text={text} />
+      {paragraph ? <MarkdownParagraph>{paragraph}</MarkdownParagraph> : <MarkdownSource text={text} />}
     </div>
   )
 }
