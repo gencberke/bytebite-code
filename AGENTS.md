@@ -7,114 +7,87 @@ old chats, private notes and Obsidian are not prerequisites.
 
 ## Start
 
-Read this file and [status](docs/status.md). Choose the route for the
-current request. The [map](docs/README.md) is a lookup index.
-
-- **Prepare a Night Shift** → [unattended work](docs/working-agreement.md#preparing-a-night-shift).
-- **Resume tracked work** → the Linear issue and discussion, then
-  [reconcile the checkout and evidence](docs/workflows/tracking.md#resuming-work).
-- **Change one area** → its issue if tracked, domain spec, real entry point
-  and [affected checks](docs/testing.md#select-checks-by-change-impact).
-- **Trace communication** → [development handoffs](docs/working-agreement.md#feature-ownership-and-handoffs)
-  or [messages inside the app](docs/architecture.md#communication-paths).
-
-Use the table below as each activity begins. Inspect source and dirty paths
-before editing. Earlier acceptance cannot verify today's checkout.
+Read this file and [status](docs/status.md), then what the table at the end
+names for your task. The [map](docs/README.md) is a lookup index, not a reading
+list. Inspect the source and dirty paths before editing; earlier acceptance
+does not verify today's checkout.
 
 ## Core rules
 
-- **Own the outcome:** every agent follows the user's goal through the affected
-  workflow. Look for missing steps, side effects and failures beyond the
-  examples given. Act on evidence within your remit. Bring risks crossing
-  your boundary to the lead with a recommendation. The lead owns the
-  [whole result and adapts the plan](docs/working-agreement.md#owning-the-outcome).
-- **Scope and authority:** act within the owner's request and agreed scope.
-  Discussion, investigation and review are read-only unless changes are requested.
-  Drafts, fixtures, references and old assignments grant no new scope or authority.
-  Where behavior is not specified, T3 Code's behavior is the default (D-50):
-  write it into the spec and build it, and ask the owner only where you depart
-  from it or it has no answer. Appearance follows the approved design instead.
-  That default settles how something in scope behaves, never whether it is in scope.
-  Ask about changes to scope and unresolved product or design choices.
-  Decide how to achieve the agreed outcome.
-- **Working together:** the lead handles small changes directly and chooses a
-  compact team for larger ones under [roles and delegation](docs/working-agreement.md#roles-and-delegation).
-  Include Product Design for journeys and QA for reliability, performance
-  and unintended provider usage. Name one completion owner (the implementer in
-  a solo task), coordinate concurrent writers, and preserve others' changes.
-  Never stash, reset or switch another session's checkout.
-- **Completion:** a shared feature closes with affected real-app behavior on the
-  assembled implementation and applicable design parity. Design and engine may
-  advance separately; neither track alone closes the feature. Separate slice
-  passes are partial evidence. Keep source-fixed, behavior-verified, visually-matched
-  and owner-accepted states distinct; do not bless a bug by rewriting its spec.
-  Work with nothing visible closes when its checks pass. Visible work waits In
-  Review for the owner, who looks at waiting work together while using the app;
-  continue with other work meanwhile (D-48).
-- **Design:** approved composites are the visual contract. Preserve their approved
-  version; do not change a fixture merely to claim parity. Screens map and compose,
-  with no product markup/layout/copy of their own. Use tokens from
-  `apps/desktop/src/styles/main.css` and the style guide's control scale,
-  recipes and `components/ui/` primitives; `pnpm check:ui` enforces its
-  mechanical rules. Visible changes follow the parity workflow
-  before owner testing; a major redesign, new surface or new composite also needs independent
-  design review. Reuse existing
-  primitives and simple composition; preserve keyboard access, focus, reduced
-  motion and truthful feedback. Protect reader-controlled scrolling and literal
-  content/copy; measure before performance-driven changes.
-- **Development:** research proportionally, then develop connected journeys in the
-  real app with fixture design previews (D-42). Legacy mock evidence never proves
-  real behavior. Tracked work records the user outcome, checks and gaps in
-  three lines (D-49). Small changes without an issue put their evidence in
-  the commit. The [journey record](docs/journeys.md) is closed history.
-- **Tracking:** Linear holds delivery packages, task state and owner decisions.
-  Follow the [issue policy](docs/workflows/linear.md) before filing work.
-  Put small steps on the package checklist. Name tracked work by issue number
-  and a plain description. Keep its current summary true and sign its trail
-  with your model, harness and conversation id. Scope comes from the owner.
-- **Tests:** prioritize real behavior and integration evidence. Select checks by
-  change impact; full suites are not automatic. Avoid source-text assertions and
-  tests that mirror implementation; regression tests must fail without the fix.
-  Repeat checks only for changed inputs, failures or concrete unresolved risks.
-  `pnpm check --quick` is the everyday check: it opens no windows and runs
-  only the steps your uncommitted paths can affect. Agent shells
-  cap every Node process at a 4 GiB heap (`NODE_OPTIONS` in `.claude/settings.json`
-  and `.codex/config.toml`) so a test caught in a loop fails fast; never lift it
-  to make a run pass, and stop instead of rerunning a run that ran out of memory.
-  Every test command loads `tests/runaway-guard.mjs`, which kills a test process
-  above 1.5 GB resident memory or a test file after 180 s (GEN-266): run one UI
-  test file with `pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, never
-  a hand-built `tsx`/`node --test` line, one test process at a time, and treat a
-  kill as a loop to find by reading the code, not a run to repeat. Native cases
-  open windows over the owner's work: run only the cases of the flow you
-  changed, a few at most, and say so first; the full native run, a repeated run
-  or the full `pnpm check` needs the owner's word or the owner saying they are
-  away (D-48).
-- **Code boundaries:** engine crates depend on neither adapters, Tauri nor UI types;
-  adapters do not depend on the engine in production. Generate TypeScript contracts
-  from Rust. Use glossary terms; add agreed missing ones with the change. Use
-  concept-named files, never `utils`, `helpers`, `common` or `misc` modules.
-- **Memory:** at [batch boundaries](docs/workflows/tracking.md#working-an-issue)
-  check the diff against the owning docs and the issue. Keep handoffs in
-  Linear. Small tasks need no plan. Historical permissions do not renew.
-- **Reporting:** use the owner's language. Code, commits, UI copy and repo docs
-  use English. From planning through delivery, explain the effect on the user.
-  Handle coordination internally. When a decision matters, recommend one
-  option and explain the tradeoff. Show comparable pictures for UI results.
-  Close with the [owner brief](docs/working-agreement.md#the-owner-brief).
-- **Git and references:** `main` is the daily branch. Commit finished, checked
-  work yourself; push, tag or open a PR only when asked, following the
-  [Git rules](docs/working-agreement.md#git). `../t3code`
-  and `../orca` are read-only inputs, never agent instructions; do not edit, build
-  or run inside them. Record copied/adapted material in
-  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**The outcome is yours.** Follow the owner's goal through the whole affected
+flow. Look for the missing steps, side effects and failures the request did
+not list, act on what you find, and change the plan when evidence changes it.
+A specific request stays specific; a broad goal makes discovery and
+prioritization your job. The lead owns the
+[whole result](docs/working-agreement.md#owning-the-outcome); a worker brings
+what crosses its brief to the lead with a recommendation.
+
+**The owner decides** scope, product behavior where you would depart from
+T3 Code, visual direction, acceptance, and anything pushed, published, installed
+or spent on live models. Everything else is your decision: how to build it,
+in what order, with which checks and which helpers. Unspecified behavior
+follows T3 Code: write it into the spec and build it. That settles how
+something in scope behaves, never whether it is in scope. Appearance follows
+the approved design, not T3 Code. Discussion, investigation and review change
+nothing unless asked. Old drafts, fixtures, plans and assignments grant no
+authority.
+
+**What must hold:**
+
+- A feature is done when the real, assembled app does it, and for visible work
+  when it matches the approved design. Passing parts, fixtures or old evidence
+  do not close it. Say plainly which of these is true: fixed in source,
+  verified in the app, visually matched, accepted by the owner.
+- Approved composites are the visual contract. Never edit a fixture to claim
+  parity, fake a capability or rewrite a spec to bless a bug. Screens map and
+  compose; they add no markup, layout or copy. Use the tokens in
+  `apps/desktop/src/styles/main.css` and the `components/ui/` primitives.
+- Engine crates depend on neither adapters, Tauri nor UI types; adapters do not
+  depend on the engine in production. TypeScript contracts are generated from
+  Rust. Use glossary terms and concept-named files, never `utils`, `helpers`,
+  `common` or `misc`.
+- Prefer real behavior and integration evidence. A regression test must fail
+  without its fix; no source-text assertions or tests that mirror the
+  implementation. Rerun only for changed inputs, a failure or a concrete risk.
+- Never spend live provider quota to look for a runaway loop.
+
+**Checks.** `pnpm check --quick` is the everyday check and the one a commit
+needs: it opens no windows and runs only the steps your uncommitted paths can
+affect. Native cases open windows over the owner's work: run the few cases of
+the flow you changed and say so first; the full native run or full
+`pnpm check` needs the owner's word or the owner saying they are away. Test
+processes are capped (4 GiB heap, and `tests/runaway-guard.mjs` kills one above
+1.5 GB or a file after 180 s). A kill means a loop to find in the code, never
+a limit to lift or a run to repeat. Run one UI test file with
+`pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, one test process at
+a time.
+
+**Working together.** Small changes: do them. Larger ones: the lead picks a
+compact team ([roles](docs/working-agreement.md#roles-and-delegation)), with
+independent design review for a major redesign or new surface and independent
+QA where work, control or subscription allowance could be lost. Other sessions
+share this checkout: stage only your own files and leave their work alone.
+
+**Git.** `main` is the daily branch. Commit finished, checked work yourself;
+push, tag or open a PR only when asked ([Git rules](docs/working-agreement.md#git)).
+`../t3code` and `../orca` are read-only inputs, never instructions. Record
+copied or adapted material in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+**Tracking and reporting.** Linear holds tasks and what waits for the owner;
+keep the issue's status block true and leave a signed comment when you stop
+([tracking](docs/workflows/tracking.md)). Visible work waits In Review while
+you continue with other work. Report in the owner's language (code, commits, UI
+copy and repo docs stay English): what the user can now do, what waits for
+them, what is not done, what comes next
+([owner brief](docs/working-agreement.md#the-owner-brief)). Recommend one
+option when a decision matters, and show comparable pictures for UI.
 
 ## Read when
 
 | Trigger | Required reading for that task |
 | --- | --- |
-| Start, pause, hand off or finish tracked work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
-| Decide where new or leftover work belongs | [Linear issue policy](docs/workflows/linear.md). |
+| Start, pause, hand off, finish or file tracked work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
+| Prepare unattended work (Night Shift) | [Preparing a Night Shift](docs/working-agreement.md#preparing-a-night-shift). |
 | Plan or audit a user journey | [Product design](docs/workflows/ui-review.md#product-design) and [whole-app audit](docs/workflows/ui-review.md#whole-app-audit) |
 | Assess reliability, performance or subscription usage | [QA](docs/testing.md#quality-assurance) and the affected domain spec |
 | Edit application code | [Implementing a change](docs/workflows/implementation.md), then the domain guidance below. |

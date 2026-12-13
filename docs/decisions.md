@@ -1551,7 +1551,7 @@ independent tracking. Keep earlier M1 delivery and acceptance records
 retrievable. An optional personal journal is for dated recollection and is
 consulted when a dated observation is relevant.
 
-The [Linear issue policy](workflows/linear.md) owns intake and consolidation.
+The [Linear issue policy](workflows/tracking.md#where-work-belongs) owns intake and consolidation.
 [Task tracking](workflows/tracking.md), real-app evidence and visible acceptance
 apply to package delivery.
 

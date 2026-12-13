@@ -9,9 +9,8 @@ requirements and historical evidence, use the [native testing guide](testing-nat
 
 D-36: identify changed behavior, shared dependencies and concrete failure risks,
 then select the smallest checks that prove them and all agreed acceptance criteria.
-Name the selected checks in the issue's result, on its "which checks passed"
-line, or in the plan for planned work; add the reason only where the selection
-is not obvious. Expand the selection
+Name the selected checks in the issue's evidence comment, or in the plan for
+planned work; add the reason only where the selection is not obvious. Expand the selection
 when implementation reveals broader impact. No feature, package, merge or handoff
 automatically requires a full suite; do not weaken acceptance to reduce a run.
 

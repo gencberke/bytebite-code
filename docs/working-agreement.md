@@ -186,7 +186,7 @@ Use the [roles above](#roles-and-delegation). Technical and design boundaries ap
 ## Parallel sessions
 
 Shared files have one writer at a time. Record taking/releasing ownership in
-the issue's current summary or the plan and notify known collaborators. Stale
+an issue comment or the plan and notify known collaborators. Stale
 assignments are not current ownership; an issue is coordination, not a
 filesystem lock. A plan that names another session as its owner or completion
 owner describes when it was written: whoever the owner asked to do the work now
@@ -232,7 +232,7 @@ only when asked.
   repairs), and a body explaining why. Name the
   issue (`GEN-21`) in the body when the work is tracked.
 - Uncommitted work is the only copy of itself. When a task pauses with changes
-  in the tree, say so in the issue's current summary. A long pause with work
+  in the tree, say so in an issue comment. A long pause with work
   that passes its checks may be committed as a checkpoint whose subject says
   it is unfinished.
 

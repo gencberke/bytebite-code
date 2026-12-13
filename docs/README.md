@@ -14,14 +14,14 @@ file, not every document in a category.
 | Which development session owns a change? | [Lead and workers](working-agreement.md#the-lead-session) → [handoff](working-agreement.md#feature-ownership-and-handoffs) → [current issue](workflows/tracking.md#resuming-work) |
 | How does a message reach a provider or another Session? | [Communication paths](architecture.md#communication-paths) → [Session tools and delivery](specs/session-delegation.md) |
 | Where do I discuss an existing design or verify a fix? | [Design checkpoint](design/ui-implementation-checkpoint.md) → [comparison](workflows/ui-parity.md) → [owner acceptance](workflows/tracking.md#issues-with-visible-ui) |
-| Is an old plan still actionable? | [Plan lifecycle](plans/README.md), [issue policy](workflows/linear.md) and the current request |
+| Is an old plan still actionable? | [Plan lifecycle](plans/README.md), [issue policy](workflows/tracking.md#where-work-belongs) and the current request |
 
 ## One home per fact
 
 | Need | Owner |
 | --- | --- |
 | Product scope, terms, delivery order | [Product](product.md), [glossary](glossary.md), [roadmap](roadmap.md), [capability inventory](reference/t3code-inventory.md) |
-| Packages, their state, blockers and owner decisions | Linear, under the [issue policy](workflows/linear.md) and [tracking](workflows/tracking.md) |
+| Packages, their state, blockers and owner decisions | Linear, under [tracking](workflows/tracking.md) |
 | Where things stand and checkout constraints | [Status](status.md) |
 | Journey research and historical delivery evidence | [Journey dossiers](reference/README.md#m1-journey-dossiers), [closed journey record](journeys.md). Later evidence is in each issue's result. |
 | Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |

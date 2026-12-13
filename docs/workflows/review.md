@@ -14,7 +14,7 @@ Judging existing work. A review changes nothing.
 3. Report findings most severe first, each with a file and line and a concrete consequence. Do not report style preferences the rules do not support.
 4. Split the findings into owner decisions and mechanical fixes. Apply fixes only
    within an authorized change. Preserve each review as a dated observation.
-   Use the [issue policy](linear.md) for unresolved work the owner asks to track.
+   Use the [issue policy](tracking.md#where-work-belongs) for unresolved work the owner asks to track.
    Keep source fixes, runtime evidence and visual acceptance distinct.
 5. For implementation review, report the reviewer identity, date, scope, exact
    revision/snapshot, result and open finding IDs for the plan's

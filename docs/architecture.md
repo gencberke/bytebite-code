@@ -53,7 +53,7 @@ connection. Create the source outside screens so navigation and remounts do not
 restart work; controllers retain selection, send ordering and drafts. Derived
 caches never invent outcomes. Expose supported engine capabilities in the real UI. Record
 missing capabilities in engine needs and track work through the
-[issue policy](workflows/linear.md).
+[issue policy](workflows/tracking.md#where-work-belongs).
 
 ### Parts and what they own
 
@@ -688,7 +688,7 @@ and technical path boundaries in its active plan when applicable (D-36).
 - **Contracts belong to the engine.** Ids, entities, commands and events are Rust types in the contracts crate. Their TypeScript types are generated (D-3) and never edited in the UI.
 - **View types belong to the UI.** Each feature's `<feature>-view.ts` describes what a composite shows, for example a formatted time or a delivery state. View types are not engine state and do not have to match contracts one to one.
 - **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring ([STYLEGUIDE.md](design/STYLEGUIDE.md), "Layers").
-- **States must agree.** A state a view type shows, such as an expired Request or a failed send, comes from the glossary or spec. Fixture placeholders remain provisional while the spec settles them. Keep the view aligned in the same change and put residual work where the [issue policy](workflows/linear.md) directs it.
+- **States must agree.** A state a view type shows, such as an expired Request or a failed send, comes from the glossary or spec. Fixture placeholders remain provisional while the spec settles them. Keep the view aligned in the same change and put residual work where the [issue policy](workflows/tracking.md#where-work-belongs) directs it.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
 - **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache keeps each Session's last list, fences stale selections/epochs and refreshes on open, manual request, a Session switch, window focus and terminal Turn updates. Per-Turn counts come from Turn checkpoints ([changed files per Turn](specs/turn-changes.md)), not from this read. See [workspace Changes](specs/workspace-changes.md).
 - **Background task reads are independent.** The background tasks source subscribes to Session task updates and owns the roster, historical header lookups and watched output. Session control carries the checkout and queue wait flags. See [background task reads](specs/provider-runtime-lifetime.md#slice-5-engine-and-host).

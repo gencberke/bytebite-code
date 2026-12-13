@@ -62,13 +62,12 @@ for planned, substantial work.
 | A shared control, state, motion or surface rule, token or recipe | The [style guide](../design/STYLEGUIDE.md); the `components/ui/controls` fixture for a new control |
 | A product or design choice by the owner | [Decisions](../decisions.md), dated |
 | A command, check or runner | [Testing](../testing.md) or the [native guide](../testing-native.md); the command table in the [map](../README.md) |
-| What a feature was observed to do | The Linear issue's result, in three lines (D-49). The [journey record](../journeys.md) is closed history |
+| What a feature was observed to do | The Linear issue: its status block and evidence comment (D-49). The [journey record](../journeys.md) is closed history |
 | Scope or delivery order | [Roadmap](../roadmap.md) |
 | Where the project stands for a newcomer | [Status](../status.md), only when that picture changed |
 | Anything about a task: state, owner, next step | The Linear issue, never a repo document |
 
-A change that touches none of these needs no document; say so in the issue's
-`Docs:` line rather than leaving it out.
+A change that touches none of these needs no document.
 
 ## Continuation check
 

@@ -135,7 +135,7 @@ to the highest remaining risk within the owner's goal.
 - **Resolve with the owner.** For missed performance targets, unverified
   provider or device cases and outstanding visual differences, show the
   consequence and recommend a fix or explicit deferral. Record the decision
-  on the [existing issue](workflows/linear.md). Skipped checks stay unverified.
+  on the [existing issue](workflows/tracking.md#where-work-belongs). Skipped checks stay unverified.
   The owner accepts the visible changes and decides whether to enter M3
   with any remaining limitations.
 - **Keep separate.** Fork, a delegated child's own worktree, sender

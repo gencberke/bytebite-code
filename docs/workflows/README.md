@@ -7,7 +7,7 @@ contains common rules. Each workflow adds only its task-specific steps.
 | --- | --- |
 | Resume after a pause or resolve inconsistent records | [Resuming work](tracking.md#resuming-work) and [handoffs](../working-agreement.md#feature-ownership-and-handoffs) |
 | Start, update or close tracked work | [Task tracking](tracking.md) |
-| Choose a package, sub-issue or checklist | [Linear issue policy](linear.md) |
+| Choose a package, sub-issue or checklist | [Linear issue policy](tracking.md#where-work-belongs) |
 | Write or change application code | [Implementing a change](implementation.md) |
 | Use component previews or pattern checks | [UI tooling](ui-tooling.md) |
 | Research, design fixture states or connect a real journey | [Journey development](journey.md) |

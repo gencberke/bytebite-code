@@ -185,6 +185,22 @@ while (queue.length) {
   for (const next of graph.get(file) ?? []) queue.push(next)
 }
 for (const file of docs) if (!reached.has(file)) issue(file, 1, 'active document is unreachable from AGENTS.md')
+
+// Every agent reads these on most tasks, and they grew by accretion: each
+// has a word budget, so a new rule has to replace or shorten an old one.
+const wordBudgets = {
+  'AGENTS.md': 1100,
+  'docs/working-agreement.md': 2150,
+  'docs/workflows/tracking.md': 1350,
+  'docs/testing.md': 2950
+}
+for (const [name, budget] of Object.entries(wordBudgets)) {
+  const file = path.join(root, name)
+  if (!existsSync(file)) continue
+  const words = readFileSync(file, 'utf8').split(/\s+/).filter(Boolean).length
+  if (words > budget)
+    issue(file, 1, `${words} words exceeds its budget of ${budget}: shorten or remove a rule before adding one`)
+}
 for (const message of artifacts) console.log(`Info: ${message}`)
 for (const message of errors) console.error(message)
 if (errors.length) {

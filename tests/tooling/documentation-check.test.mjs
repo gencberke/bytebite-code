@@ -56,3 +56,19 @@ test('a spec cannot mix a delivery status with a decision or leave empty section
     assert.match(run.stderr, /example\.md:/)
   }
 })
+
+test('the entry instructions have a word budget', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'sphyrna-docs-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(path.join(root, 'docs/archive'), { recursive: true })
+  writeFileSync(path.join(root, 'CLAUDE.md'), '@AGENTS.md')
+  writeFileSync(path.join(root, 'docs/archive/README.md'), '# Archive')
+  const run = (words) => {
+    writeFileSync(path.join(root, 'AGENTS.md'), '[Archive](docs/archive/README.md) ' + 'rule '.repeat(words))
+    return spawnSync(process.execPath, [checker, '--root', root], { encoding: 'utf8' })
+  }
+  assert.equal(run(900).status, 0, run(900).stderr)
+  const over = run(1200)
+  assert.equal(over.status, 1)
+  assert.match(over.stderr, /AGENTS\.md:1: 1201 words exceeds its budget of 1100/)
+})

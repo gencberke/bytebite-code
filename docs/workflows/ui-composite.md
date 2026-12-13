@@ -36,7 +36,7 @@ if source investigation is needed. Check new capability scope against the invent
    record decisions in surfaces and pin approval
    revision/export/capture in the checkpoint. Record copied/adapted material in
    [third-party notices](../../THIRD_PARTY_NOTICES.md) and route residual work
-   through the [issue policy](linear.md).
+   through the [issue policy](tracking.md#where-work-belongs).
 6. Keep every fixture on today's design (GEN-307). A fixture that shows another
    composite, such as the composer under a timeline, takes it from its shared
    demo (`ComposerDemo`, `NewSessionDemo`, `PanelTabsDemo`, `StatusBarDemo`),

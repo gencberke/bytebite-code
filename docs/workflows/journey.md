@@ -17,7 +17,7 @@ may be scripted for repeatable development and native acceptance.
 
 Verify affected native flows, actual effects and fixture/app parity; keep design
 review, owner acceptance and behavior evidence distinct. Close the journey on the
-assembled app and route residuals through the [issue policy](linear.md). If a
+assembled app and route residuals through the [issue policy](tracking.md#where-work-belongs). If a
 real limitation conflicts with an accepted experience, present the evidence and agree a change;
 do not quietly weaken the reference. A future-milestone fixture does not bring
 that capability forward. Small fixes with settled behavior need focused checks,
@@ -59,7 +59,7 @@ approved design with real data.
 In Linear the feature issue is the user-visible result and stays open until the
 connection is accepted. Design or engine work done ahead can share the package
 checklist or be a sub-issue when it needs independent tracking
-([issue policy](linear.md)). The feature closes after its combined acceptance
+([issue policy](tracking.md#where-work-belongs)). The feature closes after its combined acceptance
 ([tracking](tracking.md#issues-with-visible-ui)).
 
 ## Research protocol

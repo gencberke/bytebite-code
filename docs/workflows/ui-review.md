@@ -55,7 +55,7 @@ An audit does not authorize a full native run.
    close the audit.
 4. Prioritize by user consequence. Give a recommendation, evidence and
    owner question only where needed. Route unresolved findings through
-   [issue policy](linear.md). Recheck the affected journey after fixes.
+   [issue policy](tracking.md#where-work-belongs). Recheck the affected journey after fixes.
 
 ## Start with the affected flow
 

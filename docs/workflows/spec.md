@@ -47,8 +47,7 @@ Compare the exact build under review. For recovery or automatic work include
 - If code differs from agreed behavior, preserve the contract and report the
   defect. Do not rewrite acceptance to fit the implementation.
 - If evidence is missing, record the gap on the issue. Do not infer coverage
-  from the decision status. Use the existing Docs line to name the section
-  changed or explain why the contract still holds.
+  from the decision status.
 
 Run `pnpm docs:check` for structure and navigation. It cannot decide whether
 the implementation behaves correctly. Follow [maintenance](documentation.md)
