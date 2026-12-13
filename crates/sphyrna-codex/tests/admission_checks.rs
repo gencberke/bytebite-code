@@ -1626,6 +1626,10 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
             .runtime_present
     })
     .await;
+    // Hold both jobs until their simultaneous ownership has been observed.
+    // Otherwise either can finish between the peer journal write and our poll.
+    std::fs::remove_file(control.join("continue")).unwrap();
+    std::fs::write(control.join("hold-title"), "").unwrap();
     std::fs::write(control.join("invalid-title"), "").unwrap();
     draft_ready(&engine).await;
     let original = "Ş".repeat(80);
@@ -1637,15 +1641,17 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
     assert!(second.accepted, "{second:?}");
     let second = second.session_id.unwrap();
     wait(|| read_calls().len() == 2 && owned_count(root.path()) == 2).await;
-    assert_eq!(
-        engine.read_session_control(&second).unwrap().summary.title,
-        "Ş".repeat(64)
-    );
+    std::fs::remove_file(control.join("hold-title")).unwrap();
+    std::fs::write(control.join("continue"), "").unwrap();
     wait(|| {
         log.read()
             .is_ok_and(|snapshot| snapshot.content.contains("provider.title"))
     })
     .await;
+    assert_eq!(
+        engine.read_session_control(&second).unwrap().summary.title,
+        "Ş".repeat(64)
+    );
     let logged = log.read().unwrap().content;
     assert!(logged.contains("Codex could not generate a Session title"));
     assert!(!logged.contains("second line"));
