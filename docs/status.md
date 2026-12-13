@@ -31,9 +31,14 @@ and [domain specs](specs/README.md) for provider differences.
 
 The December 13 candidate builds on the December 12 conversation and delivery
 changes. It integrates the [selected designs](design/ui-implementation-checkpoint.md),
-sender navigation, and checks for duplicate or unintended provider work. The December 9 install
-does not include them. Try them together in the
-[development app with its own store](README.md#development-commands).
+sender navigation, and checks for duplicate or unintended provider work.
+The signed daily install in `/Applications/ByteBite Code.app` was updated
+on December 13 from clean `main` at `8b01fa81`, still numbered 0.2.16.
+The schema remains 16. The installed build includes the Settings and
+navigation changes and the delegated recovery safeguards. M3 readiness
+remains open, including large-output memory and Settings dismissal latency.
+Use the [development app with its own store](README.md#development-commands)
+for isolated testing.
 See [GEN-70](https://linear.app/gencberke/issue/GEN-70) for the candidate
 and [overnight preparation](working-agreement.md#preparing-a-night-shift)
 for the next batch.
