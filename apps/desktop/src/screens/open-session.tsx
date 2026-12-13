@@ -9,6 +9,7 @@ import { OpenSessionDock } from './open-session-dock'
 import { OpenSessionTimeline } from './open-session-timeline'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { shownBlock } from './session-composer'
+import { SenderSessions } from './message-sender'
 import { useSessionPaging } from './use-session-paging'
 
 /** The selected Session's timeline and docks; it renders when that Session's live record changes. */
@@ -60,37 +61,39 @@ export const OpenSession = memo(function OpenSession({
     ) ?? []
   const block = shownBlock(view.block, !!control)
   return (
-    <SessionView
-      key={selected}
-      history={paging}
-      latestRequest={view.latestRequest}
-      timeline={
-        <OpenSessionTimeline
-          controller={controller}
-          view={view}
-          notices={notices}
-          managed={managed}
-          modelLabel={modelLabel}
-          questions={questions}
-          block={block}
-          onOpenChanges={onOpenChanges}
-          onOpenSubagent={onOpenSubagent}
-          selectedSubagentId={selectedSubagentId}
-          savedMessageAttachments={savedMessageAttachments}
-        />
-      }
-      dock={
-        <OpenSessionDock
-          controller={controller}
-          view={view}
-          storageError={storageError}
-          modelLabel={modelLabel}
-          questions={questions}
-          versionNotice={versionNotice}
-          onInspect={onInspect}
-        />
-      }
-      composer={composer}
-    />
+    <SenderSessions.Provider value={controller}>
+      <SessionView
+        key={selected}
+        history={paging}
+        latestRequest={view.latestRequest}
+        timeline={
+          <OpenSessionTimeline
+            controller={controller}
+            view={view}
+            notices={notices}
+            managed={managed}
+            modelLabel={modelLabel}
+            questions={questions}
+            block={block}
+            onOpenChanges={onOpenChanges}
+            onOpenSubagent={onOpenSubagent}
+            selectedSubagentId={selectedSubagentId}
+            savedMessageAttachments={savedMessageAttachments}
+          />
+        }
+        dock={
+          <OpenSessionDock
+            controller={controller}
+            view={view}
+            storageError={storageError}
+            modelLabel={modelLabel}
+            questions={questions}
+            versionNotice={versionNotice}
+            onInspect={onInspect}
+          />
+        }
+        composer={composer}
+      />
+    </SenderSessions.Provider>
   )
 })

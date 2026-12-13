@@ -52,7 +52,8 @@ export function HistoryTurn({
   attachments,
   continuedTasks = noContinuedTasks,
   workFooter,
-  artifacts,
+  liveTasks,
+  savedTasks,
   kept,
   limit,
   creatingWorktree = false,
@@ -66,7 +67,8 @@ export function HistoryTurn({
   attachments?: ReactNode
   continuedTasks?: ReadonlySet<string>
   workFooter?: ReactNode
-  artifacts?: ReactNode
+  liveTasks?: ReactNode
+  savedTasks?: ReactNode
   kept?: ReactNode
   /** A Turn stopped at a usage limit shows the limit notice in place of its failure notice. */
   limit?: LimitSlot
@@ -172,6 +174,7 @@ export function HistoryTurn({
             <>
               <HistoryWork history={history} turn={turn} active={active} />
               {workFooter}
+              {savedTasks}
             </>
           }
           kept={
@@ -182,7 +185,6 @@ export function HistoryTurn({
                   <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} subagents={subagents} />
                 </>
               )}
-              {artifacts}
               <HistoryPlans history={history} turn={turn} />
               <HistoryNotices history={history} turn={turn} />
               <HistoryReceipts history={history} turn={turn} />
@@ -201,14 +203,15 @@ export function HistoryTurn({
             </>
           }
           footer={
-            !unsettled && (
+            liveTasks ??
+            (!unsettled && (
               <StandaloneBackgroundTaskEnds
                 sessionId={history.scope.sessionId}
                 turnId={turn.id}
                 continuedTasks={continuedTasks}
                 subagents={subagents}
               />
-            )
+            ))
           }
           changes={onOpenChanges && <TurnChangesLine changes={turnChangesView(turn.changes)} onOpen={onOpenChanges} />}
           answer={

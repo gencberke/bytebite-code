@@ -312,7 +312,6 @@ export function ComposerPane({
             effectiveLabel={controlModes.interactionMode === 'plan' ? planEffectiveLabel(modeCatalog) : undefined}
             modeId={controlModes.runtimeMode}
             onModeChange={(runtimeMode) => configureModes({ runtimeMode, interactionMode: 'default' })}
-            iconOnly
           />
         ) : undefined
       }

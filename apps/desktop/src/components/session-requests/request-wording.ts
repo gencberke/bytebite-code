@@ -1,6 +1,7 @@
 // How request rows and receipts word a question: its fallback title and each answer line.
 
-/** The title of a question whose first prompt is missing. */
+export const questionCountLabel = (count: number) => `${count} questions`
+
 export const questionFallbackTitle = 'Question from the agent'
 
 /** An answer the user left empty. */

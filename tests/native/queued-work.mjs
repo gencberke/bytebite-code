@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { showModelList, until } from './codex-app.mjs'
+import { jsonLines, showModelList, until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
 import { seedPlan } from './work-modes.mjs'
 
@@ -464,5 +464,65 @@ export async function queuedRecovery(app) {
   await rm(join(app.control, 'continue'))
   app.result.assertions.push(
     'Stop preserves draft and accepted queue, forbids Resume until settled; restart performs only one passive check and keeps queue paused; explicit Resume failure retains later entries; a second explicit Resume keeps the original provider conversation and completes once'
+  )
+}
+
+/** A second Session queues one message twice with the same receipt while the first is busy. */
+export async function agentSender(app, shot) {
+  await app.setup()
+  await app.send('Review incoming work')
+  await app.partial()
+  const target = (await app.identity()).session
+  const text = 'Review the migration'
+  await writeFile(
+    join(app.control, 'message.json'),
+    JSON.stringify({
+      session_id: target,
+      message: text,
+      mode: 'queue',
+      request_id: 'migration-review'
+    })
+  )
+  await app.newSession()
+  await app.setup()
+  await app.send('Plan the migration')
+  const sender = (await app.identity()).session
+  const calls = await until(async () => {
+    const rows = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((entry) => entry.stage === 'message-call')
+    if (rows.length === 2) return rows.map((row) => row.value.reply.body.result.structuredContent)
+  }, 'both bounded calls returned')
+  assert.equal(calls[0].delivery, 'queued')
+  assert.equal(calls[1].replayed, true)
+  assert.equal(calls[1].message_id, calls[0].message_id)
+  await app.selectSession(target, { expand: false })
+  const link = '[data-slot="message-sender"] button'
+  await queue(app).$(link).waitForDisplayed()
+  assert.equal(stored(app, target).queue.entries.length, 1)
+  await shot('agent-queue')
+  await app.gate('interrupt-terminal')
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await lastTurn(app, 1, 'interrupted')
+  await app.close()
+  const before = await app.records()
+  await app.open()
+  await passiveStartup(app, before)
+  await app.selectSession(target, { expand: false })
+  await queue(app).$(link).waitForDisplayed()
+  assert.equal((await starts(app)).length, 2)
+  await app.gate('continue')
+  await app.browser.$('button=Resume').click()
+  await lastTurn(app, 2, 'completed')
+  assert.deepEqual(
+    (await starts(app)).map(({ message }) => message.params.input[0].text),
+    ['Review incoming work', 'Plan the migration', text]
+  )
+  const from = app.browser.$(`[data-slot="user-message"] ${link}`)
+  await from.waitForDisplayed()
+  await shot('agent-message')
+  await from.click()
+  await until(async () => (await app.identity()).session === sender, 'sender opens from history')
+  assert.equal((await starts(app)).length, 3)
+  app.result.assertions.push(
+    'One replayed receipt, one literal delivery after Resume, sender survives restart and opens without new work.'
   )
 }

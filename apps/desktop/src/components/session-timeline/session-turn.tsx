@@ -8,7 +8,7 @@ type SessionTurnProps = {
   bar: TurnBarView
   /** Reasoning, tool runs and interim replies. Hidden behind the line once the turn settles. */
   work: ReactNode
-  /** Items that stay visible when the turn folds: plans, task lists, notices. */
+  /** Items that stay visible when the turn folds: plans and notices. */
   kept?: ReactNode
   /** The final reply, always visible. */
   answer?: ReactNode

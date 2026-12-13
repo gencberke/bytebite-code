@@ -40,6 +40,10 @@ dismissal only for a question answered by a separate message. For a live
 question it offers Answer or Stop. Codex's separate async message question in
 T3 is outside Sphyrna's currently supported adapter forms.
 
+For a request with several questions, the timeline identifies the group by
+its question count and the child name when present. The tray identifies the
+current question. A single question still shows its prompt in the timeline.
+
 An answer requires a pending question on the current working Turn and a
 matching live runtime. The renderer can read the current Turn and runtime from
 `SessionControl`. A question in `pendingRequests` is answerable while its Turn

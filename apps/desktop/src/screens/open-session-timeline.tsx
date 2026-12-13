@@ -3,7 +3,7 @@ import type { SelectedSessionView, SessionController } from '@/app/session-contr
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { questionFallbackTitle } from '@/components/session-requests/request-wording'
-import { ConversationArtifacts } from '@/components/session-timeline/conversation-artifacts'
+import { LiveTaskList, TaskList } from '@/components/session-timeline/task-list'
 import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
@@ -122,7 +122,9 @@ export function OpenSessionTimeline({
                 const pendingQuestions = view.workEndedUnsaved
                   ? []
                   : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
-                const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
+                const tasks = turnTaskList(
+                  active ? (view.conversation?.progress[row.id] ?? row.progress)?.tasks : row.progress?.tasks
+                )
                 const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                 return (
                   <Fragment key={row.id}>
@@ -145,6 +147,7 @@ export function OpenSessionTimeline({
                             <AwaitingRequestRow
                               key={request.id}
                               kind="question"
+                              multiple={request.questions.length > 1}
                               title={awaitingQuestionTitle(request, questionFallbackTitle)}
                             />
                           ))}
@@ -154,7 +157,8 @@ export function OpenSessionTimeline({
                           ) : null}
                         </>
                       }
-                      artifacts={<ConversationArtifacts {...artifacts} />}
+                      liveTasks={active && tasks ? <LiveTaskList list={tasks} /> : null}
+                      savedTasks={!active && tasks ? <TaskList list={tasks} /> : null}
                       limit={
                         row.status === 'failed' && row.limit
                           ? {

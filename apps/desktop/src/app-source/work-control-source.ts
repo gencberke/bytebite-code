@@ -22,6 +22,7 @@ export type WorkControlOptions = {
   interactionMode?: WorkModes['interactionMode']
 }
 export type QueuedWork = {
+  senderSessionId?: string
   backgroundTaskId?: string
   delegatedTaskResult?: boolean
   /** A delegated child's open Request this message tells the parent's agent about (GEN-69). */

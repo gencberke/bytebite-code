@@ -124,7 +124,12 @@ async function mountScreen(setup: (engine: InstanceType<Harness['ScriptedEngine'
     ['Event', window.Event],
     ['DOMRect', window.DOMRect],
     ['SVGElement', window.SVGElement],
-    ['CSSStyleSheet', class { replaceSync() {} }],
+    [
+      'CSSStyleSheet',
+      class {
+        replaceSync() {}
+      }
+    ],
     ['IntersectionObserver', ResizeObserverStub],
     ['customElements', window.customElements],
     ['MutationObserver', window.MutationObserver],
@@ -378,6 +383,38 @@ test('side panel toggles, workspace change refreshes and focus without failed im
       [],
       'opening a file tab from a conversation link does not re-render OpenSession or file links'
     )
+  } finally {
+    await screen.close()
+  }
+})
+
+test('an agent message names its sender, follows renames and opens the sending Session', async () => {
+  const screen = await mountScreen((engine, harness) => {
+    engine.addSession('target')
+    engine.addSession('sender', { summary: { title: 'Plan the migration' } })
+    const turn = engine.latestTurn('target')!
+    const user = turn.userMessage!
+    engine.changeTurn({
+      ...turn,
+      userMessage: { ...user, text: harness.textValue(user.id, 'Review the migration'), senderSessionId: 'sender' }
+    })
+  })
+  const { React, app, engine, container, flush, harness } = screen
+  try {
+    await React.act(async () => app.controller.select('target'))
+    await flush()
+    const from = () =>
+      container.querySelector<HTMLButtonElement>('[data-slot="user-message"] [data-slot="message-sender"] button')
+    assert.equal(from()?.textContent, 'Plan the migration')
+    await React.act(async () => {
+      engine.emit({ kind: 'sessionChanged', session: harness.sessionSummary('sender', { title: 'New plan' }) })
+    })
+    await flush()
+    assert.equal(from()?.textContent, 'New plan')
+    await React.act(async () => from()!.click())
+    await flush()
+    assert.equal(app.controller.read().selected, 'sender')
+    assert.equal(from(), null)
   } finally {
     await screen.close()
   }

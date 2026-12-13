@@ -70,6 +70,7 @@ import {
   captureSteeringReceiptFixtures,
   nextModel,
   queueDuringStop,
+  agentSender,
   queuedRecovery,
   queuedWork
 } from './queued-work.mjs'
@@ -139,6 +140,7 @@ const controlCases = [
   'queue',
   'queue-recovery',
   'queue-during-stop',
+  'agent-sender',
   'concurrent-session-controls',
   'questions',
   'codex-progress',
@@ -231,7 +233,8 @@ const regions = {
   request: '[aria-label="Approval request"]',
   question: '[aria-label="Question from the agent"]',
   toolRun: '[data-slot="tool-run"]',
-  taskDock: '[data-slot="docked-task-list"]',
+  agentMessage: '[data-slot="user-message"]:has([data-slot="message-sender"])',
+  liveTasks: '[data-slot="live-task-list"]',
   // The latest Turn's context, in the Session details' Model section (GEN-290).
   contextSection: '[data-slot="popover-content"][aria-label="Session details"] section[aria-label="Model"]',
   progressBar: '[data-slot="turn-line"]',
@@ -925,6 +928,19 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                   : fixtureStates
       const comparison =
         (selection === 'covered-replacement' ? replacementComparison : undefined) ??
+        (selection === 'agent-sender'
+          ? {
+              fixtures: [['session-timeline/user-message', 'agentMessage']],
+              pairs: [
+                {
+                  id: 'sender',
+                  design: ['session-timeline_user-message-agentMessage', 'agentMessage'],
+                  app: ['agent-message', 'agentMessage'],
+                  labels: ['Fixture', 'Test app']
+                }
+              ]
+            }
+          : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
         (selection === 'composer-design' ? composerDesignComparison : undefined) ??
         progressComparisons[selection] ??
@@ -1266,6 +1282,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'restart-continuation')
     })
   }
+  if (only === 'agent-sender')
+    await scenario('agent-sender', 'agent-sender', async (app) => {
+      await agentSender(app, (name) => shot(app, name))
+      await captureFixtures(app, 'agent-sender')
+    })
   if (only === 'delegation-limit')
     await scenario('delegation-limit', 'ordinary', delegationLimit, undefined, DelegationApp)
   if (only === 'limit-recovery')
@@ -1525,7 +1546,7 @@ const fixtureStates = [
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 
 // New session's headline over the card composer in a Git Project, and the card during a working
-// Turn with nothing queued (GEN-290). The task tray on the card is compared by codex-progress and
+// Turn with nothing queued (GEN-290). The live task list is compared by codex-progress and
 // claude-progress.
 const composerDesignFixtures = [
   ['new-session/new-session', 'gitProjectReady'],
@@ -1550,13 +1571,13 @@ const composerDesignComparison = {
 
 const progressComparisons = {
   'codex-progress': progressComparison([
-    ['codexLiveTasks', 'codex-live-tasks', 'taskDock'],
+    ['codexLiveTasks', 'codex-live-tasks', 'liveTasks'],
     ['codexLiveContext', 'codex-live-context', 'contextSection'],
     ['codexCompleteUsage', 'codex-complete-usage', 'progressBar'],
     ['codexSettledTasks', 'codex-settled-tasks', 'settledTasks']
   ]),
   'claude-progress': progressComparison([
-    ['claudeLiveTasks', 'claude-live-tasks', 'taskDock'],
+    ['claudeLiveTasks', 'claude-live-tasks', 'liveTasks'],
     ['claudeLiveContext', 'claude-live-context', 'contextSection'],
     ['claudePartialUsage', 'claude-partial-usage', 'progressBar'],
     ['claudeUnavailableUsage', 'claude-unavailable-usage', 'progressBar']

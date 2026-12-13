@@ -11,11 +11,11 @@ function limitActions(view: LimitNoticeView, actions: LimitNoticeActions) {
   if (view.past) return []
   if (view.autoResume)
     return [
-      { label: 'Resume now', primary: true, run: actions.onResume },
+      { label: view.pausedQueue ? 'Resume turn now' : 'Resume now', primary: true, run: actions.onResume },
       { label: 'Cancel', primary: false, run: actions.onCancel }
     ]
   return [
-    { label: 'Resume', primary: true, run: actions.onResume },
+    { label: view.pausedQueue ? 'Resume turn' : 'Resume', primary: true, run: actions.onResume },
     ...(view.canArm ? [{ label: 'Resume at reset', primary: true, run: actions.onArm }] : [])
   ]
 }

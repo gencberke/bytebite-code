@@ -27,6 +27,7 @@ export function limitNoticeView(
     resetPassed,
     autoResume,
     canArm,
+    pausedQueue: summary?.queue.paused && summary.queue.entries.length > 0,
     obstacle: current.obstacle
   }
 }

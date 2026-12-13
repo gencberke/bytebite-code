@@ -83,6 +83,7 @@ export type AttachmentView = {
 }
 
 export type QueuedMessageView = {
+  sender?: import('react').ReactNode
   /** False: this message offers no Steer (a task follow-up starts its own Turn). */
   canSteer?: boolean
   /** Why Steer cannot act on this message now; the control stays, disabled, and says so. */

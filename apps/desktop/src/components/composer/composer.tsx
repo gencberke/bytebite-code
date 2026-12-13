@@ -79,12 +79,12 @@ type ComposerProps = {
   className?: string
 }
 
-function messageHint(turn: ComposerTurnState, mode: SendMode, slashMenu?: SlashMenuView) {
+function messageHint(turn: ComposerTurnState, mode: SendMode) {
   if (mode === 'save') return 'Edit the queued message'
   if (mode === 'queue' && turn === 'working') return 'Queue a message'
   if (turn === 'stopping') return 'Queue a message, then choose Resume'
   if (mode === 'steer') return 'Steer the current turn'
-  return slashMenu ? 'Ask anything, @ to mention files, / for commands' : 'Ask anything'
+  return 'Message ByteBite'
 }
 
 /**
@@ -372,9 +372,7 @@ export function Composer({
         spellCheck={false}
         autoCorrect="off"
         autoCapitalize="off"
-        placeholder={
-          readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
-        }
+        placeholder={readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode))}
         role={slashMenu ? 'combobox' : undefined}
         aria-autocomplete={slashMenu ? 'list' : undefined}
         aria-expanded={slashMenu ? menuOpen : undefined}
@@ -430,9 +428,9 @@ export function Composer({
       data-slot="composer-controls"
       data-compact={compact || undefined}
       // They fill the foot row up to Send.
-      className="flex min-w-0 flex-1 items-center justify-between gap-2 data-compact:flex-wrap"
+      className="@container/controls mr-2 flex min-w-0 flex-1 items-center justify-between gap-2 data-compact:flex-wrap"
     >
-      <div data-slot="composer-location" className="composer-track">
+      <div data-slot="composer-location" className="flex-1 justify-between composer-track">
         {locationControls}
         {startNewSession ? (
           <Button variant="ghost" onClick={onStartNewSession}>
@@ -454,7 +452,7 @@ export function Composer({
     <div data-slot="composer" className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <div
         data-slot="composer-bar"
-        className="flex min-w-0 flex-col rounded-composer p-composer-inset surface-glass transition-control focus-field-within"
+        className="flex min-w-0 flex-col rounded-composer bg-popover p-2 surface-glass transition-control focus-field-within not-focus-within:shadow-none before:hidden"
       >
         {menuOpen ? (
           <SlashMenu
@@ -469,7 +467,7 @@ export function Composer({
           />
         ) : null}
         {draftColumn}
-        <div data-slot="composer-foot" className="flex min-w-0 items-center gap-2">
+        <div data-slot="composer-foot" className="flex min-w-0 items-center gap-1">
           {attach}
           {controls}
           {send}

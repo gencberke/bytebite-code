@@ -82,6 +82,10 @@
   --spacing-composer-inset: calc(0.3125rem - 1px);
   /* The task tray on top of the pill is inset by the pill's corner, so its sides meet the straight edge. */
   --spacing-composer-tray: var(--radius-composer);
+  /* Recover the dock gap and tuck the tray's padded foot behind the card. */
+  --spacing-composer-overlap: calc(var(--spacing) * 5);
+  --max-height-composer-tray: 50dvh;
+  --max-height-single-line: 1lh;
 }
 
 @theme inline {
@@ -1169,9 +1173,8 @@
 /*
  * The tracks under the message bar (D-59): plain icon and text with no frame. A chip answers the
  * pointer, and shows its open menu or pressed state, with a wash. Chips keep one row: when the
- * labels no longer fit (the composer's `data-compact`, measured in `useCompactRow`), each chip
- * drops to its leading icon, keeping its label for assistive technology. Only at the narrowest do
- * icons wrap.
+ * labels no longer fit (the composer's `data-compact`, measured in `useCompactRow`), the permission chip
+ * drops to its leading icon. The model name stays as the effort and provider mark give way.
  */
 @utility composer-track {
   display: flex;
@@ -1189,7 +1192,7 @@
     box-shadow: none;
     font-size: var(--text-row);
     font-weight: var(--font-weight-normal);
-    color: var(--chat-foreground-faint);
+    color: var(--foreground);
   }
   & > :is(button, span) > svg {
     color: inherit;
@@ -1206,13 +1209,16 @@
     min-width: 0;
     max-width: 100%;
     flex-shrink: 1;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+  }
+  [data-compact] & > button[data-model-picker] {
+    min-width: 0;
+    flex-shrink: 1;
   }
   [data-compact] & > :is(button, span) {
     padding-inline: calc(var(--spacing) * 1.5);
   }
-  /* The label goes; the leading icon (an icon, a provider mark, a project tile) stays. */
-  [data-compact] & > :is(button, span) > span:not(:first-child) {
+  [data-compact] & > :is(button, span):not([data-model-picker]) > span:not(:first-child) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1233,14 +1239,14 @@
  */
 [data-slot='card-composer'] {
   & [data-slot='composer-draft'] {
-    padding: var(--spacing) calc(var(--spacing) * 2) 0;
+    padding: var(--spacing) var(--spacing) 0;
   }
   & [data-slot='composer-draft'] textarea {
     min-height: calc(var(--spacing-control-lg) + var(--text-reading) * 1.4);
   }
   & [data-slot='composer-attach'] {
     background-color: transparent;
-    color: var(--chat-foreground-faint);
+    color: var(--foreground);
     &:hover,
     &[data-state='delayed-open'] {
       background-color: var(--accent);

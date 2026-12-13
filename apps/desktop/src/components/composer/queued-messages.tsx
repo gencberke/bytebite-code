@@ -23,6 +23,7 @@ import type { AttachmentView, QueuedMessageView } from './composer-view'
 export type HeldQueue = { reason?: string; onStopTasksAndSend: () => void; busy?: boolean }
 
 export type PausedQueue = {
+  limited?: boolean
   reason?: string
   onResume: () => void
   resumeDisabled?: boolean
@@ -94,7 +95,7 @@ export function QueuedMessages({
       data-slot="queued-messages"
       data-collapsed={collapsed || undefined}
       aria-label={`${messages.length} ${queueLabel} message${messages.length === 1 ? '' : 's'}`}
-      className="mx-composer-tray -mb-2 rounded-t-lg rounded-b-none border-b-0 surface-glass pb-3 text-xs text-chat-foreground [[data-slot=docked-task-list]+&]:rounded-t-none"
+      className="bg-inset pb-2 text-xs text-chat-foreground data-collapsed:pb-0"
     >
       {paused ? (
         <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
@@ -105,7 +106,9 @@ export function QueuedMessages({
               ? 'Resume after current work ends.'
               : paused.pausedAgain
                 ? `Tried to resume just now. ${paused.reason ?? 'It paused again.'}`
-                : (paused.reason ?? 'Resume queued work when ready.')}
+                : paused.limited
+                  ? 'Resume queue starts with the first queued message.'
+                  : (paused.reason ?? 'Resume queued work when ready.')}
           </span>
           <Button
             size="xs"
@@ -115,7 +118,7 @@ export function QueuedMessages({
             aria-busy={paused.resuming || undefined}
           >
             {paused.resuming ? <Spinner /> : <PlaySmIcon />}
-            Resume
+            {paused.limited ? 'Resume queue' : 'Resume'}
           </Button>
         </div>
       ) : held ? (
@@ -131,7 +134,7 @@ export function QueuedMessages({
           </Button>
         </div>
       ) : null}
-      <div data-slot="queue-header" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
+      <div data-slot="queue-header" className="flex h-control-md min-w-0 items-center gap-2 pr-2 pl-4">
         <FollowupIcon aria-hidden="true" className="size-3.5 shrink-0 text-chat-foreground-faint" />
         <span className="shrink-0 text-chat-foreground-strong">Queued</span>
         <span className="shrink-0 text-chat-foreground-faint tabular-nums">{messages.length}</span>
@@ -162,8 +165,9 @@ export function QueuedMessages({
               aria-label={`Queued message ${index + 1} of ${messages.length}`}
               aria-current={isEditing || undefined}
               data-editing={isEditing || undefined}
-              className="flex min-w-0 flex-col gap-1 rounded-md surface-inset py-1.5 pr-1 pl-3"
+              className="flex min-w-0 flex-col gap-1 rounded-md bg-card py-1.5 pr-1 pl-3"
             >
+              {message.sender}
               <div className="flex min-w-0 items-start gap-2">
                 {onlySkills ? (
                   <SkillPills skills={message.skills!} className="min-w-0 flex-1 px-0 pt-0.5" />

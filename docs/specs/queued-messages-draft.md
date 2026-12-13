@@ -54,7 +54,9 @@ active Turn. A Stop accepted while a Turn is working, or after its terminal
 event while that Turn is still the latest and entries remain queued, pauses the
 queue even if completion wins the terminal race. A message queued while the
 Turn is Stopping enters the same hold immediately, even when the queue was
-empty at Stop. The composer stamps Queue from the Stopping view with the
+empty at Stop. A late Codex background completion or delegated result on
+that runtime also waits for Resume when completion wins an accepted Stop.
+The composer stamps Queue from the Stopping view with the
 Turn ID, including while the Stop receipt is pending and before preparing
 attachments. The same Turn may already have completed when the command
 arrives. The message still waits for Resume. A newer Turn refuses the old
@@ -122,15 +124,14 @@ keeps each unsent draft separate, and a refused or transport-uncertain enqueue
 keeps its draft. The source closes with the Session connection and cannot issue
 later work or detail reads.
 
-The queue is a tray on top of the composer, like the task tray: a header with
+The queue shares the tray above the composer with questions and approvals (GEN-310): a header with
 the count that folds it to the count and next message (one choice for the app
 run), then one row per entry with up to two lines of its text, its images as
 thumbnails, its captured settings, Steer, Edit and Delete (GEN-294); a paused
 queue adds a row with its reason and Resume. Resume shows progress until the
 queue moves; when the head meets an obstacle and the queue pauses again, the
 row says Resume was tried just now and gives the new reason. A message held
-for background tasks says which task is still running. Under the task tray it continues that
-tray. The dock summarizes each entry's captured settings. Enqueue captures the
+for background tasks says which task is still running. The dock summarizes each entry's captured settings. Enqueue captures the
 next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers
 [Steer](session-continuation.md#steer-an-active-turn) for text-only entries when

@@ -1,3 +1,4 @@
+import { ComposerTray } from './composer-tray'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ChatFrame } from '@/fixtures/chat-frame'
@@ -29,13 +30,15 @@ const OnComposer = ({
   const [isCollapsed, setCollapsed] = useState(!!collapsed)
   return (
     <div className="flex flex-col gap-2">
-      <QueueTray
-        view={view}
-        onInspectAttachment={inspect ? () => {} : undefined}
-        collapsed={isCollapsed}
-        onCollapsedChange={setCollapsed}
-        {...actions}
-      />
+      <ComposerTray>
+        <QueueTray
+          view={view}
+          onInspectAttachment={inspect ? () => {} : undefined}
+          collapsed={isCollapsed}
+          onCollapsedChange={setCollapsed}
+          {...actions}
+        />
+      </ComposerTray>
       <ComposerDemo turn={view.active ? 'working' : 'idle'} />
     </div>
   )
@@ -186,7 +189,9 @@ export const queueEditing = defineFixture({
       const editing = { id: 'q2', onCancel() {} }
       return (
         <div className="flex flex-col gap-2">
-          <QueueTray view={working(queuedThree)} editing={editing} {...actions} />
+          <ComposerTray>
+            <QueueTray view={working(queuedThree)} editing={editing} {...actions} />
+          </ComposerTray>
           <CardComposer
             model={<FixedModelPicker />}
             draft={draft}
@@ -217,7 +222,9 @@ export const queueEditingSkills = defineFixture({
       const messages = queuedThree.map((message) => (message.id === 'q2' ? { ...message, skills } : message))
       return (
         <div className="flex flex-col gap-2">
-          <QueueTray view={working(messages)} editing={editing} {...actions} />
+          <ComposerTray>
+            <QueueTray view={working(messages)} editing={editing} {...actions} />
+          </ComposerTray>
           <CardComposer
             model={<FixedModelPicker />}
             draft={draft}
@@ -245,17 +252,19 @@ export const resumeTriedAgain = defineFixture({
   render: () => (
     <ChatFrame>
       <div className="flex flex-col gap-2">
-        <QueuedMessages
-          messages={queuedThree.slice(0, 1)}
-          canSteer={false}
-          onSteer={() => {}}
-          onDelete={() => {}}
-          paused={{
-            reason: 'The provider conversation was not confirmed',
-            pausedAgain: true,
-            onResume: () => {}
-          }}
-        />
+        <ComposerTray>
+          <QueuedMessages
+            messages={queuedThree.slice(0, 1)}
+            canSteer={false}
+            onSteer={() => {}}
+            onDelete={() => {}}
+            paused={{
+              reason: 'The provider conversation was not confirmed',
+              pausedAgain: true,
+              onResume: () => {}
+            }}
+          />
+        </ComposerTray>
         <ComposerDemo />
       </div>
     </ChatFrame>
@@ -266,13 +275,15 @@ export const resuming = defineFixture({
   render: () => (
     <ChatFrame>
       <div className="flex flex-col gap-2">
-        <QueuedMessages
-          messages={queuedThree.slice(0, 1)}
-          canSteer={false}
-          onSteer={() => {}}
-          onDelete={() => {}}
-          paused={{ reason: 'Work was stopped. Accepted messages stay queued.', resuming: true, onResume: () => {} }}
-        />
+        <ComposerTray>
+          <QueuedMessages
+            messages={queuedThree.slice(0, 1)}
+            canSteer={false}
+            onSteer={() => {}}
+            onDelete={() => {}}
+            paused={{ reason: 'Work was stopped. Accepted messages stay queued.', resuming: true, onResume: () => {} }}
+          />
+        </ComposerTray>
         <ComposerDemo />
       </div>
     </ChatFrame>

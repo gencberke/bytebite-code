@@ -125,17 +125,20 @@ export function ModelOptionsPicker({
         <Button
           variant="ghost"
           size="xs"
-          className="max-w-80"
+          data-model-picker=""
+          className="max-w-80 @max-[10rem]/controls:[&_[data-slot=provider-mark]]:sr-only"
           aria-label={`Model and options, ${providerName}`}
           aria-describedby={summaryId}
           title={[modelLabel, ...summary].join(' · ')}
         >
           <ProviderMark provider={provider} />
-          <span id={summaryId} className="flex min-w-0 items-baseline overflow-hidden">
-            <span className="min-w-0 truncate text-chat-foreground">{modelLabel}</span>
+          <span id={summaryId} className="flex max-h-single-line min-w-0 flex-wrap items-baseline overflow-hidden">
+            <span className="max-w-full min-w-0 shrink-0 truncate text-chat-foreground">{modelLabel}</span>
             {summary.length > 0 ? (
-              // The model name gives way first; the effort and options stay whole.
-              <span className="shrink-0 whitespace-pre">{' · ' + summary.join(' · ')}</span>
+              // Keep the model name readable as the summary gives way.
+              <span className="shrink-0 whitespace-pre @max-[14rem]/controls:sr-only">
+                {' · ' + summary.join(' · ')}
+              </span>
             ) : null}
           </span>
         </Button>

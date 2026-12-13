@@ -16,6 +16,7 @@ type ResumeAttempt = {
 /** The queue tray on the composer, with the paused queue's Resume. */
 export function QueueTray({
   view,
+  limited,
   held,
   onResume,
   onDelete,
@@ -27,6 +28,7 @@ export function QueueTray({
   onInspectAttachment
 }: {
   view: WorkControlView
+  limited?: boolean
   held?: { reason?: string; onStopTasksAndSend(): Promise<void> }
   /** Resolves true when the engine accepted Resume. */
   onResume(): Promise<boolean>
@@ -78,6 +80,7 @@ export function QueueTray({
         isPaused
           ? {
               reason: view.pausedReason,
+              limited,
               resumeDisabled: view.active,
               resuming: attempt?.phase === 'sending' || attempt?.phase === 'accepted',
               pausedAgain: attempt?.phase === 'pausedAgain',

@@ -1,8 +1,21 @@
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { MessageSender } from './message-sender'
 import { SteerMessage } from './steer-message'
 import { longPrompt, prompt } from './timeline-samples'
 import { UserMessage } from './user-message'
+
+export const agentMessage = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <UserMessage
+        message={{ ...prompt, text: 'Review the migration' }}
+        lead={<MessageSender title="Plan the migration" onOpen={() => undefined} />}
+      />
+      <UserMessage message={{ ...prompt, text: 'Check the rollback path' }} lead={<MessageSender />} />
+    </ChatFrame>
+  )
+})
 
 export const sentSendingFailed = defineFixture({
   render: () => (

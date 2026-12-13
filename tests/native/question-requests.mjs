@@ -185,6 +185,8 @@ export async function questionExpiry(app) {
 export async function questionOpenLifecycle(app, capture) {
   const answered = await start(app)
   await answerDraft(app)
+  const awaiting = app.browser.$('[data-slot="awaiting-request-row"]')
+  assert.match(await awaiting.getText(), /Awaiting answers:\s*2 questions/)
   await capture('question-answer-or-stop')
   await submit(app, answered)
   await app.gate('resolution')

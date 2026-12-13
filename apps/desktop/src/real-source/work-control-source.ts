@@ -45,6 +45,7 @@ function projectWork(
     queue: session.queue.entries.map((entry) => ({
       id: entry.id,
       text: entry.text,
+      ...(entry.senderSessionId ? { senderSessionId: entry.senderSessionId } : {}),
       ...(entry.backgroundTaskId ? { backgroundTaskId: entry.backgroundTaskId } : {}),
       ...(entry.delegatedTaskIds ? { delegatedTaskResult: true } : {}),
       ...(entry.childRequestId ? { childRequestId: entry.childRequestId } : {}),

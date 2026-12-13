@@ -1,4 +1,6 @@
-import { CheckCircleIcon, EmptyCircleIcon, RecordIcon, TasksIcon } from '@/components/ui/icons'
+import { useState } from 'react'
+import { RowButton } from '@/components/ui/row-button'
+import { ChevronDownMdIcon, CheckCircleIcon, EmptyCircleIcon, RecordIcon, TasksIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import type { TaskListView, TaskStatus } from './timeline-view'
 
@@ -33,14 +35,47 @@ export function TaskRow({ task }: { task: TaskListView['tasks'][number] }) {
   )
 }
 
-/**
- * The agent's task list as an Item in the timeline. It stays visible when the turn folds,
- * like the final answer (orca-screens.md, Turn bar).
- */
+/** The live list follows the last message even while the agent waits for an answer. */
+export function LiveTaskList({ list }: { list: TaskListView }) {
+  const [open, setOpen] = useState(true)
+  const current =
+    list.tasks.find((task) => task.status === 'in-progress') ?? list.tasks.find((task) => task.status === 'pending')
+  const { label } = taskProgress(list)
+  return (
+    <section data-slot="live-task-list" aria-label={label} className="flex flex-col gap-1 text-sm text-chat-foreground">
+      <RowButton
+        variant="quiet"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="h-control-sm px-1 text-chat-foreground-faint hover:text-chat-foreground-strong"
+      >
+        <TasksIcon className="size-4 shrink-0" />
+        <span className="shrink-0 tabular-nums" aria-live="polite">
+          {label}
+        </span>
+        <ChevronDownMdIcon className={cn('size-3.5 shrink-0', !open && '-rotate-90')} />
+        {!open && current ? <span className="truncate">{current.text}</span> : null}
+      </RowButton>
+      {open && (
+        <ul className="flex flex-col gap-1.5 px-1 pb-1">
+          {list.tasks.map((task) => (
+            <TaskRow key={task.id} task={task} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** The committed snapshot inside the settled Turn's work. */
 export function TaskList({ list }: { list: TaskListView }) {
   const progress = taskProgress(list)
   return (
-    <section data-slot="task-list" aria-label={progress.label} className="flex flex-col gap-1.5 px-1 text-sm text-chat-foreground">
+    <section
+      data-slot="task-list"
+      aria-label={progress.label}
+      className="flex flex-col gap-1.5 px-1 text-sm text-chat-foreground"
+    >
       <header className="flex items-center gap-2 text-chat-foreground-faint">
         <TasksIcon className="size-4" />
         <span className="tabular-nums">{progress.label}</span>

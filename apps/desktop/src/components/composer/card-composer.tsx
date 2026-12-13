@@ -13,12 +13,12 @@ type CardComposerProps = Omit<ComponentProps<typeof Composer>, 'locationControls
 }
 
 /**
- * One glass card: the draft across its top, and a foot row inside it with Attach, the work mode as
- * its glyph and the model with its effort from its start, and the round Send or Stop at its end.
+ * One glass card: the draft across its top, and a foot row inside it with Attach, the work mode
+ * and the model with its effort from its start, and the round Send or Stop at its end.
  * Nothing sits under it: New session names its place in the headline, and an open Session's
  * folder, branch and context are in its details. It is `Composer` with its controls on one track
  * in the foot, so its keys, the `/` menu, attachments, skills and reasons behave as before, and
- * the track drops its labels to their icons when they no longer fit. An empty draft keeps two
+ * the model name stays visible as the other labels give way. An empty draft keeps two
  * lines' room (main.css).
  */
 export function CardComposer({ model, workMode, place, ...composer }: CardComposerProps) {

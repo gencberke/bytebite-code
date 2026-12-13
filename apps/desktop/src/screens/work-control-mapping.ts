@@ -81,10 +81,12 @@ export function workControlView(
   {
     followUp = 'queue',
     providerName = '',
+    sender,
     thumbnail
   }: {
     followUp?: FollowUpBehavior
     providerName?: string
+    sender?: (id: string) => import('react').ReactNode
     /** The thumbnail of a queued image, when one has been made. */
     thumbnail?: (messageId: string, attachmentId: string) => string | undefined
   } = {}
@@ -109,6 +111,7 @@ export function workControlView(
           fixed || steering ? undefined : steerObstacle(control, turn, providerName, !!message.attachments?.length)
         return {
           id: message.id,
+          ...(message.senderSessionId && !fixed && sender ? { sender: sender(message.senderSessionId) } : {}),
           // A child's Request notice shows what the child asked; its ids are for the agent (GEN-69).
           text: message.childRequest
             ? childWorkAskedLine(message.childRequest.taskTitle, message.childRequest.kind)

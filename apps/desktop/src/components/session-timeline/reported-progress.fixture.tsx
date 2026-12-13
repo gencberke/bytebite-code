@@ -1,12 +1,9 @@
-import type { ReactNode } from 'react'
-import { ComposerDemo } from '@/components/composer/composer-demo'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import type { SessionInspectorView } from '@/components/session-inspector/session-inspector-view'
 import { providers } from '@/components/session-list/session-list-samples'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { DockedTaskList } from './docked-task-list'
-import { TaskList } from './task-list'
+import { LiveTaskList, TaskList } from './task-list'
 import type { TaskListView } from './timeline-view'
 import { TurnLine } from './turn-line'
 
@@ -18,16 +15,6 @@ const codexTasks: TaskListView = {
 }
 const claudeTasks: TaskListView = {
   tasks: [{ id: 'todo-1', text: 'Read source', status: 'in-progress' }]
-}
-
-/** The task tray on the working card composer, stacked as the session's dock stacks them. */
-function OnComposer({ children, codex }: { children: ReactNode; codex?: boolean }) {
-  return (
-    <div className="flex flex-col gap-2">
-      {children}
-      <ComposerDemo turn="working" codex={codex} />
-    </div>
-  )
 }
 
 /**
@@ -55,9 +42,7 @@ function InDetails({ view }: { view: Pick<SessionInspectorView, 'provider' | 'mo
 export const codexLiveTasks = defineFixture({
   render: () => (
     <ChatFrame>
-      <OnComposer codex>
-        <DockedTaskList list={codexTasks} defaultExpanded />
-      </OnComposer>
+      <LiveTaskList list={codexTasks} />
     </ChatFrame>
   )
 })
@@ -65,9 +50,7 @@ export const codexLiveTasks = defineFixture({
 export const claudeLiveTasks = defineFixture({
   render: () => (
     <ChatFrame>
-      <OnComposer>
-        <DockedTaskList list={claudeTasks} defaultExpanded />
-      </OnComposer>
+      <LiveTaskList list={claudeTasks} />
     </ChatFrame>
   )
 })

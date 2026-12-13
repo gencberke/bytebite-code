@@ -40,7 +40,7 @@ export async function composerDesign(app, { shot, viewport }) {
     async () => (await launch.$('h1').getText()) === 'What should we work on in ledger-api on main?',
     'the headline names the Project and its branch'
   )
-  assert.equal(await launch.$('[data-slot="headline-branch"]').getText(), 'main')
+  assert.equal(await launch.$('[data-slot="headline-workspace"]').getText(), 'main')
   assert.ok(await launch.$('p=Welcome back').isDisplayed())
   const composer = browser.$('[data-slot="composer"]')
   // The harness is picked in the model picker's rail; the model chip in the card's foot names it (GEN-192).
@@ -87,19 +87,21 @@ export async function composerDesign(app, { shot, viewport }) {
   await browser.$('button[aria-label="Show side panel"]').click()
   await browser.$('button[aria-label="Hide side panel"]').waitForDisplayed()
   await controlsFit(browser)
-  // Beside the side panel the labels no longer fit: the foot's chips keep one row, as icons.
+  // Beside the side panel the labels no longer fit: keep one row with a readable model name.
   const row = await browser.execute(() => {
     const element = document.querySelector('[data-slot="composer-controls"]')
     const textarea = document.querySelector('[data-slot="composer"] textarea')
     const style = getComputedStyle(textarea)
     return {
       compact: element.dataset.compact,
+      model: element.querySelector('[data-model-picker] span[id] > span')?.getBoundingClientRect().width,
       height: element.getBoundingClientRect().height,
       draftHeight: textarea.getBoundingClientRect().height,
       twoLines: parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + 2 * parseFloat(style.lineHeight)
     }
   })
-  assert.equal(row.compact, 'true', 'the run controls drop to their icons')
+  assert.equal(row.compact, 'true', 'the run controls use compact spacing')
+  assert.ok(row.model > 1, 'the model name remains visible beside the side panel')
   assert.ok(row.height <= 41, `the run controls keep one row: ${row.height}px`)
   assert.ok(
     Math.abs(row.draftHeight - row.twoLines) <= 1,
@@ -118,7 +120,7 @@ export async function composerDesign(app, { shot, viewport }) {
 }
 
 async function controlsFit(browser) {
-  // The chips drop to their icons once the composer has measured the new width.
+  // The chips compact once the composer has measured the new width.
   await browser
     .waitUntil(
       () =>

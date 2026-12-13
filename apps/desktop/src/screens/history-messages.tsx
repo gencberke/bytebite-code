@@ -12,6 +12,7 @@ import { SteerMessage } from '@/components/session-timeline/steer-message'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryRow } from './history-collection'
 import { LatestSteer, steerMessage } from './steer-mapping'
+import { SenderLine } from './message-sender'
 import { ChildReportLine } from './subagent-lines'
 import { HistoryText } from './history-text'
 import { compactionNoticeView } from './compaction-notice-mapping'
@@ -93,6 +94,7 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'userMessage')
             return (
               <UserMessage
+                lead={item.senderSessionId ? <SenderLine id={item.senderSessionId} /> : undefined}
                 message={{
                   text,
                   timeLabel: time(item.createdAtMs),
@@ -117,6 +119,7 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (steer) {
             const message = (
               <SteerMessage
+                lead={item.senderSessionId ? <SenderLine id={item.senderSessionId} /> : undefined}
                 steer={{
                   ...steer,
                   skills: item.skills?.map((skill) => skill.name),

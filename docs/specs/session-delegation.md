@@ -133,8 +133,7 @@ Built:
   them in that Turn, on every provider; see [as built](#taskwait).
 
 Missing: a task held open for a child's armed automatic continuation
-([answer 6](#open-questions)); and the presentation of a message's sender
-and of a child Session's parent in its own view (slice 10).
+([answer 6](#open-questions)); and the presentation of a child Session's parent in its own view (slice 10).
 
 ## What the agent and the user can do
 
@@ -385,6 +384,16 @@ Rules:
   it. `rejected` carries the provider's
   reason and is not queued in its place; `uncertain` is never sent again by
   the app. Both stay in the target's history, as a user's steer does.
+- Reject a new `send_message` with `InvalidRequest` before storing or
+  forwarding it if the target provider recognizes the text as a manual
+  compaction command. Only a user can request that operation (GEN-73).
+  If an older queue already holds such an agent entry, pause before
+  dispatch. The user can edit or remove it without losing other entries.
+- For an ordinary agent message, show From and the sender's current Session
+  title separately from the literal message in the queue, history and steers
+  (GEN-301). Open that Session from its title. When the sender is no longer
+  listed, show Unavailable session without a link. Do not include this label
+  in Copy or in the provider's input.
 - The recipient's provider receives the literal text only; the sender is the
   app's record, shown to the user (T3: `senderThreadId` is message metadata,
   and the ACP adapter sends `text`). Inferred: the recipient's agent knows who

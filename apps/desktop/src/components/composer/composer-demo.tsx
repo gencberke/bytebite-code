@@ -1,3 +1,4 @@
+import { ComposerTray } from './composer-tray'
 // Fixture support: the app's composer, the card (GEN-290), wired to local state, so typing, Send
 // and Stop, the pickers and the queue respond in the gallery. Screens wire it to the engine instead.
 // Every fixture that shows a composer uses this one, so a change to the card reaches them all.
@@ -96,7 +97,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
   )
   return (
     <div className={cn('flex flex-col', dock?.frame ?? 'gap-2')}>
-      {dock ? <div className={dock.tray}>{tray}</div> : tray}
+      {dock ? <div className={dock.tray}>{tray}</div> : <ComposerTray>{tray}</ComposerTray>}
       <CardComposer
         draft={draft}
         onDraftChange={setDraft}
@@ -149,7 +150,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
             modes={runtimeModes}
             modeId={modeId}
             onModeChange={setModeId}
-            iconOnly={!props.showModeLabel}
+            iconOnly={props.showModeLabel === false}
             defaultOpen={props.open === 'modes'}
           />
         }

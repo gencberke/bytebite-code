@@ -183,6 +183,12 @@ export const DOMAINS = [
         description: 'Restart recovery offer banner and follow-up flow'
       },
       {
+        id: 'agent-sender',
+        args: ['--ui-parity', '--case', 'agent-sender'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'A queued agent message names its sender and reaches the recipient once after Stop and restart'
+      },
+      {
         id: 'delegation-limit',
         args: ['--ui-parity', '--case', 'delegation-limit'],
         evidenceTier: 'native-scripted-provider',

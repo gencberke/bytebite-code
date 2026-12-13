@@ -1,3 +1,4 @@
+import { questionCountLabel } from '@/components/session-requests/request-wording'
 import { childRequestTitle } from '@/components/session-timeline/child-work-wording'
 import type { QuestionRequest } from '@/app-source/conversation-source'
 import type { ApprovalRequest } from '@/generated/contracts'
@@ -38,7 +39,10 @@ export function questionCardQuestions(request: QuestionRequest) {
 
 /** The timeline's one-line mark for a pending question, naming the child that asked. */
 export function awaitingQuestionTitle(request: QuestionRequest, fallback: string) {
-  const prompt = request.questions[0]?.prompt ?? fallback
+  const prompt =
+    request.questions.length > 1
+      ? questionCountLabel(request.questions.length)
+      : (request.questions[0]?.prompt ?? fallback)
   return request.childTitle ? childRequestTitle(request.childTitle, prompt) : prompt
 }
 
