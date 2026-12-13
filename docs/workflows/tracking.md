@@ -282,10 +282,11 @@ elapsed time or an installation alone cannot settle a review.
 
 ## Authority
 
-An issue is a record, not permission. Backlog and Todo work starts when the
-owner asks: the owner's request in the conversation, or a lead session's brief
-that passes it on, is what starts an issue, and nothing in the repository or in
-the issue itself does. Finished work is committed under the [Git rules](../working-agreement.md#git).
+Authority comes from the owner's request or a brief passing it on. A
+[broad assignment](../working-agreement.md#owning-the-outcome) can cover
+several issues and newly discovered work without per-card approval. Take
+only the part that serves that goal. An issue alone grants no authority.
+Finished work follows the [Git rules](../working-agreement.md#git).
 No issue grants push, live-model, packaging or deletion permission, and scope
 decisions stay with the owner.
 

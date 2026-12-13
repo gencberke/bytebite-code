@@ -69,7 +69,8 @@ interruption, see what happened and stay in control of what runs next.
 The order below is proposed. Use the
 [Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 for the work in each step, the build to try and outstanding decisions.
-Start only the assigned batch.
+For a stabilization assignment, [adapt the sequence](working-agreement.md#owning-the-outcome)
+to the highest remaining risk within the owner's goal.
 
 ### Delivery sequence
 
@@ -147,7 +148,7 @@ Start only the assigned batch.
 ## Later milestone work in Linear
 
 Linear's phase guides link to the delivery packages and their acceptance
-checklists. The owner assigns a package to start it. Unspecified behavior
+checklists. The [current request](workflows/tracking.md#authority) sets scope. Unspecified behavior
 follows D-50 and visible work follows approved composites.
 
 - [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)

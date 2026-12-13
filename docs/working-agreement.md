@@ -23,8 +23,32 @@ it as a pending composite and list it for the owner ([UI parity](workflows/ui-pa
 
 For substantial work, first state the goal, key unknowns and done criteria.
 Give one recommended option and its reason; use a comparison table when useful.
-Ask one decision at a time, not what the repo already answers. Separate observed
-facts, inferences and unknowns, and owner choices from mechanical fixes.
+Surface related decisions together, with the most consequential first.
+Resolve what the repo already answers. Separate facts, inferences and unknowns.
+
+## Owning the outcome
+
+Match initiative to the request. For a specific fix, follow the cause across
+affected callers and keep the change focused. For a broad improvement goal,
+the lead owns discovery, prioritization, delivery and verification across
+that goal. Explicit limits such as “only these two fixes” still bind.
+
+For broad work, walk the journey as a user before choosing the first batch. Compare it
+with related issues, including deferred discussions and child issues.
+Look for omitted surfaces, shared causes and decisions that will block
+later work. Bring those decisions forward while the owner is available.
+
+Use small batches to test the plan. When evidence changes, reorder work,
+add useful in-scope fixes or drop ineffective approaches. Prioritize harm,
+frequency and likely benefit against cost and risk. If blocked, pursue
+independent work toward the same goal. Apply the [decision rules](#owner-decisions-and-agent-decisions)
+before crossing a product or permission boundary.
+
+Before declaring success, compare the assembled experience with the
+original goal, including gaps the initial list missed. Continue while a
+worthwhile, authorized next step fits the budget. Stop when the goal is
+verified, a limit is reached or no such step remains. State any shortfall
+and why work stopped. Use the existing plan or issue where applicable.
 
 ## Reporting
 
@@ -68,13 +92,12 @@ three tasks that could start now.
 ### Preparing a Night Shift
 
 When asked to prepare unattended work, stay read-only until the owner
-starts the agreed batch. Use any supplied run brief. The name alone
+starts the run. Use any supplied run brief. The name alone
 grants no permissions. Reuse answers already given for this run.
 
-1. Choose the smallest useful outcome. Check the [handoff](workflows/tracking.md#resuming-work),
-   actual build, dependencies, available resources and which checks can
-   run unattended. Resolve [routine choices](#owner-decisions-and-agent-decisions)
-   yourself. Leave unrelated backlog and implementation guides for later.
+1. [Plan for the full goal](#owning-the-outcome). Check the
+   [handoff](workflows/tracking.md#resuming-work), actual build, resources
+   and unattended checks. Reserve time for discovery, fixes and verification.
 2. Show one short proposal in the owner's language. **What can I try in
    the morning, and where? What must wait? What decision changes the plan?**
    Recommend a course and explain its effect. Group related issues by
@@ -82,9 +105,8 @@ grants no permissions. Reuse answers already given for this run.
    current app and what will be available only as a candidate.
 3. Settle open choices before departure or exclude the affected work and
    its dependents. Confirm only missing [authority](workflows/tracking.md#authority)
-   needed for the proposed outcome. If a new blocker appears overnight,
-   continue only independent work already included. Stop at the agreed
-   limit and use the [owner brief](#the-owner-brief).
+   needed for the outcome. Once started, adapt within the authorized goal
+   and limits. Use the [owner brief](#the-owner-brief) at handoff.
 
 ## Roles and delegation
 
@@ -97,7 +119,7 @@ completion owner and a single report for the owner.
 | Responsibility | Accountable for |
 | --- | --- |
 | Product owner | Scope, product tradeoffs, visual direction and acceptance |
-| Lead | Scope, sequencing, dependencies, shared contracts and decisive evidence |
+| Lead | [End-to-end delivery](#owning-the-outcome), dependencies, shared contracts and decisive evidence |
 | [Product Design](workflows/ui-review.md#product-design) | The whole journey, interaction model, accessibility and visual coherence |
 | Engine | Domain behavior, storage, protocol and recovery |
 | UI | Components, state mapping, keyboard and pointer interaction |
@@ -176,9 +198,12 @@ integration within current authority and removes each worktree once its branch
 is merged; record any worktree in the issue while it exists. A solo feature
 needs no worktree split. Do not stash, reset or switch another session's checkout.
 
-Give workers a self-contained brief: goal, context, scope/path ownership, done
-criteria and checks. Their report states result/evidence, gaps and needed decisions.
-The completion owner checks decisive evidence and the assembled result.
+Give each worker a self-contained brief with the user goal, their part in
+it, context, write boundaries, done criteria and checks. For broad work ask
+specialists to find what the plan missed, including risks in unchanged areas.
+Workers investigate related risks, fix what their brief permits and report
+evidence, gaps and recommendations. The lead acts on cross-role findings
+and checks the decisive evidence on the assembled result.
 
 ## Git
 

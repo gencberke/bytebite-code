@@ -1,9 +1,10 @@
 # Implementing a change
 
 Read this when editing application code. Start with the authorized outcome,
-the affected spec and the real entry point. Trace one successful path and the
-failure or recovery behavior the change could break. Keep the work with the
-component that already owns the relevant fact.
+the affected spec and the real entry point. Follow success, failure and
+recovery across the affected layers. When a cause is shared, check which
+other callers expose it. For example, a delivery fix may also affect Retry,
+restart and the number of provider requests. Verify the relevant branches.
 
 | Concern | Where to start |
 | --- | --- |

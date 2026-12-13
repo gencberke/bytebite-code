@@ -23,6 +23,11 @@ before editing. Earlier acceptance cannot verify today's checkout.
 
 ## Core rules
 
+- **Own the outcome:** every agent follows the user's goal through the affected
+  workflow. Look for missing steps, side effects and failures beyond the
+  examples given. Act on evidence within your remit. Bring risks crossing
+  your boundary to the lead with a recommendation. The lead owns the
+  [whole result and adapts the plan](docs/working-agreement.md#owning-the-outcome).
 - **Scope and authority:** act within the owner's request and agreed scope.
   Discussion, investigation and review are read-only unless changes are requested.
   Drafts, fixtures, references and old assignments grant no new scope or authority.
@@ -30,8 +35,8 @@ before editing. Earlier acceptance cannot verify today's checkout.
   write it into the spec and build it, and ask the owner only where you depart
   from it or it has no answer. Appearance follows the approved design instead.
   That default settles how something in scope behaves, never whether it is in scope.
-  Ask about scope and about product/design choices these defaults leave open;
-  decide routine implementation details.
+  Ask about changes to scope and unresolved product or design choices.
+  Decide how to achieve the agreed outcome.
 - **Working together:** the lead handles small changes directly and chooses a
   compact team for larger ones under [roles and delegation](docs/working-agreement.md#roles-and-delegation).
   Include Product Design for journeys and QA for reliability, performance

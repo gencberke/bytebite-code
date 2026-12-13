@@ -34,8 +34,10 @@ requirement to rerun every historical case after each change.
 ## Quality assurance
 
 QA investigates how a user can lose work, control, time or subscription
-allowance. Start with the affected spec, a normal path and the failure most
-likely to invalidate it. Force the ordering with scripted peers, delayed
+allowance. Challenge the acceptance criteria. Look for a realistic way the
+checks could pass while the user still loses work or control. Start with the
+affected spec, a normal path and the highest-risk failure.
+Force the ordering with scripted peers, delayed
 receipts, denied operations, cancellation, restart or concurrent Sessions.
 Check persisted state and externally visible effects, including after Retry.
 For [critical changes](working-agreement.md#roles-and-delegation) an
@@ -43,6 +45,9 @@ independent evaluator checks the assembled result. Keep findings read-only
 unless repairs are separately in scope.
 
 For performance, use the [measurement rules](#measuring-performance).
+When improvement is the goal and a target is missed, isolate the cost,
+try a bounded change and measure again while a credible experiment fits
+the budget. Discard regressions and report unresolved causes.
 Compare first open, warm repeat, steady updates and memory after closing
 where applicable. Record release build identity, workload, baseline, target
 and spread. A cheaper render that drops content or moves the reader fails.

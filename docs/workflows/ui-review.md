@@ -9,6 +9,12 @@ use [testing](../testing.md); the parity workflow owns visual acceptance.
 
 ## Product design
 
+Derive coverage from the user's task. A review of composing includes the
+input, attachments and controls even if all listed tickets concern the
+cards above them. Ask what might still confuse a user if every ticket
+passed. For product-wide work use the [whole-app audit](#whole-app-audit)
+and distinguish its coverage from a comparison of changed surfaces.
+
 Before designing an interaction, follow the user's intent from the entry
 point through completion and return to earlier work. Identify what they
 know, what action they expect next, what can distract them and what a wrong
