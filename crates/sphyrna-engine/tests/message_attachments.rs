@@ -1171,3 +1171,39 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
     assert!(accepted.accepted, "{accepted:?}");
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn restart_reclaims_unpublished_attachment_writes() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    engine.shutdown().await;
+    drop(engine);
+    // The process exited during a disk write, before the draft row existed.
+    let pending = folder.path().join("store/attachments/.pending");
+    fs::create_dir_all(&pending).unwrap();
+    let interrupted = pending.join(uuid::Uuid::new_v4().to_string());
+    fs::write(&interrupted, b"partial").unwrap();
+    let reopened = open(folder.path(), peer);
+    assert!(!interrupted.exists());
+    let file = attach(&reopened, None, "fresh.txt", b"fresh");
+    assert!(reopened.read_draft_attachment(None, &file.id).is_ok());
+    reopened.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn preparation_refuses_a_redirected_attachment_directory() {
+    let folder = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer);
+    std::os::unix::fs::symlink(outside.path(), folder.path().join("store/attachments")).unwrap();
+    assert!(
+        engine
+            .prepare_message_attachment_bytes(None, "file", "YQ==")
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    engine.shutdown().await;
+}

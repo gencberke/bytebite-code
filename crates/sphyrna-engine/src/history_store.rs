@@ -564,6 +564,7 @@ impl HistoryStore {
             .map_err(|error| error.to_string())?;
         // Unsent drafts are scoped to an application run. Queued and
         // message-owned files remain durable.
+        super::attachments::reclaim_pending(&attachments_dir);
         let abandoned = super::attachments::collect_rows(
             &connection,
             "SELECT id, metadata FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",

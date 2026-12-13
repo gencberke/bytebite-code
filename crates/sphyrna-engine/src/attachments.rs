@@ -104,9 +104,43 @@ pub(super) fn remove_disk_files(attachments_dir: &Path, rows: &[(String, String)
     }
 }
 
+const PENDING: &str = ".pending";
+
+/// The store is exclusively owned at startup. Only interrupted preparations
+/// can have left files here, including a Quit before the draft was registered.
+pub(super) fn reclaim_pending(attachments_dir: &Path) {
+    use rustix::fs::{AtFlags, Dir, Mode, OFlags, open, openat, unlinkat};
+
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
+    let Ok(root) = open(attachments_dir, flags, Mode::empty()) else {
+        return;
+    };
+    let Ok(pending) = openat(&root, PENDING, flags, Mode::empty()) else {
+        return;
+    };
+    // Keep deletion bound to the directory we enumerated even if renamed.
+    let Ok(files) = Dir::read_from(&pending) else {
+        return;
+    };
+    for entry in files.flatten() {
+        let name = entry.file_name();
+        if uuid::Uuid::try_parse_ascii(name.to_bytes()).is_ok() {
+            let _ = unlinkat(&pending, name, AtFlags::empty());
+        }
+    }
+}
+
+fn ensure_directory(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|error| error.to_string())?;
+    if !path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return Err("Attachment storage is unavailable.".into());
+    }
+    Ok(())
+}
+
 fn write_disk_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        ensure_directory(parent)?;
     }
     let mut file = File::create_new(path).map_err(|error| error.to_string())?;
     if let Err(error) = file.write_all(bytes) {
@@ -245,9 +279,13 @@ impl Engine {
             }
             Ok(disk_path(attachments_dir, &attachment.id, &attachment.name))
         };
-        // The fresh ID is not visible to readers until the row is inserted.
+        // Write the large body outside the lock. The final path only appears
+        // after the draft is durable, so startup can always reclaim either name.
         let path = self.with_attachments(validate)?;
-        write_disk_file(&path, &prepared.bytes)?;
+        let directory = path.parent().ok_or("Attachment storage is unavailable.")?;
+        ensure_directory(directory)?;
+        let pending = directory.join(PENDING).join(&attachment.id);
+        write_disk_file(&pending, &prepared.bytes)?;
         let inserted = self.with_attachments(|state, db, attachments_dir| {
             if validate(state, db, attachments_dir)? != path {
                 return Err("Attachment storage is unavailable.".into());
@@ -261,10 +299,16 @@ impl Engine {
                     Vec::<u8>::new(),
                     prepared.preview_text
                 ],
-            ).map_err(|error| error.to_string())
+            ).map_err(|error| error.to_string())?;
+            if let Err(error) = fs::rename(&pending, &path) {
+                db.execute("DELETE FROM message_attachments WHERE id=?1", [&attachment.id])
+                    .map_err(|error| error.to_string())?;
+                return Err(error.to_string());
+            }
+            Ok(())
         });
         if let Err(error) = inserted {
-            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(pending);
             return Err(error);
         }
         Ok(attachment)
