@@ -80,7 +80,7 @@ enum Next {
         offset: usize,
     },
     File {
-        offset: usize,
+        pieces: VecDeque<file::Piece>,
         line: Option<u32>,
         end_line: Option<u32>,
     },

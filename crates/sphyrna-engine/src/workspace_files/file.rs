@@ -34,58 +34,39 @@ pub(super) fn read(
     })?;
     let stamp = entry.revision;
     let size = entry.size;
-    let offset = if let Some(cursor) = &request.cursor {
-        match reads.continuation(cursor, identity, stamp) {
-            Some(Next::File {
-                offset,
-                line,
-                end_line,
-            }) if (line, end_line) == (request.line, request.end_line) => Some(offset),
-            _ => return Err(Content::StaleCursor),
+    let (mut content, pieces) = if let Some(cursor) = &request.cursor {
+        let Some(Next::File {
+            mut pieces,
+            line,
+            end_line,
+        }) = reads.continuation(cursor, identity, stamp)
+        else {
+            return Err(Content::StaleCursor);
+        };
+        if (line, end_line) != (request.line, request.end_line) {
+            return Err(Content::StaleCursor);
         }
-    } else {
-        None
-    };
-    let mut signature = [0; 512];
-    let head = read_up_to(&mut entry.file, &mut signature, deadline)?;
-    if head as u64 > size {
-        return Err(Content::StaleCursor);
-    }
-    let head = &signature[..head];
-    let (mut content, next) = if let Some(image) = image_preview::format(path, head) {
-        (
-            image_preview::read(image, &mut entry.file, size, deadline)?,
-            None,
-        )
-    } else if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
-        (Content::UnsupportedEncoding, None)
-    } else if binary_magic(head.strip_prefix(BOM).unwrap_or(head)) {
-        (Content::Binary, None)
-    } else {
-        let bom = usize::from(head.starts_with(BOM)) * BOM.len();
+        let piece = pieces.pop_front().ok_or(Content::StaleCursor)?;
         entry
             .file
-            .seek(SeekFrom::Start(bom as u64))
+            .seek(SeekFrom::Start(piece.start as u64))
             .map_err(|_| Content::IoError)?;
-        match text(&mut entry.file, size, bom, request, offset, deadline) {
-            Ok(result) => result,
-            Err(Content::Binary) => (Content::Binary, None),
-            Err(Content::UnsupportedEncoding) => (Content::UnsupportedEncoding, None),
-            Err(error) => return Err(error),
-        }
+        let bytes = read_known(&mut entry.file, piece.end - piece.start, deadline)?;
+        (piece.content(decode(&bytes)?), pieces)
+    } else {
+        first_piece(&mut entry.file, path, size, request, deadline)?
     };
-
     workspace
         .verify_entry(path, false, &entry)
         .map_err(error_content)?;
     check_deadline(deadline)?;
     if let Content::TextComplete { next_cursor, .. } = &mut content {
-        *next_cursor = next.map(|offset| {
+        *next_cursor = (!pieces.is_empty()).then(|| {
             reads.remember(
                 identity,
                 stamp,
                 Next::File {
-                    offset,
+                    pieces,
                     line: request.line,
                     end_line: request.end_line,
                 },
@@ -95,20 +76,58 @@ pub(super) fn read(
     Ok((revision_token(stamp), size, content))
 }
 
+type Preview = (Content, VecDeque<Piece>);
+
+fn first_piece(
+    file: &mut File,
+    path: &Path,
+    size: u64,
+    request: &ReadWorkspaceFileRequest,
+    deadline: Instant,
+) -> Result<Preview, Content> {
+    let mut signature = [0; 512];
+    let head = read_up_to(file, &mut signature, deadline)?;
+    if head as u64 > size {
+        return Err(Content::StaleCursor);
+    }
+    let head = &signature[..head];
+    let preview = if let Some(image) = image_preview::format(path, head) {
+        (
+            image_preview::read(image, file, size, deadline)?,
+            VecDeque::new(),
+        )
+    } else if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
+        (Content::UnsupportedEncoding, VecDeque::new())
+    } else if binary_magic(head.strip_prefix(BOM).unwrap_or(head)) {
+        (Content::Binary, VecDeque::new())
+    } else {
+        let bom = usize::from(head.starts_with(BOM)) * BOM.len();
+        file.seek(SeekFrom::Start(bom as u64))
+            .map_err(|_| Content::IoError)?;
+        match text(file, size, bom, request, deadline) {
+            Ok(result) => result,
+            Err(Content::Binary) => (Content::Binary, VecDeque::new()),
+            Err(Content::UnsupportedEncoding) => (Content::UnsupportedEncoding, VecDeque::new()),
+            Err(error) => return Err(error),
+        }
+    };
+
+    Ok(preview)
+}
+
 fn text(
     file: &mut File,
     size: u64,
     bom: usize,
     request: &ReadWorkspaceFileRequest,
-    offset: Option<usize>,
     deadline: Instant,
-) -> Result<(Content, Option<usize>), Content> {
+) -> Result<Preview, Content> {
     if size <= COMPLETE_BYTES as u64 {
         let bytes = read_known(file, size as usize - bom, deadline)?;
         let text = decode(&bytes)?;
         let starts = line_starts(text.as_bytes());
         if starts.len() <= COMPLETE_LINES {
-            return complete(text, &starts, bom, request, offset);
+            return Ok(complete(text, &starts, bom, request));
         }
         return Ok((
             text_window::read(
@@ -119,7 +138,7 @@ fn text(
                 Limit::LineLimit,
                 deadline,
             )?,
-            None,
+            VecDeque::new(),
         ));
     }
     Ok((
@@ -131,7 +150,7 @@ fn text(
             Limit::SizeLimit,
             deadline,
         )?,
-        None,
+        VecDeque::new(),
     ))
 }
 
@@ -173,57 +192,83 @@ fn line_starts(bytes: &[u8]) -> Vec<usize> {
     starts
 }
 
+// Store only page coordinates on the cursor. Even a full 1 MiB preview
+// needs at most 17 pieces. Each continuation reopens and verifies the same
+// revision, without retaining the body or rescanning its line boundaries.
+#[derive(Clone)]
+pub(super) struct Piece {
+    start: usize,
+    end: usize,
+    start_line: u32,
+    end_line: u32,
+    total: u32,
+    eof: bool,
+    clamped_line: Option<u32>,
+}
+
+impl Piece {
+    fn content(&self, text: &str) -> Content {
+        Content::TextComplete {
+            text: text.into(),
+            start_byte: self.start as u32,
+            end_byte: self.end as u32,
+            start_line: self.start_line,
+            end_line: self.end_line,
+            total_lines: Some(self.total),
+            eof: self.eof,
+            clamped_line: self.clamped_line,
+            next_cursor: None,
+        }
+    }
+}
+
 fn complete(
     text: &str,
     starts: &[usize],
     bom: usize,
     request: &ReadWorkspaceFileRequest,
-    offset: Option<usize>,
-) -> Result<(Content, Option<usize>), Content> {
+) -> Preview {
     let total = starts.len() as u32;
     let requested = request.line.unwrap_or(1);
     let line = requested.min(total);
-    let start = offset.unwrap_or(starts[line as usize - 1]);
+    let mut start = starts[line as usize - 1];
     let last_in_view = request.end_line.unwrap_or(total).min(total);
     let view_end = starts
         .get(last_in_view as usize)
         .copied()
         .unwrap_or(text.len());
-    if start > view_end || !text.is_char_boundary(start) {
-        return Err(Content::StaleCursor);
-    }
-    let mut end = (start + PIECE_BYTES).min(view_end);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    if end < view_end
-        && end > start
-        && text.as_bytes()[end - 1] == b'\r'
-        && text.as_bytes()[end] == b'\n'
-    {
-        end -= 1;
-    }
-    let eof = end == text.len();
-    let last = if end == view_end {
-        last_in_view
-    } else {
-        starts.partition_point(|&line| line < end) as u32
-    };
-    let next = (end < view_end).then_some(end);
-    Ok((
-        Content::TextComplete {
-            text: text[start..end].into(),
-            start_byte: (start + bom) as u32,
-            end_byte: (end + bom) as u32,
+    let mut pieces = VecDeque::new();
+    loop {
+        let mut end = (start + PIECE_BYTES).min(view_end);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end < view_end && text.as_bytes()[end - 1] == b'\r' && text.as_bytes()[end] == b'\n' {
+            end -= 1;
+        }
+        pieces.push_back(Piece {
+            start: start + bom,
+            end: end + bom,
             start_line: starts.partition_point(|&line| line <= start) as u32,
-            end_line: last,
-            total_lines: Some(total),
-            eof,
+            end_line: if end == view_end {
+                last_in_view
+            } else {
+                starts.partition_point(|&line| line < end) as u32
+            },
+            total,
+            eof: end == text.len(),
             clamped_line: (requested > total).then_some(total),
-            next_cursor: None,
-        },
-        next,
-    ))
+        });
+        if end == view_end {
+            break;
+        }
+        start = end;
+    }
+    let first = pieces.pop_front().expect("even empty text has one piece");
+    (
+        first.content(&text[first.start - bom..first.end - bom]),
+        pieces,
+    )
 }
 
 fn error_content(error: WorkspaceEntryError) -> Content {
