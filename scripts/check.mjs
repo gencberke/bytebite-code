@@ -35,6 +35,10 @@ if (unknown.length) {
 // --quick leaves out the native app run: it takes minutes, needs the desktop
 // and two runs cannot overlap. A quick pass is not a full pass.
 const quick = process.argv.includes('--quick')
+if (process.argv.includes('--all') && !quick) {
+  console.error('--all requires --quick. Use pnpm check --quick --all to run all non-window checks.')
+  process.exit(2)
+}
 const quickSteps = steps.filter(([name]) => name !== NATIVE_STEP)
 // A quick run leaves out the steps the uncommitted paths cannot affect; a clean
 // tree, an unrecognized path or --all runs every quick step. The full run never selects.

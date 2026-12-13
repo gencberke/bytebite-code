@@ -263,9 +263,10 @@ selection that matches nothing fails. `pnpm check
 desktop and cannot overlap another native run; a quick pass is not a full pass.
 Before a commit it also leaves out the steps your uncommitted paths cannot
 affect (`scripts/check-selection.mjs`): a documentation-only change runs the
-documentation check alone, a UI-only change skips engine integration and a
-Rust-only change skips the component tests. A clean tree, any other path or
-`--all` runs every quick step. Skipped steps are printed and recorded as
+documentation check alone. Project agent settings add tooling tests for
+TOML/JSON and hook coverage. UI-only changes skip engine integration and
+Rust-only changes skip component tests. A clean tree, unknown paths or
+`--quick --all` run every quick step. Standalone `--all` is invalid. Skipped steps are printed and recorded as
 `skipped` in the result; they are not evidence about those steps.
 Each run records the commit and the uncommitted-change identity it checked in
 `artifacts/check/<run>/results.json`; the latest finished full run is

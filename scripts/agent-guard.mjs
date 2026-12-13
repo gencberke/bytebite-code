@@ -4,7 +4,8 @@
 // Everything else passes, and any failure of the guard itself passes too.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { createRequire } from 'node:module'
+import { basename, dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REFERENCES = ['t3code', 'orca']
@@ -14,20 +15,66 @@ const SHARED_CHECKOUT = [
   [/^stash(?!\s+(list|show)\b)/, 'git stash hides work other sessions left in the shared checkout'],
   [/^reset\b.*--hard\b/, 'git reset --hard discards work other sessions left in the shared checkout'],
   [/^switch\b/, 'other sessions stand on the branch of the shared checkout'],
-  // With `--` it restores files; without it, it may move the checkout to another branch.
-  [
-    /^checkout\b(?!.*\s--(\s|$))/,
-    'other sessions stand on the branch of the shared checkout (use git restore for files)'
-  ]
+  // A trailing -- without a path still permits a branch switch.
+  [/^checkout\b(?!.*\s--\s+\S)/, 'other sessions stand on the branch of the shared checkout']
 ]
 
-/** The git subcommands in a shell command, each with the directory `-C` names, if any. */
-function gitCalls(command) {
-  return command
-    .split(/&&|\|\||[;|\n]/)
-    .map((part) => part.trim().match(/^(?:\S+=\S+\s+)*git\s+(?:-C\s+(\S+)\s+)?(.*)$/s))
-    .filter(Boolean)
-    .map(([, directory, rest]) => ({ directory, rest }))
+// Parse literal commands only. Never evaluate shell expressions from a hook.
+// A linked worktree may not have installed dependencies yet.
+function* commands(command, root) {
+  const local = createRequire(import.meta.url)
+  const { parse } = local(local.resolve('shell-quote', { paths: [dirname(fileURLToPath(import.meta.url)), root] }))
+  for (const line of command.split('\n')) {
+    let words = []
+    const tokens = parse(line, (name) => '$' + name)
+    for (const token of tokens) {
+      if (typeof token === 'string') words.push(token)
+      else if (token.op === 'glob') words.push(token.pattern)
+      else if (['>', '>>', '>|'].includes(token.op)) words.push(token)
+      else {
+        yield words
+        words = []
+      }
+    }
+    yield words
+  }
+}
+
+function shellRefusal(command, cwd, root, isSharedCheckout, inReference, readOnly) {
+  for (const tokens of commands(command, root)) {
+    const args = []
+    const writes = []
+    for (let i = 0; i < tokens.length; i++) {
+      if (typeof tokens[i] !== 'string') writes.push(tokens[++i])
+      else args.push(tokens[i])
+    }
+    while (/^[A-Za-z_]\w*=/.test(args[0])) args.shift()
+    const name = basename(args.shift() ?? '')
+    const paths = args.filter((word) => !word.startsWith('-'))
+    if (['mv', 'rm', 'mkdir', 'rmdir', 'touch', 'tee', 'chmod', 'truncate'].includes(name)) writes.push(...paths)
+    if (['cp', 'ln', 'install'].includes(name)) writes.push(paths.at(-1))
+    if (name === 'sed' && args.some((arg) => arg.startsWith('-i'))) writes.push(...paths)
+    const blocked = writes
+      .filter(Boolean)
+      .map((path) => resolve(cwd, path))
+      .find(inReference)
+    if (blocked) return blocked + ' ' + readOnly + '.'
+    if (name === 'cd' && paths[0]) cwd = resolve(cwd, paths[0])
+    if (name !== 'git') continue
+
+    let where = cwd
+    while (args[0]?.startsWith('-')) {
+      const option = args.shift()
+      if (option === '-C') where = resolve(where, args.shift() ?? '.')
+      else if (option.startsWith('-C')) where = resolve(where, option.slice(2))
+      else if (['-c', '--git-dir', '--work-tree', '--namespace', '--config-env'].includes(option)) args.shift()
+    }
+    const rest = args.join(' ')
+    const rule = SHARED_CHECKOUT.find(([pattern]) => pattern.test(rest))
+    if (rule && isSharedCheckout(where))
+      return `${rule[1]}. Do this in your own worktree (git worktree add), or with git -C <that worktree>.`
+  }
+  return null
 }
 
 /**
@@ -39,15 +86,8 @@ export function refusal({ toolName, toolInput, cwd, repositoryRoot, isSharedChec
   const inReference = (path) => references.some((root) => path === root || path.startsWith(root + sep))
   const readOnly = 'is a read-only reference checkout; copy what you need into this repository instead'
 
-  if (toolName === 'Bash') {
-    for (const { directory, rest } of gitCalls(String(toolInput?.command ?? ''))) {
-      const where = resolve(cwd, directory?.replace(/^["']|["']$/g, '') ?? '.')
-      const rule = SHARED_CHECKOUT.find(([pattern]) => pattern.test(rest))
-      if (rule && isSharedCheckout(where))
-        return `${rule[1]}. Do this in your own worktree (git worktree add), or with git -C <that worktree>.`
-    }
-    return null
-  }
+  if (toolName === 'Bash')
+    return shellRefusal(String(toolInput?.command ?? ''), cwd, repositoryRoot, isSharedCheckout, inReference, readOnly)
   const edited =
     toolName === 'apply_patch'
       ? [

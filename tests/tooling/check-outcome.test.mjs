@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from '../../scripts/check-outcome.mjs'
@@ -28,4 +31,15 @@ test('a failure outranks a step that needs a person, which is never reported as 
 
 test('a quick pass says the native app run was left out', () => {
   assert.match(summaryLine([step('ui-lint', 0)], true), /native app run not included/)
+})
+
+test('--all alone fails before starting any checks', () => {
+  const result = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL('../../scripts/check.mjs', import.meta.url)), '--all'],
+    { cwd: tmpdir(), encoding: 'utf8' }
+  )
+  assert.equal(result.status, 2)
+  assert.match(result.stderr, /--all requires --quick/)
+  assert.equal(result.stdout, '')
 })

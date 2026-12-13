@@ -2,25 +2,24 @@
 // the runner so the rules can be tested. The rules only ever leave out a step
 // no changed path can reach: an unknown path, or a clean tree, runs everything.
 
-const DOCS = [/^docs\//, /^[^/]+\.md$/, /^\.claude\//, /^\.codex\//]
+const DOCS = [/^docs\//, /^[^/]+\.md$/]
 // The generated contracts are UI source: `contracts` fails when they are stale,
 // so a Rust change that alters the wire always shows up as a UI path too.
 const UI = [/^apps\/desktop\/src\//, /^apps\/desktop\/tests\//, /^tests\/app\//, /^tests\/session-detail-cost\.mjs$/]
 const RUST = [/^crates\//, /^apps\/desktop\/src-tauri\//]
 
-const kind = (path) =>
-  DOCS.some((rule) => rule.test(path))
-    ? 'docs'
-    : UI.some((rule) => rule.test(path))
-      ? 'ui'
-      : RUST.some((rule) => rule.test(path))
-        ? 'rust'
-        : 'other'
+const kind = (path) => {
+  if (['.codex/config.toml', '.claude/settings.json'].includes(path)) return 'settings'
+  if (DOCS.some((rule) => rule.test(path))) return 'docs'
+  if (UI.some((rule) => rule.test(path))) return 'ui'
+  if (RUST.some((rule) => rule.test(path))) return 'rust'
+  return 'other'
+}
 
 // The slow steps, each with the kinds of path that cannot change its result.
 const UNAFFECTED_BY = {
-  'engine-integration': ['docs', 'ui'],
-  'ui-component-tests': ['docs', 'rust']
+  'engine-integration': ['docs', 'settings', 'ui'],
+  'ui-component-tests': ['docs', 'settings', 'rust']
 }
 
 /**
@@ -34,6 +33,8 @@ export function selectSteps(names, changedPaths) {
   if (kinds.has('other')) return all
   const skip = (name) => {
     if (kinds.size === 1 && kinds.has('docs')) return name === 'documentation' ? null : 'only documentation changed'
+    if (kinds.has('settings') && !kinds.has('rust') && !kinds.has('ui'))
+      return ['documentation', 'tooling-tests'].includes(name) ? null : 'only agent settings and documentation changed'
     const unaffected = UNAFFECTED_BY[name]
     return unaffected && [...kinds].every((changed) => unaffected.includes(changed))
       ? `no ${name === 'engine-integration' ? 'Rust' : 'UI'} path changed`

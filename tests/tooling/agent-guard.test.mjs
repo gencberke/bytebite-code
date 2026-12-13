@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { parse as parseToml } from 'smol-toml'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
@@ -64,4 +66,49 @@ test('the hook answers with a deny decision and stays silent otherwise', () => {
   assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny')
   assert.equal(run({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: process.cwd() }), '')
   assert.equal(spawnSync('node', ['scripts/agent-guard.mjs'], { input: 'not json', encoding: 'utf8' }).status, 0)
+})
+
+test('Git follows literal shell directories and per-call options', () => {
+  assert.match(bash(`cd "${root}" && git switch main`, worktree) ?? '', /shared checkout/)
+  assert.equal(bash(`cd '${worktree} with spaces' && git stash`), null)
+  assert.match(
+    bash(`cd "${worktree}"\ngit -c color.ui=false -C ../.. -C sphyrna-v2 reset --hard`) ?? '',
+    /shared checkout/
+  )
+  assert.match(bash('git checkout main --') ?? '', /shared checkout/)
+  assert.equal(bash("echo 'hello; git stash'"), null)
+})
+
+test('shell writes to references are refused without blocking reads', () => {
+  for (const cmd of [
+    'cd ../orca && echo x >> "some file"',
+    'cp a ../t3code/file',
+    'rm ../orca/file',
+    'echo x | tee ../orca/file',
+    'mv ../orca/x .'
+  ]) {
+    assert.match(bash(cmd) ?? '', /read-only reference/, cmd)
+  }
+  assert.equal(bash('cp ../orca/file local && cat ../t3code/file'), null)
+})
+
+test('project settings parse and cover the expected hook events', () => {
+  for (const [file, parse, editTools] of [
+    ['.codex/config.toml', parseToml, ['apply_patch']],
+    ['.claude/settings.json', JSON.parse, ['Edit', 'Write', 'NotebookEdit']]
+  ]) {
+    const { hooks } = parse(readFileSync(file, 'utf8'))
+    const events = { SessionStart: ['compact'], PreToolUse: ['Bash', ...editTools] }
+    for (const [event, inputs] of Object.entries(events)) {
+      for (const input of inputs) {
+        const matching = hooks[event]
+          .filter((group) => new RegExp(group.matcher).test(input))
+          .flatMap((group) => group.hooks)
+        assert.ok(
+          matching.some((h) => h.type === 'command' && typeof h.command === 'string' && h.command.trim()),
+          file + ' ' + event + ' ' + input
+        )
+      }
+    }
+  }
 })
