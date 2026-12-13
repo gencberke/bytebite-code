@@ -1401,6 +1401,11 @@ impl Engine {
                 return;
             }
         };
+        // Recovery settles these tasks before any restart countdown can
+        // start. Only a user can continue their work as an independent Turn.
+        for child in &children {
+            self.disarm_restart(&mut state, child);
+        }
         state.holding_deliveries = true;
         // One commit per parent, in the order its first owed task settled.
         let mut parents: Vec<(String, Vec<DelegatedTask>)> = vec![];

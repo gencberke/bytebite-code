@@ -218,6 +218,7 @@ impl Provider for Peer {
             runtime_mode: "Peer-defined".into(),
             capabilities: sphyrna_contracts::ProviderCapabilities {
                 title_generation: Some(true),
+                continuation: true,
                 ..Default::default()
             },
         }
@@ -627,7 +628,9 @@ impl ProviderRuntime for Connection {
                 Outcome::Failed {
                     message: format!("failed on {}", request.text),
                     detail: None,
-                    limit: None,
+                    limit: (request.text == "fail:future reset").then(|| TurnLimit {
+                        resets_at_ms: Some(now() + 60_000.0),
+                    }),
                 }
                 .into(),
             ));
@@ -1466,6 +1469,7 @@ async fn start_session_steps_down_never_widens_and_refuses_what_it_cannot_start(
             AgentErrorCode::ProviderUnavailable,
         ),
         (start_call("  "), AgentErrorCode::InvalidRequest),
+        (start_call("/compact"), AgentErrorCode::InvalidRequest),
     ] {
         assert_eq!(refused(start).await, expected);
     }

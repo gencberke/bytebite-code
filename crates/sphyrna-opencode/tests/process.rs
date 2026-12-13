@@ -24,6 +24,18 @@ type Controls = mpsc::UnboundedSender<ProviderControl>;
 type Events = mpsc::UnboundedReceiver<ProviderEvent>;
 type Task = tokio::task::JoinHandle<Result<(), String>>;
 
+#[test]
+fn compact_is_reserved_without_enabling_automatic_compaction() {
+    let provider = OpenCodeProvider::new(PathBuf::from("unused"));
+    assert!(!provider.is_compaction("/compact", true));
+    for text in ["/compact", " /compact ", "/compact focus on errors"] {
+        assert!(provider.is_user_compaction_command(text, true));
+    }
+    for text in ["/compactly", "explain /compact", ""] {
+        assert!(!provider.is_user_compaction_command(text, true));
+    }
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     provider: Arc<OpenCodeProvider>,

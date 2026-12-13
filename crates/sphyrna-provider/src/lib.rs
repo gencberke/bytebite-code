@@ -285,6 +285,12 @@ pub trait Provider: Send + Sync + 'static {
     fn is_compaction(&self, _text: &str, _only_text: bool) -> bool {
         false
     }
+
+    /// Commands reserved for the user, including adapters that can run
+    /// compaction but cannot report its outcome to the engine.
+    fn is_user_compaction_command(&self, text: &str, only_text: bool) -> bool {
+        self.is_compaction(text, only_text)
+    }
     /// Where this instance's provider keeps native session history on this
     /// machine and how to read its token use. Reading performs no provider I/O
     /// beyond local files.

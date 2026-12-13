@@ -151,11 +151,11 @@ export function ComposerPane({
   // A queued message being edited shows and changes its own Skills.
   const draftSkills = edit ? edit.skills : controller.composer.readSkills()
   // Keep a same-Turn retry on its own shortcut, including when Stop temporarily blocks it.
-  const retrySteer = !!turn && turnState !== 'idle' && controller.composer.canRetrySteer(turn.id)
+  const retrySteer = turn && controller.composer.steerRetry(turn.id)
   const steerShortcut =
     !attached.length &&
     !!workSource?.steerCommand &&
-    (retrySteer || (turnState === 'working' && canSteerTurn(control, turn)))
+    ((!!retrySteer && turnState !== 'idle') || (turnState === 'working' && canSteerTurn(control, turn)))
   const followUpKeys = followUpModes(followUp, queueMode, steerShortcut)
   const queueRetry = controller.composer.queueRetry()
   // A retry must repeat its original payload. A pre-Stop Queue cannot acquire
@@ -166,10 +166,11 @@ export function ComposerPane({
       ? retryQueueAfterStopReason
       : undefined
   // Resolve receipt retries before applying the reasons a new action cannot start.
-  const primaryRetry =
-    retrySteer && followUpKeys.sendMode === 'steer' ? 'steer' : controller.composer.retryPrimaryMode()
+  const primaryRetry = retrySteer && !retrySteer.viaAlternate ? 'steer' : controller.composer.retryPrimaryMode()
   const sendMode = edit ? 'save' : (primaryRetry ?? followUpKeys.sendMode)
-  const alternate = followUpKeys.alternateMode ?? (queueRetry?.viaAlternate ? 'queue' : undefined)
+  const alternate = retrySteer?.viaAlternate
+    ? 'steer'
+    : (followUpKeys.alternateMode ?? (queueRetry?.viaAlternate ? 'queue' : undefined))
   const alternateMode = !edit && alternate !== sendMode ? alternate : undefined
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.

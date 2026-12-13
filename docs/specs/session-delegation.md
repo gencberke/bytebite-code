@@ -362,9 +362,10 @@ Rules:
   level comparison is the built one of `stop_session`).
 - `auto` steers the target's working Turn when that Turn accepts guidance;
   starts a Turn when the target is idle and its queue is empty and not held;
-  otherwise appends to the queue. `queue` always appends, except on an idle
-  target that could not start a Turn, which is refused as `auto` would be
-  (see the as-built notes). `steer` needs a Turn
+  otherwise appends to the queue. `queue` appends unless the target is idle
+  and cannot start a Turn, which is refused as `auto` would be. On the
+  caller's own settled child with an empty, unheld queue, it starts a
+  tracked task immediately, under the same limits and Stop as `auto`. `steer` needs a Turn
   that accepts guidance, or `not_steerable` (T3
   `ThreadManagementNoSteerableRunError`). A started Turn runs with the
   target's own next model selection and work modes, through the admission the
@@ -387,6 +388,9 @@ Rules:
 - Reject a new `send_message` with `InvalidRequest` before storing or
   forwarding it if the target provider recognizes the text as a manual
   compaction command. Only a user can request that operation (GEN-73).
+  This also covers the first message of an independent agent start or
+  delegation, and OpenCode's slash command even though ACP cannot confirm
+  compaction. User commands and automatic eligibility are unchanged.
   If an older queue already holds such an agent entry, pause before
   dispatch. The user can edit or remove it without losing other entries.
 - For an ordinary agent message, show From and the sender's current Session
@@ -2036,11 +2040,12 @@ answers:
 6. **A child interrupted by an unexpected restart.** "We see it inside the
    Session": it settles interrupted and shows in the parent as today, with
    no extra alert. The built recovery does this (a test holds the crash
-   path). The recommended exception, a task waiting for its child's armed
-   automatic continuation, would be new behaviour and is not built:
-   recovery settles the task before any continuation is armed, so a
-   continuation's work is ordinary work in the child and its result does
-   not reach the parent.
+   path). Recovery settles the task before any continuation is armed.
+   Continuing in the child would be independent work outside the parent's
+   Stop and result delivery. Keep an eligible manual offer but suppress the
+   global automatic countdown for this task. Apply the same rule to new
+   usage-limit failures during a delegated task. The user's later independent
+   Turns in the same Session follow the ordinary settings.
 
 7. **An agent allowing its child's approval.** T3 Code's agent answers no
    approval: `t3_pending_request` "cannot approve a permission request".

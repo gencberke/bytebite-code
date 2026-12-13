@@ -520,6 +520,9 @@ fn plan(
             "There is no such provider instance. Call capabilities for the available ones.",
         ));
     };
+    if provider.is_user_compaction_command(&start.message, true) {
+        return Err(invalid("Only the user can request compaction."));
+    }
     // A recheck clears the catalog it replaces, so while one runs there is
     // nothing to choose from: the user's first message waits for it too.
     let check = state.provider_checks.get(&instance);

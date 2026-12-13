@@ -54,6 +54,7 @@ async function withComposer(
     /** Focuses the control and activates it, as Tab then Enter does. */
     activate(control: HTMLButtonElement): Promise<void>
     hasButton(label: string): boolean
+    finishTurn(): Promise<void>
     changeTurn(turnId: string): Promise<void>
     selectSession(id: string): Promise<void>
     updateEngine(update: () => void): Promise<void>
@@ -278,6 +279,20 @@ async function withComposer(
           }),
         hasButton: (label) => Boolean(button(label)),
         changeTurn,
+        finishTurn: () =>
+          React.act(async () => {
+            engine.changeTurn({ ...engine.latestTurn(id)!, status: 'completed' })
+            engine.controls.set(id, { runtimePresent: false })
+            engine.emit({ kind: 'sessionControlChanged', sessionId: id, runtimePresent: false })
+            session = {
+              ...session,
+              latestTurnStatus: 'completed',
+              steerableTurnId: undefined,
+              latestSteer: { ...session.latestSteer!, status: 'applied' }
+            }
+            publishSession()
+            await settle()
+          }),
         selectSession: (sessionId) =>
           React.act(async () => {
             await app.controller.select(sessionId)
@@ -366,6 +381,35 @@ test('two lost receipts keep the original working controls and Enter retries the
     },
     2
   )
+})
+
+test('Enter after a lost primary Steer receipt and settlement never starts a new Send', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, finishTurn, attempted, accepted, draft }) => {
+      await enter()
+      assert.equal(attempted[0]?.kind, 'steerTurn')
+      await finishTurn()
+      await enter()
+      assert.deepEqual(attempted[1], attempted[0])
+      assert.equal(accepted.length, 1)
+      assert.equal(draft(), '')
+    },
+    1,
+    { 'general.followUpBehavior': 'steer' }
+  )
+})
+
+test('Mod+Enter after settlement resolves the original alternate Steer', async () => {
+  await withComposer('working', async ({ enter, finishTurn, attempted, accepted, draft }) => {
+    await enter(true)
+    await finishTurn()
+    await enter(true)
+    assert.equal(attempted[0]?.kind, 'steerTurn')
+    assert.deepEqual(attempted[1], attempted[0])
+    assert.equal(accepted.length, 1)
+    assert.equal(draft(), '')
+  })
 })
 
 test('Mod+Enter sends a new Steer to the current Turn after an older Steer reply was lost', async () => {

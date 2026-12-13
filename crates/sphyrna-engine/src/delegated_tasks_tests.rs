@@ -1175,6 +1175,146 @@ async fn stopping_the_tasks_and_archiving_commits_nothing_when_the_archive_fails
     }
 }
 
+/// While a child belongs to a task, a crash settles that task. A later
+/// independent Turn in the same Session follows the ordinary setting.
+#[tokio::test]
+async fn only_independent_work_in_a_child_counts_down_after_a_crash() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    fixture.accept(Command::SaveSetting {
+        command_id: id(),
+        setting: Setting {
+            key: "general.autoContinue".into(),
+            value: true.into(),
+        },
+    });
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:stream-task", "Child"))
+        .await
+        .unwrap();
+    let child = &task.session_id;
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+
+    // A prompt alone is not eligible. Wait for an actual saved provider Item.
+    async fn observe_work(fixture: &Fixture, child: &str, prompt: &str) {
+        let turn = fixture.working_turn(child);
+        fixture.script.release(&format!("{prompt}#stream"));
+        until(move || {
+            fixture
+                .saved_items(child)
+                .iter()
+                .any(|item| item.turn_id == turn && item.kind == ItemKind::AssistantMessage)
+        })
+        .await;
+    }
+    observe_work(&fixture, child, "hold:stream-task").await;
+    crash(fixture, store.path()).await;
+
+    let fixture = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
+    fixture.checked().await;
+    let offer = fixture
+        .engine
+        .read_session_control(child)
+        .unwrap()
+        .restart_continuation
+        .unwrap();
+    assert!(offer.can_continue && offer.auto_continue_at.is_none());
+    assert_eq!(offer.turn_id, task.turn_id);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::time::resume();
+    assert!(fixture.script.prompts.lock().unwrap().is_empty());
+    fixture.accept(Command::ContinueInterruptedTurn {
+        command_id: id(),
+        session_id: child.clone(),
+        turn_id: offer.turn_id,
+    });
+    fixture.settled(child, 1).await;
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 1);
+    assert_eq!(
+        fixture.task(&parent, &task.task_id).state,
+        TaskState::Interrupted
+    );
+    assert!(fixture.queue_of(&parent).paused);
+
+    fixture.follow(child, "hold:stream-user");
+    observe_work(&fixture, child, "hold:stream-user").await;
+    crash(fixture, store.path()).await;
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let offer = fixture
+        .engine
+        .read_session_control(child)
+        .unwrap()
+        .restart_continuation
+        .unwrap();
+    assert!(offer.auto_continue_at.is_some());
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::time::resume();
+    fixture.settled(child, 3).await;
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_delegated_limit_waits_for_resume_but_a_later_user_turn_can_arm() {
+    let (fixture, _store) = checked_fixture().await;
+    fixture.accept(Command::SaveSetting {
+        command_id: id(),
+        setting: Setting {
+            key: "general.autoResumeLimited".into(),
+            value: true.into(),
+        },
+    });
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("fail:future reset", "Child"))
+        .await
+        .unwrap();
+    let child = &task.session_id;
+    fixture.settled(child, 0).await;
+    let limit = || {
+        fixture
+            .engine
+            .read_session_control(child)
+            .unwrap()
+            .summary
+            .limit
+            .unwrap()
+    };
+    assert_eq!(
+        fixture.task(&parent, &task.task_id).state,
+        TaskState::Failed
+    );
+    assert!(limit().resets_at_ms.is_some());
+    assert!(limit().auto_resume_at_ms.is_none());
+
+    fixture.accept(Command::ResumeLimitedTurn {
+        command_id: id(),
+        session_id: child.clone(),
+        turn_id: task.turn_id,
+    });
+    fixture.settled(child, 1).await;
+    assert_eq!(fixture.latest_status(child), TurnStatus::Completed);
+    fixture.follow(child, "fail:future reset");
+    fixture.settled(child, 2).await;
+    let armed = limit();
+    assert!(armed.auto_resume_at_ms.is_some());
+    assert_eq!(armed.auto_resume_at_ms, armed.resets_at_ms);
+    fixture.accept(Command::SetLimitAutoResume {
+        command_id: id(),
+        session_id: child.clone(),
+        turn_id: armed.turn_id,
+        enabled: false,
+    });
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 4);
+    fixture.stop_turn(&parent);
+}
+
 /// An unexpected restart (no Quit) cuts a running child: the next launch
 /// settles its task interrupted, its child entry shows it stopped, and one
 /// delivery waits in the parent's queue, held, as after Quit; nothing else

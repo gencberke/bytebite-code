@@ -53,18 +53,21 @@ impl State {
             == Some(true)
     }
 
-    /// The Session limit a Turn records as it settles limited. The setting arms
-    /// it unless the user had already asked the Turn to stop.
+    /// A delegated task settles on failure. An automatic continuation would
+    /// run outside the task, beyond the parent's Stop and result delivery.
     pub(super) fn settled_limit(
         &self,
+        session_id: &str,
         turn_id: &str,
         limit: TurnLimit,
         settled_at_ms: f64,
         stopped_by_user: bool,
     ) -> SessionLimit {
-        let auto_resume_at_ms = (self.auto_resume_limited() && !stopped_by_user)
-            .then(|| armable(settled_at_ms, limit.resets_at_ms, settled_at_ms))
-            .flatten();
+        let auto_resume_at_ms = (self.auto_resume_limited()
+            && !stopped_by_user
+            && !self.running_tasks.of_child(session_id))
+        .then(|| armable(settled_at_ms, limit.resets_at_ms, settled_at_ms))
+        .flatten();
         SessionLimit {
             turn_id: turn_id.into(),
             resets_at_ms: limit.resets_at_ms,

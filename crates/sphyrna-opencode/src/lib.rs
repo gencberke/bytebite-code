@@ -282,6 +282,12 @@ impl Provider for OpenCodeProvider {
         })
     }
 
+    // ACP accepts the slash command, but does not confirm that it compacted.
+    // Keep is_compaction false so idle compaction stays disabled.
+    fn is_user_compaction_command(&self, text: &str, _only_text: bool) -> bool {
+        text.split_whitespace().next() == Some("/compact")
+    }
+
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: AGENT.into(),

@@ -114,8 +114,8 @@ lies beyond the representable range counts as none.
 | Current state | Trigger | Result |
 | --- | --- | --- |
 | Turn working or stopping | The adapter reports a limit failure | In one saved transition the Turn settles Failed with the provider's message and its limit, pending Requests expire as for any failed Turn, waiting queue entries are held with the reason "Usage limit reached", and the Session limit names the Turn and reset. Before the provider confirmed a conversation, only the Turn keeps its limit: the Session cannot continue, so it has no Session limit. |
-| Limited, not armed | The setting is on, the reset is later than the Turn's settlement time and at most 24 hours past now, the user did not stop the Turn, and the Session is not archived | Arm automatically for that reset. |
-| Limited, not armed | The user chooses Resume at reset, under the same conditions | Arm, whatever the setting. |
+| Limited, not armed | The setting is on, the reset is later than the Turn's settlement time and at most 24 hours past now, the user did not stop the Turn, the work does not belong to a running delegated task, and the Session is not archived | Arm automatically for that reset. |
+| Limited, not armed | The user chooses Resume at reset, under the same time and Session conditions, including after a delegated task settles | Arm, whatever the setting. |
 | Limited with no reset, a reset at or before settlement, or one more than 24 hours past | Any | No arm. Resume is offered alone. |
 | Armed | The wall clock reaches the reset | Claim the continuation automatically. |
 | Limited or armed | The user chooses Resume | Claim the continuation manually, with or without a reset. An arm is consumed. |

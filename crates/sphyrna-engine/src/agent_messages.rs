@@ -133,74 +133,77 @@ impl Engine {
         let mode = send.mode.unwrap_or_default();
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
         let digest = send.request_id.as_ref().map(|_| digest(&send, mode));
-        let (admission, guard, worker) = {
-            let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
-            self.check_caller(&state, scope, hash)?;
-            let caller_turn = fence(&state, scope)?;
-            if let Some(replay) =
-                self.replay_message(&mut state, scope, &send, digest.as_deref())?
+        let (admission, guard, worker) =
             {
-                return Ok(replay);
-            }
-            if send.session_id == PARENT {
-                send.session_id = parent_of(&state, scope)?;
-            }
-            let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
-            // Only a user can request manual compaction. Reject before saving
-            // an entry: some providers interpret the literal text themselves.
-            let instance = &state.sessions[&send.session_id].summary.provider_instance;
-            if state.is_compaction(instance, &send.message, true) {
-                return Err(invalid("Only the user can request compaction."));
-            }
-            if disposition != Disposition::Start {
-                return self.commit_message(&mut state, scope, &send, digest, disposition);
-            }
-            // A Turn started on the caller's own settled child is a task.
-            if settled_child_of(&state, scope, &send.session_id) {
-                self.check_delegation_limits(&mut state, scope)?;
-            }
-            let session = &state.sessions[&send.session_id];
-            let provider_instance = session.summary.provider_instance.clone();
-            let workspace = PathBuf::from(&session.detail.workspace);
-            let Some(provider) = state
-                .providers
-                .adapter(&provider_instance)
-                .map(|adapter| adapter.for_turn())
-            else {
-                return Err(provider_unavailable(
-                    "That Session's provider instance is gone; only the user can continue it.",
+                let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
+                self.check_caller(&state, scope, hash)?;
+                let caller_turn = fence(&state, scope)?;
+                if let Some(replay) =
+                    self.replay_message(&mut state, scope, &send, digest.as_deref())?
+                {
+                    return Ok(replay);
+                }
+                if send.session_id == PARENT {
+                    send.session_id = parent_of(&state, scope)?;
+                }
+                let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
+                // Only a user can request manual compaction. Reject before saving
+                // an entry: some providers interpret the literal text themselves.
+                let instance = &state.sessions[&send.session_id].summary.provider_instance;
+                if state.providers.adapter(instance).is_some_and(|provider| {
+                    provider.is_user_compaction_command(&send.message, true)
+                }) {
+                    return Err(invalid("Only the user can request compaction."));
+                }
+                if disposition != Disposition::Start {
+                    return self.commit_message(&mut state, scope, &send, digest, disposition);
+                }
+                // A Turn started on the caller's own settled child is a task.
+                if settled_child_of(&state, scope, &send.session_id) {
+                    self.check_delegation_limits(&mut state, scope)?;
+                }
+                let session = &state.sessions[&send.session_id];
+                let provider_instance = session.summary.provider_instance.clone();
+                let workspace = PathBuf::from(&session.detail.workspace);
+                let Some(provider) = state
+                    .providers
+                    .adapter(&provider_instance)
+                    .map(|adapter| adapter.for_turn())
+                else {
+                    return Err(provider_unavailable(
+                        "That Session's provider instance is gone; only the user can continue it.",
+                    ));
+                };
+                let fences = AdmissionFences::capture(&state, &provider_instance);
+                let registry = Arc::new(StoreRuntimeRegistry::new(
+                    Arc::downgrade(&self.0),
+                    provider_instance.clone(),
                 ));
+                let admission = Self::begin_admission(
+                    &mut state,
+                    Arc::downgrade(&self.0),
+                    provider.clone(),
+                    workspace.clone(),
+                    Some(registry),
+                    Some(&send.session_id),
+                    None,
+                );
+                let (guard, worker) = match admission {
+                    Ok((guard, worker)) => (Some(guard), Ok(worker)),
+                    Err(error) => (None, Err(error)),
+                };
+                (
+                    Admission {
+                        caller_turn,
+                        fences,
+                        provider,
+                        provider_instance,
+                        workspace,
+                    },
+                    guard,
+                    worker,
+                )
             };
-            let fences = AdmissionFences::capture(&state, &provider_instance);
-            let registry = Arc::new(StoreRuntimeRegistry::new(
-                Arc::downgrade(&self.0),
-                provider_instance.clone(),
-            ));
-            let admission = Self::begin_admission(
-                &mut state,
-                Arc::downgrade(&self.0),
-                provider.clone(),
-                workspace.clone(),
-                Some(registry),
-                Some(&send.session_id),
-                None,
-            );
-            let (guard, worker) = match admission {
-                Ok((guard, worker)) => (Some(guard), Ok(worker)),
-                Err(error) => (None, Err(error)),
-            };
-            (
-                Admission {
-                    caller_turn,
-                    fences,
-                    provider,
-                    provider_instance,
-                    workspace,
-                },
-                guard,
-                worker,
-            )
-        };
         let result = match worker {
             Ok(worker) => Self::finish_admission(worker),
             Err(error) => AdmissionResult::Unavailable(error),
@@ -292,6 +295,7 @@ impl Engine {
         let idle = latest.is_none_or(|turn| !turn.status.is_active());
         let queue = &session.summary.queue;
         let held = sphyrna_queue::without_stale_pause(queue).paused;
+        let can_start = idle && queue.entries.is_empty() && !held;
         let disposition = match mode {
             AgentSendMode::Steer if steerable => Disposition::Steer,
             AgentSendMode::Steer => {
@@ -302,10 +306,15 @@ impl Engine {
                 )
                 .into());
             }
-            AgentSendMode::Queue => Disposition::Queue,
+            // With nothing ahead of it, Queue would start this Turn right
+            // away. Admit it as the parent's new task so the same limits,
+            // result delivery and Stop apply as for Auto.
+            AgentSendMode::Queue if can_start && settled_child_of(state, scope, target) => {
+                Disposition::Start
+            }
             AgentSendMode::Auto if steerable => Disposition::Steer,
-            AgentSendMode::Auto if idle && queue.entries.is_empty() && !held => Disposition::Start,
-            AgentSendMode::Auto => Disposition::Queue,
+            AgentSendMode::Auto if can_start => Disposition::Start,
+            AgentSendMode::Auto | AgentSendMode::Queue => Disposition::Queue,
         };
         // The modes the message works in: the working Turn's for a steer,
         // otherwise those the target's next Turn starts with.

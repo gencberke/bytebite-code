@@ -361,7 +361,7 @@ impl Engine {
             // Older stores may contain an agent message that would be
             // interpreted as a command. Keep it recoverable without starting it.
             let unavailable = if entry.sender_session_id.is_some()
-                && owner.is_compaction(
+                && owner.is_user_compaction_command(
                     &entry.text,
                     entry.attachments.as_ref().is_none_or(Vec::is_empty)
                         && entry.skills.as_ref().is_none_or(Vec::is_empty),

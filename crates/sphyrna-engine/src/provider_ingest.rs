@@ -858,6 +858,7 @@ impl Engine {
                     .filter(|_| turn.status == TurnStatus::Failed && continuable)
                     .map(|limit| {
                     Box::new(state.settled_limit(
+                        session_id,
                         &turn.id,
                         limit,
                         turn.settled_at_ms.unwrap_or_else(now),

@@ -266,6 +266,7 @@ async fn delegate_steps_down_never_widens_and_refuses_what_it_cannot_start() {
             AgentErrorCode::ModelUnavailable,
         ),
         (delegate_call(" \n"), AgentErrorCode::InvalidRequest),
+        (delegate_call("/compact"), AgentErrorCode::InvalidRequest),
         (
             DelegateCall {
                 title: Some("t".repeat(513)),

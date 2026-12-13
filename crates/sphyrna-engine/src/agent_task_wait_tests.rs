@@ -661,6 +661,72 @@ async fn a_message_to_ones_own_settled_child_starts_a_new_task_on_it() {
     fixture.ends_with_nothing_owed(&parent).await;
 }
 
+/// Explicit Queue cannot start untracked work on an idle child. Its new
+/// task occupies a slot, and the parent's Stop reaches the child's Turn.
+#[tokio::test]
+async fn queue_on_a_settled_child_obeys_the_task_limit_and_parent_stop() {
+    let (fixture, _store) = checked_fixture().await;
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .delegation_limits
+        .running = 1;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let mut children = vec![];
+    for brief in ["first", "second"] {
+        let child = fixture
+            .delegate(&token, titled(brief, brief))
+            .await
+            .unwrap();
+        let ended = fixture.task_wait(&token, None, 10).await.unwrap();
+        assert_eq!(ended.tasks[0].task_id, child.task_id);
+        fixture
+            .confirm_wait(&token, vec![child.task_id])
+            .await
+            .unwrap();
+        children.push(child.session_id);
+    }
+    let queue = |child: &str, text: &str| send_call(child, text, Some(AgentSendMode::Queue));
+    let sent = fixture
+        .send(&token, queue(&children[0], "hold:follow-up"))
+        .await
+        .unwrap();
+    assert_eq!(sent.delivery, AgentDelivery::Started);
+    let task_id = sent.task_id.expect("the parent owns the follow-up");
+    fixture.received_all(&["hold:follow-up"]).await;
+    assert_eq!(
+        fixture.capabilities(&token).await.delegation.running_tasks,
+        1
+    );
+    let refused = fixture
+        .send(&token, queue(&children[1], "over limit"))
+        .await;
+    assert_eq!(code(refused), AgentErrorCode::LimitReached);
+    assert!(fixture.queued_in(&children[1]).is_empty());
+
+    let receipt = fixture.engine.dispatch(Command::Interrupt {
+        command_id: id(),
+        session_id: parent.clone(),
+        turn_id: fixture.working_turn(&parent),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    fixture.settled(&children[0], 1).await;
+    assert_eq!(fixture.latest_status(&children[0]), TurnStatus::Interrupted);
+    let follow_up = fixture
+        .tasks(&parent)
+        .into_iter()
+        .find(|task| task.id == task_id)
+        .unwrap();
+    assert_eq!(
+        (follow_up.state, follow_up.delivery),
+        (TaskState::Cancelled, DeliveryState::Disposed)
+    );
+    fixture.settled(&parent, 0).await;
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 4);
+}
+
 /// A message the parent queues behind its running child's Turn belongs to
 /// the task: the task ends with the reply to that message, not with the
 /// Turn before it.

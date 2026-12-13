@@ -79,6 +79,10 @@ with the usual admission checks. No old message, command or callback is
 replayed. A refused admission keeps the offer available for a manual retry and
 ends any countdown.
 
+When recovery settles a running delegated task, its child keeps an otherwise
+eligible manual offer. Never start an automatic countdown for that offer.
+The result of a new Turn would no longer belong to the parent task.
+
 Automatic continuation is off by default. With it enabled, eligible offers
 start an engine-owned ten-second countdown. The saved setting is
 `general.autoContinue`. **Cancel** clears the countdown for that offer and

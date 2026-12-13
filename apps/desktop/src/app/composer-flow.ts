@@ -86,7 +86,7 @@ type UnconfirmedSend = {
   command: Command
   /** The action the user chose; only the same action resends this command. */
   mode: ComposerSendMode
-  /** An alternate Queue does not take over the primary shortcut. */
+  /** A receipt stays on the shortcut that submitted it. */
   viaAlternate?: true
   text: string
   attachmentIds: string[]
@@ -530,8 +530,9 @@ export class ComposerFlow {
     return mode
   }
 
-  canRetrySteer(turnId: string) {
-    return this.retryOf(this.target, 'steer', turnId) !== undefined
+  steerRetry(turnId: string) {
+    const pending = this.retryOf(this.target, 'steer', turnId)
+    if (pending) return { viaAlternate: pending.viaAlternate }
   }
 
   queueRetry() {
@@ -611,7 +612,7 @@ export class ComposerFlow {
           commandId,
           command,
           mode,
-          viaAlternate: viaAlternate && mode === 'queue' ? true : undefined,
+          viaAlternate: viaAlternate ? true : undefined,
           text,
           attachmentIds: attachments.map((item) => item.id),
           skillNames: skills.length ? skills.map((skill) => skill.name) : undefined,
