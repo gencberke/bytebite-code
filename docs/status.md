@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-13. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
+Updated 2026-12-14. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
 [stabilization before M3](roadmap.md#stabilization-before-m3).**
 For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
@@ -33,9 +33,10 @@ The December 13 candidate builds on the December 12 conversation and delivery
 changes. It integrates the [selected designs](design/ui-implementation-checkpoint.md),
 sender navigation, and checks for duplicate or unintended provider work.
 The signed daily install in `/Applications/ByteBite Code.app` was updated
-on December 13 from clean `main` at `8b01fa81`, still numbered 0.2.16.
-The schema remains 16. The installed build includes the Settings and
-navigation changes and the delegated recovery safeguards. M3 readiness
+on December 14 from clean `main` at `9e5bd9c9`, still numbered 0.2.16.
+The schema remains 16. The installed build adds grouped Thinking and tool
+activity and shared Session status marks ([GEN-316](https://linear.app/gencberke/issue/GEN-316))
+to the Settings, navigation and recovery changes. M3 readiness
 remains open, including large-output memory and Settings dismissal latency.
 Use the [development app with its own store](README.md#development-commands)
 for isolated testing.
