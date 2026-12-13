@@ -9,7 +9,12 @@ use sphyrna_contracts::{
 use sphyrna_provider::attached_input::PreparedAttachment;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::{borrow::Cow, fs, fs::File, io::Read};
+use std::{
+    borrow::Cow,
+    fs,
+    fs::File,
+    io::{Read, Write},
+};
 
 const MAX_DRAFTS: u32 = 256;
 const MAX_PER_MESSAGE: usize = 100;
@@ -103,24 +108,64 @@ fn write_disk_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    fs::write(path, bytes).map_err(|error| error.to_string())
+    let mut file = File::create_new(path).map_err(|error| error.to_string())?;
+    if let Err(error) = file.write_all(bytes) {
+        let _ = fs::remove_file(path);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
-fn read_or_materialize_bytes(
+// Open while the ownership row is locked. A subsequent unlink cannot redirect
+// a preview, and path-only inputs never need a copy of the file contents.
+fn open_saved(
     attachments_dir: &Path,
-    attachment: &MessageAttachment,
+    id: &str,
+    raw: &str,
     legacy_blob: &[u8],
-) -> Result<(PathBuf, Vec<u8>), String> {
-    let path = disk_path(attachments_dir, &attachment.id, &attachment.name);
-    if path.is_file() {
-        let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-        return Ok((path, bytes));
+) -> Result<(MessageAttachment, PathBuf, File), String> {
+    let attachment: MessageAttachment =
+        serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    let size = attachment.size_bytes as usize;
+    if attachment.id != id || size > FILE_LIMIT || Path::new(id).file_name() != Some(id.as_ref()) {
+        return Err("The saved attachment has inconsistent identity or size.".into());
     }
-    if !legacy_blob.is_empty() || attachment.size_bytes == 0 {
-        write_disk_file(&path, legacy_blob)?;
-        return Ok((path, legacy_blob.to_vec()));
+    let path = disk_path(attachments_dir, id, &attachment.name);
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    Err("The saved attachment file is missing from disk.".into())
+    let file = match options.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if legacy_blob.len() != size {
+                return Err("The saved attachment file is missing from disk.".into());
+            }
+            write_disk_file(&path, legacy_blob)?;
+            options.open(&path).map_err(|error| error.to_string())?
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() != size as u64 {
+        return Err("The saved attachment has inconsistent identity or size.".into());
+    }
+    Ok((attachment, path, file))
+}
+
+fn saved_bytes(file: File, attachment: &MessageAttachment) -> Result<Vec<u8>, String> {
+    let size = attachment.size_bytes as usize;
+    let mut bytes = Vec::with_capacity(size);
+    file.take(size as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() != size {
+        return Err("The saved attachment has inconsistent identity or size.".into());
+    }
+    Ok(bytes)
 }
 
 impl Engine {
@@ -184,7 +229,7 @@ impl Engine {
             kind: prepared.kind,
             size_bytes: prepared.bytes.len() as u32,
         };
-        self.with_attachments(|state, db, attachments_dir| {
+        let validate = |state: &State, db: &rusqlite::Connection, attachments_dir: &Path| {
             if draft_session_id.is_some_and(|session| !state.sessions.contains_key(session)) {
                 return Err("The attachment's Session no longer exists.".into());
             }
@@ -198,9 +243,16 @@ impl Engine {
             if count >= MAX_DRAFTS {
                 return Err("Remove an unused draft attachment before preparing another.".into());
             }
-            let path = disk_path(attachments_dir, &attachment.id, &attachment.name);
-            write_disk_file(&path, &prepared.bytes)?;
-            let inserted = db.execute(
+            Ok(disk_path(attachments_dir, &attachment.id, &attachment.name))
+        };
+        // The fresh ID is not visible to readers until the row is inserted.
+        let path = self.with_attachments(validate)?;
+        write_disk_file(&path, &prepared.bytes)?;
+        let inserted = self.with_attachments(|state, db, attachments_dir| {
+            if validate(state, db, attachments_dir)? != path {
+                return Err("Attachment storage is unavailable.".into());
+            }
+            db.execute(
                 "INSERT INTO message_attachments(id,session_id,metadata,original,prepared_text) VALUES (?1,?2,?3,?4,?5)",
                 params![
                     attachment.id,
@@ -209,13 +261,13 @@ impl Engine {
                     Vec::<u8>::new(),
                     prepared.preview_text
                 ],
-            );
-            if let Err(error) = inserted {
-                let _ = fs::remove_file(&path);
-                return Err(error.to_string());
-            }
-            Ok(attachment)
-        })
+            ).map_err(|error| error.to_string())
+        });
+        if let Err(error) = inserted {
+            let _ = fs::remove_file(path);
+            return Err(error);
+        }
+        Ok(attachment)
     }
 
     pub fn remove_draft_attachment(
@@ -277,7 +329,7 @@ impl Engine {
         queued: Option<&str>,
         id: &str,
     ) -> Result<MessageAttachmentContent, String> {
-        let (attachment, bytes, text): (MessageAttachment, Vec<u8>, Option<String>) = self
+        let (attachment, file, text): (MessageAttachment, File, Option<String>) = self
             .attachment_store(true, |_, db, attachments_dir| {
                 let (raw, legacy_blob, text): (String, Vec<u8>, Option<String>) = db
                     .query_row(
@@ -299,16 +351,13 @@ impl Engine {
                     .ok_or_else(|| {
                         String::from("Attachment not found for this message or draft.")
                     })?;
-                let parsed: MessageAttachment =
-                    serde_json::from_str(&raw).map_err(|error| error.to_string())?;
-                let (_, bytes) = read_or_materialize_bytes(attachments_dir, &parsed, &legacy_blob)?;
-                let attachment = check_metadata(&raw, id, bytes.len())?;
-                Ok((attachment, bytes, text))
+                let (attachment, _, file) = open_saved(attachments_dir, id, &raw, &legacy_blob)?;
+                Ok((attachment, file, text))
             })?;
         let data_base64 = if attachment.kind == MessageAttachmentKind::Image
-            || bytes.len() <= INLINE_PREVIEW_BASE64_LIMIT
+            || attachment.size_bytes as usize <= INLINE_PREVIEW_BASE64_LIMIT
         {
-            STANDARD.encode(&bytes)
+            STANDARD.encode(saved_bytes(file, &attachment)?)
         } else {
             String::new()
         };
@@ -361,15 +410,6 @@ fn sends_as_image(attachment: &MessageAttachment) -> bool {
         )
 }
 
-fn check_metadata(raw: &str, id: &str, size: usize) -> Result<MessageAttachment, String> {
-    let attachment: MessageAttachment =
-        serde_json::from_str(raw).map_err(|error| error.to_string())?;
-    if attachment.id != id || attachment.size_bytes as usize != size || size > FILE_LIMIT {
-        return Err("The saved attachment has inconsistent identity or size.".into());
-    }
-    Ok(attachment)
-}
-
 pub(super) fn load(
     state: &State,
     session: Option<&str>,
@@ -403,12 +443,9 @@ pub(super) fn load(
             .optional()
             .map_err(|error| error.to_string())?
             .ok_or("An attachment is missing, not ready, or belongs to another draft.")?;
-        let parsed: MessageAttachment =
-            serde_json::from_str(&raw).map_err(|error| error.to_string())?;
-        let (path, bytes) = read_or_materialize_bytes(attachments_dir, &parsed, &legacy_blob)?;
-        let attachment = check_metadata(&raw, id, bytes.len())?;
+        let (attachment, path, file) = open_saved(attachments_dir, id, &raw, &legacy_blob)?;
         if sends_as_image(&attachment) {
-            image_bytes += bytes.len();
+            image_bytes += attachment.size_bytes as usize;
             if image_bytes > MAX_TOTAL_IMAGE_BYTES {
                 return Err(IMAGES_OVER_LIMIT.into());
             }
@@ -416,7 +453,7 @@ pub(super) fn load(
                 name: attachment.name.clone(),
                 path,
                 mime_type: attachment.mime_type.clone(),
-                bytes,
+                bytes: saved_bytes(file, &attachment)?,
             });
         } else {
             result.input.push(PreparedAttachment::File {
