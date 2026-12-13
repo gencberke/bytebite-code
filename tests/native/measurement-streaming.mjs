@@ -57,6 +57,14 @@ async function sendAndShow(app, text) {
   )
 }
 
+// A working Turn can precede both creation and completion of the peer's write.
+function replySource(app, spec) {
+  return until(async () => {
+    const bytes = await readFile(join(app.control, 'measure-stream-text.txt'))
+    return bytes.length === spec.totalBytes && bytes.toString('utf8')
+  }, 'the complete scripted reply source is ready')
+}
+
 function finalReplyShown(lastParagraph) {
   const turn = [...document.querySelectorAll('[data-turn-status]')].at(-1)
   const reply = [...(turn?.querySelectorAll('[data-slot="assistant-message"]') ?? [])].at(-1)
@@ -82,10 +90,7 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
       await app.browser.$('[data-session-row-id] [role="button"]').click()
       await until(async () => (await app.browser.$$('[data-turn-status]')).length > 0, 'the 2,000-item Session shows')
       await sendAndShow(app, `Measured ${shape} fragments`)
-      const source = await until(
-        () => readFile(join(app.control, 'measure-stream-text.txt'), 'utf8').catch(() => undefined),
-        'the scripted reply source is ready'
-      )
+      const source = await replySource(app, spec)
       const lastParagraph = source.trimEnd().split('\n\n').at(-1).trim()
       const stream = async () => {
         await startFrames(app.browser, { sampleLiveReply: true })
@@ -165,7 +170,7 @@ export async function reconnect({ service, binary, root, fixtures, index }) {
   let expected
   await app.measure(async () => {
     await sendAndShow(app, 'Measured renderer reconnect')
-    expected = compact(FIRST_CHUNK + (await readFile(join(app.control, 'measure-stream-text.txt'), 'utf8')))
+    expected = compact(FIRST_CHUNK + (await replySource(app, RECONNECT_STREAM)))
     await writeFile(join(app.control, 'pause-renderer-events'), 'pause\n')
     await rm(join(app.control, 'measure-hold'))
     await until(
