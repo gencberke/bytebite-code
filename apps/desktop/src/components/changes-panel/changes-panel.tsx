@@ -1,10 +1,4 @@
-import {
-  ArrowRotateCwIcon,
-  ChevronDownUpIcon,
-  ChevronUpDownIcon,
-  ExclamationMarkCircleIcon,
-  TextWrapIcon
-} from '@/components/ui/icons'
+import { ArrowRotateCwIcon, BranchIcon, ExclamationMarkCircleIcon, TextWrapIcon } from '@/components/ui/icons'
 import { Fragment, useState, type ReactNode } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { Button } from '@/components/ui/button'
@@ -17,6 +11,8 @@ import { ScrollViewContext } from './near-scroll-view'
 
 type ChangesPanelProps = {
   state: ChangesState
+  visible?: boolean
+  branch?: string
   onRetry?: () => void
   onOpenFile?: (path: string, deleted: boolean) => void
 }
@@ -25,13 +21,14 @@ type ChangesPanelProps = {
  * The workspace's current uncommitted files (D-43), under the side panel's tab strip, which
  * supplies the header and its actions (Refresh, Close).
  */
-export function ChangesPanel({ state, onRetry, onOpenFile }: ChangesPanelProps) {
+export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branch }: ChangesPanelProps) {
   const files = state.kind === 'ready' ? state.files : []
-  const [expanded, setExpanded] = useState<string[]>([])
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [wrap, setWrap] = useState(true)
   const [scrollView, setScrollView] = useState<HTMLDivElement | null>(null)
+  if (!visible) return null
   const identity = (file: (typeof files)[number]) => file.id ?? file.path
-  const allCollapsed = files.length > 0 && files.every((file) => !expanded.includes(identity(file)))
+  const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(identity(file)))
   const fileCount = new Set(files.map((file) => file.path)).size
   const additions = files.reduce((sum, file) => sum + file.additions, 0)
   const deletions = files.reduce((sum, file) => sum + file.deletions, 0)
@@ -45,28 +42,38 @@ export function ChangesPanel({ state, onRetry, onOpenFile }: ChangesPanelProps) 
         </p>
       ) : null}
 
-      {state.kind === 'ready' && files.length > 0 ? (
-        <div className="flex h-control-md shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3 text-xs text-muted-foreground">
-          <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
-          {completeCounts ? <ChangeCounts additions={additions} deletions={deletions} /> : null}
-          <div className="flex-1" />
-          <PanelIconButton
-            label={allCollapsed ? 'Expand all' : 'Collapse all'}
-            onClick={() => setExpanded(allCollapsed ? files.map(identity) : [])}
-          >
-            {allCollapsed ? <ChevronUpDownIcon /> : <ChevronDownUpIcon />}
-          </PanelIconButton>
-          <PanelIconButton
-            label={wrap ? 'Do not wrap lines' : 'Wrap lines'}
-            pressed={wrap}
-            onClick={() => setWrap(!wrap)}
-          >
-            <TextWrapIcon />
-          </PanelIconButton>
-        </div>
-      ) : null}
-
-      <div ref={setScrollView} className="min-h-0 flex-1 overflow-y-auto bg-editor-surface text-foreground">
+      <div ref={setScrollView} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+        {state.kind === 'ready' && files.length > 0 && (
+          <>
+            <div className="flex items-center gap-2 px-1 pt-3">
+              <h2 className="min-w-0 flex-1 text-reading font-medium">Uncommitted changes</h2>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="shrink-0 text-muted-foreground"
+                aria-label={allCollapsed ? 'Expand all' : 'Collapse all'}
+                onClick={() => setCollapsed(new Set(allCollapsed ? [] : files.map(identity)))}
+              >
+                {allCollapsed ? 'Expand all' : 'Collapse all'}
+              </Button>
+              <PanelIconButton
+                label={wrap ? 'Do not wrap lines' : 'Wrap lines'}
+                pressed={wrap}
+                onClick={() => setWrap(!wrap)}
+              >
+                <TextWrapIcon />
+              </PanelIconButton>
+            </div>
+            <div className="flex items-center gap-2 px-1 pt-1 pb-4 text-xs text-muted-foreground">
+              {branch && <BranchIcon className="size-3.5 shrink-0" />}
+              <span className="min-w-0 flex-1 truncate" title={branch}>
+                {branch}
+              </span>
+              <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
+              {completeCounts && <ChangeCounts additions={additions} deletions={deletions} />}
+            </div>
+          </>
+        )}
         <ScrollViewContext.Provider value={scrollView}>
           {state.kind === 'loading' ? (
             <PanelMessage>
@@ -93,7 +100,7 @@ export function ChangesPanel({ state, onRetry, onOpenFile }: ChangesPanelProps) 
             layerGroups(files).map(({ layer, files: group }) => (
               <Fragment key={layer ?? ''}>
                 {layer ? (
-                  <h3 className="flex h-control-xs items-center px-3 pt-2 text-xs font-medium text-muted-foreground">
+                  <h3 className="flex h-control-xs items-center px-1 pt-2 text-xs font-medium text-muted-foreground">
                     {changeLayerHeadings[layer] ?? layer}
                   </h3>
                 ) : null}
@@ -102,11 +109,14 @@ export function ChangesPanel({ state, onRetry, onOpenFile }: ChangesPanelProps) 
                     key={identity(file)}
                     file={file}
                     wrap={wrap}
-                    expanded={expanded.includes(identity(file))}
+                    expanded={!collapsed.has(identity(file))}
                     onExpandedChange={(open) =>
-                      setExpanded((current) =>
-                        open ? [...current, identity(file)] : current.filter((id) => id !== identity(file))
-                      )
+                      setCollapsed((current) => {
+                        const next = new Set(current)
+                        if (open) next.delete(identity(file))
+                        else next.add(identity(file))
+                        return next
+                      })
                     }
                     onOpenFile={onOpenFile ? () => onOpenFile(file.path, file.change === 'deleted') : undefined}
                   />

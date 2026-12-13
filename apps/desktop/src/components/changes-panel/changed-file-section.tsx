@@ -33,7 +33,7 @@ type ChangedFileSectionProps = {
   onLoadDiff?: () => void
 }
 
-/** One file in the changes panel: a sticky header that folds its patch. */
+/** One file in the changes panel with a header that folds its patch. */
 export function ChangedFileSection({
   file,
   expanded,
@@ -55,25 +55,24 @@ export function ChangedFileSection({
       data-change-path={file.path}
       data-change-layer={file.layer}
       data-expanded={expanded || undefined}
-      // An opened diff ends with a rule under which the next file's sticky header passes; closed files are a plain list.
-      className="data-expanded:border-b data-expanded:border-border"
+      className="mb-2"
     >
-      <div className="group/row sticky top-0 z-10 flex items-center bg-editor-surface">
+      <div className="flex items-center gap-1">
         <RowButton
           aria-expanded={expanded}
           onClick={() => onExpandedChange(!expanded)}
-          className="h-control-md flex-1 rounded-none px-3 text-xs"
+          className="h-control-lg flex-1 px-1 text-row"
         >
           <ChevronRightMdIcon
             className={cn(
-              'size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+              'size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
               expanded && 'rotate-90'
             )}
           />
           <span title={mark.label} className={cn('w-3 shrink-0 font-mono font-medium', mark.tone)}>
             {mark.letter}
           </span>
-          <span className="min-w-0 truncate text-foreground">{name}</span>
+          <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
           {file.previousPath ? (
             <span className="truncate text-muted-foreground line-through">{splitPath(file.previousPath).name}</span>
           ) : null}
@@ -81,13 +80,7 @@ export function ChangedFileSection({
           {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
         </RowButton>
         {onOpenFile ? (
-          <IconButton
-            size="xs"
-            label={`Open ${name}`}
-            onClick={onOpenFile}
-            // Shown with the row's hover or focus, so a narrow list keeps its room for names.
-            className="mr-1 shrink-0 text-muted-foreground can-hover:opacity-0 can-hover:group-hover/row:opacity-100 can-hover:group-focus-within/row:opacity-100"
-          >
+          <IconButton size="xs" label={`Open ${name}`} onClick={onOpenFile} className="shrink-0 text-muted-foreground">
             <FileDocumentIcon />
           </IconButton>
         ) : null}
@@ -119,10 +112,10 @@ export function ChangedFileSection({
           </div>
         ) : file.patch ? (
           <DiffSlot patch={file.patch} mounted={near}>
-            <DeferredFileChangeDiff patch={file.patch} wrap={wrap} surface="editor" />
+            <DeferredFileChangeDiff patch={file.patch} wrap={wrap} />
           </DiffSlot>
         ) : file.hunks.length > 0 ? (
-          <DiffLines hunks={file.hunks} wrap={wrap} className="rounded-none border-0 bg-editor-surface" />
+          <DiffLines hunks={file.hunks} wrap={wrap} className="py-2" />
         ) : (
           <p className="px-3 py-3 text-xs text-muted-foreground">No line changes to show.</p>
         )

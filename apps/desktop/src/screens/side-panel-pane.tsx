@@ -12,8 +12,10 @@ import { ChangesPanel, ChangesRefreshButton } from '@/components/changes-panel/c
 import { PanelOpenPage } from '@/components/side-panel/panel-open-page'
 import { PanelTabs } from '@/components/side-panel/panel-tabs'
 import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
-import type { useSidePanel } from '@/components/side-panel/use-side-panel'
+import { useRecentFiles, type useSidePanel } from '@/components/side-panel/use-side-panel'
 import { newTabTitle, subagentsTitle } from '@/components/side-panel/panel-tool-wording'
+import { WithSubagentSummary } from './session-inspector-pane'
+import { subagentCountsLabel } from '@/components/session-timeline/child-work-wording'
 import { changesOpenItem } from './side-panel-mapping'
 import { SessionEditorNotice } from './session-editor-notice'
 import { workspaceChangesCounts, workspaceChangesView } from './workspace-changes-mapping'
@@ -45,7 +47,7 @@ export function SidePanelPane({
   const active = sidePanel.tabs.find((tab) => tab.id === sidePanel.activeTabId)
   useWorkspaceFiles(
     source,
-    active?.kind === 'files'
+    active?.kind === 'files' || active?.kind === 'new'
       ? { kind: 'files', sessionId: selected }
       : active?.kind === 'file'
         ? { ...active, sessionId: selected }
@@ -93,6 +95,20 @@ export function SidePanelPane({
     (sessionId: string) => (sessionIds.includes(sessionId) ? () => void controller.select(sessionId) : undefined),
     [controller, sessionIds]
   )
+  const branch = useSyncExternalStore(selectedSession.subscribe, () => {
+    const control = selectedSession.read().control
+    return control?.sessionId === selected ? control.checkout?.label : undefined
+  })
+  const path = active?.kind === 'file' && !active.transient && !active.deleted ? active.path : undefined
+  const recent = useRecentFiles(selected, path)
+  const paths = new Set(recent)
+  if (active?.kind === 'new' && tree) {
+    for (const folder of tree.folders.values()) {
+      for (const entry of folder.page?.entries ?? []) if (entry.kind === 'file') paths.add(entry.path)
+    }
+    const data = current?.snapshot?.data
+    if (data?.kind === 'ready') for (const file of data.files) if (file.change !== 'deleted') paths.add(file.path)
+  }
   const item = changesOpenItem(current)
   const files = workspaceChangesCounts(current)?.files
   const showingChanges = sidePanel.activeTabId === 'changes'
@@ -146,6 +162,16 @@ export function SidePanelPane({
           />
         </div>
       ) : null}
+      {workspaceChanges && tabs.some((tab) => tab.kind === 'changes') && (
+        <ChangesPanel
+          key={selected}
+          visible={showingChanges}
+          branch={branch}
+          state={workspaceChangesView(current)}
+          onRetry={workspaceChanges.refresh}
+          onOpenFile={source ? (path, deleted) => sidePanel.showFile({ path, deleted }) : undefined}
+        />
+      )}
       {active?.kind === 'subagents' ? (
         // The tab waits for the Session's history rather than showing the Open page.
         !history ? (
@@ -165,14 +191,7 @@ export function SidePanelPane({
             />
           </SessionBackgroundTasks.Provider>
         )
-      ) : showingChanges && workspaceChanges ? (
-        <ChangesPanel
-          key={selected}
-          state={workspaceChangesView(current)}
-          onRetry={workspaceChanges.refresh}
-          onOpenFile={source ? (path, deleted) => sidePanel.showFile({ path, deleted }) : undefined}
-        />
-      ) : active?.kind === 'files' && source && tree ? (
+      ) : showingChanges && workspaceChanges ? null : active?.kind === 'files' && source && tree ? (
         <FileTree
           key={selected}
           state={workspaceTreeView(tree, current)}
@@ -209,17 +228,29 @@ export function SidePanelPane({
           }
         />
       ) : (
-        <PanelOpenPage
-          items={
-            tree
-              ? [
-                  ...(workspaceChanges ? [item] : []),
-                  { id: 'files', title: filesTitle, summary: basename(tree.workspace ?? '') || unnamedWorkspace }
-                ]
-              : [item]
-          }
-          onOpen={sidePanel.showTool}
-        />
+        <WithSubagentSummary history={history} latest={undefined}>
+          {(summary) => (
+            <PanelOpenPage
+              items={[
+                ...(workspaceChanges ? [item] : []),
+                ...(tree
+                  ? [
+                      {
+                        id: 'files' as const,
+                        title: filesTitle,
+                        summary: basename(tree.workspace ?? '') || unnamedWorkspace
+                      }
+                    ]
+                  : []),
+                { id: 'subagents', title: subagentsTitle, summary: summary ? subagentCountsLabel(summary) : '' }
+              ]}
+              recent={recent}
+              paths={[...paths]}
+              onOpenFile={source ? (path) => sidePanel.showFile({ path }) : undefined}
+              onOpen={(id) => (id === 'subagents' ? sidePanel.showSubagent() : sidePanel.showTool(id))}
+            />
+          )}
+        </WithSubagentSummary>
       )}
     </PanelTabs>
   )

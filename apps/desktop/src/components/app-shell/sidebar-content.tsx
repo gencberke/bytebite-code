@@ -7,6 +7,7 @@ type SidebarContentProps = {
   nav: ReactNode
   /** The session list: sections and project groups. It scrolls; the entries stay. */
   children: ReactNode
+  footer?: ReactNode
 }
 
 /**
@@ -14,7 +15,7 @@ type SidebarContentProps = {
  * at its right, the fixed entries, then the scrolling session list. The status bar is the
  * sidebar's foot.
  */
-export function SidebarContent({ actions, nav, children }: SidebarContentProps) {
+export function SidebarContent({ actions, nav, children, footer }: SidebarContentProps) {
   return (
     <>
       <div className="flex h-bar shrink-0 items-center gap-0.5 pr-2 pl-4">
@@ -25,6 +26,7 @@ export function SidebarContent({ actions, nav, children }: SidebarContentProps) 
         {nav}
       </nav>
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-0 pb-3">{children}</div>
+      {footer}
     </>
   )
 }

@@ -29,7 +29,7 @@ import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
 import type { InactivityArchiveSource, SessionArchiveSource } from '@/app-source/session-archive-source'
 import { ArchivedSessionsGroup, AutomaticArchiveGroup } from '@/components/settings/session-archive-settings'
 import { automaticArchiveFailed } from '@/components/settings/session-archive-wording'
-import { archivedSessionsView } from './session-archive-mapping'
+import { useArchivedSessions } from './use-archived-sessions'
 import type { NotificationSettingsSource } from '@/app-source/notifications-source'
 import { NotificationSettings } from '@/components/settings/notification-settings'
 import { notificationSaveFailed } from '@/components/settings/notification-settings-wording'
@@ -100,15 +100,10 @@ function SettingsArchivedSessions({
   source: SessionArchiveSource
   onOpenSession?: (id: string) => void
 }) {
-  const subscribe = useCallback((listener: () => void) => source.subscribeArchived(listener), [source])
-  const state = useSyncExternalStore(subscribe, source.readArchived)
-  const watch = useCallback(() => {
-    source.openArchived()
-    return () => source.closeArchived()
-  }, [source])
+  const { view, watch } = useArchivedSessions(source)
   return (
     <ArchivedSessionsGroup
-      view={archivedSessionsView(state, Date.now())}
+      view={view}
       onOpen={onOpenSession}
       onRestore={(id) => void source.restore(id)}
       onRetry={source.retryArchived}

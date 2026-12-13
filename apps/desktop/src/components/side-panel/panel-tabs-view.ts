@@ -10,7 +10,7 @@ export type PanelTabView =
 
 /** What the Open page offers, with what each holds now. */
 export type PanelOpenItemView = {
-  id: 'changes' | 'files'
+  id: 'changes' | 'files' | 'subagents'
   title: string
   /** "5 files", "No changes", the workspace's name. */
   summary: string

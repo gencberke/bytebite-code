@@ -26,7 +26,7 @@ type AppShellProps = {
   titlebarActions?: ReactNode
   /** The panel's main area: a session view, the New session draft or the landing. */
   children: ReactNode
-  /** An optional panel on the right of the panel, such as the changes. */
+  /** An optional full-height panel on the right, such as the changes. */
   rightPanel?: ReactNode
   /** The sidebar's foot. With the sidebar hidden it runs along the bottom of the window. */
   statusBar?: ReactNode
@@ -48,7 +48,7 @@ type AppShellProps = {
 
 /**
  * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
- * panel with rounded corners, which holds the conversation and the optional right panel. The
+ * panel with rounded corners, which holds the conversation. The
  * window bar runs across the top: the traffic lights and the sidebar toggle, then Back and Forward
  * at the sidebar's right edge, then the tabs and the session's actions over the panel. The toggle
  * stays beside the traffic lights whether the sidebar shows or not; Back and Forward join it while
@@ -96,90 +96,95 @@ export function AppShell({
 
   return (
     <div
+      ref={body}
       data-slot="app-shell"
       data-covered={covered || undefined}
       data-translucent-sidebar={translucent || undefined}
       data-composer-glass={translucent || undefined}
       className={cn(
-        'flex h-full min-h-0 flex-col text-sidebar-foreground',
+        'flex h-full min-h-0 text-sidebar-foreground',
         translucent ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
         className
       )}
     >
-      <header
-        data-tauri-drag-region
-        data-translucent={translucent || undefined}
-        className="flex h-bar shrink-0 items-center"
-      >
-        <div
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header
           data-tauri-drag-region
-          style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
-          className="flex h-full shrink-0 items-center gap-0.5 px-2"
+          data-translucent={translucent || undefined}
+          className="flex h-bar shrink-0 items-center"
         >
-          <WindowControlsInset />
-          <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
-          {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
-          {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
-          {navigation}
-        </div>
-        <div
-          data-tauri-drag-region
-          className={cn('flex h-full min-w-0 flex-1 items-center gap-1 pr-2', sidebarCollapsed && 'pl-1')}
-        >
-          {tabs ?? <div data-tauri-drag-region className="flex-1 self-stretch" />}
-          {titlebarActions}
-        </div>
-      </header>
-
-      <div ref={body} className="flex min-h-0 flex-1">
-        {sidebarCollapsed ? null : (
-          <aside
-            aria-label="Sessions"
-            data-translucent={translucent || undefined}
-            style={{ width: sidebarWidth }}
-            className="relative flex shrink-0 flex-col"
-          >
-            <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
-            {statusBar}
-            <PanelResizeHandle
-              edge="right"
-              label="Resize sidebar"
-              width={sidebarWidth}
-              min={SIDEBAR.min}
-              max={sidebarMax}
-              onWidthChange={setSidebarWidth}
-            />
-          </aside>
-        )}
-
-        <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', sidebarCollapsed && 'pl-2')}>
           <div
-            data-slot="app-panel"
-            data-translucent={translucent || undefined}
-            className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground"
+            data-tauri-drag-region
+            style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
+            className="flex h-full shrink-0 items-center gap-0.5 px-2"
           >
-            <main className="flex min-w-0 flex-1 flex-col">{children}</main>
-            {rightPanel ? (
-              <aside
-                data-slot="side-panel"
-                style={{ width: rightWidth }}
-                className="relative flex shrink-0 flex-col border-l"
-              >
-                <PanelResizeHandle
-                  edge="left"
-                  label="Resize panel"
-                  width={rightWidth}
-                  min={RIGHT_PANEL.min}
-                  max={rightMax}
-                  onWidthChange={setRightWidth}
-                />
-                {rightPanel}
-              </aside>
-            ) : null}
+            <WindowControlsInset />
+            <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+            {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
+            {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
+            {navigation}
+          </div>
+          <div
+            data-tauri-drag-region
+            className={cn('flex h-full min-w-0 flex-1 items-center gap-1 pr-2', sidebarCollapsed && 'pl-1')}
+          >
+            {tabs ?? <div data-tauri-drag-region className="flex-1 self-stretch" />}
+            {titlebarActions}
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          {sidebarCollapsed ? null : (
+            <aside
+              aria-label="Sessions"
+              data-translucent={translucent || undefined}
+              style={{ width: sidebarWidth }}
+              className="relative flex shrink-0 flex-col"
+            >
+              <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+              {statusBar}
+              <PanelResizeHandle
+                edge="right"
+                label="Resize sidebar"
+                width={sidebarWidth}
+                min={SIDEBAR.min}
+                max={sidebarMax}
+                onWidthChange={setSidebarWidth}
+              />
+            </aside>
+          )}
+
+          <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', sidebarCollapsed && 'pl-2')}>
+            <div
+              data-slot="app-panel"
+              data-translucent={translucent || undefined}
+              className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground"
+            >
+              <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+            </div>
           </div>
         </div>
+        {sidebarCollapsed ? statusBar : null}
       </div>
-      {sidebarCollapsed ? statusBar : null}
+      {rightPanel ? (
+        <aside
+          data-slot="side-panel"
+          aria-label="Workspace"
+          data-translucent={translucent || undefined}
+          style={{ width: rightWidth }}
+          className="relative flex shrink-0 flex-col border-l"
+        >
+          <PanelResizeHandle
+            edge="left"
+            label="Resize panel"
+            width={rightWidth}
+            min={RIGHT_PANEL.min}
+            max={rightMax}
+            onWidthChange={setRightWidth}
+          />
+          {rightPanel}
+        </aside>
+      ) : null}
     </div>
   )
 }

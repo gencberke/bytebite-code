@@ -3,14 +3,15 @@ import {
   CompareIcon,
   FolderGit2Icon,
   FolderIcon,
-  InfoIcon,
-  RobotIcon,
+  SettingsSliderIcon,
+  ChevronRightMdIcon,
   StopCircleIcon
 } from '@/components/ui/icons'
 import { useRef, useState, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
+import { ChildWorkStack } from '@/components/session-timeline/child-work-row'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -94,14 +95,14 @@ export function SessionInspector({
               <span aria-hidden="true">{running}</span>
             </>
           ) : (
-            <InfoIcon />
+            <SettingsSliderIcon />
           )}
         </IconButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="flex w-72 flex-col p-1"
+        className="flex w-80 flex-col gap-1 p-2"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onCloseAutoFocus={(event) => {
@@ -113,11 +114,32 @@ export function SessionInspector({
         }}
         onOpenAutoFocus={defaultOpen ? stayOpen : undefined}
       >
-        <Section label="Workspace">
-          <Workspace view={view} branchControl={branchControl} worktreeRow={worktreeRow} />
-          {view.workspace.git === 'none' ? null : <Changes view={view} onOpen={onOpenChanges} />}
-          {view.subagents ? <Subagents counts={view.subagents} onOpen={onOpenSubagents} /> : null}
-        </Section>
+        <section aria-label="Workspace">
+          <h3 className="px-2 pt-1 text-xs text-muted-foreground">
+            {view.workspace.git === 'none' ? 'Workspace' : 'Changes'}
+          </h3>
+          {view.workspace.git !== 'none' && 'files' in view.changes && view.changes.files > 0 ? (
+            <Changes view={view} branchControl={branchControl} onOpen={onOpenChanges} />
+          ) : (
+            <>
+              <Workspace view={view} branchControl={branchControl} worktreeRow={worktreeRow} />
+              {view.workspace.git !== 'none' && (
+                <Row icon={<CompareIcon />} className="text-muted-foreground">
+                  {'files' in view.changes
+                    ? 'No changes'
+                    : view.changes.pending
+                      ? 'Reading changes…'
+                      : 'Changes unavailable'}
+                </Row>
+              )}
+            </>
+          )}
+        </section>
+        {view.subagents && (
+          <Section label="Subagents">
+            <Subagents counts={view.subagents} onOpen={onOpenSubagents} />
+          </Section>
+        )}
         {tasks || view.tasks.ended ? (
           <Section label="Background tasks">
             {view.tasks.live.map((task) => (
@@ -154,12 +176,15 @@ export function SessionInspector({
             ) : null}
           </Section>
         ) : null}
-        <Section label="Model">
-          <Row icon={<ProviderMark provider={view.provider} className="size-4 items-center justify-center" />}>
-            <span className="min-w-0 truncate">{view.model}</span>
-          </Row>
+        <section aria-label="Model" className="mx-2 border-t pt-3 pb-1 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            <ProviderMark provider={view.provider} />
+            <span className="truncate">
+              {view.provider.name} · {view.model}
+            </span>
+          </div>
           <Context view={view} />
-        </Section>
+        </section>
       </PopoverContent>
     </Popover>
   )
@@ -168,11 +193,8 @@ export function SessionInspector({
 /** Each section after the first starts under a hairline, as a menu's groups do. */
 function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section
-      aria-label={label}
-      className="flex flex-col not-first:mt-1 not-first:border-t not-first:border-border not-first:pt-1"
-    >
-      <h3 className="menu-label">{label}</h3>
+    <section aria-label={label} className="flex flex-col">
+      <h3 className="mx-2 border-t pt-3 text-xs text-muted-foreground">{label}</h3>
       {children}
     </section>
   )
@@ -264,62 +286,69 @@ function Workspace({
   )
 }
 
-function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => void }) {
-  if (!('files' in view.changes)) {
-    return (
-      <Row icon={<CompareIcon />} className="text-muted-foreground">
-        {view.changes.pending ? 'Reading changes…' : 'Changes unavailable'}
-      </Row>
-    )
-  }
-  const { files, additions, deletions } = view.changes
-  const counts =
-    additions !== undefined && deletions !== undefined ? (
-      <ChangeCounts additions={additions} deletions={deletions} />
-    ) : null
-  if (files === 0) {
-    return (
-      <Row icon={<CompareIcon />} className="text-muted-foreground">
-        No changes
-      </Row>
-    )
-  }
-  const body = (
-    <>
-      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-        <CompareIcon />
+function Changes({
+  view,
+  branchControl,
+  onOpen
+}: {
+  view: SessionInspectorView
+  branchControl?: ReactNode
+  onOpen?: () => void
+}) {
+  const { workspace, changes } = view
+  if (!('files' in changes) || workspace.git === 'none') return null
+  const { files, additions, deletions } = changes
+  const Mark = workspace.worktree ? FolderGit2Icon : BranchIcon
+  return (
+    <div className="relative flex h-control-lg items-center gap-1.5 px-2 text-row">
+      <Mark className="size-4 shrink-0" />
+      <span title={workspace.path} className="min-w-0 truncate">
+        {workspace.name}
       </span>
-      <span className="min-w-0 flex-1 truncate tabular-nums">{filesLabel(files)}</span>
-      {counts}
-    </>
-  )
-  return onOpen ? (
-    <RowButton variant="menu" aria-label={`Open Changes, ${filesLabel(files)}`} onClick={onOpen}>
-      {body}
-    </RowButton>
-  ) : (
-    <div className="menu-item select-text! text-foreground">{body}</div>
+      <span className="shrink-0">·</span>
+      {branchControl ? (
+        <span className="relative z-10 flex min-w-0">{branchControl}</span>
+      ) : (
+        <span className="min-w-0 truncate" title={workspace.git.branch}>
+          {workspace.git.branch}
+        </span>
+      )}
+      <RowButton
+        disabled={!onOpen}
+        aria-label={`Open Changes, ${filesLabel(files)}`}
+        onClick={onOpen}
+        className="ml-auto h-full w-auto shrink-0 before:absolute before:inset-0 before:rounded-md hover:bg-transparent hover:before:bg-accent"
+      >
+        {additions !== undefined && deletions !== undefined ? (
+          <ChangeCounts additions={additions} deletions={deletions} />
+        ) : (
+          filesLabel(files)
+        )}
+      </RowButton>
+    </div>
   )
 }
 
-/** The Session's subagents with how many still run, opening their tab as Changes opens its own. */
-function Subagents({ counts, onOpen }: { counts: { active: number; done: number }; onOpen?: () => void }) {
+function Subagents({
+  counts,
+  onOpen
+}: {
+  counts: NonNullable<SessionInspectorView['subagents']>
+  onOpen?: () => void
+}) {
   const label = subagentCountsLabel(counts)
-  const body = (
-    <>
-      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-        <RobotIcon />
-      </span>
-      <span className="min-w-0 flex-1 truncate">Subagents</span>
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{label}</span>
-    </>
-  )
-  return onOpen ? (
-    <RowButton variant="menu" aria-label={`Open Subagents, ${label}`} onClick={onOpen}>
-      {body}
+  const marks = counts.providers?.map((provider) => <ProviderMark provider={provider} />) ?? []
+  return (
+    <RowButton
+      className="h-control-lg px-2 text-row"
+      aria-label={`Open Subagents, ${label}`}
+      disabled={!onOpen}
+      onClick={onOpen}
+    >
+      <ChildWorkStack marks={marks} state={counts.active ? 'running' : 'done'} />
+      {label}
+      <ChevronRightMdIcon className="ml-auto size-4 text-muted-foreground" />
     </RowButton>
-  ) : (
-    <div className="menu-item select-text! text-foreground">{body}</div>
   )
 }
 

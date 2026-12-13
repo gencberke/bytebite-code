@@ -18,7 +18,7 @@ import { useSubagentList } from './use-session-subagents'
 type LatestTurn = NonNullable<SelectedSessionView['control']>['latestTurn']
 
 /** The popover's view of the Session's subagents, for a screen that may have no timeline yet. */
-function WithSubagentSummary({
+export function WithSubagentSummary({
   history,
   latest,
   children

@@ -208,10 +208,8 @@ function PanelTab({
           data-slot="panel-tab"
           data-current={current ? 'true' : undefined}
           className={cn(
-            'group/tab relative flex h-control-sm max-w-36 shrink-0 items-center rounded-md transition-control',
-            // The current tab is marked by its text alone, so the panel's strip stays quieter than
-            // the window's Session tabs above it.
-            current ? 'text-foreground' : 'text-muted-foreground can-hover:hover:text-foreground'
+            'group/tab relative flex h-control-sm min-w-32 max-w-36 shrink-0 items-center rounded-md transition-control',
+            current ? 'bg-inset text-foreground' : 'text-muted-foreground can-hover:hover:text-foreground'
           )}
         >
           <RowButton

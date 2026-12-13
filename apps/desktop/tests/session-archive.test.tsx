@@ -277,6 +277,34 @@ test('archiving from the Session menu leaves both sidebar views, navigates away 
   }
 })
 
+test('the sidebar archive opens a read-only session and restores it without losing keyboard focus', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('active')
+    archivedSummary(engine, 'old', 1_000)
+  })
+  try {
+    const heading = screen.button('Archived')
+    assert.equal(heading.getAttribute('aria-expanded'), 'false')
+    await screen.act(() => heading.click())
+    const card = screen.document.querySelector<HTMLElement>('[role="button"][aria-label="Archived old"]')!
+    assert.ok(card)
+    await screen.keydown(card, 'Enter')
+    assert.equal(screen.app.controller.frame.read().selected, 'old')
+    assert.ok(screen.document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.readOnly)
+    const restore = screen.button('Restore Archived old')
+    await screen.act(() => {
+      restore.focus()
+      restore.click()
+    })
+    assert.equal(screen.document.activeElement, heading)
+    assert.ok(screen.rowIds().includes('old'))
+    assert.equal(screen.buttons('Restore Archived old').length, 0)
+    assert.equal(screen.app.controller.frame.read().selected, 'old')
+  } finally {
+    await screen.close()
+  }
+})
+
 test('Settings lists archived Sessions newest first in pages, restores them and follows membership changes', async () => {
   let failRestore = false
   const screen = await mountScreen((engine) => {
@@ -332,12 +360,13 @@ test('Settings lists archived Sessions newest first in pages, restores them and 
   }
 
   // A failed read offers Retry; Retry reads the list.
+  let stop!: () => void
   const failing = await mountScreen((engine) => {
+    stop = engine.fail('read_archived_sessions', new Error('The archive could not be read.'))
     archivedSummary(engine, 'old', 1_000)
     engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
   })
   try {
-    const stop = failing.engine.fail('read_archived_sessions', new Error('The archive could not be read.'))
     await failing.openSettings()
     assert.match(failing.document.body.textContent ?? '', /The archive could not be read\./)
     stop()

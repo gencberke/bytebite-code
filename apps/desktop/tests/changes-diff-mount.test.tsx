@@ -99,6 +99,11 @@ test('expanding every file mounts only the diffs near the reader, grouped under 
     assert.doesNotMatch(firstRow.textContent ?? '', /Staged|Unstaged|Untracked/, 'rows no longer repeat their layer')
     assert.equal(container.querySelector('section')?.getAttribute('aria-label'), 'src/file-1.ts (Staged)')
 
+    assert.equal(firstRow.getAttribute('aria-expanded'), 'true')
+    await React.act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="Collapse all"]')!.click()
+    )
+    assert.equal(firstRow.getAttribute('aria-expanded'), 'false')
     const expandAll = container.querySelector<HTMLButtonElement>('button[aria-label="Expand all"]')!
     await React.act(async () => expandAll.click())
     const sections = [...container.querySelectorAll('section')]
@@ -115,7 +120,10 @@ test('expanding every file mounts only the diffs near the reader, grouped under 
           if (entries.length) callback(entries as IntersectionObserverEntry[], {} as IntersectionObserver)
         }
       })
-    assert.equal(sectionObservers().reduce((count, { targets }) => count + targets.size, 0), 200)
+    assert.equal(
+      sectionObservers().reduce((count, { targets }) => count + targets.size, 0),
+      200
+    )
     await report((section) => sections.indexOf(section as HTMLElement) < 6)
     assert.equal(placeholders(), 194, 'six diffs near the reader are mounted')
     await report((section) => {

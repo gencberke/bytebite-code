@@ -23,7 +23,7 @@ export type SessionInspectorView = {
    * The provider's own subagents in this Session, when it has any (GEN-308). `afterTurn`: those
    * still running after their Turn settled, which light the trigger as background tasks do.
    */
-  subagents?: { active: number; done: number; afterTurn?: number }
+  subagents?: { providers?: ProviderView[]; active: number; done: number; afterTurn?: number }
   /** Background tasks: each one still running or stopping, and how many ended in this Session. */
   tasks: { live: InspectorTaskView[]; ended: number }
   provider: ProviderView

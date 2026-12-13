@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   canOpenFileTab,
   closePanelTab,
@@ -100,4 +100,14 @@ export function useSidePanel(
     showSubagent,
     showFile
   }
+}
+
+/** Remember only files visited in this Session. A preview can disappear without being opened. */
+export function useRecentFiles(session: string, path?: string) {
+  const recent = useRef<{ session: string; paths: string[] }>({ session, paths: [] })
+  useEffect(() => {
+    const paths = recent.current.session === session ? recent.current.paths : []
+    recent.current = { session, paths: path ? [path, ...paths.filter((item) => item !== path)].slice(0, 10) : paths }
+  }, [session, path])
+  return recent.current.session === session ? recent.current.paths : []
 }

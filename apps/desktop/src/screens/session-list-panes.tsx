@@ -4,6 +4,9 @@ import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import type { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
+import { ArchiveTray } from '@/components/session-list/archive-tray'
+import { useArchivedSessions } from './use-archived-sessions'
+import type { SessionArchiveSource } from '@/app-source/session-archive-source'
 import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { listedSessions, sessionTabs } from './session-list-mapping'
@@ -39,6 +42,15 @@ export function SidebarPane({
   const checkouts = useSessionCheckouts(controller, preferences?.view === 'activity')
   return (
     <SessionSidebar
+      archive={
+        controller.source.sessionArchive && (
+          <SidebarArchive
+            source={controller.source.sessionArchive}
+            selected={props.selected}
+            onOpen={controller.openArchived}
+          />
+        )
+      }
       view={preferences?.view}
       activityOrder={preferences?.activityOrder}
       onViewChange={preferences ? (view) => chooseSidebar(controller, { view }) : undefined}
@@ -59,6 +71,29 @@ export function SidebarPane({
       sessionActions={props.sessionActions}
       onCommand={controller.action}
       commandId={controller.commandId}
+    />
+  )
+}
+
+function SidebarArchive({
+  source,
+  selected,
+  onOpen
+}: {
+  source: SessionArchiveSource
+  selected?: string
+  onOpen: (id: string) => void
+}) {
+  const { view, watch } = useArchivedSessions(source)
+  return (
+    <ArchiveTray
+      watch={watch}
+      view={view}
+      selected={selected}
+      onOpen={onOpen}
+      onRestore={(id) => void source.restore(id)}
+      onRetry={source.retryArchived}
+      onShowMore={source.loadMoreArchived}
     />
   )
 }

@@ -46,7 +46,13 @@ function workspaceView(
  * that carry them are no background tasks, their counts, and how many outlived their Turn.
  * A child's progress changes none of it, so it never renders the popover (Gemini round 3, 1.5).
  */
-export type SubagentSummary = { ids: ReadonlySet<string>; active: number; done: number; outliving: number }
+export type SubagentSummary = {
+  providers: (string | undefined)[]
+  ids: ReadonlySet<string>
+  active: number
+  done: number
+  outliving: number
+}
 
 export function subagentSummary(
   subagents: readonly HistoryItem[],
@@ -54,6 +60,7 @@ export function subagentSummary(
 ): SubagentSummary {
   const working = latest?.status === 'working' || latest?.status === 'stopping'
   return {
+    providers: subagents.slice(0, 5).map((item) => item.subagent?.provider ?? undefined),
     ids: new Set(subagents.map((item) => item.id)),
     ...subagentCounts(subagents),
     outliving: subagents.filter(
@@ -64,6 +71,7 @@ export function subagentSummary(
 
 export function sameSubagentSummary(a: SubagentSummary, b: SubagentSummary) {
   return (
+    a.providers.every((provider, index) => provider === b.providers[index]) &&
     a.active === b.active &&
     a.done === b.done &&
     a.outliving === b.outliving &&
@@ -92,7 +100,14 @@ export function sessionInspectorView(
     workspace: workspaceView(summary, checkout),
     changes: workspaceChangesCounts(currentChanges) ?? { pending: !!currentChanges?.pending },
     ...(subagents?.ids.size
-      ? { subagents: { active: subagents.active, done: subagents.done, afterTurn: subagents.outliving } }
+      ? {
+          subagents: {
+            providers: subagents.providers.map((name) => providerMark(name ?? summary.provider)),
+            active: subagents.active,
+            done: subagents.done,
+            afterTurn: subagents.outliving
+          }
+        }
       : {}),
     tasks: {
       live: background.filter((task) => task.state.kind !== 'ended').map((task) => backgroundTaskView(task, now)),

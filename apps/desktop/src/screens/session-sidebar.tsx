@@ -1,5 +1,5 @@
 import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
-import { memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
@@ -28,6 +28,7 @@ import {
 import { worktreeView } from './session-checkouts'
 
 type Props = {
+  archive?: ReactNode
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
@@ -161,6 +162,7 @@ const recentsShelf = null
  * local view state, kept while Activity shows, so a round trip returns the Projects the user left.
  */
 export function SessionSidebar({
+  archive,
   projects,
   sessions,
   backgroundTaskSessions,
@@ -266,6 +268,7 @@ export function SessionSidebar({
   }
   return (
     <SidebarContent
+      footer={archive}
       actions={
         <>
           <SidebarViewToggle

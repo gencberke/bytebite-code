@@ -363,7 +363,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
           rightPanel={
             !sidePanel.open || !selected || !panelContent ? undefined : (
-              <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
+              <SidePanelPane key={selected} controller={controller} selected={selected} sidePanel={sidePanel} />
             )
           }
           statusBar={

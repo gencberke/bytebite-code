@@ -295,7 +295,8 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.equal(active(), undefined, 'first visit starts closed')
     await click(button('Show side panel'))
     const page = find('[data-slot="panel-open-page"]')
-    assert.equal(page.querySelectorAll('button').length, 2)
+    assert.ok(page.querySelector('input[aria-label="Search files"]'))
+    assert.match(page.textContent ?? '', /Subagents/)
     assert.match(page.textContent ?? '', /Changes.*4 files.*4 added, 2 removed.*Files.*workspace/)
     assert.equal(
       engine.calls.find(({ name }: { name: string }) => name === 'read_workspace_changes')?.args.countsOnly,
@@ -318,6 +319,8 @@ test('the Session panel, conversation file links, and workspace images work thro
       false
     )
 
+    await click(button('Collapse all'))
+    await click(button('Do not wrap lines'))
     await click(button('New tab'))
     const nav = find('nav[aria-label="Side panel tabs"]')
     Object.defineProperties(nav, { clientWidth: { value: 50 }, scrollWidth: { value: 200 } })
@@ -369,6 +372,8 @@ test('the Session panel, conversation file links, and workspace images work thro
 
     await shortcut()
     assert.equal(active(), 'changes')
+    assert.ok(button('Expand all'), 'switching tools keeps the collapsed files')
+    assert.equal(button('Wrap lines').getAttribute('aria-pressed'), 'false')
     await shortcut()
     assert.equal(document.activeElement, button('Show side panel'))
     assert.equal(active(), undefined)
@@ -623,6 +628,19 @@ test('the Session panel, conversation file links, and workspace images work thro
     await click(range())
     assert.equal(active(), 'file:details.md')
     assert.deepEqual(selectedLines(), ['3', '4'])
+
+    await click(button('New tab'))
+    assert.match(find('[data-slot="panel-open-page"]').textContent ?? '', /Recent files.*details.md/)
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Search files"]')!
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(search, 'ADDED.TS')
+      search.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await key(search, 'Enter')
+    assert.equal(active(), 'file:added.ts')
+    await click(button('New tab'))
+    await click(find('[data-slot="panel-open-page"] li:nth-child(3) button'))
+    assert.equal(active(), 'subagents')
   } finally {
     await act(async () => root.unmount())
     app.close()
