@@ -911,16 +911,30 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         thread_state.active=true;journal(&dir,"turn-started",json!({"cwd":thread_state.workspace,"model":p["model"]}));
-                        // A separate Session addresses the working recipient twice with one
-                        // receipt. Only this exact prompt can initiate the bounded pair.
-                        if scenario == "agent-sender" && p["input"][0]["text"] == "Plan the migration" {
+                        // Two callers share a host. Leave the input loop free to receive the
+                        // second start while the first waits at the same bounded gate.
+                        if scenario == "agent-sender" && matches!(p["input"][0]["text"].as_str(),Some("Plan the migration"|"Plan the rollout")) {
                             let server = agent_servers.iter().find(|(owner, _)| owner == thread).map(|(_, server)| server.clone()).unwrap_or_default();
-                            let arguments: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("message.json")).unwrap()).unwrap();
-                            for _ in 0..2 {
-                                let reply = agent_endpoint::call(&server, "send_message", arguments.clone());
-                                journal(&dir, "message-call", json!({"reply":reply}));
-                            }
-                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            let name = if p["input"][0]["text"]=="Plan the migration" { "migration" } else { "rollout" };
+                            let dir = dir.clone();
+                            let completed = json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}});
+                            tokio::spawn(async move {
+                                let calls = tokio::task::spawn_blocking(move || {
+                                    let arguments: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap()).unwrap();
+                                    journal(&dir,"sender-ready",json!(name));
+                                    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                                    while !dir.join("send-together").exists() {
+                                        assert!(std::time::Instant::now() < deadline,"sender gate timed out");
+                                        std::thread::sleep(Duration::from_millis(5));
+                                    }
+                                    for _ in 0..2 {
+                                        let reply = agent_endpoint::call(&server, "send_message", arguments.clone());
+                                        journal(&dir, "message-call", json!({"name":name,"reply":reply}));
+                                    }
+                                });
+                                calls.await.unwrap();
+                                notify("turn/completed",completed).await;
+                            });
                             thread_state.active=false;
                             continue;
                         }

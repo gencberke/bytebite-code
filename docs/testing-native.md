@@ -1157,8 +1157,9 @@ The `workspace-files` case filters loaded paths and opens a match by keyboard
 from New tab. The `delegation-archive` case also opens an archived parent from
 the fixed sidebar section and restores it without triggering result delivery.
 
-Use `--ui-parity --case agent-sender` to send one keyed agent message twice,
-stop the target, restart, resume and open the sender from history. Count
+Use `--ui-parity --case agent-sender` to race two senders with the same
+request ID and retry each once, stop the target, restart, resume in saved
+order and open both senders from history. Count
 provider inputs separately from visible labels.
 
 Use `--ui-parity --case queue-during-stop` for the first message entered

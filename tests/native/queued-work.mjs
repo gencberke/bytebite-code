@@ -467,37 +467,57 @@ export async function queuedRecovery(app) {
   )
 }
 
-/** A second Session queues one message twice with the same receipt while the first is busy. */
+/** Two senders race for one queue and repeat their own call with the same request ID. */
 export async function agentSender(app, shot) {
   await app.setup()
   await app.send('Review incoming work')
   await app.partial()
   const target = (await app.identity()).session
-  const text = 'Review the migration'
-  await writeFile(
-    join(app.control, 'message.json'),
-    JSON.stringify({
-      session_id: target,
-      message: text,
-      mode: 'queue',
-      request_id: 'migration-review'
-    })
-  )
-  await app.newSession()
-  await app.setup()
-  await app.send('Plan the migration')
-  const sender = (await app.identity()).session
+  const senders = new Map()
+  const events = async (stage) =>
+    (await jsonLines(join(app.control, 'peer.jsonl'))).filter((entry) => entry.stage === stage)
+  for (const name of ['migration', 'rollout']) {
+    const text = 'Review the ' + name
+    await writeFile(
+      join(app.control, name + '.json'),
+      JSON.stringify({
+        session_id: target,
+        message: text,
+        mode: 'queue',
+        request_id: 'review'
+      })
+    )
+    await app.newSession()
+    await app.setup()
+    const title = 'Plan the ' + name
+    await app.send(title)
+    senders.set(name, { title, text, id: (await app.identity()).session })
+  }
+  await until(async () => (await events('sender-ready')).length === 2, 'both senders are working')
+  await app.gate('send-together')
   const calls = await until(async () => {
-    const rows = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((entry) => entry.stage === 'message-call')
-    if (rows.length === 2) return rows.map((row) => row.value.reply.body.result.structuredContent)
-  }, 'both bounded calls returned')
-  assert.equal(calls[0].delivery, 'queued')
-  assert.equal(calls[1].replayed, true)
-  assert.equal(calls[1].message_id, calls[0].message_id)
+    const rows = await events('message-call')
+    if (rows.length === 4) return rows.map((row) => row.value)
+  }, 'two bounded calls and two replays')
+  for (const name of senders.keys()) {
+    const [first, again] = calls
+      .filter((call) => call.name === name)
+      .map((call) => call.reply.body.result.structuredContent)
+    assert.equal(first.delivery, 'queued')
+    assert.equal(first.replayed, false)
+    assert.equal(again.replayed, true)
+    assert.equal(again.message_id, first.message_id)
+  }
   await app.selectSession(target, { expand: false })
   const link = '[data-slot="message-sender"] button'
-  await queue(app).$(link).waitForDisplayed()
-  assert.equal(stored(app, target).queue.entries.length, 1)
+  await until(async () => (await queue(app).$$(link)).length === 2, 'both queued senders visible')
+  const entries = stored(app, target).queue.entries
+  assert.equal(entries.length, 2)
+  const order = entries.map((entry) => entry.text)
+  assert.deepEqual(
+    [...order].sort(),
+    [...senders.values()].map((s) => s.text)
+  )
   await shot('agent-queue')
   await app.gate('interrupt-terminal')
   await app.browser.$('button[aria-label="Stop the agent"]').click()
@@ -507,22 +527,29 @@ export async function agentSender(app, shot) {
   await app.open()
   await passiveStartup(app, before)
   await app.selectSession(target, { expand: false })
-  await queue(app).$(link).waitForDisplayed()
-  assert.equal((await starts(app)).length, 2)
+  await until(async () => (await queue(app).$$(link)).length === 2, 'both senders restored')
+  assert.deepEqual(stored(app, target).queue.entries, entries)
+  assert.equal((await starts(app)).length, 3)
   await app.gate('continue')
   await app.browser.$('button=Resume').click()
-  await lastTurn(app, 2, 'completed')
+  await lastTurn(app, 3, 'completed')
   assert.deepEqual(
     (await starts(app)).map(({ message }) => message.params.input[0].text),
-    ['Review incoming work', 'Plan the migration', text]
+    ['Review incoming work', ...[...senders.values()].map((s) => s.title), ...order]
   )
-  const from = app.browser.$(`[data-slot="user-message"] ${link}`)
-  await from.waitForDisplayed()
+  const links = () => app.browser.$$('[data-slot="user-message"] ' + link)
+  await until(async () => (await links()).length === 2, 'both senders in history')
   await shot('agent-message')
-  await from.click()
-  await until(async () => (await app.identity()).session === sender, 'sender opens from history')
-  assert.equal((await starts(app)).length, 3)
+  for (const [index, text] of order.entries()) {
+    const source = [...senders.values()].find((s) => s.text === text)
+    const from = (await links())[index]
+    assert.equal(await from.getText(), source.title)
+    await from.click()
+    await until(async () => (await app.identity()).session === source.id, 'sender opens from history')
+    if (index === 0) await app.selectSession(target, { expand: false })
+  }
+  assert.equal((await starts(app)).length, 5)
   app.result.assertions.push(
-    'One replayed receipt, one literal delivery after Resume, sender survives restart and opens without new work.'
+    'Two concurrent senders with the same request ID, two scoped replays, two literal deliveries in stored order after Resume, both links survive restart without new work.'
   )
 }
