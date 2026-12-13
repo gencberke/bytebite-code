@@ -88,6 +88,11 @@ Windows 11 Pro 26300, Git 2.53.0.windows.3, Node 24.15, WebView2 159.
 - The checkout has CRLF line endings (`core.autocrlf=true`, no
   `.gitattributes`). Developer Mode is off, so creating a symlink needs
   elevation.
+- A Git read that ignores system and global configuration, as the hardened
+  reads do, sees 1458 of this checkout's 1470 tracked files as modified
+  against a fresh index; with the normal configuration it sees none.
+  `core.autocrlf=true` comes from Git for Windows' system configuration.
+  Measured with Git commands, not through the engine.
 - `@wdio/tauri-service` 1.5.1 lists Windows with the `embedded` driver the
   native runner already uses. Not run.
 
@@ -332,8 +337,10 @@ switching, Session worktrees. Known Windows differences to design for:
   A library such as `cap-std` may supply descriptor-relative access; it is a
   dependency with weight and the owner's choice.
 - The hardened Git reads ignore system and global configuration, and Git for
-  Windows sets `core.autocrlf` there. Every file of a CRLF checkout may then
-  read as modified. Probe P6.
+  Windows sets `core.autocrlf` there. Nearly every file of a CRLF checkout
+  then reads as modified ([measured](#measured-on-windows)), so seam 9 must
+  carry the user's line-ending settings into those reads. Probe P6 settles
+  which ones.
 - A running process locks its working folder, so deleting a workspace or
   worktree under a live runtime fails. Probe P10.
 - No executable bit; symlinks need privilege; paths are case-insensitive and
@@ -367,8 +374,7 @@ driver interface. The rules move to their homes
 
 ## Probes
 
-Cheap experiments that can change the plan. Run P1 to P4 and P6 before W2
-is sized.
+Cheap experiments that can change the plan. Run P1 to P4 before W2 is sized.
 
 | # | Question | Changes |
 | --- | --- | --- |
@@ -377,7 +383,7 @@ is sized.
 | P3 | Is `codex app-server --stdio` the same protocol on Windows, and what do its sandbox modes ask for? | W3 |
 | P4 | Claude Code's `stream-json` on Windows: path forms in events, JSON arguments passed without `cmd.exe` | W3, seam 10 |
 | P5 | Can the Mac compile the engine crates for a Windows target? | The pre-commit check |
-| P6 | Do hardened Git reads show phantom modifications in a CRLF checkout? | W4, seam 9 |
+| P6 | Hardened Git reads show phantom modifications in a CRLF checkout (measured). Which line-ending settings must they carry over, and do the engine's own reads agree? | W4, seam 9 |
 | P7 | One native case end to end through the embedded driver in WebView2 | W3 |
 | P8 | The window frame options, as pictures | Decision 3 |
 | P9 | Runner minutes per Windows job with a cache, and current private-repository pricing | Decision 8 |
@@ -443,7 +449,7 @@ On acceptance of the rules, and again at closeout:
 ## Next step
 
 The owner answers decisions 1 and 2. Then the milestone and package issues are
-filed from the slices, and probes P1 to P4 and P6 run on the Windows machine.
+filed from the slices, and probes P1 to P4 run on the Windows machine.
 
 ## Implementation review
 
