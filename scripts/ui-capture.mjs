@@ -186,7 +186,7 @@ try {
       await page('Page.navigate', { url: `${file}&theme=light` })
       await waitFor(fixtureReady, `fixture file ${id}`)
       states = await evaluate(
-        `[...document.querySelectorAll('main section > h2')].map((heading) => heading.textContent)`
+        `[...document.querySelectorAll('main[data-fixture-state] > div > section > h2')].map((heading) => heading.textContent)`
       )
     })
     for (const state of states) {

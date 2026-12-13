@@ -379,3 +379,9 @@ export const profileCheckFailed = defineFixture({
       true
     )
 })
+
+// Current desktop capabilities, including Add account and update checks. Preserve the instance-only reference above.
+export const accountsReady = defineFixture({
+  width: 1100,
+  render: () => page(providerEntries, true, true, true)
+})
