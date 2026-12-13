@@ -139,6 +139,40 @@ pub(crate) fn charge_object_bytes(sizes: impl IntoIterator<Item = usize>) -> Res
     })
 }
 
+/// The caller budgets the indexed blobs across the whole capture. Compare
+/// at most that many working bytes plus one byte per path. Only a mismatch
+/// needs a private copy and consumes the file/index budget.
+pub(crate) fn changed_prefix(reader: &mut dyn Read, blob: &[u8]) -> Result<Option<Vec<u8>>> {
+    CURRENT.with(|current| {
+        let current = current.borrow();
+        let operation = current.as_ref().expect("bounded Git operation");
+        let mut matched = 0;
+        let mut buffer = [0; 32 * 1024];
+        loop {
+            operation.budget.check()?;
+            let allowed = buffer.len().min(blob.len() - matched + 1);
+            let size =
+                reader
+                    .read(&mut buffer[..allowed])
+                    .map_err(|source| CheckpointError::Io {
+                        operation: "read workspace file".into(),
+                        source,
+                    })?;
+            if size == 0 && matched == blob.len() {
+                return Ok(None);
+            }
+            if size == 0 || !blob[matched..].starts_with(&buffer[..size]) {
+                charge(&operation.read_left, matched + size, "file and index byte")?;
+                let mut prefix = Vec::with_capacity(matched + size);
+                prefix.extend_from_slice(&blob[..matched]);
+                prefix.extend_from_slice(&buffer[..size]);
+                return Ok(Some(prefix));
+            }
+            matched += size;
+        }
+    })
+}
+
 pub(crate) fn copy(
     reader: &mut dyn Read,
     writer: &mut impl Write,

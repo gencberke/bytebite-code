@@ -587,3 +587,21 @@ fn oversized_head_movement_fails_the_whole_comparison_and_reaps_its_scratch() {
     drop((before, after));
     assert_eq!(f.attempts(), 0);
 }
+
+#[test]
+fn verified_tracked_bytes_leave_room_for_a_real_edit() {
+    let f = Fixture::new();
+    let mut body = vec![b'x'; 170 * 1024];
+    for i in 0..500u32 {
+        body[..4].copy_from_slice(&i.to_le_bytes());
+        f.put(&format!("file-{i}"), &body);
+    }
+    f.put("tracked", "before\n");
+    f.commit("large tracked tree", OLD);
+    let before = f.snapshot();
+    f.put("tracked", "after\n");
+    assert_eq!(
+        f.summary(&before),
+        summary(1, 1, 1, TurnChangesKind::Edited, Some("tracked"))
+    );
+}

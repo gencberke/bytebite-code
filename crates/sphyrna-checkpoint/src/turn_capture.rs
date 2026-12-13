@@ -8,14 +8,16 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
 };
 
 const TRACKED_LIMIT: usize = 24_000;
 const CHANGED_LIMIT: usize = 4096;
 const BLOB_BATCH_BYTES: usize = 3 * 1024 * 1024;
-const TOTAL_BLOB_BYTES: usize = 64 * 1024 * 1024;
+// Bound raw comparisons independently of the 64 MiB file/index budget.
+// Each batch still holds at most 3 MiB of uncompressed contents.
+const TOTAL_BLOB_BYTES: usize = 128 * 1024 * 1024;
 const BLOB_BATCH_ENTRIES: usize = 4096;
 
 struct Tracked<'a> {
@@ -324,7 +326,6 @@ impl Entries<'_> {
         let relative = git_process::os_string(path.to_vec())?;
         let destination = self.staging.join(self.visited.to_string());
         self.visited += 1;
-        let mut bytes = Vec::new();
         // Only a tracked path can name a file that a directory has replaced.
         // Its untracked contents are listed and read as their own paths.
         let directory = if tracked.is_some() {
@@ -333,18 +334,14 @@ impl Entries<'_> {
             workspace::DirectoryEntry::Unsupported
         };
         workspace::read_entry(self.repository, Path::new(&relative), directory, |reader| {
-            if let (Some(tracked), Some(blob)) = (tracked, blob) {
-                // At most one extra byte distinguishes a matching prefix from
-                // an exact match. The prefix is charged once to the read budget.
-                turn_budget::copy(
-                    &mut reader.take(blob.len() as u64 + 1),
-                    &mut bytes,
-                    "read workspace file",
-                )?;
-                if bytes == blob {
+            let bytes = if let (Some(tracked), Some(blob)) = (tracked, blob) {
+                let Some(prefix) = turn_budget::changed_prefix(reader, blob)? else {
                     return Ok(Blob::Indexed(tracked.oid.to_owned()));
-                }
-            }
+                };
+                prefix
+            } else {
+                Vec::new()
+            };
             let mut file = File::create(&destination).map_err(stage_io)?;
             file.write_all(&bytes).map_err(stage_io)?;
             turn_budget::copy(reader, &mut file, "read workspace file")?;
