@@ -39,6 +39,7 @@ async function withSettings(
     container: HTMLElement
     controller: SessionController
     click(button: HTMLButtonElement): Promise<void>
+    closed(): boolean
     flush(): Promise<void>
   }) => Promise<void>,
   loadOnStartup = false
@@ -118,24 +119,28 @@ async function withSettings(
   }
   try {
     if (loadOnStartup) await app.source.settingsStore.load()
-    await React.act(async () => {
+    let closed = false
+    const renderPage = (current: SettingsPageId) =>
       root.render(
         <TooltipProvider>
           <SettingsScreen
             controller={controller}
-            page={page}
-            onPageChange={() => undefined}
-            onClose={() => undefined}
+            page={current}
+            onPageChange={renderPage}
+            onClose={() => {
+              closed = true
+            }}
             updateRequests={updateRequests}
           />
         </TooltipProvider>
       )
-    })
+    await React.act(async () => renderPage(page))
     await flush()
     // Settings opens as a dialog over the app (D-59), so its content is portalled to the body.
     await verify({
       container: window.document.body,
       controller,
+      closed: () => closed,
       click: async (button) => React.act(async () => button.click()),
       flush
     })
@@ -219,6 +224,69 @@ test('the first subscription reconciles an appearance save made after the startu
       } finally {
         connect()
       }
+    },
+    true
+  )
+})
+
+test('General jumps to the chosen group and another page opens at the top', async () => {
+  await withSettings(
+    'general',
+    (engine) => {
+      engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    },
+    async ({ container, click }) => {
+      const sections = [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="General sections"] button')]
+      const editor = sections.find((button) => button.textContent === 'Editor')
+      assert.ok(editor)
+      await click(editor)
+      const group = container.querySelector('section[aria-label="Editor"]')
+      assert.ok(group)
+      assert.equal(container.ownerDocument.activeElement, group)
+      const content = () => container.querySelector<HTMLElement>('[data-slot="settings-content"]')!
+      content().scrollTop = 640
+      const appearance = [...container.querySelectorAll<HTMLButtonElement>('aside button')].find(
+        (button) => button.textContent === 'Appearance'
+      )
+      assert.ok(appearance)
+      await click(appearance)
+      assert.ok(container.querySelector('[aria-label="Color theme"]'))
+      assert.equal(content().scrollTop, 0)
+      assert.equal(container.querySelector('nav[aria-label="General sections"]'), null)
+    },
+    true
+  )
+})
+
+test('Escape reverts edited archive days before closing the Settings dialog', async () => {
+  await withSettings(
+    'general',
+    (engine) => {
+      engine.handlers.set('read_settings', () => ({
+        sequence: engine.snapshot.sequence,
+        settings: [{ key: 'general.archiveAfterInactiveDays', value: 7 }]
+      }))
+    },
+    async ({ container, closed }) => {
+      const { act } = await import('react')
+      const field = container.querySelector<HTMLInputElement>('input[aria-label="Archive after, days"]')
+      assert.ok(field)
+      await act(async () => {
+        field.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '14')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      assert.equal(field.value, '14')
+      const escape = () =>
+        act(async () => {
+          field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        })
+      await escape()
+      assert.equal(closed(), false)
+      assert.equal(field.value, '7')
+      assert.equal(container.ownerDocument.activeElement, field)
+      await escape()
+      assert.equal(closed(), true)
     },
     true
   )

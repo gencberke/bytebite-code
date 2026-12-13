@@ -7,6 +7,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { sessionArchiveLabels } from './session-archive-wording'
 import { fullAccessCaution } from './application-settings-wording'
 import { SidebarSettingsGroup, type SidebarSettingsValue } from './settings-sections'
 import { CompactIdleSessionsRow, type IdleCompactionView } from './compaction-setting'
@@ -34,7 +35,25 @@ type Props = {
   onDefaultPermission?(value: DefaultPermissionView): void
 }
 
-/** Pending M1 contents in the existing Settings anatomy. */
+/** Only include destinations the connected General page can show. */
+export function generalSections(
+  view: ApplicationSettingsView | undefined,
+  extras: { automatic?: boolean; archived?: boolean; diagnostics?: boolean } = {}
+) {
+  const sections: string[] = []
+  if (view) {
+    if (view.sidebar) sections.push('Sidebar')
+    sections.push('Sessions')
+    if (view.defaultPermission !== undefined) sections.push('Permissions')
+    if (view.title) sections.push('Session titles')
+    if (view.editor !== undefined) sections.push('Editor')
+  }
+  if (extras.automatic) sections.push(sessionArchiveLabels.group)
+  if (extras.archived) sections.push(sessionArchiveLabels.list)
+  if (extras.diagnostics) sections.push('Diagnostics')
+  return sections
+}
+
 export function ApplicationSettings({
   view,
   onSidebar,
@@ -68,7 +87,7 @@ export function ApplicationSettings({
         ) : null}
         <SettingsRow
           label="Continue interrupted turns automatically"
-          description="After a restart, eligible interrupted work continues after a 10-second countdown. You can cancel it."
+          description="After restart, eligible turns resume in 10 seconds, even before you open the session. Open it to cancel."
         >
           <Switch
             aria-label="Continue interrupted turns automatically"
@@ -79,7 +98,7 @@ export function ApplicationSettings({
         {view.autoResumeLimited !== undefined && onAutoResumeLimited ? (
           <SettingsRow
             label="Resume after usage limits"
-            description="Continue a session once when its usage limit resets. You can cancel it in each session."
+            description="Allow one automatic retry per limit reset. Later resets can trigger another retry. Cancel in the session."
           >
             <Switch
               aria-label="Resume after usage limits"
@@ -107,7 +126,9 @@ export function ApplicationSettings({
             />
           </SettingsRow>
         ) : null}
-        {defaultPermission !== undefined && onDefaultPermission ? (
+      </SettingsGroup>
+      {defaultPermission !== undefined && onDefaultPermission ? (
+        <SettingsGroup title="Permissions">
           <SettingsRow
             label="Default permissions"
             description={
@@ -143,8 +164,8 @@ export function ApplicationSettings({
               ))}
             </NativeSelect>
           </SettingsRow>
-        ) : null}
-      </SettingsGroup>
+        </SettingsGroup>
+      ) : null}
       {title && onTitleModel ? (
         <SettingsGroup
           title="Session titles"
@@ -209,7 +230,7 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
       data-save-status={view.status}
       role="status"
       // The height of its one action, so a failed save does not push the page down.
-      className="flex min-h-control-xs flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground"
+      className="flex min-h-control-xs items-center gap-2 text-xs text-muted-foreground wrap-anywhere"
     >
       {view.status === 'saving' || view.status === 'loading' ? (
         <>

@@ -12,6 +12,11 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
       <DialogContent
         showCloseButton={false}
         aria-describedby={undefined}
+        // Radix checks Escape during document capture, before a field can revert its edit.
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-revert-on-escape'))
+            event.preventDefault()
+        }}
         onOpenAutoFocus={(event) => event.preventDefault()}
         // The width replaces the dialog's full width, which would otherwise win over the utility.
         // `flex` replaces the dialog's grid: a grid track grows to the page's longest unbroken

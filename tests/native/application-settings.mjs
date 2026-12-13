@@ -75,6 +75,35 @@ export async function applicationSettings(app, capture) {
   assert.equal(await auto().getAttribute('aria-checked'), 'true')
   assert.equal((await preferences())['general.autoContinue'], true)
   await capture.general()
+  const sections = app.browser.$('nav[aria-label="General sections"]')
+  for (const name of ['Permissions', 'Diagnostics', 'Sessions']) {
+    // The native driver focuses the trigger again after .click(). Start
+    // with focus on the button and let the app choose the destination.
+    const trigger = sections.$(`button=${name}`)
+    await trigger.waitForDisplayed()
+    await app.browser.execute(
+      (button) => {
+        button.focus()
+        button.click()
+      },
+      await trigger
+    )
+    await until(
+      () =>
+        app.browser.execute((title) => {
+          const group = document.activeElement
+          const viewport = document.querySelector('[data-slot="settings-content"]').getBoundingClientRect()
+          const rect = group.getBoundingClientRect()
+          return (
+            group.matches('section') &&
+            group.getAttribute('aria-label') === title &&
+            rect.top >= viewport.top - 1 &&
+            rect.top < viewport.bottom
+          )
+        }, name),
+      `jump focuses and reveals ${name}`
+    )
+  }
   await closeSettings()
 
   await app.setup()
@@ -145,6 +174,16 @@ export async function applicationSettings(app, capture) {
     )
     assert.equal((await preferences()).sessionView.toolCalls, 'open')
     assert.equal(stored.get().value, committed)
+    assert.equal(
+      await app.browser.execute(
+        () =>
+          !document
+            .querySelector('[data-slot="settings-content"]')
+            .contains(document.querySelector('[data-slot="settings-save-status"]'))
+      ),
+      true,
+      'save failure remains outside the scrolling page'
+    )
     await capture.failed()
     db.exec('DROP TRIGGER reject_session_view')
     // A SQLite write fault latches until the engine reopens; Retry must report that it still cannot save.

@@ -3,6 +3,19 @@ import { test } from 'node:test'
 import { usageView } from '../../apps/desktop/src/screens/usage-limits-mapping.ts'
 import { closestLimit } from '../../apps/desktop/src/components/usage/usage-limits-wording.ts'
 
+import { formatTokens } from '../../apps/desktop/src/components/usage/usage-wording.ts'
+
+test('token counts preserve significant zeros at every scale', () => {
+  assert.deepEqual([950, 12400, 100000, 120000000, 300000000000, 1000000000000].map(formatTokens), [
+    '950',
+    '12.4K',
+    '100K',
+    '120M',
+    '300B',
+    '1T'
+  ])
+})
+
 const now = Date.UTC(2026, 10, 22, 12, 0)
 const hour = 3_600_000
 const window = (kind, usedPercent, resetsInHours, durationMins, scope = null) => ({

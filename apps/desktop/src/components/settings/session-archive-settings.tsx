@@ -68,6 +68,7 @@ export function AutomaticArchiveGroup({
           <div className="flex shrink-0 items-center gap-2 text-row text-muted-foreground">
             <Input
               aria-label={`${labels.after}, ${labels.days}`}
+              data-revert-on-escape={text !== saved ? '' : undefined}
               aria-invalid={invalid || undefined}
               aria-describedby={invalid ? 'automatic-archive-days-error' : undefined}
               className="w-20 text-right tabular-nums"
@@ -165,7 +166,12 @@ export function ArchivedSessionsGroup({
               >
                 <div className="flex shrink-0 items-center gap-2">
                   {onOpen ? (
-                    <Button variant="ghost" size="sm" aria-label={`${labels.open} ${row.title}`} onClick={() => onOpen(row.id)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`${labels.open} ${row.title}`}
+                      onClick={() => onOpen(row.id)}
+                    >
                       {labels.open}
                     </Button>
                   ) : null}

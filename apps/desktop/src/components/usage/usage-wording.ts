@@ -23,7 +23,7 @@ export function formatTokens(value: number) {
     if (Math.abs(value) < size) continue
     const scaled = value / size
     const digits = Math.abs(scaled) >= 100 ? 0 : Math.abs(scaled) >= 10 ? 1 : 2
-    return `${scaled.toFixed(digits).replace(/\.?0+$/, '')}${unit}`
+    return `${Number(scaled.toFixed(digits))}${unit}`
   }
   return integer.format(Math.round(value))
 }
@@ -106,7 +106,14 @@ export const breakdownChoices = (size: 'hour' | 'day') => [
   { value: 'model' as const, label: 'Model' },
   { value: 'time' as const, label: size === 'hour' ? 'Hour' : 'Day' }
 ]
-export const columnLabels = { rank: '#', model: 'Model', cost: 'Cost', share: 'Share', tokens: 'Tokens', total: 'Total' }
+export const columnLabels = {
+  rank: '#',
+  model: 'Model',
+  cost: 'Cost',
+  share: 'Share',
+  tokens: 'Tokens',
+  total: 'Total'
+}
 export const unpricedLabel = 'Unpriced'
 export const unpricedNote = 'No list price for this model; its tokens are counted, its cost is not.'
 

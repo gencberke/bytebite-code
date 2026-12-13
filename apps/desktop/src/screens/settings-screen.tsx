@@ -8,7 +8,7 @@ import {
   providerSaveFailed,
   providerSignInFailed
 } from '@/components/settings/provider-management-wording'
-import { ApplicationSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
+import { ApplicationSettings, generalSections, SettingsSaveStatus } from '@/components/settings/application-settings'
 import { LocalErrorLog } from '@/components/settings/local-error-log'
 import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
 import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
@@ -249,7 +249,6 @@ export function SettingsScreen({
   const selectedTitle = settingsState?.draft.titleModel
   const diagnostics = controller.source.diagnostics
   const sidebar = useSidebarPreferences(controller)
-  const view = settingsState ? applicationSettingsView(settingsState, providers, sidebar) : undefined
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
   const pages: SettingsPageId[] = [
@@ -261,7 +260,13 @@ export function SettingsScreen({
     ...(controller.source.usageHistory ? (['usage'] as const) : [])
   ]
   const shown = pages.includes(page) ? page : 'providers'
-  const savedSettingsPage = shown === 'general' || shown === 'session-view'
+  const general = shown === 'general'
+  const view =
+    settingsState && (general || shown === 'session-view')
+      ? applicationSettingsView(settingsState, general ? providers : undefined, sidebar)
+      : undefined
+  const automatic = general && settingsState && !settingsState.load ? controller.source.inactivityArchive : undefined
+  const archived = general ? controller.source.sessionArchive : undefined
   return (
     <SettingsWindow onClose={onClose}>
       <SettingsPage
@@ -272,24 +277,34 @@ export function SettingsScreen({
         onClose={onClose}
         focusOnMount
         responsive
-        notice={actionError ? <ActionErrorNotice error={actionError} /> : undefined}
-      >
-        {settings && view && savedSettingsPage ? (
-          <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
-        ) : null}
-        {appearanceSource && appearance && shown === 'appearance' ? (
-          <>
+        sections={
+          general
+            ? generalSections(settingsState?.load ? undefined : view, {
+                automatic: Boolean(automatic),
+                archived: Boolean(archived),
+                diagnostics: Boolean(diagnostics)
+              })
+            : undefined
+        }
+        saveStatus={
+          settings && view ? (
+            <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
+          ) : appearanceSource && appearance && shown === 'appearance' ? (
             <SettingsSaveStatus
               view={{ status: appearance.status, error: appearance.error ?? undefined }}
               onRetry={() => appearanceSource.retry()}
             />
-            <AppearanceSettings
-              value={appearanceSettingsValue(appearance.draft)}
-              onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
-            />
-          </>
+          ) : undefined
+        }
+        notice={actionError ? <ActionErrorNotice error={actionError} /> : undefined}
+      >
+        {appearanceSource && appearance && shown === 'appearance' ? (
+          <AppearanceSettings
+            value={appearanceSettingsValue(appearance.draft)}
+            onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
+          />
         ) : null}
-        {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
+        {settings && settingsState && !settingsState.load && view && general ? (
           <ApplicationSettings
             view={view}
             onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
@@ -321,13 +336,9 @@ export function SettingsScreen({
             }
           />
         ) : null}
-        {shown === 'general' && controller.source.inactivityArchive && settingsState && !settingsState.load ? (
-          <SettingsAutomaticArchive controller={controller} source={controller.source.inactivityArchive} />
-        ) : null}
-        {shown === 'general' && controller.source.sessionArchive ? (
-          <SettingsArchivedSessions source={controller.source.sessionArchive} onOpenSession={onOpenArchived} />
-        ) : null}
-        {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
+        {automatic ? <SettingsAutomaticArchive controller={controller} source={automatic} /> : null}
+        {archived ? <SettingsArchivedSessions source={archived} onOpenSession={onOpenArchived} /> : null}
+        {general && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
         {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
           <SessionViewSettings
             detail={settingsState.draft.detail}

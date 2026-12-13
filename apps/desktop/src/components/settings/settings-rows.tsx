@@ -21,7 +21,7 @@ export function SettingsGroup({
   children: ReactNode
 }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-3">
+    <section aria-label={title} tabIndex={-1} className="focus-ring flex scroll-mt-2 flex-col gap-2 rounded-lg">
       {/* The title starts where the rows' text starts inside the well. */}
       {showTitle || description || action ? (
         <header className="flex items-end gap-3 px-4">
@@ -53,8 +53,8 @@ export function SettingsRow({
   children?: ReactNode
 }) {
   return (
-    <div className={cn('flex min-h-13 items-center gap-6 px-4 py-3', disabled && 'opacity-50')}>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+    <div className={cn('flex min-h-13 flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3', disabled && 'opacity-50')}>
+      <div className="flex min-w-0 basis-60 grow flex-col gap-0.5 wrap-anywhere">
         <div className="text-row text-foreground">{label}</div>
         {description ? <div className="text-xs text-muted-foreground">{description}</div> : null}
       </div>
@@ -85,6 +85,7 @@ export function SettingsChoice<T extends string>({
   return (
     <ToggleGroup
       type="single"
+      className="max-w-full flex-wrap"
       aria-label={label}
       value={value ?? ''}
       disabled={disabled}

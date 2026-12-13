@@ -215,6 +215,12 @@ or enforce that restriction on arbitrary values.
 
 ## Integration and open choices
 
+General lists only available sections. A section shortcut focuses its group
+and brings it into view. Changing pages starts at the top. Keep save status
+and retry outside the scrolling content. Escape first reverts a changed
+archive interval, then closes Settings. The section arrangement is pending
+owner review.
+
 The engine uses the generic key/value seam. Each setting's owning journey must
 define its key, value validation, default, behavior, applicable secrets boundary
 and UI before it is connected. A typed whole-settings contract was considered

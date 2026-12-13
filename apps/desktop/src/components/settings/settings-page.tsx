@@ -1,6 +1,17 @@
-import { BarChartIcon, BellIcon, ChatsIcon, ChevronRightMdIcon, ColorThemeIcon, type IconComponent, PluginIcon, SettingsSliderIcon, XIcon } from '@/components/ui/icons'
+import {
+  BarChartIcon,
+  BellIcon,
+  ChatsIcon,
+  ChevronRightMdIcon,
+  ColorThemeIcon,
+  type IconComponent,
+  PluginIcon,
+  SettingsSliderIcon,
+  XIcon
+} from '@/components/ui/icons'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
+import { RowButton } from '@/components/ui/row-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 import type { SettingsPageId } from './settings-view'
@@ -24,6 +35,8 @@ type SettingsPageProps = {
   translucent?: boolean
   onPageChange: (id: SettingsPageId) => void
   onClose: () => void
+  sections?: string[]
+  saveStatus?: ReactNode
   /** The current page's groups. */
   children: ReactNode
   /** A notice about an action, such as a refused save, kept in view below the page while it scrolls. */
@@ -45,9 +58,12 @@ export function SettingsPage({
   onPageChange,
   onClose,
   children,
+  sections,
+  saveStatus,
   notice
 }: SettingsPageProps) {
   const page = settingsPages.find((candidate) => candidate.id === pageId)
+  const content = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     // Focus the page title on entry. A keyboard-focused close icon opens its
@@ -55,12 +71,18 @@ export function SettingsPage({
     if (focusOnMount) heading.current?.focus()
   }, [focusOnMount])
 
+  function jumpToSection(title: string) {
+    const group = content.current?.querySelector<HTMLElement>(`section[aria-label="${title}"]`)
+    group?.focus({ preventScroll: true })
+    group?.scrollIntoView({ block: 'start' })
+  }
+
   return (
     <div
       data-slot="settings-page"
       data-translucent={translucent || undefined}
       className={cn(
-        'flex h-full min-h-0 w-full flex-col text-sidebar-foreground',
+        '@container/settings flex h-full min-h-0 w-full flex-col text-sidebar-foreground',
         translucent ? 'bg-sidebar/(--translucent-sidebar) backdrop-blur-xl' : 'bg-sidebar',
         className
       )}
@@ -78,12 +100,19 @@ export function SettingsPage({
           </IconButton>
         </div>
       </header>
-      <div className={cn('flex min-h-0 flex-1', responsive && 'max-md:flex-col')}>
-        <aside aria-label="Settings pages" className={cn('flex w-56 shrink-0 flex-col', responsive && 'max-md:w-full')}>
+      <div className={cn('flex min-h-0 flex-1', responsive && '@max-2xl/settings:flex-col')}>
+        <aside
+          aria-label="Settings pages"
+          className={cn(
+            'flex w-56 shrink-0 flex-col overflow-y-auto',
+            responsive && '@max-4xl/settings:w-44 @max-2xl/settings:w-full'
+          )}
+        >
           <nav
             className={cn(
-              'flex flex-col gap-0.5 px-1.5 pt-2',
-              responsive && 'max-md:flex-row max-md:overflow-x-auto max-md:pt-0 max-md:pb-1.5'
+              'flex shrink-0 flex-col gap-0.5 px-1.5 pt-2',
+              responsive &&
+                '@max-2xl/settings:flex-row @max-2xl/settings:overflow-x-auto @max-2xl/settings:[&>button]:w-auto @max-2xl/settings:[&>button]:shrink-0 @max-2xl/settings:pt-0 @max-2xl/settings:pb-1.5'
             )}
           >
             {settingsPages
@@ -98,24 +127,68 @@ export function SettingsPage({
                 />
               ))}
           </nav>
+          {sections?.length ? (
+            <nav
+              aria-label="General sections"
+              className={cn(
+                'flex shrink-0 flex-col px-1.5 pt-4 pb-2',
+                responsive && '@max-2xl/settings:flex-row @max-2xl/settings:overflow-x-auto @max-2xl/settings:pt-0'
+              )}
+            >
+              <p
+                className={cn(
+                  'px-2 pb-1 text-xs font-medium text-sidebar-secondary-foreground',
+                  responsive && '@max-2xl/settings:hidden'
+                )}
+              >
+                In General
+              </p>
+              {sections.map((title) => (
+                <RowButton
+                  key={title}
+                  variant="sidebar"
+                  className="h-control-sm w-auto shrink-0 px-2 text-xs whitespace-nowrap"
+                  onClick={() => jumpToSection(title)}
+                >
+                  {title}
+                </RowButton>
+              ))}
+            </nav>
+          ) : null}
         </aside>
-        <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', responsive && 'max-md:pl-2')}>
+        <div className={cn('flex min-h-0 min-w-0 flex-1 pr-2 pb-2', responsive && '@max-2xl/settings:pl-2')}>
           <main
             data-translucent={translucent || undefined}
-            className="surface-panel flex min-h-0 flex-1 flex-col overflow-hidden text-foreground"
+            className="surface-panel flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-foreground"
           >
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            {saveStatus ? (
               <div
                 className={cn(
-                  'mx-auto flex w-full max-w-196 flex-col gap-8 px-8 pt-6 pb-12',
-                  responsive && 'max-md:px-4'
+                  'mx-auto max-h-1/3 w-full max-w-196 shrink-0 overflow-y-auto px-8 py-2',
+                  responsive && '@max-4xl/settings:px-4'
+                )}
+              >
+                {saveStatus}
+              </div>
+            ) : null}
+            <div key={pageId} ref={content} data-slot="settings-content" className="min-h-0 flex-1 overflow-y-auto">
+              <div
+                className={cn(
+                  'mx-auto flex w-full max-w-196 flex-col gap-6 px-8 pb-8',
+                  saveStatus ? 'pt-2' : 'pt-6',
+                  responsive && '@max-4xl/settings:px-4'
                 )}
               >
                 {children}
               </div>
             </div>
             {notice ? (
-              <div className={cn('mx-auto w-full max-w-196 shrink-0 px-8 pt-2 pb-4', responsive && 'max-md:px-4')}>
+              <div
+                className={cn(
+                  'mx-auto w-full max-h-1/3 max-w-196 shrink-0 overflow-y-auto px-8 pt-2 pb-4',
+                  responsive && '@max-4xl/settings:px-4'
+                )}
+              >
                 {notice}
               </div>
             ) : null}

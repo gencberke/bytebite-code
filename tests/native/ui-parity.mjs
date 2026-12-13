@@ -962,9 +962,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
-        for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
+        for (const state of ['generalNavigation', 'pinnedSessionView', 'pinnedSaveFailed'])
           await fixture(settingsFixture, state)
-        await fixture(settingsFixture, 'connectedGeneral', settingsNarrow, '-narrow')
+        await fixture(settingsFixture, 'generalNavigation', settingsNarrow, '-narrow')
       } else if (selection === 'titles') {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
@@ -1708,10 +1708,10 @@ const titleSettingsPairs = titleSettingsFixtures.map(([id, state]) => ({
   app: [id, 'titleSettings']
 }))
 const settingsPairs = [
-  ['settings-general', 'connectedGeneral'],
-  ['settings-general-narrow', 'connectedGeneral', '-narrow'],
-  ['settings-session-view', 'connectedSessionView'],
-  ['settings-save-failed', 'connectedSaveFailed']
+  ['settings-general', 'generalNavigation'],
+  ['settings-general-narrow', 'generalNavigation', '-narrow'],
+  ['settings-session-view', 'pinnedSessionView'],
+  ['settings-save-failed', 'pinnedSaveFailed']
 ].map(([id, state, suffix = '']) => ({
   id,
   design: [`${shotName(settingsFixture, state)}${suffix}`, 'root'],
