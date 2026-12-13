@@ -235,7 +235,10 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
     assert.doesNotMatch(cardText('bg'), /20m/, 'so does a card with background tasks')
-    assert.doesNotMatch(cardText('loose'), /1h/, 'a settled card shows no age either (GEN-290)')
+    assert.match(cardText('loose'), /1h/, 'a settled card dates its last activity')
+    for (const id of ['approve', 'question']) {
+      assert.equal(card(id).querySelector('[data-slot="activity-age"]'), null)
+    }
     assert.equal(card('loose').getAttribute('aria-current'), 'true', 'the selected Session stays selected')
     // GEN-245: a held queue waits for the user's Resume, so it needs them, after every Request.
     const entry = {
@@ -251,7 +254,8 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     })
     await show({ rows: [...sessions, held] })
     assert.deepEqual(sections()[0], ['Needs you', ['err', 'approve', 'approve-old', 'question', 'held']])
-    assert.match(cardText('held'), /Queue paused/, 'its card says why by its mark')
+    assert.match(cardText('held'), /Queue paused/, 'a held card keeps the pause mark')
+    assert.equal(card('held').querySelector('[data-slot="activity-age"]')?.textContent, 'now')
     await show({ rows: [...sessions, { ...held, queue: { ...held.queue, paused: false } }] })
     assert.deepEqual(sections()[0], ['Needs you', ['err', 'approve', 'approve-old', 'question']])
     assert.ok(sections()[2]![1].includes('held'), 'after Resume it is recent work again')
@@ -387,7 +391,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
     )
     assert.match(
       text('on-main'),
-      /^Without a project\s*on-main/,
+      /^Without a project\s*1m\s*on-main/,
       "a plain checkout leaves its branch to the Session's details"
     )
     assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows nothing')

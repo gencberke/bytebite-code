@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
-import { useShownState, type SessionActivity } from './session-activity-time'
+import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
 import type { BranchView, ProjectView, SessionRowView } from './session-list-view'
 import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
@@ -56,7 +56,15 @@ export function SessionCard({
     >
       <div className="relative flex min-w-0 items-center gap-2">
         <ProjectAndWorktree project={session.project} branch={session.branch} />
-        <SessionStateIcon state={state} className={hiddenUnderActions || undefined} />
+        <span
+          className={cn(
+            'flex shrink-0 items-center gap-1.5 text-xs text-sidebar-secondary-foreground',
+            hiddenUnderActions
+          )}
+        >
+          <SessionStateIcon state={state} />
+          <SessionAge session={session} />
+        </span>
         {actions ? (
           <div
             className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
@@ -68,15 +76,16 @@ export function SessionCard({
         ) : null}
       </div>
       {renaming && onRenameCommit && onRenameCancel ? (
-        <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} className="text-row" />
+        <SessionTitleEditor
+          title={session.title}
+          onCommit={onRenameCommit}
+          onCancel={onRenameCancel}
+          className="text-row"
+        />
       ) : (
         <span className={cn('text-fade text-row', session.unread && 'font-medium')}>{session.title}</span>
       )}
-      <SessionMetaLine
-        session={session}
-        childrenExpanded={childrenExpanded}
-        onToggleChildren={onToggleChildren}
-      />
+      <SessionMetaLine session={session} childrenExpanded={childrenExpanded} onToggleChildren={onToggleChildren} />
     </SessionSurface>
   )
 }

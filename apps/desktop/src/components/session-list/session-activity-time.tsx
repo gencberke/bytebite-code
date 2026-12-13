@@ -1,5 +1,6 @@
 import { useContext, useSyncExternalStore } from 'react'
 import { PresentationClock } from '@/lib/presentation-clock'
+import { activityTimeLabel } from './session-list-wording'
 import type { SessionState } from './session-list-view'
 
 /**
@@ -44,4 +45,22 @@ export function useShownState(session: { state: SessionState; unread: boolean } 
   const fading = until !== undefined && clock.now() < until
   const fresh = useTickValue((now) => now < (until ?? now), fading)
   return until === undefined || (fading && fresh) ? session.state : 'idle'
+}
+
+/** Only a visible age subscribes. Read marks use the independent, faster clock above. */
+function ActivityTime({ timestamp }: { timestamp: number }) {
+  const clock = useContext(PresentationClock)
+  const now = clock.getMinuteSnapshot ?? clock.getSnapshot ?? clock.now
+  return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => activityTimeLabel(timestamp, now()))
+}
+
+const liveStates = new Set<SessionState>(['working', 'background', 'needs-approval', 'needs-answer'])
+
+export function SessionAge({ session }: { session: { state: SessionState } & SessionActivity }) {
+  if (liveStates.has(session.state)) return null
+  return (
+    <span data-slot="activity-age" className="whitespace-nowrap tabular-nums">
+      {'timeLabel' in session ? session.timeLabel : <ActivityTime timestamp={session.lastActivityAtMs} />}
+    </span>
+  )
 }
