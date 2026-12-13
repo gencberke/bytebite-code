@@ -804,6 +804,10 @@ mod current {
             }
         };
         let before = status(&git, scope_text, deadline)?;
+        #[cfg(test)]
+        if let Some(edit) = tests::AFTER_STATUS.take() {
+            edit(&root);
+        }
         let (mut entries, omitted) = status_entries(complete_records(&before.0, before.1)?, scope)?;
         let truncated = before.1 || omitted;
         entries.sort_by(|left, right| left.file.path.cmp(&right.file.path));
@@ -925,7 +929,7 @@ mod current {
                 != (selected_after.dev(), selected_after.ino())
             || selected_workspace.canonicalize().ok().as_ref() != Some(&workspace)
             || git_directories(&root_fd, deadline)? != git_identity
-            || (!before.0.is_empty() && status(&git, scope_text, deadline)? != before)
+            || status(&git, scope_text, deadline)? != before
         {
             return Err(changed());
         }
@@ -941,6 +945,8 @@ mod current {
         use std::cell::Cell;
 
         thread_local! {
+            pub(super) static AFTER_STATUS: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+            static DIFF_READS: Cell<usize> = const { Cell::new(0) };
             static AFTER_DIFF: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
         }
 
@@ -964,6 +970,56 @@ mod current {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
+        }
+
+        #[test]
+        fn clean_status_is_rechecked_before_returning() {
+            let temp = tempfile::tempdir().unwrap();
+            git(temp.path(), &["init", "-q"]);
+            AFTER_STATUS.set(Some(|root| {
+                std::fs::write(root.join("late"), "new").unwrap()
+            }));
+            let result = read(temp.path(), false, true);
+            assert!(
+                matches!(result, Err(CheckpointError::WorkspaceChanged(_))),
+                "{result:?}"
+            );
+        }
+
+        #[test]
+        fn near_limit_batches_read_each_diff_once_and_keep_later_small_patches() {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path();
+            git(root, &["init", "-q"]);
+            for i in 0..17 {
+                let kib = match i {
+                    0..8 => 250,
+                    8..16 => 64,
+                    _ => 1,
+                };
+                std::fs::write(root.join(format!("file-{i:02}")), "x".repeat(kib * 1024)).unwrap();
+            }
+            git(root, &["add", "."]);
+            DIFF_READS.set(0);
+            AFTER_DIFF.set(Some(|_| DIFF_READS.set(DIFF_READS.get() + 1)));
+            let result = read(root, false, true);
+            AFTER_DIFF.set(None);
+            let WorkspaceChangesData::Ready {
+                files,
+                truncated: false,
+            } = result.unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(files.len(), 17);
+            assert!(files[..8].iter().all(|file| file.patch.is_some()));
+            assert!(
+                files[8..16]
+                    .iter()
+                    .all(|file| file.availability == Availability::Large && file.patch.is_none())
+            );
+            assert!(files[16].patch.is_some());
+            assert_eq!(DIFF_READS.get(), 17);
         }
 
         #[test]

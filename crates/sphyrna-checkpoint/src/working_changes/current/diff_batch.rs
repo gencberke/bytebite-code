@@ -3,7 +3,7 @@
 use super::tests;
 use super::{
     CheckpointError, Entry, FILE_BYTES, Layer, PATCH_BYTES, Patch, ReadContext, Result, blobs_fit,
-    git_read, needs_stamp, patch, patch_limit, tracked_diff, verify_stamp, working_file,
+    git_read, mark, needs_stamp, patch, patch_limit, tracked_diff, verify_stamp, working_file,
 };
 use sphyrna_contracts::WorkspacePatchAvailability as Availability;
 use std::{collections::HashMap, fs::File, path::Path, time::Instant};
@@ -95,18 +95,26 @@ pub(super) fn read_batch(
     let Some(patches) = batch_patches(&data, entries) else {
         return Ok(None);
     };
-    // A batch can still fit near the aggregate cap. If it does not, use
-    // the single-file path to apply the remaining budget in display order.
-    if patches.iter().map(|patch| patch.body.len()).sum::<usize>() > remaining {
-        return Ok(None);
-    }
+    // Charge in display order, just like individual reads. A large patch
+    // can be skipped while a later small one still fits.
     let mut bytes = 0;
     for (entry, fragment) in entries.iter_mut().zip(patches) {
-        if fragment.stats.len() + 2 + fragment.body.len() > PATCH_BYTES {
-            patch_limit(entry);
-        } else {
-            bytes += patch(entry, fragment, include_patch)?;
+        if bytes < remaining {
+            if fragment.stats.len() + 2 + fragment.body.len() > PATCH_BYTES {
+                patch_limit(entry);
+                continue;
+            }
+            let size = patch(entry, fragment, include_patch)?;
+            if size <= remaining - bytes {
+                bytes += size;
+                continue;
+            }
         }
+        mark(
+            &mut entry.file,
+            Availability::Large,
+            "Workspace preview limit reached.",
+        );
     }
     Ok(Some(bytes))
 }
