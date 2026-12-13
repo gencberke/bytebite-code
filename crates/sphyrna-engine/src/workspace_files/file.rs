@@ -46,13 +46,21 @@ pub(super) fn read(
         if (line, end_line) != (request.line, request.end_line) {
             return Err(Content::StaleCursor);
         }
+        #[cfg(test)]
+        if let Some(edit) = BEFORE_PAGE.take() {
+            edit(&root.join(path));
+        }
         let piece = pieces.pop_front().ok_or(Content::StaleCursor)?;
         entry
             .file
             .seek(SeekFrom::Start(piece.start as u64))
             .map_err(|_| Content::IoError)?;
         let bytes = read_known(&mut entry.file, piece.end - piece.start, deadline)?;
-        (piece.content(decode(&bytes)?), pieces)
+        // A previously valid text page can split a new UTF-8 character
+        // after an in-place edit. Restart the view instead of reporting a
+        // different file kind from one isolated piece.
+        let text = decode(&bytes).map_err(|_| Content::StaleCursor)?;
+        (piece.content(text), pieces)
     } else {
         first_piece(&mut entry.file, path, size, request, deadline)?
     };
@@ -321,4 +329,50 @@ fn read_known(
         return Err(Content::StaleCursor);
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_PAGE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+fn a_changed_utf8_boundary_restarts_the_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("text"), vec![b'x'; PIECE_BYTES + 1]).unwrap();
+    let reads = WorkspaceReads::default();
+    let identity = ReadIdentity {
+        session: "session".into(),
+        binding: "workspace".into(),
+        path: "text".into(),
+    };
+    let mut request = ReadWorkspaceFileRequest {
+        session_id: identity.session.clone(),
+        path: identity.path.clone(),
+        line: None,
+        end_line: None,
+        cursor: None,
+    };
+    let deadline = Instant::now() + DEADLINE;
+    let (
+        _,
+        _,
+        Content::TextComplete {
+            next_cursor: Some(cursor),
+            ..
+        },
+    ) = read(&reads, &root, &identity, &request, deadline).unwrap()
+    else {
+        panic!()
+    };
+    request.cursor = Some(cursor);
+    BEFORE_PAGE.set(Some(|path| {
+        // Valid text, but the old page starts inside the new final character.
+        std::fs::write(path, "x".repeat(PIECE_BYTES - 1) + "ç").unwrap();
+    }));
+    assert!(matches!(
+        read(&reads, &root, &identity, &request, deadline),
+        Err(Content::StaleCursor)
+    ));
 }
