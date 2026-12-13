@@ -3,6 +3,8 @@ import { cn } from '@/lib/class-names'
 
 type SessionSurfaceProps = {
   label: string
+  /** The action menu can hide the state icon while the row has keyboard focus. */
+  description?: string
   current?: boolean
   onSelect?: () => void
   className?: string
@@ -14,7 +16,7 @@ type SessionSurfaceProps = {
  * transparent at rest, a light wash on hover, and a lifted card with a border while current.
  * It is a `div` because it holds its own controls: the row's menu and the child toggle.
  */
-export function SessionSurface({ label, current, onSelect, className, children }: SessionSurfaceProps) {
+export function SessionSurface({ label, description, current, onSelect, className, children }: SessionSurfaceProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault()
@@ -27,6 +29,7 @@ export function SessionSurface({ label, current, onSelect, className, children }
       role="button"
       tabIndex={0}
       aria-label={label}
+      aria-description={description}
       aria-current={current ? 'true' : undefined}
       data-current={current ? 'true' : undefined}
       onClick={onSelect}

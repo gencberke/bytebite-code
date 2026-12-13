@@ -3,7 +3,7 @@ import { FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
-import type { BranchView, ProjectView, SessionRowView } from './session-list-view'
+import { sessionStateLabel, type BranchView, type ProjectView, type SessionRowView } from './session-list-view'
 import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
@@ -50,6 +50,13 @@ export function SessionCard({
   return (
     <SessionSurface
       label={session.title}
+      description={[
+        state === 'idle' ? undefined : sessionStateLabel[state],
+        session.project?.name ?? activityLabels.withoutProject,
+        session.branch?.kind === 'worktree' ? `Worktree ${session.branch.name}` : undefined
+      ]
+        .filter(Boolean)
+        .join(', ')}
       current={current}
       onSelect={onSelect}
       className={cn('gap-1 px-2 py-2', actions && 'group/session')}

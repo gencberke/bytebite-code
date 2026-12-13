@@ -41,13 +41,13 @@ type SessionTabStripProps = {
 const revealed =
   'can-hover:group-hover/tab:opacity-100 can-hover:group-has-[:focus-visible]/tab:opacity-100 can-hover:group-has-data-[state=open]/tab:opacity-100'
 
-/** The tab's state at its end, as the sidebar row shows it; the buttons take its place when they show. */
+/** The actions replace the glyph on focus. Keep its text in the tab's accessible name. */
 function TabState({ activity }: { activity: NonNullable<SessionTabView['activity']> }) {
   const state = useShownState(activity)
   return (
     <SessionStateIcon
       state={state}
-      className="can-hover:group-hover/tab:hidden can-hover:group-has-[:focus-visible]/tab:hidden can-hover:group-has-data-[state=open]/tab:hidden"
+      className="can-hover:group-hover/tab:sr-only can-hover:group-has-[:focus-visible]/tab:sr-only can-hover:group-has-data-[state=open]/tab:sr-only"
     />
   )
 }

@@ -29,6 +29,7 @@ export const sessionStateLabel: Record<SessionState, string> = {
 }
 
 export type ProjectView = {
+  root?: string
   id: string
   name: string
 }

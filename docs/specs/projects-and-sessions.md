@@ -2,6 +2,8 @@
 
 Status: agreed
 
+The New session picker distinguishes equal Project names by their root paths. The selected Project exposes its root in the headline tooltip.
+
 Managed projectless launch follows D-50. The original native observations below cover the 2026-11-13 delivery.
 
 Source: inventory O2 (Keep parts except Activity), O24 and R3 Project view,

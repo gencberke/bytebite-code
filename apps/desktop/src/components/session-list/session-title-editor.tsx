@@ -37,6 +37,7 @@ export function SessionTitleEditor({
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation()
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Enter') commit()
     if (event.key === 'Escape') {
       finished.current = true

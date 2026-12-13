@@ -117,6 +117,8 @@ export function ProjectGroup({
         ) : (
           <RowButton
             ref={bar}
+            title={project.root}
+            aria-description={project.root}
             // The bar around it carries the hover.
             variant="quiet"
             aria-expanded={onToggle ? expanded : undefined}
@@ -134,7 +136,8 @@ export function ProjectGroup({
           <IconButton
             size="xs"
             label={`New session in ${project.name}`}
-            tooltip="New session"
+            tooltip={project.root ? `New session in ${project.root}` : 'New session'}
+            aria-description={project.root}
             onClick={onNewSession}
             className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 can-hover:group-has-[[data-state=open]]/project:opacity-100"
           >

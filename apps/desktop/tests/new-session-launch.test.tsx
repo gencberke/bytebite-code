@@ -95,7 +95,7 @@ test('New session names its Project in the headline, keeps provider actions in t
   const project = { id: 'terminal', name: 'Terminal', root: '/workspace/terminal', pinned: false, position: 0 }
   const claude = providerCheck('claude', 'Claude')
   claude.availability!.models[0]!.efforts = ['low', 'high']
-  engine.snapshot.projects = [project]
+  engine.snapshot.projects = [project, { ...project, id: 'other', root: '/personal/terminal', position: 1 }]
   engine.snapshot.providerChecks.push(claude)
   engine.snapshot.draft = { ...engine.snapshot.draft!, workspace: '' }
   engine.decide = (command) => {
@@ -154,9 +154,10 @@ test('New session names its Project in the headline, keeps provider actions in t
     await React.act(async () => projectPicker.click())
     await flush()
     const projectOption = [...window.document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
-      item.textContent?.endsWith('Terminal')
+      item.textContent?.includes('/workspace/terminal')
     )
     assert.ok(projectOption)
+    assert.ok(window.document.querySelector('[role="option"][title="/personal/terminal"]'))
     await React.act(async () => projectOption.click())
     await flush()
     assert.ok(
@@ -166,6 +167,7 @@ test('New session names its Project in the headline, keeps provider actions in t
       )
     )
     assert.equal(heading.textContent, 'What should we work on in Terminal?')
+    assert.equal(projectPicker.title, project.root)
 
     await React.act(async () => projectPicker.click())
     await flush()

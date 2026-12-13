@@ -8,6 +8,13 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**December 13 follow-up (GEN-299, GEN-310, GEN-307).** The earlier pins
+stand. Pending review are the General index and fixed save feedback in
+`settings/application-settings` (generalNavigation, pinnedSessionView,
+pinnedSaveFailed), the full question prompt and duplicate Project paths.
+`session-list/archive-tray` and `settings/provider-management:accountsReady`
+exercise current components. They do not replace the selected directions.
+
 **Shared baseline (2026-11-20):** start from fixtures merged in `e2ce4c6`,
 with later pins below for affected states. This is the redesign the
 owner approved in [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)

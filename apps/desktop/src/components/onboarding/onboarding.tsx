@@ -1,4 +1,11 @@
-import { ArrowRightIcon, ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, ExclamationMarkCircleIcon, XCircleIcon } from '@/components/ui/icons'
+import {
+  ArrowRightIcon,
+  ArrowRotateCwIcon,
+  CheckCircleIcon,
+  CircleDashedIcon,
+  ExclamationMarkCircleIcon,
+  XCircleIcon
+} from '@/components/ui/icons'
 import { useState, type ReactNode } from 'react'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
@@ -108,7 +115,7 @@ function WelcomeStep({ onStart }: { onStart: () => void }) {
         <p className="text-sm text-muted-foreground">Welcome to</p>
         <h1 className="text-title font-medium text-foreground">ByteBite Code</h1>
         <p className="max-w-md text-sm text-muted-foreground">
-          Direct Codex and Claude Code from one window. Two short steps and you are in.
+          Direct coding agents from one window. Two short steps and you are in.
         </p>
       </div>
       <div className="flex flex-col items-center gap-4">

@@ -13,6 +13,8 @@ export function useShortcuts(handlers: Partial<Record<ShortcutId, () => void>>, 
     if (!enabled) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return
+      // Host confirmations and local dialogs can open independently of the screen's own state.
+      if (event.target instanceof HTMLElement && event.target.closest('[data-slot="dialog-content"]')) return
       for (const [id, handler] of Object.entries(current.current) as [ShortcutId, (() => void) | undefined][]) {
         if (handler && matchesShortcut(event, id)) {
           event.preventDefault()

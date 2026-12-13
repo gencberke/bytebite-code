@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
-import type { SessionRowView } from './session-list-view'
+import { sessionStateLabel, type SessionRowView } from './session-list-view'
 import { useShownState, type SessionActivity } from './session-activity-time'
 import { ChildSessionsToggle } from './session-meta-line'
 import { ProviderMark } from './provider-mark'
@@ -54,6 +54,7 @@ export function SessionRow({
   return (
     <SessionSurface
       label={session.title}
+      description={state === 'idle' ? undefined : sessionStateLabel[state]}
       current={current}
       onSelect={onSelect}
       className={cn('group/session py-1.5 pr-2', underProject ? 'pl-8' : 'pl-2', depthIndent[depth])}

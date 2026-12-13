@@ -108,6 +108,7 @@ export function QuestionCard({
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.target instanceof HTMLInputElement) return
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     const digit = Number(event.key)
     const option = Number.isInteger(digit) && digit > 0 ? question.options[digit - 1] : undefined
     if (option) {
@@ -132,7 +133,7 @@ export function QuestionCard({
       view={step}
     >
       {questions.length > 1 && (
-        <div className="flex items-center gap-1 px-4 pt-2">
+        <div className="flex flex-wrap items-center gap-1 px-4 pt-2">
           {questions.map((item, index) => {
             const done = answers[index] ? isAnswered(answers[index]) : false
             return (
@@ -144,10 +145,12 @@ export function QuestionCard({
                 data-current={index === step ? 'true' : undefined}
                 onClick={() => setStep(index)}
                 // A transparent edge grows the hit area to the control-xs step; the chip keeps its look.
-                className="relative px-2 font-normal text-muted-foreground before:absolute before:inset-x-0 before:top-1/2 before:h-control-xs before:-translate-y-1/2 hover:text-foreground"
+                className="relative max-w-full px-2 font-normal text-muted-foreground before:absolute before:inset-x-0 before:top-1/2 before:h-control-xs before:-translate-y-1/2 hover:text-foreground"
               >
                 {done && <CheckLgIcon aria-hidden="true" />}
-                {item.header ?? `Question ${index + 1}`}
+                <span className="truncate" title={item.header}>
+                  {item.header ?? `Question ${index + 1}`}
+                </span>
               </Button>
             )
           })}
@@ -187,7 +190,7 @@ export function QuestionCard({
                     >
                       {selected ? <CheckLgIcon className="size-3.5" /> : index + 1}
                     </span>
-                    <span className="flex min-w-0 flex-col">
+                    <span className="flex min-w-0 flex-col wrap-anywhere">
                       <span className="text-sm">{option.label}</span>
                       {option.description && (
                         <span className="text-xs text-muted-foreground">{option.description}</span>
@@ -226,7 +229,7 @@ export function QuestionCard({
                   })
                 }
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                     event.preventDefault()
                     move()
                   }

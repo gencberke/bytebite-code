@@ -268,6 +268,20 @@ test('deleting a Session in a worktree removes the worktree only when the user t
     const dialog = await openDeleteDialog(screen)
     const box = dialog.querySelector<HTMLButtonElement>('[role="checkbox"]')
     assert.ok(box, 'removal is offered')
+    const { isMacPlatform } = await import('../src/lib/platform-keys')
+    await screen.act(() => {
+      box.focus()
+      box.dispatchEvent(
+        new screen.window.KeyboardEvent('keydown', {
+          key: 'b',
+          bubbles: true,
+          cancelable: true,
+          metaKey: isMacPlatform,
+          ctrlKey: !isMacPlatform
+        })
+      )
+    })
+    assert.deepEqual(screen.rowIds(), ['wt'], 'the sidebar shortcut cannot hide the Session behind Delete')
     assert.equal(box.getAttribute('aria-checked'), 'false', 'off by default')
     assert.match(dialog.textContent ?? '', new RegExp(`Also remove the worktree${worktree.name}`))
     assert.doesNotMatch(

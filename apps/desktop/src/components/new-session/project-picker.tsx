@@ -32,7 +32,7 @@ type ProjectPickerProps = {
 
 /** The place as the headline names it: the Project, the folder's own name, or what is still to choose. */
 function headlinePlace(location: LaunchLocationView) {
-  if (location.kind === 'project') return { label: location.project.name }
+  if (location.kind === 'project') return { label: location.project.name, title: location.project.root }
   if (location.managed) return { label: 'without a project' }
   if (!location.path) return { label: 'Choose a folder' }
   return { label: location.path.split(/[\\/]/).filter(Boolean).at(-1) ?? location.path, title: location.path }
@@ -56,6 +56,12 @@ export function ProjectPicker({
   const [open, setOpen] = useState(defaultOpen ?? false)
   const selectedId = location.kind === 'project' ? location.project.id : undefined
   const headline = headlinePlace(location)
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const { name } of projects) {
+    if (seen.has(name)) duplicates.add(name)
+    seen.add(name)
+  }
   const choose = (action: () => void) => {
     action()
     setOpen(false)
@@ -64,7 +70,11 @@ export function ProjectPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <HeadlineLink data-slot="headline-project" title={headline.title ?? headline.label}>
+        <HeadlineLink
+          data-slot="headline-project"
+          title={headline.title ?? headline.label}
+          aria-description={headline.title}
+        >
           {headline.label}
         </HeadlineLink>
       </PopoverTrigger>
@@ -81,11 +91,17 @@ export function ProjectPicker({
               {projects.map((project) => (
                 <CommandItem
                   key={project.id}
-                  value={`${project.name} ${project.id}`}
+                  value={`${project.name} ${project.id} ${project.root ?? ''}`}
+                  title={project.root}
                   onSelect={() => choose(() => onProjectChange(project.id))}
                 >
                   <ProjectIcon className="text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{project.name}</span>
+                    {duplicates.has(project.name) && project.root ? (
+                      <span className="text-xs break-all text-muted-foreground">{project.root}</span>
+                    ) : null}
+                  </span>
                   <CheckLgIcon className={cn('ml-auto text-current', project.id !== selectedId && 'invisible')} />
                 </CommandItem>
               ))}

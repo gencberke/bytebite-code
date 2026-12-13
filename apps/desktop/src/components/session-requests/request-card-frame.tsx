@@ -1,5 +1,5 @@
 import { XIcon } from '@/components/ui/icons'
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 
@@ -33,6 +33,7 @@ export function RequestCardFrame({
   children
 }: RequestCardFrameProps) {
   const ref = useRef<HTMLElement>(null)
+  const titleId = useId()
 
   useEffect(() => {
     ref.current?.focus({ preventScroll: true })
@@ -57,6 +58,7 @@ export function RequestCardFrame({
   }, [view])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return
     if (event.key === 'Escape' && onCancel && !busy) {
       event.preventDefault()
       onCancel()
@@ -70,6 +72,7 @@ export function RequestCardFrame({
       ref={ref}
       tabIndex={-1}
       aria-label={label}
+      aria-describedby={titleId}
       aria-busy={busy || undefined}
       onKeyDown={handleKeyDown}
       data-slot="request-card"
@@ -85,7 +88,9 @@ export function RequestCardFrame({
         {icon && (
           <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-agent-question">{icon}</span>
         )}
-        <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">{title}</h3>
+        <h3 id={titleId} className="min-w-0 flex-1 text-sm font-medium whitespace-pre-wrap wrap-anywhere">
+          {title}
+        </h3>
         {onCancel && (
           <IconButton
             size="xs"

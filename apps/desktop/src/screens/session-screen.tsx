@@ -198,7 +198,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const inspection = useAttachmentInspection(controller, selected, settingsOpen)
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
-  const shortcutsEnabled = !settingsOpen && !inspection.target && !archiveChoice
+  const shortcutsEnabled = !settingsOpen && !inspection.target && !archiveChoice && !deleting
   useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
   useSessionShortcuts(controller, {
     selected,

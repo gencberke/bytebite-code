@@ -231,6 +231,8 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     assert.equal(ids.length, sessions.length)
     const needsYou = container.querySelector('[aria-label="Needs you"]')!
     assert.match(needsYou.textContent!, /Needs approval/, "Needs you says why by each card's mark")
+    card('approve').focus()
+    assert.equal(card('approve').getAttribute('aria-description'), 'Needs approval, app')
     assert.match(container.querySelector('[data-session-row-id="loose"]')!.textContent!, /Without a project/)
     const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
@@ -369,8 +371,29 @@ test('selecting or renaming a Session while Activity shows leaves its folded Pro
   })
 })
 
+test('renaming a Session waits for the input method to finish composing', async () => {
+  await withSidebar(async ({ show, card, act, commands }) => {
+    await show({ view: 'projects', renaming: 'run' })
+    const input = card('run').querySelector('input')!
+    await act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+      setValue.call(input, '作業')
+      input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    const press = (key: string, isComposing: boolean) =>
+      act(() => {
+        input.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key, isComposing }))
+      })
+    await press('Enter', true)
+    await press('Escape', true)
+    assert.deepEqual(commands, [], 'candidate selection does not rename the Session')
+    await press('Enter', false)
+    assert.deepEqual(commands, ['renameSession'], 'candidate dismissal did not cancel the editor')
+  })
+})
+
 test("an activity card shows its worktree beside its Project; the view button's right-click orders Activity", async () => {
-  await withSidebar(async ({ show, container, act, orderChanges, commands, selected }) => {
+  await withSidebar(async ({ show, card, container, act, orderChanges, commands, selected }) => {
     const rows = [
       session('in-worktree', { workspace: '/worktrees/feature' }),
       session('on-main', { projectId: null, workspace: '/plain', lastActivityAtMs: now - minute }),
@@ -384,6 +407,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
     ])
     const text = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     await show({ view: 'activity', order: 'attention', rows, checkouts })
+    assert.match(card('in-worktree').getAttribute('aria-description')!, /app, Worktree feature\/cards/)
     assert.match(
       text('in-worktree'),
       /^app\s*Worktree\s*feature\/cards/,
@@ -398,6 +422,7 @@ test("an activity card shows its worktree beside its Project; the view button's 
     assert.doesNotMatch(text('detached'), /a1b2c3d|Worktree/, 'a detached plain checkout shows nothing')
 
     await show({ view: 'projects' })
+    assert.equal(card('in-worktree').getAttribute('aria-description'), 'Done')
     assert.doesNotMatch(text('in-worktree'), /feature\/cards/, 'a project-view row shows no branch')
 
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!

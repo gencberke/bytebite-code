@@ -15,7 +15,17 @@ Status: active. [GEN-310](https://linear.app/gencberke/issue/GEN-310) and
 4. Audit one staged app against the references. Recheck affected actions
    after corrections. Keep visual acceptance, packaging and M3 separate.
 
-## Review record
+## December 13 whole-app follow-up
+
+The independent Product Design and QA pass on `4d0aa3e4` found incorrect
+Usage magnitudes, indistinguishable Project roots, request keyboard conflicts,
+lost Session state descriptions, Settings navigation gaps and unowned work
+after a missing Steer receipt or delegated task. Recheck the fixes in the
+assembled app. Measure long-history navigation separately from the large
+output return window. Continue to track newly authorized agent chains,
+future resets and large-output RSS independently.
+
+## Earlier review record
 
 - **State:** no blocking findings in the reviewed changes.
 - **Last review:** 2026-12-13, independent Codex agents qa_candidate and

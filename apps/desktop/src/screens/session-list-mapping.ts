@@ -56,7 +56,7 @@ export function sessionRow(
 }
 
 export function projectViews(projects: Project[]): ProjectView[] {
-  return projects.map((project) => ({ id: project.id, name: project.name }))
+  return projects.map((project) => ({ id: project.id, name: project.name, root: project.root }))
 }
 
 /** The displayed order is based on creation time, never the activity that updates the row. */

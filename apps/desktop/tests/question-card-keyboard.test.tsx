@@ -60,7 +60,25 @@ test('question card keys choose the focused option', async () => {
         )
       )
 
-      // Blue was chosen earlier; focus moves to Red and Enter is pressed.
+      const card = container.querySelector('section')!
+      const input = container.querySelector('input')!
+      assert.equal(document.getElementById(card.getAttribute('aria-describedby')!)?.textContent, colorQuestion.prompt)
+      const keyDown = (target: HTMLElement, key: string, options: KeyboardEventInit) =>
+        React.act(async () => {
+          target.focus()
+          target.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+          )
+        })
+      await keyDown(card, '1', { metaKey: true })
+      await keyDown(card, '1', { ctrlKey: true })
+      assert.deepEqual(checked(), [option('Blue').textContent], 'switching sidebar views leaves the answer alone')
+      await keyDown(input, 'Enter', { isComposing: true })
+      assert.deepEqual(submitted, [], 'accepting an input candidate does not send an answer')
+      await keyDown(card, '3', {})
+      assert.deepEqual(checked(), [option('Green').textContent], 'an unmodified digit still chooses an option')
+
+      // A choice was made earlier; focus moves to Red and Enter is pressed.
       await press(option('Red'), 'Enter')
       assert.deepEqual(submitted, [], 'Enter on an option does not submit')
       assert.deepEqual(checked(), [option('Red').textContent], 'Enter chooses the focused option')
