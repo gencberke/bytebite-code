@@ -2,6 +2,7 @@
 //! read as T3 Code's `claudeUsage.ts` reads them. Claude Code writes one line
 //! per assistant content block and each repeats the message's whole `usage`,
 //! so every record carries the message and request ids as its dedupe key.
+use serde::Deserialize;
 use serde_json::Value;
 use sphyrna_provider::usage_history::{
     TranscriptParser, UsageHistorySource, UsageRecord, UsageTokens, parse_timestamp_ms, token_count,
@@ -26,8 +27,8 @@ impl TranscriptParser for ClaudeTranscript {
         if !line.contains("\"usage\"") {
             return;
         }
-        if let Ok(value) = serde_json::from_str::<Value>(line) {
-            read_record(&value, records);
+        if let Ok(value) = serde_json::from_str::<Record>(line) {
+            read_record(value, records);
         }
     }
 }
@@ -51,29 +52,44 @@ fn tokens(usage: &Value) -> UsageTokens {
     }
 }
 
-fn read_record(record: &Value, records: &mut Vec<UsageRecord>) {
-    if record.get("type").and_then(Value::as_str) != Some("assistant") {
+// Skip message content, including potentially large tool arguments. Keep
+// the flexible usage fields and optional IDs tolerant of non-string values.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    #[serde(rename = "type")]
+    kind: String,
+    timestamp: String,
+    #[serde(default)]
+    session_id: Value,
+    #[serde(default)]
+    request_id: Value,
+    message: Message,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    #[serde(default)]
+    id: Value,
+    model: String,
+    usage: Value,
+}
+
+fn read_record(record: Record, records: &mut Vec<UsageRecord>) {
+    let message = record.message;
+    let usage = &message.usage;
+    if record.kind != "assistant" || !usage.is_object() {
         return;
     }
-    let Some(message) = record.get("message").filter(|value| value.is_object()) else {
+    let Some(timestamp_ms) = parse_timestamp_ms(&record.timestamp) else {
         return;
     };
-    let Some(usage) = message.get("usage").filter(|value| value.is_object()) else {
-        return;
-    };
-    let Some(timestamp_ms) = record
-        .get("timestamp")
-        .and_then(Value::as_str)
-        .and_then(parse_timestamp_ms)
-    else {
-        return;
-    };
-    let model = message.get("model").and_then(Value::as_str).unwrap_or("");
+    let model = message.model;
     if model.is_empty() || model == SYNTHETIC_MODEL {
         return;
     }
-    let message_id = message.get("id").and_then(Value::as_str);
-    let request_id = record.get("requestId").and_then(Value::as_str);
+    let message_id = message.id.as_str();
+    let request_id = record.request_id.as_str();
     let dedupe_key = (message_id.is_some() || request_id.is_some()).then(|| {
         format!(
             "{}:{}",
@@ -81,11 +97,7 @@ fn read_record(record: &Value, records: &mut Vec<UsageRecord>) {
             request_id.unwrap_or_default()
         )
     });
-    let session_id = record
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let session_id = record.session_id.as_str().unwrap_or_default().to_owned();
     // Top-level usage is the executor's alone. Advisor calls run on another
     // model at its own rates and appear only in `iterations`.
     let advisors = usage
@@ -112,7 +124,7 @@ fn read_record(record: &Value, records: &mut Vec<UsageRecord>) {
         .collect::<Vec<_>>();
     records.push(UsageRecord {
         timestamp_ms,
-        model: model.to_owned(),
+        model,
         session_id,
         tokens: tokens(usage),
         dedupe_key,

@@ -4,7 +4,7 @@
 //! and parser; this module lists the transcripts touched in the period,
 //! reuses unchanged files from memory, drops copies, buckets by local time and
 //! prices with the built-in table.
-use super::usage_pricing::price_request;
+use super::usage_pricing::ModelPrice;
 use super::{Engine, now};
 use chrono::{Datelike, Duration as Days, LocalResult, NaiveDate, TimeZone};
 use sphyrna_contracts::{
@@ -34,7 +34,13 @@ struct CachedTranscript {
 /// Parsed transcripts by path, reused while size and modification time are
 /// unchanged. Lives for the application run.
 #[derive(Clone, Default)]
-pub(super) struct TranscriptCache(Arc<Mutex<HashMap<PathBuf, CachedTranscript>>>);
+pub(super) struct TranscriptCache(Arc<Mutex<ScanCache>>);
+
+#[derive(Default)]
+struct ScanCache {
+    files: HashMap<PathBuf, CachedTranscript>,
+    last: Option<(Window, Vec<ScannedSource>, UsageHistory)>,
+}
 
 /// One provider instance's history source, as its adapter reports it.
 pub(super) struct InstanceSource {
@@ -79,6 +85,7 @@ impl Engine {
 }
 
 /// The period's bounds and buckets in a time zone.
+#[derive(PartialEq)]
 struct Window {
     since_ms: i64,
     until_ms: i64,
@@ -181,6 +188,24 @@ struct ScannedSource {
     files: Vec<ReadTranscript>,
 }
 
+impl ScannedSource {
+    // Compare immutable parse identities, never the contents of a transcript.
+    // A rescan also rechecks directory errors and the ordered instance list.
+    fn unchanged(&self, other: &Self) -> bool {
+        self.provider == other.provider
+            && self.directory == other.directory
+            && self.instances == other.instances
+            && self.shared_sessions == other.shared_sessions
+            && self.state == other.state
+            && self.files.len() == other.files.len()
+            && self.files.iter().zip(&other.files).all(
+                |((path, records), (other_path, other_records))| {
+                    path == other_path && Arc::ptr_eq(records, other_records)
+                },
+            )
+    }
+}
+
 fn modified_ms(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_millis() as i64,
@@ -229,7 +254,7 @@ fn parse_transcript(
     path: &Path,
     source: &UsageHistorySource,
 ) -> std::io::Result<(Vec<UsageRecord>, u64)> {
-    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, std::fs::File::open(path)?);
     let mut parser = (source.parser)();
     let mut records = Vec::new();
     let mut line = Vec::new();
@@ -437,39 +462,61 @@ pub(super) fn read<Tz: TimeZone>(
             None => directories.push((provider, directory, vec![instance], source)),
         }
     }
-    let scanned: Vec<ScannedSource> = {
-        let mut cache = cache
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        directories
-            .into_iter()
-            .map(|(provider, directory, instances, source)| {
-                let (state, files) =
-                    scan_directory(&directory, &source, window.since_ms, &mut cache);
-                ScannedSource {
-                    provider,
-                    directory,
-                    instances,
-                    shared_sessions: source.sessions_shared_across_files,
-                    state,
-                    files,
-                }
-            })
-            .collect()
-    };
+    let mut cache = cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let scanned: Vec<ScannedSource> = directories
+        .into_iter()
+        .map(|(provider, directory, instances, source)| {
+            let (state, files) =
+                scan_directory(&directory, &source, window.since_ms, &mut cache.files);
+            ScannedSource {
+                provider,
+                directory,
+                instances,
+                shared_sessions: source.sessions_shared_across_files,
+                state,
+                files,
+            }
+        })
+        .collect();
+    if let Some((previous, sources, report)) = &cache.last
+        && report.period == period
+        && previous == &window
+        && sources.len() == scanned.len()
+        && sources
+            .iter()
+            .zip(&scanned)
+            .all(|(old, new)| old.unchanged(new))
+    {
+        let mut result = report.clone();
+        result.scanned_at_ms = now();
+        return result;
+    }
+    cache.last = None;
+    let report = aggregate(&scanned, period, &window);
+    cache.last = Some((window, scanned, report.clone()));
+    report
+}
 
-    let several_files = sessions_in_several_files(&scanned);
+fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) -> UsageHistory {
+    let several_files = sessions_in_several_files(scanned);
     // Borrow from the immutable scan until the final report is assembled. Never
     // copy a request ID or serialize token counts just to compare two records.
     let mut seen = HashSet::new();
     let mut copies = HashSet::new();
     let mut total = Tally::default();
     let mut providers: BTreeMap<&str, (Tally, HashSet<&str>)> = BTreeMap::new();
-    let mut models: BTreeMap<(&str, &str), (Tally, HashSet<&str>)> = BTreeMap::new();
+    struct ModelUsage<'a> {
+        tally: Tally,
+        sessions: HashSet<&'a str>,
+        price: Option<&'static ModelPrice>,
+    }
+    let mut models: BTreeMap<(&str, &str), ModelUsage> = BTreeMap::new();
     let mut buckets: Vec<BTreeMap<&str, Tally>> =
         window.starts.iter().map(|_| BTreeMap::new()).collect();
-    for source in &scanned {
+    for source in scanned {
         let name = source.provider.as_str();
         let (provider, sessions) = providers.entry(name).or_default();
         for (_, records) in &source.files {
@@ -494,15 +541,21 @@ pub(super) fn read<Tz: TimeZone>(
                 let Some(bucket) = window.bucket(record.timestamp_ms) else {
                     continue;
                 };
-                let priced = price_request(&record.model, &record.tokens)
+                let usage = models.entry((name, model)).or_insert_with(|| ModelUsage {
+                    tally: Tally::default(),
+                    sessions: HashSet::new(),
+                    price: ModelPrice::lookup(model),
+                });
+                let priced = usage
+                    .price
+                    .map(|price| price.request(&record.tokens))
                     .map(|priced| (priced.cost, priced.cache_savings_usd));
                 total.add(&record.tokens, priced);
                 provider.add(&record.tokens, priced);
-                let (model, model_sessions) = models.entry((name, model)).or_default();
-                model.add(&record.tokens, priced);
+                usage.tally.add(&record.tokens, priced);
                 if !session.is_empty() {
                     sessions.insert(session);
-                    model_sessions.insert(session);
+                    usage.sessions.insert(session);
                 }
                 buckets[bucket]
                     .entry(name)
@@ -515,14 +568,17 @@ pub(super) fn read<Tz: TimeZone>(
     let count = |set: &HashSet<&str>| u32::try_from(set.len()).unwrap_or(u32::MAX);
     let mut models: Vec<UsageModelHistory> = models
         .into_iter()
-        .map(|((provider, model), (tally, sessions))| UsageModelHistory {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-            sessions: count(&sessions),
-            tokens: tally.token_totals(),
-            cost_usd: tally.priced.then(|| tally.cost_usd()),
-            cost_by_type: tally.priced.then_some(tally.cost),
-            cache_savings_usd: tally.cache_savings_usd,
+        .map(|((provider, model), usage)| {
+            let tally = usage.tally;
+            UsageModelHistory {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                sessions: count(&usage.sessions),
+                tokens: tally.token_totals(),
+                cost_usd: tally.priced.then(|| tally.cost_usd()),
+                cost_by_type: tally.priced.then_some(tally.cost),
+                cache_savings_usd: tally.cache_savings_usd,
+            }
         })
         .collect();
     models.sort_by(|a, b| {

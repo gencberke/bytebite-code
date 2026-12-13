@@ -35,7 +35,7 @@ const fn rates(input: f64, cache_read: f64, cache_write: f64, output: f64) -> Ra
     }
 }
 
-struct ModelPrice {
+pub(super) struct ModelPrice {
     model: &'static str,
     standard: Rates,
     /// Rates for a request whose input (with cache reads and writes) exceeds
@@ -116,17 +116,17 @@ fn table_name(model: &str) -> String {
     if let Some(slash) = name.rfind('/') {
         name.drain(..=slash);
     }
-    let is_digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let is_digits = |text: &[u8]| text.iter().all(u8::is_ascii_digit);
     let bytes = name.len();
-    if bytes > 9 && name.as_bytes()[bytes - 9] == b'-' && is_digits(&name[bytes - 8..]) {
+    if bytes > 9 && name.as_bytes()[bytes - 9] == b'-' && is_digits(&name.as_bytes()[bytes - 8..]) {
         name.truncate(bytes - 9);
     } else if bytes > 11
         && name.as_bytes()[bytes - 11] == b'-'
-        && is_digits(&name[bytes - 10..bytes - 6])
+        && is_digits(&name.as_bytes()[bytes - 10..bytes - 6])
         && name.as_bytes()[bytes - 6] == b'-'
-        && is_digits(&name[bytes - 5..bytes - 3])
+        && is_digits(&name.as_bytes()[bytes - 5..bytes - 3])
         && name.as_bytes()[bytes - 3] == b'-'
-        && is_digits(&name[bytes - 2..])
+        && is_digits(&name.as_bytes()[bytes - 2..])
     {
         name.truncate(bytes - 11);
     }
@@ -141,33 +141,41 @@ pub(super) struct PricedRequest {
     pub cache_savings_usd: f64,
 }
 
-/// `None` when the model has no known price; its tokens still count.
-pub(super) fn price_request(model: &str, tokens: &UsageTokens) -> Option<PricedRequest> {
-    let name = table_name(model);
-    let entry = PRICES.iter().find(|entry| entry.model == name)?;
-    let request_input = tokens.input + tokens.cache_read + tokens.cache_write;
-    let rates = match entry.long_context {
-        Some((above, long)) if request_input > above => long,
-        _ => entry.standard,
-    };
-    let usd = |count: u64, rate: f64| count as f64 * rate / 1_000_000.0;
-    let one_hour = tokens.cache_write_1h.min(tokens.cache_write);
-    Some(PricedRequest {
-        cost: UsageCostSplit {
-            input_usd: usd(tokens.input, rates.input),
-            cache_read_usd: usd(tokens.cache_read, rates.cache_read),
-            cache_write_usd: usd(tokens.cache_write - one_hour, rates.cache_write)
-                + usd(one_hour, rates.cache_write_1h()),
-            // Reasoning is part of output and is not charged again.
-            output_usd: usd(tokens.output, rates.output),
-        },
-        cache_savings_usd: usd(tokens.cache_read, rates.input - rates.cache_read),
-    })
+impl ModelPrice {
+    pub(super) fn lookup(model: &str) -> Option<&'static Self> {
+        let name = table_name(model);
+        PRICES.iter().find(|entry| entry.model == name)
+    }
+
+    pub(super) fn request(&self, tokens: &UsageTokens) -> PricedRequest {
+        let request_input = tokens.input + tokens.cache_read + tokens.cache_write;
+        let rates = match self.long_context {
+            Some((above, long)) if request_input > above => long,
+            _ => self.standard,
+        };
+        let usd = |count: u64, rate: f64| count as f64 * rate / 1_000_000.0;
+        let one_hour = tokens.cache_write_1h.min(tokens.cache_write);
+        PricedRequest {
+            cost: UsageCostSplit {
+                input_usd: usd(tokens.input, rates.input),
+                cache_read_usd: usd(tokens.cache_read, rates.cache_read),
+                cache_write_usd: usd(tokens.cache_write - one_hour, rates.cache_write)
+                    + usd(one_hour, rates.cache_write_1h()),
+                // Reasoning is part of output and is not charged again.
+                output_usd: usd(tokens.output, rates.output),
+            },
+            cache_savings_usd: usd(tokens.cache_read, rates.input - rates.cache_read),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn price_request(model: &str, tokens: &UsageTokens) -> Option<PricedRequest> {
+        ModelPrice::lookup(model).map(|price| price.request(tokens))
+    }
 
     fn tokens(input: u64, cache_read: u64, cache_write: u64, output: u64) -> UsageTokens {
         UsageTokens {
@@ -220,7 +228,14 @@ mod tests {
     #[test]
     fn unknown_and_family_names_are_unpriced() {
         let one = tokens(1, 0, 0, 1);
-        for model in ["opus", "sonnet", "<synthetic>", "gpt-9-nova", ""] {
+        for model in [
+            "opus",
+            "sonnet",
+            "<synthetic>",
+            "gpt-9-nova",
+            "model-123🙂123",
+            "",
+        ] {
             assert_eq!(price_request(model, &one), None, "{model}");
         }
     }

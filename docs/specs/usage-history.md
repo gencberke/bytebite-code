@@ -169,7 +169,10 @@ Settings reads history when Cost or Tokens is first shown on a visit. Opening Li
   parsed again from the start. Deleted files are forgotten; a file that fails to
   read is not cached.
 - Lines are prefiltered by marker text before JSON parsing. One read runs at a
-  time; reads share the cache.
+  time and reads share the cache. Reuse the last in-memory report only
+  after rechecking the window, local buckets, sources, instance lists,
+  source errors and ordered set of unchanged transcripts. Refresh the
+  scan timestamp even when reusing the totals.
 
 ## Failure and partial states
 

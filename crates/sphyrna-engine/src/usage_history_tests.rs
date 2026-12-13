@@ -312,7 +312,7 @@ fn an_unchanged_transcript_is_not_read_again() {
     // A deleted transcript is forgotten.
     std::fs::remove_file(&path).unwrap();
     assert_eq!(input(&cache), 0.0);
-    assert!(cache.0.lock().unwrap().is_empty());
+    assert!(cache.0.lock().unwrap().files.is_empty());
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn files_last_written_before_the_period_are_not_read() {
     let history = read_week(vec![source("one", "Test", root.path(), false)], &cache, now);
     assert_eq!(history.totals.tokens.input_tokens, 0.0);
     assert_eq!(history.providers[0].sources[0].files, 0);
-    assert!(cache.0.lock().unwrap().is_empty());
+    assert!(cache.0.lock().unwrap().files.is_empty());
 }
 
 #[test]
@@ -378,4 +378,30 @@ fn usage_reports_missing_unreadable_and_partial_sources_separately() {
         }
     );
     assert_eq!(history.totals.tokens.input_tokens, 5.0);
+}
+
+#[test]
+fn the_same_files_follow_a_moving_window_and_new_instance_list() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = TranscriptCache::default();
+    let end = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[record(end, "m", "s", 11, 0)],
+        end,
+    );
+    let scan = |name: &str, now| {
+        read(
+            vec![source(name, "Test", root.path(), false)],
+            &cache,
+            UsagePeriod::Past24Hours,
+            now,
+            &utc(),
+        )
+    };
+    assert_eq!(scan("one", end).totals.tokens.input_tokens, 0.0);
+    assert_eq!(scan("one", end + 60_000).totals.tokens.input_tokens, 11.0);
+    let renamed = scan("two", end + 60_000);
+    assert_eq!(renamed.providers[0].sources[0].provider_instances, ["two"]);
+    assert_eq!(renamed.totals.tokens.input_tokens, 11.0);
 }

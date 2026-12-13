@@ -3730,6 +3730,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "rusqlite",
+ "serde",
  "serde_json",
  "sphyrna-agent-endpoint",
  "sphyrna-contracts",
