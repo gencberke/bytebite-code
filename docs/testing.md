@@ -246,7 +246,7 @@ The Node suites run one test file at a time, including through the domain runner
 This keeps per-file RSS ceilings from adding up across several concurrent workers.
 
 Run from the repository root. `pnpm docs:check` plus whitespace checks covers
-the documentation-specific checks. The [pre-commit quick check](working-agreement.md#git) still applies. Changed checker tooling needs its focused checks.
+the documentation-specific checks; the [pre-commit quick check](working-agreement.md#git) on a documentation-only tree runs just that. Changed checker tooling needs its focused checks.
 `pnpm check:ui` checks class names against the [style guide](design/STYLEGUIDE.md#verifying-ui-work)
 and belongs to any change of appearance; it reads text and proves nothing about how a
 surface looks or behaves.
@@ -262,6 +262,12 @@ first failing case, because every case spends real provider calls. A case
 selection that matches nothing fails. `pnpm check
 --quick` leaves out the native app run, which takes minutes, needs a visible
 desktop and cannot overlap another native run; a quick pass is not a full pass.
+Before a commit it also leaves out the steps your uncommitted paths cannot
+affect (`scripts/check-selection.mjs`): a documentation-only change runs the
+documentation check alone, a UI-only change skips engine integration and a
+Rust-only change skips the component tests. A clean tree, any other path or
+`--all` runs every quick step. Skipped steps are printed and recorded as
+`skipped` in the result; they are not evidence about those steps.
 Each run records the commit and the uncommitted-change identity it checked in
 `artifacts/check/<run>/results.json`; the latest finished full run is
 `artifacts/check/latest.json` and the latest quick run `latest-quick.json`. Read

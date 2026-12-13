@@ -3,8 +3,9 @@ import { homedir } from 'node:os'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-outcome.mjs'
+import { selectSteps } from './check-selection.mjs'
 import { MANUAL_FLOWS } from './manual-flows.mjs'
-import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { changedPaths, sourceChanged, sourceIdentity } from './source-identity.mjs'
 
 // Every step runs even after an earlier one fails, so one broken check never
 // hides the state of the others. The command still exits nonzero on any failure.
@@ -26,15 +27,25 @@ const steps = [
   ['detail-stream-cost', 'node', ['tests/session-detail-cost.mjs']],
   [NATIVE_STEP, 'pnpm', ['test:native']]
 ]
-const unknown = process.argv.slice(2).filter((argument) => argument !== '--quick')
+const unknown = process.argv.slice(2).filter((argument) => !['--quick', '--all'].includes(argument))
 if (unknown.length) {
-  console.error(`Unknown option: ${unknown.join(' ')}\nUsage: pnpm check [--quick]`)
+  console.error(`Unknown option: ${unknown.join(' ')}\nUsage: pnpm check [--quick [--all]]`)
   process.exit(2)
 }
 // --quick leaves out the native app run: it takes minutes, needs the desktop
 // and two runs cannot overlap. A quick pass is not a full pass.
 const quick = process.argv.includes('--quick')
-const selected = quick ? steps.filter(([name]) => name !== NATIVE_STEP) : steps
+const quickSteps = steps.filter(([name]) => name !== NATIVE_STEP)
+// A quick run leaves out the steps the uncommitted paths cannot affect; a clean
+// tree, an unrecognized path or --all runs every quick step. The full run never selects.
+const selection =
+  quick && !process.argv.includes('--all')
+    ? selectSteps(
+        quickSteps.map(([name]) => name),
+        changedPaths()
+      )
+    : { run: steps.map(([name]) => name), skipped: [] }
+const selected = (quick ? quickSteps : steps).filter(([name]) => selection.run.includes(name))
 
 const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
 const source = sourceIdentity()
@@ -52,6 +63,8 @@ const record = (finished) => {
     // True when the tree changed under the run: the result then describes neither tree exactly.
     sourceChangedDuringRun: sourceChanged(source, after),
     steps: results,
+    // Left out because no uncommitted path can affect them; not evidence about those steps.
+    skipped: selection.skipped,
     notRun: selected.slice(results.length).map(([name]) => name),
     manualFlows: MANUAL_FLOWS,
     evidence: output
@@ -98,7 +111,8 @@ console.log(
 )
 for (const result of results)
   console.log(`  ${result.status.padEnd(14)} ${String(result.seconds).padStart(4)}s  ${result.name}`)
-console.log(`\n${summaryLine(results, quick)}`)
+for (const step of selection.skipped) console.log(`  ${'skipped'.padEnd(14)}       ${step.name} (${step.reason})`)
+console.log(`\n${summaryLine(results, quick, selection.skipped)}`)
 for (const reason of results.flatMap((result) => result.needsPerson ?? [])) console.log(`Needs a person: ${reason}`)
 console.log('\nNo automatic check covers these; a person does:')
 for (const flow of MANUAL_FLOWS) console.log(`  - ${flow}`)

@@ -869,7 +869,9 @@ export const DOMAINS = [
     appTests: [],
     componentTests: [],
     toolingTests: [
+      'tests/tooling/agent-guard.test.mjs',
       'tests/tooling/check-outcome.test.mjs',
+      'tests/tooling/check-selection.test.mjs',
       'tests/tooling/engine-test-selection.test.mjs',
       'tests/tooling/measure-matrix.test.mjs',
       'tests/tooling/native-arguments.test.mjs',

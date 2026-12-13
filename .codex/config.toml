@@ -14,6 +14,16 @@ matcher = "^compact$"
 type = "command"
 command = "echo 'Sphyrna: If behavior changed, check the owning doc and relevant Linear issue before handoff. Keep the owner brief focused on outcomes and decisions.'"
 
+# Refuses stash, hard reset and branch changes in the shared main checkout, and
+# edits to ../t3code and ../orca (scripts/agent-guard.mjs). Review it once in /hooks.
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = 'f="$(git rev-parse --show-toplevel 2>/dev/null)/scripts/agent-guard.mjs"; test -f "$f" || exit 0; node "$f"'
+timeout = 10
+
 [mcp_servers.linear.tools.get_issue]
 approval_mode = "approve"
 

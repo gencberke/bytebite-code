@@ -51,7 +51,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm install` | Install pinned workspace dependencies. |
 | `pnpm docs:check` | Validate navigation, anchors, plan lifecycle and spec structure. Pair with a whitespace check for docs-only changes. |
 | `pnpm check` | Run the aggregate quality, app and engine checks plus the default deterministic native run. Opens test windows and needs the owner's word. See [testing](testing.md#command-routes) for coverage and results. |
-| `pnpm check --quick` | Run the aggregate's 15 non-window checks, including the normal host compile. Omits the native app build and run. |
+| `pnpm check --quick` | Run the aggregate's 15 non-window checks, including the normal host compile. Omits the native app build and run, and the steps the uncommitted paths cannot affect; `--all` runs all 15. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
 | `pnpm test:tooling` | Test spec structure, Rust boundary checks, engine test selection, aggregate outcomes, and native runner argument, fixture-pair and measurement tooling. |
@@ -71,7 +71,10 @@ Project settings for agents: `.claude/settings.json` (Claude Code) and
 `.codex/config.toml` (Codex) pre-approve the Linear tools. See
 [tracking](workflows/tracking.md#access). Both project configs also print
 one brief reminder to the agent after context compaction (`SessionStart`,
-`compact`). Review the project hook in Codex via `/hooks` before first use.
+`compact`) and run `scripts/agent-guard.mjs` before shell commands and edits:
+it refuses stash, hard reset and branch changes in the shared main checkout
+and edits to `../t3code` and `../orca`. Review the project hooks in Codex via
+`/hooks` before first use.
 Harness adapters such as the [Claude design-review agent](../.claude/agents/design-reviewer.md)
 point to shared workflows. Obsidian contains optional personal thoughts/links;
 no shared technical rule or acceptance state belongs only there or in a private chat.

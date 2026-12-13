@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { test } from 'node:test'
+import { refusal } from '../../scripts/agent-guard.mjs'
+
+const root = '/work/sphyrna-v2'
+const worktree = '/work/trees/gen-1'
+const check = (toolName, toolInput, cwd = root) =>
+  refusal({ toolName, toolInput, cwd, repositoryRoot: root, isSharedCheckout: (directory) => directory === root })
+const bash = (command, cwd) => check('Bash', { command }, cwd)
+
+test('the shared checkout refuses stash, hard reset and branch changes', () => {
+  for (const command of [
+    'git stash',
+    'git stash push -m wip',
+    'git add -A && git stash',
+    'git reset --hard HEAD~1',
+    'git switch gen-12-queue',
+    'git checkout -b gen-12-queue',
+    'git checkout main',
+    `git -C ${root} switch main`
+  ])
+    assert.match(bash(command, command.includes('-C') ? worktree : root) ?? '', /shared checkout/, command)
+})
+
+test('reads, file restores and ordinary work pass in the shared checkout', () => {
+  for (const command of [
+    'git stash list',
+    'git stash show -p',
+    'git reset HEAD docs/status.md',
+    'git checkout -- docs/status.md',
+    'git checkout HEAD -- docs/status.md',
+    'git commit -m "docs: Explain git switch and git stash"',
+    'git status -sb && git log --oneline | head',
+    'pnpm check --quick'
+  ])
+    assert.equal(bash(command), null, command)
+})
+
+test('a linked worktree may change its own branch', () => {
+  assert.equal(bash('git switch gen-12-queue', worktree), null)
+  assert.equal(bash(`git -C ${worktree} reset --hard origin/main`), null)
+  assert.equal(bash('git stash', worktree), null)
+})
+
+test('the reference checkouts cannot be edited from either harness', () => {
+  assert.match(check('Edit', { file_path: '/work/t3code/src/app.ts' }), /read-only reference/)
+  assert.match(check('Write', { file_path: '../orca/README.md' }), /read-only reference/)
+  assert.match(
+    check('apply_patch', {
+      command: '*** Begin Patch\n*** Update File: ../t3code/package.json\n@@\n-a\n+b\n*** End Patch'
+    }),
+    /read-only reference/
+  )
+  assert.equal(check('Edit', { file_path: `${root}/docs/status.md` }), null)
+  assert.equal(check('Write', { file_path: '/work/t3code-notes/a.md' }), null)
+  assert.equal(check('apply_patch', { command: '*** Begin Patch\n*** Add File: docs/x.md\n+a\n*** End Patch' }), null)
+})
+
+test('the hook answers with a deny decision and stays silent otherwise', () => {
+  const run = (input) =>
+    spawnSync('node', ['scripts/agent-guard.mjs'], { input: JSON.stringify(input), encoding: 'utf8' }).stdout
+  const denied = JSON.parse(run({ tool_name: 'Edit', tool_input: { file_path: '../t3code/a.ts' }, cwd: process.cwd() }))
+  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny')
+  assert.equal(run({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: process.cwd() }), '')
+  assert.equal(spawnSync('node', ['scripts/agent-guard.mjs'], { input: 'not json', encoding: 'utf8' }).status, 0)
+})

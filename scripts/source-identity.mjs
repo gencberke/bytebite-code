@@ -30,6 +30,15 @@ export function sourceIdentity() {
   }
 }
 
+/** Paths that differ from HEAD: tracked changes, both sides of a rename, and untracked files. */
+export function changedPaths() {
+  const list = (output) => output.split('\0').filter(Boolean)
+  return [
+    ...list(git('diff', '--name-only', '--no-renames', '-z', 'HEAD')),
+    ...list(git('ls-files', '--others', '--exclude-standard', '-z'))
+  ]
+}
+
 export function sourceChanged(before, after) {
   return before.commit !== after.commit || before.uncommittedSha256 !== after.uncommittedSha256
 }

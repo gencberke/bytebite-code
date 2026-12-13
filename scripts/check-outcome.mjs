@@ -14,11 +14,12 @@ export const overallStatus = (results) =>
       ? 'no failure, needs a person'
       : 'passed'
 
-export function summaryLine(results, quick) {
+export function summaryLine(results, quick, skipped = []) {
   const names = (status) => results.filter((result) => result.status === status).map((result) => result.name)
   const failed = names('failed')
   const manual = names('needs a person')
-  const scope = quick ? ' (native app run not included)' : ''
+  const left = skipped.length ? `; ${skipped.length} unaffected left out, --all runs them` : ''
+  const scope = quick ? ` (native app run not included${left})` : ''
   if (failed.length) return `${failed.length} of ${results.length} checks failed: ${failed.join(', ')}`
   if (manual.length)
     return `No check failed${scope}. ${results.length - manual.length} of ${results.length} passed; ${manual.join(', ')} still needs a person.`

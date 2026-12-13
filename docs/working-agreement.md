@@ -196,7 +196,7 @@ Substantial parallel code work uses separate issue branches, in worktrees when
 sessions run at the same time. The completion owner arranges transfer and
 integration within current authority and removes each worktree once its branch
 is merged; record any worktree in the issue while it exists. A solo feature
-needs no worktree split. Do not stash, reset or switch another session's checkout.
+needs no worktree split.
 
 Give each worker a self-contained brief with the user goal, their part in
 it, context, write boundaries, done criteria and checks. For broad work ask
@@ -214,8 +214,7 @@ only when asked.
   done and `pnpm check --quick` and the checks selected for the change pass. Then
   write the issue's result, which names the commit, or record evidence in
   the commit for work without an issue. Use small commits, one per outcome.
-  Leave unfinished work in the tree and record it on the issue. A personal default of
-  "commit only when asked" does not apply in this repository.
+  Leave unfinished work in the tree and record it on the issue.
 - Stage only your own files by name. Another session's finished work in the
   tree is committed separately, naming that session in the body; its
   unfinished work is left alone.
@@ -224,8 +223,8 @@ only when asked.
   work in the checkout.
 - Work that would leave `main` half-built between commits gets a short-lived
   branch named after its issue, `gen-<number>-<short-name>` (Linear suggests
-  one), in its own worktree. Never switch the branch of the shared checkout:
-  other sessions are standing on it. Merge back when the issue closes, then
+  one), in its own worktree. Other sessions stand on the shared checkout's
+  branch, so the agent guard refuses to switch it. Merge back when the issue closes, then
   delete the branch and remove the worktree. Do not keep long-lived side
   branches.
 - Commit your own changes, with an imperative subject of at most 72 characters
