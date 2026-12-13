@@ -272,7 +272,7 @@ fn scan_directory(
     directory: &Path,
     source: &UsageHistorySource,
     since_ms: i64,
-    cache: &mut HashMap<PathBuf, CachedTranscript>,
+    cache: &mut ScanCache,
 ) -> (UsageSourceState, Vec<ReadTranscript>) {
     let (paths, mut unreadable) = match list_transcripts(directory) {
         Ok(listing) => listing,
@@ -290,7 +290,9 @@ fn scan_directory(
     };
     // Forget transcripts that were deleted.
     let present: HashSet<&PathBuf> = paths.iter().collect();
-    cache.retain(|path, _| !path.starts_with(directory) || present.contains(path));
+    cache
+        .files
+        .retain(|path, _| !path.starts_with(directory) || present.contains(path));
     let mut malformed = 0;
     let mut files = Vec::new();
     for path in paths {
@@ -306,31 +308,37 @@ fn scan_directory(
             continue;
         }
         let cached = cache
+            .files
             .get(&path)
             .filter(|entry| entry.size == metadata.len() && entry.modified == modified);
         let (records, file_malformed) = match cached {
             Some(entry) => (entry.records.clone(), entry.malformed),
-            None => match parse_transcript(&path, source) {
-                Ok((records, file_malformed)) => {
-                    let records = Arc::new(records);
-                    cache.insert(
-                        path.clone(),
-                        CachedTranscript {
-                            size: metadata.len(),
-                            modified,
-                            records: records.clone(),
-                            malformed: file_malformed,
-                        },
-                    );
-                    (records, file_malformed)
+            None => {
+                // A new parse cannot match the previous report. Release its
+                // references now so each replaced transcript can drop in turn.
+                cache.last = None;
+                match parse_transcript(&path, source) {
+                    Ok((records, file_malformed)) => {
+                        let records = Arc::new(records);
+                        cache.files.insert(
+                            path.clone(),
+                            CachedTranscript {
+                                size: metadata.len(),
+                                modified,
+                                records: records.clone(),
+                                malformed: file_malformed,
+                            },
+                        );
+                        (records, file_malformed)
+                    }
+                    // Not cached: an empty entry would hide the file until it changes.
+                    Err(_) => {
+                        cache.files.remove(&path);
+                        unreadable += 1;
+                        continue;
+                    }
                 }
-                // Not cached: an empty entry would hide the file until it changes.
-                Err(_) => {
-                    cache.remove(&path);
-                    unreadable += 1;
-                    continue;
-                }
-            },
+            }
         };
         malformed += file_malformed;
         files.push((path, records));
@@ -469,8 +477,7 @@ pub(super) fn read<Tz: TimeZone>(
     let scanned: Vec<ScannedSource> = directories
         .into_iter()
         .map(|(provider, directory, instances, source)| {
-            let (state, files) =
-                scan_directory(&directory, &source, window.since_ms, &mut cache.files);
+            let (state, files) = scan_directory(&directory, &source, window.since_ms, &mut cache);
             ScannedSource {
                 provider,
                 directory,
