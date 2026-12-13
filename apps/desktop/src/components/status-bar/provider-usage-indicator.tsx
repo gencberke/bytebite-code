@@ -1,6 +1,7 @@
 import { ArrowRotateCwIcon, BarChartIcon } from '@/components/ui/icons'
 import { useEffect, useRef, useState } from 'react'
-import { CRITICAL_LEFT as CRITICAL, UsageLimitProviders, useUsageLimits } from '@/components/usage/usage-limit-cards'
+import { CRITICAL_LEFT as CRITICAL, useUsageLimits } from '@/components/usage/usage-limit-cards'
+import { LowestBalances } from '@/components/usage/lowest-balances'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
@@ -20,8 +21,8 @@ type ProviderUsageIndicatorProps = {
 }
 
 /**
- * A chart icon in the status bar; its popover shows each provider's plan limits compactly, after
- * T3 Code's Limits view (GEN-113): a card per window with what is left, and a meter per account
+ * A chart icon in the status bar; its popover shows each provider's plan limits compactly, with
+ * the lowest remaining meter first (GEN-299), then the balance left, and a meter per account
  * or model with its refill time. The tooltip names the window closest to running out.
  */
 export function ProviderUsageIndicator({
@@ -58,7 +59,8 @@ export function ProviderUsageIndicator({
       <PopoverContent
         side="top"
         align="end"
-        className="flex max-h-(--radix-popover-content-available-height) w-96 flex-col p-0 text-xs"
+        aria-label="Usage limits"
+        className="max-h-(--radix-popover-content-available-height) w-84 overflow-y-auto p-0 text-xs"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         ref={content}
         tabIndex={-1}
@@ -68,18 +70,22 @@ export function ProviderUsageIndicator({
           content.current?.focus()
         }}
       >
-        <div className="flex h-control-md shrink-0 items-center gap-2 pr-1.5 pl-3">
-          <span className="font-medium text-foreground">Usage limits</span>
-          {usage.updatedLabel ? <span className="text-muted-foreground">{usage.updatedLabel}</span> : null}
+        <div className="flex h-control-lg items-center gap-2 pr-1.5 pl-3">
+          <span className="text-row font-medium">Lowest remaining</span>
+          {usage.updatedLabel ? <span className="ml-auto text-muted-foreground">{usage.updatedLabel}</span> : null}
           {onRefresh ? (
-            <IconButton label={refreshLimitsLabel} size="xs" side="right" onClick={onRefresh} className="ml-auto">
+            <IconButton
+              label={refreshLimitsLabel}
+              size="xs"
+              side="right"
+              onClick={onRefresh}
+              className={usage.updatedLabel ? undefined : 'ml-auto'}
+            >
               <ArrowRotateCwIcon />
             </IconButton>
           ) : null}
         </div>
-        <div className="flex min-h-0 flex-col overflow-y-auto px-3 pt-1 pb-3">
-          <UsageLimitProviders usage={usage} />
-        </div>
+        <LowestBalances usage={usage} />
       </PopoverContent>
     </Popover>
   )

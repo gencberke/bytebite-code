@@ -4,6 +4,10 @@ Status: agreed
 
 D-50, [GEN-202](https://linear.app/gencberke/issue/GEN-202) and [GEN-113](https://linear.app/gencberke/issue/GEN-113).
 
+The bottom-left popover uses the lowest remaining window per provider
+(GEN-299). Expand a provider to see all windows with bars. Expanding only
+changes presentation and never requests another read.
+
 Sources: the owner's request for the Usage popover
 ([GEN-30](https://linear.app/gencberke/issue/GEN-30), 2026-11-20), inventory
 row P15. Upstream reference: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`

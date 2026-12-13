@@ -119,9 +119,13 @@ test('Usage wakes at the reset on the closed icon, in the popover and in Setting
       await React.act(async () => t.mock.timers.tick(60_000))
       assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updated 4m ago/)
       const panel = document.querySelector('[role="dialog"]')!
-      assert.match(panel.textContent!, /Session1%left.*Refills in1m/)
+      assert.match(panel.textContent!, /1% left.*Session.*Refills in 1m/)
+      const details = panel.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!
+      await React.act(async () => details.click())
+      assert.match(panel.textContent!, /SessionRefills in.*1% left1m/)
+      assert.equal(refreshed, 1, 'expanding the limits reuses the current reading')
       await React.act(async () => t.mock.timers.tick(5_000))
-      assert.match(panel.textContent!, /Session100%left/)
+      assert.match(panel.textContent!, /Session.*100% left/)
       assert.doesNotMatch(panel.textContent!, /Refills in/)
       assert.doesNotMatch(trigger.className, /text-destructive/)
       assert.equal(refreshed, 1)
