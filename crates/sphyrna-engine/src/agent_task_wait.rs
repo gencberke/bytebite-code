@@ -59,6 +59,10 @@ const RESULT_ROOM: usize = 4 * 1024;
 pub(super) struct ReportedRequests(HashMap<String, HashSet<String>>);
 
 impl ReportedRequests {
+    pub(super) fn forget_parent(&mut self, parent: &str) {
+        self.0.remove(parent);
+    }
+
     /// `parent`'s agent was told of its child's Request `request_id`.
     pub(super) fn report(&mut self, parent: &str, request_id: &str) {
         self.0

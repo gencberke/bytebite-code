@@ -384,6 +384,7 @@ impl State {
                 self.projects.remove(project_id);
             }
             EntityUpdate::SessionRemoved { session_id } => {
+                self.reported_requests.forget_parent(session_id);
                 self.turn_changes.cancel_session(session_id);
                 if let Some(session) = self.sessions.remove(session_id) {
                     self.forget_turn_workspace(&session.summary.workspace);
@@ -1110,6 +1111,7 @@ impl Engine {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
             let worker = std::thread::spawn(move || {
+                let mut first_error = None;
                 for (id, token, provider_instance) in owned {
                     let result = providers
                         .reaper(&provider_instance)
@@ -1126,30 +1128,25 @@ impl Engine {
                                 .remove_runtime(&id, &provider_instance)
                         });
                     if let Err(error) = result {
-                        let engine = Engine(inner.clone());
-                        engine.record_local_error(LocalError::Recovery);
-                        let Ok(mut state) = inner.lock_state() else {
-                            return;
-                        };
-                        engine.publish(
-                            &mut state,
-                            EntityUpdate::RuntimeRecoveryChanged {
-                                error: Some(format!(
-                                    "Could not clean up previous provider work: {error}"
-                                )),
-                            },
-                        );
-                        engine.recheck_command_catalogs_after_recovery(&mut state);
-                        return;
+                        // Each owner is independent. Keep failed rows for retry,
+                        // and keep admission closed until the whole pass finishes.
+                        first_error.get_or_insert(error);
                     }
+                }
+                let engine = Engine(inner.clone());
+                if first_error.is_some() {
+                    engine.record_local_error(LocalError::Recovery);
                 }
                 let Ok(mut state) = inner.lock_state() else {
                     return;
                 };
-                let engine = Engine(inner.clone());
                 engine.publish(
                     &mut state,
-                    EntityUpdate::RuntimeRecoveryChanged { error: None },
+                    EntityUpdate::RuntimeRecoveryChanged {
+                        error: first_error.map(|error| {
+                            format!("Could not clean up previous provider work: {error}")
+                        }),
+                    },
                 );
                 engine.recheck_command_catalogs_after_recovery(&mut state);
             });

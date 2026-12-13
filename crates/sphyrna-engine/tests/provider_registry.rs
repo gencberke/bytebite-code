@@ -446,7 +446,7 @@ async fn unavailable_runtime_owner_is_retained_and_blocks_new_work() {
     engine.shutdown().await;
     drop(engine);
     let db = rusqlite::Connection::open(directory.path().join("history.sqlite3")).unwrap();
-    db.execute("INSERT INTO owned_runtimes (id,token,provider_instance) VALUES ('missing','token','missing-id')", []).unwrap();
+    db.execute("INSERT INTO owned_runtimes (id,token,provider_instance) VALUES ('missing','token','missing-id'),('other','other-token','alpha-id')", []).unwrap();
     drop(db);
     let engine = Engine::open_with_registry(
         workspace.path().into(),
@@ -463,7 +463,7 @@ async fn unavailable_runtime_owner_is_retained_and_blocks_new_work() {
     .await;
     assert!(engine.read_settings().is_ok());
     assert!(!start(&engine, "blocked").accepted);
-    assert!(alpha.reaped.lock().unwrap().is_empty());
+    assert_eq!(*alpha.reaped.lock().unwrap(), vec!["other-token"]);
     assert!(alpha.runs.lock().unwrap().is_empty());
     let db = rusqlite::Connection::open(directory.path().join("history.sqlite3")).unwrap();
     let owner: String = db
@@ -486,7 +486,7 @@ async fn unavailable_runtime_owner_is_retained_and_blocks_new_work() {
     );
     wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
     assert_eq!(*missing.reaped.lock().unwrap(), vec!["token"]);
-    assert!(alpha.reaped.lock().unwrap().is_empty());
+    assert_eq!(*alpha.reaped.lock().unwrap(), vec!["other-token"]);
     let receipt = start(&engine, "after-recovery");
     assert!(receipt.accepted, "{receipt:?}");
     settled(&engine, &receipt.session_id.unwrap(), 1).await;
