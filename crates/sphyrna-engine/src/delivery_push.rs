@@ -131,7 +131,7 @@ fn head_end(text: &str, limit: usize) -> usize {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    let reach = end.saturating_sub(LINE_BREAK_REACH);
+    let reach = text.ceil_char_boundary(end.saturating_sub(LINE_BREAK_REACH));
     text[reach..end].rfind('\n').map_or(end, |at| reach + at)
 }
 

@@ -604,3 +604,32 @@ async fn a_limit_before_the_conversation_is_confirmed_offers_no_resume() {
     assert!(latest(&engine, &session).limit.is_some());
     assert_eq!(limit(&engine, &session), None);
 }
+
+/// Each failure is distinct. Bound the peer so even a broken Cancel can only
+/// send one extra prompt, and wait past the last reset before counting.
+#[tokio::test]
+async fn consecutive_future_limits_can_be_cancelled_without_replaying_a_reset() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let base = now_ms();
+    for offset in [900., 1700.] {
+        f.peer.0.next.lock().unwrap().push(Outcome::Failed {
+            message: "You've hit your usage limit.".into(),
+            detail: None,
+            limit: Some(TurnLimit {
+                resets_at_ms: Some(base + offset),
+            }),
+        });
+    }
+    let (session, original) = f.session(&engine, "limit:350").await;
+    wait(|| turns(&engine, &session).len() >= 3 && limit(&engine, &session).is_some()).await;
+    let last = limit(&engine, &session).unwrap();
+    assert_ne!(last.turn_id, original);
+    assert_eq!(last.auto_resume_at_ms, Some(base + 1700.));
+    assert!(arm(&engine, "cancel third", &session, &last.turn_id, false).accepted);
+    wait(|| now_ms() > base + 1850.).await;
+    assert_eq!(f.peer.prompts(), 2);
+    assert_eq!(f.peer.inputs().len(), 3);
+    assert_eq!(limit(&engine, &session).unwrap().auto_resume_at_ms, None);
+}

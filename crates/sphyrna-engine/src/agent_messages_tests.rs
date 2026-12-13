@@ -140,6 +140,66 @@ async fn a_message_to_an_idle_session_starts_a_turn_with_its_sender_recorded() {
 }
 
 #[tokio::test]
+async fn a_message_to_a_stale_session_starts_without_compaction_and_replays() {
+    let (fixture, _store) = checked_fixture().await;
+    let (caller, token) = fixture.session("hold:caller").await;
+    let target = fixture.start(LARGE_CONTEXT);
+    fixture.settled(&target, 0).await;
+    {
+        let mut state = fixture.engine.0.lock_state().unwrap();
+        let session = state.sessions.get_mut(&target).unwrap();
+        let turn = session.detail.turns.last_mut().unwrap();
+        turn.settled_at_ms = turn.settled_at_ms.map(|settled| settled - 71.0 * 60_000.0);
+    }
+
+    let text = "Agent report to the idle target.";
+    let call = SendMessageCall {
+        request_id: Some("idle-message".into()),
+        ..send_call(&target, text, None)
+    };
+    let sent = fixture.send(&token, call.clone()).await.unwrap();
+    assert_eq!(sent.delivery, AgentDelivery::Started);
+    assert!(!sent.replayed);
+    let turn_id = sent.turn_id.as_deref().expect("the message's Turn");
+    let items = fixture.saved_items(&target);
+    let message = items
+        .iter()
+        .find(|item| item.id == sent.message_id)
+        .expect("the message is the Item the receipt names");
+    assert_eq!(
+        (
+            message.kind,
+            message.turn_id.as_str(),
+            message.text.as_str()
+        ),
+        (ItemKind::UserMessage, turn_id, text)
+    );
+    assert_eq!(message.sender_session_id.as_deref(), Some(caller.as_str()));
+
+    assert_eq!(
+        fixture.send(&token, call).await.unwrap(),
+        AgentSend {
+            replayed: true,
+            ..sent
+        }
+    );
+    fixture.settled(&target, 1).await;
+    assert!(fixture.queue(&target).entries.is_empty());
+    assert_eq!(
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["hold:caller", LARGE_CONTEXT, text]
+    );
+    fixture.script.release("hold:caller");
+}
+
+#[tokio::test]
 async fn a_message_to_a_working_session_steers_it_only_where_it_accepts_guidance() {
     let fixture = fixture();
     let (caller, token) = fixture.session("hold:caller").await;
@@ -812,5 +872,83 @@ async fn a_caller_without_recorded_modes_is_held_to_its_default_plan() {
         ),
         AgentErrorCode::PermissionEscalationDenied
     );
+    fixture.script.release("hold:caller");
+}
+
+#[tokio::test]
+async fn agent_messages_cannot_request_manual_compaction() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_, token) = fixture.session("hold:caller").await;
+    let target = fixture.start("target");
+    fixture.settled(&target, 0).await;
+    for mode in [None, Some(AgentSendMode::Queue)] {
+        let call = send_call(&target, "/compact", mode);
+        assert_eq!(
+            code(fixture.send(&token, call).await),
+            AgentErrorCode::InvalidRequest
+        );
+    }
+    let control = fixture.engine.read_session_control(&target).unwrap();
+    assert!(control.summary.queue.entries.is_empty());
+    assert_eq!(
+        fixture.engine.detail(&target).unwrap().session.turns.len(),
+        1
+    );
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 2);
+    fixture.script.release("hold:caller");
+}
+
+/// An older app could have saved this text as an agent message. Editing an
+/// existing queued message preserves its sender, giving the same stored state.
+#[tokio::test]
+async fn a_saved_agent_command_stays_held_until_edited() {
+    let (fixture, _store) = checked_fixture().await;
+    let (caller, token) = fixture.session("hold:caller").await;
+    let (target, _) = fixture.session("hold:target").await;
+    let sent = fixture
+        .send(
+            &token,
+            send_call(&target, "draft", Some(AgentSendMode::Queue)),
+        )
+        .await
+        .unwrap();
+    let edit = |text: &str| {
+        fixture.engine.dispatch(Command::EditQueuedMessage {
+            skills: None,
+            command_id: id(),
+            session_id: target.clone(),
+            message_id: sent.message_id.clone(),
+            text: text.into(),
+            attachment_ids: vec![],
+        })
+    };
+    assert!(edit("/compact").accepted);
+    fixture.script.release("hold:target");
+    fixture.settled(&target, 0).await;
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !fixture.queue(&target).paused && !fixture.queue(&target).entries.is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let held = fixture.queue(&target);
+    assert!(held.paused);
+    assert_eq!(held.entries[0].text, "/compact");
+    assert_eq!(held.entries[0].sender_session_id.as_ref(), Some(&caller));
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 2);
+    assert!(edit("Please describe compaction").accepted);
+    assert!(
+        fixture
+            .engine
+            .dispatch(Command::ResumeQueue {
+                command_id: id(),
+                session_id: target.clone()
+            })
+            .accepted
+    );
+    fixture.settled(&target, 1).await;
+    assert_eq!(fixture.script.prompts.lock().unwrap().len(), 3);
+    assert!(fixture.queue(&target).entries.is_empty());
     fixture.script.release("hold:caller");
 }

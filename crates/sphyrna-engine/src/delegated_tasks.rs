@@ -17,7 +17,7 @@
 //! reading a settled result through `task_status` first acknowledges it:
 //! the result leaves its entry, and an entry left empty leaves the queue.
 use super::history_store::AgentRecords;
-use super::provider_continuation::hold_reason;
+use super::provider_continuation::late_hold_reason;
 use super::{Engine, State, default_runtime_mode, history_canonical, id, now, subagents};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -1154,16 +1154,8 @@ impl Engine {
         };
         if state.holding_deliveries {
             summary.queue = sphyrna_queue::hold_waiting(&summary.queue, RESTART_HOLD);
-        } else if matches!(
-            latest.status,
-            TurnStatus::Stopping | TurnStatus::Interrupted | TurnStatus::Failed
-        ) {
-            let stopped_by_user = latest.status == TurnStatus::Stopping
-                || (latest.status == TurnStatus::Interrupted && latest.error.is_none());
-            summary.queue = sphyrna_queue::hold_waiting(
-                &summary.queue,
-                hold_reason(latest.status, stopped_by_user),
-            );
+        } else if let Some(reason) = late_hold_reason(latest, session.latest_stop_requested) {
+            summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
         }
         let kick = !summary.queue.paused && !latest.status.is_active();
         for task in tasks.iter_mut() {

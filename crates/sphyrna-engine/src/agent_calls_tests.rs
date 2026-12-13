@@ -50,6 +50,8 @@ const QUESTION: &str = "question:";
 /// How a delegated child's Request notice to its parent's agent begins; held
 /// as a `hold:` prompt is while `Script::hold_notices` is set.
 const NOTICE: &str = "Your delegated task ";
+/// A prompt that reports a context large enough for idle compaction.
+const LARGE_CONTEXT: &str = "large context";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DeliveryRace {
@@ -145,6 +147,10 @@ struct Peer(Arc<Script>, bool);
 impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
+    }
+
+    fn is_compaction(&self, text: &str, only_text: bool) -> bool {
+        only_text && text == "/compact"
     }
 
     fn runtime_reuse_key(&self, _: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
@@ -390,6 +396,22 @@ impl ProviderRuntime for Connection {
             .lock()
             .unwrap()
             .push((self.generation, request.text.clone()));
+        if request.compaction {
+            let _ = events.send(ProviderEvent::Compacted {
+                tokens_before: None,
+                tokens_after: Some(40_000),
+            });
+            return Ok(Some(Outcome::Completed.into()));
+        }
+        if request.text == LARGE_CONTEXT {
+            let _ = events.send(ProviderEvent::UsageUpdated {
+                usage: None,
+                context: Some(sphyrna_contracts::TurnContextUsage {
+                    used_tokens: 245_000,
+                    max_tokens: Some(1_000_000),
+                }),
+            });
+        }
         if matches!(
             race,
             Some(DeliveryRace::WakeAtWrite | DeliveryRace::PromptAtWrite)

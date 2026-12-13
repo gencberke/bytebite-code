@@ -11,6 +11,9 @@ pub(super) struct SessionState {
     pub detail: Session,
     pub next_turn: u64,
     pub next_item: u64,
+    /// Stop can race a successful terminal. Late background events on the same
+    /// runtime must still wait for Resume, until a new Turn replaces this one.
+    pub latest_stop_requested: bool,
     completed_assistant_position: Option<u32>,
     pub live_headers: HashMap<String, HistoryItem>,
     pub live_revisions: HashMap<String, LiveRevisions>,
@@ -109,6 +112,7 @@ impl SessionState {
             detail,
             next_turn: 0,
             next_item: 0,
+            latest_stop_requested: false,
             completed_assistant_position: None,
             live_headers: HashMap::new(),
             live_revisions: HashMap::new(),
@@ -134,7 +138,9 @@ impl SessionState {
             .is_none_or(|latest| latest.id != turn.id)
         {
             self.completed_assistant_position = None;
+            self.latest_stop_requested = false;
         }
+        self.latest_stop_requested |= turn.status == sphyrna_contracts::TurnStatus::Stopping;
         self.next_turn = self.next_turn.max(u64::from(turn.position) + 1);
         self.turns.clear();
         self.turns.insert(turn.id.clone(), 0);

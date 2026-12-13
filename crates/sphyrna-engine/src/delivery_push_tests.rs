@@ -1270,7 +1270,8 @@ async fn a_long_message_from_a_child_is_pushed_shortened() {
         .unwrap();
     fixture.received_all(&["hold:child"]).await;
     let child = fixture.script.token("hold:child");
-    let long = format!("start {} end", "x".repeat(6_000));
+    // The head's search for a line break starts inside `é` at byte 2,800.
+    let long = format!("start {}é{} end", "x".repeat(2_793), "x".repeat(3_200));
 
     fixture
         .send(&child, send_call(&parent, &long, None))
@@ -1280,6 +1281,7 @@ async fn a_long_message_from_a_child_is_pushed_shortened() {
     let pushed = &fixture.pushes()[0];
     assert!(pushed.len() < 4_700, "{}", pushed.len());
     assert!(pushed.contains("says:\nstart xxx"));
+    assert!(pushed.contains("xxxéxxx"));
     assert!(pushed.contains(&format!(
         "bytes left out. read_session with session_id {} shows all of it.]",
         task.session_id

@@ -1356,7 +1356,19 @@ async fn a_foreground_pty_command_does_not_create_a_task_or_a_followup() {
 /// later queues its continuation, rather than reading as a failed Turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_task_continuation_after_a_stop_holds_as_stopped_by_the_user() {
+    check_late_continuation(TurnStatus::Interrupted).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_background_exit_waits_for_resume_when_completion_wins_stop() {
+    check_late_continuation(TurnStatus::Completed).await;
+}
+
+async fn check_late_continuation(expected: TurnStatus) {
     let h = Harness::new("background-continuation");
+    if expected == TurnStatus::Completed {
+        h.gate("completion-wins-stop");
+    }
     h.start().await;
     let session_id = h.engine.snapshot().sessions[0].id.clone();
     h.wait(|_| {
@@ -1369,8 +1381,7 @@ async fn a_task_continuation_after_a_stop_holds_as_stopped_by_the_user() {
     })
     .await;
     h.stop();
-    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Interrupted)
-        .await;
+    h.wait(|s| s.sessions[0].turns[0].status == expected).await;
     h.gate("finish-background");
     h.wait(|_| {
         !h.engine
@@ -1390,6 +1401,19 @@ async fn a_task_continuation_after_a_stop_holds_as_stopped_by_the_user() {
         .queue;
     assert!(queue.paused);
     assert_eq!(queue.pause_reason.as_deref(), Some("Stopped by the user"));
+    assert_eq!(queue.entries.len(), 1);
+    assert_eq!(background_prompts(h.dir.path()).len(), 1);
+    h.gate("complete-user-turn");
+    let resumed = h.engine.dispatch(Command::ResumeQueue {
+        command_id: "release-held-task".into(),
+        session_id: session_id.clone(),
+    });
+    assert!(resumed.accepted, "{resumed:?}");
+    h.wait(|s| {
+        s.sessions[0].turns.len() == 2 && s.sessions[0].turns[1].status == TurnStatus::Completed
+    })
+    .await;
+    assert_eq!(background_prompts(h.dir.path()).len(), 2);
     h.engine.shutdown().await;
 }
 

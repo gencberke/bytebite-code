@@ -15,12 +15,22 @@ pub(super) fn notice(task: &BackgroundTask) -> String {
 /// Why waiting messages hold after a Turn that did not complete. The user's Stop
 /// reads as such whenever it settles, also for work that arrives after it; a
 /// failure or an interruption the user did not ask for asks for a look (GEN-285).
-pub(super) fn hold_reason(status: TurnStatus, stopped_by_user: bool) -> &'static str {
-    if stopped_by_user && matches!(status, TurnStatus::Stopping | TurnStatus::Interrupted) {
+pub(super) fn hold_reason(stopped_by_user: bool) -> &'static str {
+    if stopped_by_user {
         "Stopped by the user"
     } else {
         "The previous Turn did not complete normally"
     }
+}
+
+/// The provider may report completion even though Stop was already accepted.
+/// Keep the truthful outcome and the user's control over automatic follow-ups.
+pub(super) fn late_hold_reason(latest: &Turn, stop_requested: bool) -> Option<&'static str> {
+    let stopped = stop_requested
+        || latest.status == TurnStatus::Stopping
+        || (latest.status == TurnStatus::Interrupted && latest.error.is_none());
+    (stopped || matches!(latest.status, TurnStatus::Interrupted | TurnStatus::Failed))
+        .then(|| hold_reason(stopped))
 }
 
 pub(super) fn enqueue(
@@ -60,17 +70,8 @@ pub(super) fn enqueue(
         &mut entry,
     );
     summary.queue.entries.push(entry);
-    if matches!(
-        latest.status,
-        TurnStatus::Stopping | TurnStatus::Interrupted | TurnStatus::Failed
-    ) {
-        // An interruption the engine records itself (restart, lost runtime) carries an error.
-        let stopped_by_user = latest.status == TurnStatus::Stopping
-            || (latest.status == TurnStatus::Interrupted && latest.error.is_none());
-        summary.queue = sphyrna_queue::hold_waiting(
-            &summary.queue,
-            hold_reason(latest.status, stopped_by_user),
-        );
+    if let Some(reason) = late_hold_reason(latest, session.latest_stop_requested) {
+        summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
     }
     Some(EntityUpdate::SessionChanged { session: summary })
 }

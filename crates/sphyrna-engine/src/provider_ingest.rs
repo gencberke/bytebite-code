@@ -845,7 +845,7 @@ impl Engine {
                         let reason = if turn.limit.is_some() {
                             super::limit_recovery::HOLD_REASON
                         } else {
-                            super::provider_continuation::hold_reason(turn.status, stopped_by_user)
+                            super::provider_continuation::hold_reason(stopped_by_user)
                         };
                         summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
                     }

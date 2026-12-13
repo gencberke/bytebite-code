@@ -17,6 +17,7 @@ use super::agent_calls::{
 use super::agent_credentials::{AcceptedCredential, CallerScope, TokenHash};
 use super::agent_delegate::{Delegation, delegated_parts};
 use super::agent_session_start::{caller_request_id, provider_unavailable};
+use super::continuation::FollowUp;
 use super::delegated_tasks::{self, DelegatedTask};
 use super::delivery_push::from_child;
 use super::history_store::{AgentRecords, AgentRequestRecord};
@@ -145,6 +146,12 @@ impl Engine {
                 send.session_id = parent_of(&state, scope)?;
             }
             let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
+            // Only a user can request manual compaction. Reject before saving
+            // an entry: some providers interpret the literal text themselves.
+            let instance = &state.sessions[&send.session_id].summary.provider_instance;
+            if state.is_compaction(instance, &send.message, true) {
+                return Err(invalid("Only the user can request compaction."));
+            }
             if disposition != Disposition::Start {
                 return self.commit_message(&mut state, scope, &send, digest, disposition);
             }
@@ -571,7 +578,7 @@ impl Engine {
         }
         let mut receipt = command_receipt(&send.session_id);
         let mut changes = vec![];
-        let effect = self.send_message(
+        let effect = self.send_follow_up(
             state,
             &mut receipt,
             &mut changes,
@@ -579,6 +586,7 @@ impl Engine {
             send.message.clone(),
             None,
             vec![],
+            FollowUp::AgentMessage,
         );
         let Some(mut effect) = effect.filter(|_| receipt.accepted) else {
             let error = receipt.error.unwrap_or_default();

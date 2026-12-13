@@ -8,8 +8,10 @@ use std::path::PathBuf;
 
 /// What a follow-up Turn starts from.
 pub(super) enum FollowUp<'a> {
-    /// A message the user sent; refused while older queued messages wait.
-    Message,
+    /// A message the user sent, which can trigger on-return compaction.
+    UserMessage,
+    /// An agent's message starting its own Turn.
+    AgentMessage,
     /// The continuation of a limited Turn, which starts ahead of held messages.
     LimitContinuation {
         retry: Option<&'a sphyrna_contracts::QueuedMessage>,
@@ -85,7 +87,7 @@ impl Engine {
             text,
             attachments,
             skills,
-            FollowUp::Message,
+            FollowUp::UserMessage,
         )
     }
 
@@ -128,7 +130,9 @@ impl Engine {
             receipt.error = Some(message);
             return None;
         }
-        if matches!(kind, FollowUp::Message) && !session.summary.queue.entries.is_empty() {
+        if matches!(kind, FollowUp::UserMessage | FollowUp::AgentMessage)
+            && !session.summary.queue.entries.is_empty()
+        {
             receipt.error =
                 Some("Resume or remove queued messages before sending another message".into());
             return None;
@@ -198,7 +202,7 @@ impl Engine {
         let only_text = attachments.is_none() && skills.is_empty();
         // When you return: a stale Session over the floor compacts first and
         // the message waits behind it (GEN-73).
-        let compact_first = matches!(kind, FollowUp::Message)
+        let compact_first = matches!(kind, FollowUp::UserMessage)
             && state.compacts_before_message(&session_id, session, &text, only_text, timestamp);
         let waiting = compact_first.then(|| {
             let catalog = state
@@ -227,7 +231,7 @@ impl Engine {
         // provider prompt may include the result text, the opening must not.
         let retry = match kind {
             FollowUp::LimitContinuation { retry } => retry,
-            FollowUp::Message => None,
+            FollowUp::UserMessage | FollowUp::AgentMessage => None,
         };
         let started = self.start_turn(
             state,

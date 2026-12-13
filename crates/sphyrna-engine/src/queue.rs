@@ -358,7 +358,19 @@ impl Engine {
             let Some(owner) = state.providers.adapter(&session.detail.provider_instance) else {
                 return;
             };
-            let unavailable = if entry
+            // Older stores may contain an agent message that would be
+            // interpreted as a command. Keep it recoverable without starting it.
+            let unavailable = if entry.sender_session_id.is_some()
+                && owner.is_compaction(
+                    &entry.text,
+                    entry.attachments.as_ref().is_none_or(Vec::is_empty)
+                        && entry.skills.as_ref().is_none_or(Vec::is_empty),
+                ) {
+                Some(
+                    "Only the user can request compaction. Edit or remove the queued message."
+                        .into(),
+                )
+            } else if entry
                 .attachments
                 .as_ref()
                 .is_some_and(|inputs| !inputs.is_empty())

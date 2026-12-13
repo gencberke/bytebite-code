@@ -911,6 +911,19 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         thread_state.active=true;journal(&dir,"turn-started",json!({"cwd":thread_state.workspace,"model":p["model"]}));
+                        // A separate Session addresses the working recipient twice with one
+                        // receipt. Only this exact prompt can initiate the bounded pair.
+                        if scenario == "agent-sender" && p["input"][0]["text"] == "Plan the migration" {
+                            let server = agent_servers.iter().find(|(owner, _)| owner == thread).map(|(_, server)| server.clone()).unwrap_or_default();
+                            let arguments: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("message.json")).unwrap()).unwrap();
+                            for _ in 0..2 {
+                                let reply = agent_endpoint::call(&server, "send_message", arguments.clone());
+                                journal(&dir, "message-call", json!({"reply":reply}));
+                            }
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            thread_state.active=false;
+                            continue;
+                        }
                         // GEN-69: a thread's first Turn delegates through the app's
                         // endpoint with the arguments in `delegate.json`, as Codex
                         // calls an approved server's tool; every later prompt, such
@@ -1339,7 +1352,8 @@ async fn main() {
                             if thread_state.answered.is_some() {
                                 FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;
                             }
-                            let status=if thread_state.interrupted {"interrupted"} else {"completed"};
+                            // The provider may complete after Stop reached it but before cancellation took effect.
+                            let status=if thread_state.interrupted && !dir.join("completion-wins-stop").exists() {"interrupted"} else {"completed"};
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":status,"error":null,"items":[]}})).await;
                             thread_state.active=false;
                             journal(&dir,"terminal",json!(status));
@@ -1698,7 +1712,7 @@ async fn main() {
                         }
                         continue;
                     }
-                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"usage-limit"|"usage-limit-no-reset"|"usage-limit-superseded"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
+                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"agent-sender"|"usage-limit"|"usage-limit-no-reset"|"usage-limit-superseded"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                     if requires_approval && !thread_state.approval_sent {
                         if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,"inProgress")})).await;}
                         let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});

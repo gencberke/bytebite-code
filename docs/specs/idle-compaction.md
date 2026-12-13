@@ -108,7 +108,9 @@ the queue is empty and not held, and the Session is stale. Stale means its
 latest Turn settled at least 70 minutes ago (T3 Code's fallback), on every
 provider: Claude's cache lifetime is not read yet (Probe C2), and Codex and
 Antigravity report none (open question 1, built on the lead's choice). All of
-it is decided from in-memory state at Send, under the engine lock.
+it is decided from in-memory state at the user's Send, under the engine lock.
+An agent's `send_message` follows the ordinary message delivery rules, even
+when its target is eligible for on-return compaction.
 
 **Before the cache expires** also needs a known cache expiry in the future
 (Claude Code only); a request served wholly from cache reports no lifetime and
@@ -207,7 +209,7 @@ the provider still works.
 | --- | --- | --- |
 | CP1 | Manual compaction per provider | Scripted Codex (`thread/compact/start`, the native Turn, `contextCompaction` start and completion, a failure without completion), scripted Claude (the `system/status` and `compact_boundary` frames, pre and post tokens) and scripted Antigravity (`end_turn` with no text; a reply with text): the Item's states and tokens. |
 | CP2 | Queue, steer and Stop | Engine on a real store: a message during compaction queues; steering is refused, a queued message's Steer too, and the compaction runs on; the waiting messages start in order once it completes; Stop holds the queue; failure holds it with its reason; a limit sets no Session limit. |
-| CP3 | When you return | Engine: a stale Session over the floor places a compaction Turn and queues the message in one transaction; a held queue, a staged fork return (with fork), a pending Request, a running task, a delegated child, the setting Never and a `/compact` message each prevent it; below the floor or fresh nothing happens. |
+| CP3 | When you return | Engine: a user's message to a stale Session over the floor places a compaction Turn and queues the message in one transaction. `send_message` in `auto` mode starts its own Turn on the same idle target. A repeated request returns the message's original receipt and starts no provider work. A held queue, a staged fork return (with fork), a pending Request, a running task, a delegated child, the setting Never and a `/compact` message each prevent on-return compaction. A fresh Session or one below the floor skips it. |
 | CP4 | Before the cache expires | Engine with a controlled clock: a completed Turn sets a timer two minutes before expiry; a new Turn, the setting and archive drop it; a due timer racing a Send starts once; restart drops it; one compaction per completed Turn. |
 | CP5 | Silence | Engine and app source tests: an automatic compaction changes no unread mark, preview, last activity or working state; a failed one does. |
 | CP6 | Native flow | Scripted Claude in the assembled app (`pnpm test:native --built --ui-parity --case compaction`, `tests/native/idle-compaction.mjs`): the setting's row and both choices; `/compact` from the slash menu, its notice running and completed; a message to a stale Session waits in the queue tray (no Steer offered, the sidebar row not working) while the compaction notice runs and completes, then follows. Light and dark pairs. Passed 2026-12-08 with the earlier Send now pass; not rerun since its removal. |
@@ -217,8 +219,10 @@ the provider still works.
 
 Engine cases are in `crates/sphyrna-engine/src/compaction_tests.rs` (in the
 crate, since a stale Session is made by moving its latest Turn's settle time
-back in live state); scripted adapter cases are beside each adapter's existing
-suites (`work_modes.rs` for Codex, `process.rs` for Claude and Antigravity);
+back in live state). The agent's send and receipt replay are exercised in
+`crates/sphyrna-engine/src/agent_messages_tests.rs`. Scripted adapter cases are
+beside each adapter's existing suites (`work_modes.rs` for Codex, `process.rs`
+for Claude and Antigravity);
 the app's mapping in `apps/desktop/tests/compaction.test.tsx`,
 `queue-tray.test.tsx` and `tests/app/session-notifications.test.mjs`. CP6 is
 the native case `compaction` of the UI parity runner. The 200,000-token floor
