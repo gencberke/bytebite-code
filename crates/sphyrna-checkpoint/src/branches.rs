@@ -308,7 +308,7 @@ mod local {
             command,
             args,
             None,
-            OUTPUT_BYTES,
+            git_read::OutputLimit::Strict(OUTPUT_BYTES),
             Instant::now() + PROBE_LIMIT,
             PROBE_LIMIT,
             || Ok(()),

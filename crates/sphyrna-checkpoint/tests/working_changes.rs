@@ -835,3 +835,34 @@ fn a_copied_worktree_marker_is_refused_before_its_common_directory_is_read() {
     assert_eq!(marks.ignored, None);
     assert!(marks.deleted.is_empty());
 }
+
+#[test]
+fn oversized_status_keeps_complete_rows_and_marks_the_list_partial() {
+    let temp = repo();
+    let root = temp.path();
+    let folder = "scope".repeat(35);
+    let nested = root
+        .join(&folder)
+        .join("d".repeat(175))
+        .join("x".repeat(175));
+    fs::create_dir_all(&nested).unwrap();
+    for i in 0..2100 {
+        fs::write(nested.join(format!("file-{i:04}")), "added\n").unwrap();
+    }
+    let status = git(root, &["status", "--porcelain=v2", "-z", "-uall"]);
+    assert!(status.len() > 1024 * 1024);
+    let WorkspaceChangesData::Ready { files, truncated } =
+        read_workspace_changes(&root.join(&folder)).unwrap()
+    else {
+        panic!("Expected a partial Changes list");
+    };
+    assert!(truncated);
+    assert_eq!(files.len(), 200);
+    for (i, file) in files.iter().enumerate() {
+        assert!(file.path.ends_with(&format!("/file-{i:04}")));
+        assert!(!file.path.starts_with(&folder));
+        assert_eq!(file.layer, Layer::Untracked);
+        assert_eq!(file.additions, 1);
+        assert!(file.patch.as_ref().unwrap().ends_with("+added\n"));
+    }
+}

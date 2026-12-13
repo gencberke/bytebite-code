@@ -13,6 +13,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) enum OutputLimit {
+    Strict(usize),
+    // Drain the rest under the command deadline so we still see Git's
+    // real exit status and any late diagnostic.
+    Prefix(usize),
+}
+
 pub(crate) struct ReadOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
@@ -125,7 +132,7 @@ pub(crate) fn execute_controlled(
         command,
         args,
         input,
-        limit,
+        OutputLimit::Strict(limit),
         deadline,
         Duration::from_secs(5),
         check,
@@ -137,7 +144,7 @@ pub(crate) fn execute_within(
     mut command: Command,
     args: &[&str],
     input: Option<Vec<u8>>,
-    limit: usize,
+    limit: OutputLimit,
     deadline: Instant,
     command_limit: Duration,
     check: impl Fn() -> Result<()>,
@@ -169,7 +176,11 @@ pub(crate) fn execute_within(
     let exceeded = Arc::new(AtomicBool::new(false));
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let output_limit = exceeded.clone();
+    let (limit, output_limit) = match limit {
+        OutputLimit::Strict(bytes) => (bytes, exceeded.clone()),
+        OutputLimit::Prefix(bytes) => (bytes, Arc::new(AtomicBool::new(false))),
+    };
+    let stdout_exceeded = output_limit.clone();
     let error_limit = exceeded.clone();
     let output = thread::spawn(move || drain(stdout, limit, output_limit));
     let errors = thread::spawn(move || drain(stderr, 32 * 1024, error_limit));
@@ -243,7 +254,7 @@ pub(crate) fn execute_within(
         status,
         stdout,
         stderr,
-        limited: exceeded.load(Ordering::Acquire),
+        limited: exceeded.load(Ordering::Acquire) || stdout_exceeded.load(Ordering::Acquire),
     })
 }
 
@@ -253,6 +264,10 @@ pub(crate) fn checked(output: ReadOutput) -> Result<Vec<u8>> {
             "Git preview output limit exceeded".into(),
         ));
     }
+    checked_prefix(output).map(|(bytes, _)| bytes)
+}
+
+pub(crate) fn checked_prefix(output: ReadOutput) -> Result<(Vec<u8>, bool)> {
     if !output.status.success() || !output.stderr.is_empty() {
         return Err(CheckpointError::Incomplete(format!(
             "Git preview failed: {}",
@@ -262,7 +277,7 @@ pub(crate) fn checked(output: ReadOutput) -> Result<Vec<u8>> {
                 .unwrap_or("command failed")
         )));
     }
-    Ok(output.stdout)
+    Ok((output.stdout, output.limited))
 }
 
 #[cfg(test)]
@@ -283,6 +298,29 @@ mod tests {
         assert!(result.limited);
         assert_eq!(result.stdout.len(), 1);
         assert!(checked(result).is_err());
+    }
+
+    #[test]
+    fn prefix_retention_still_observes_late_git_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = File::open(temp.path()).unwrap();
+        for command in [
+            "alias.emit=!printf abcdef; exit 1",
+            "alias.emit=!printf abcdef; echo warning >&2",
+        ] {
+            let output = execute_within(
+                read_command(&directory),
+                &["-c", command, "emit"],
+                None,
+                OutputLimit::Prefix(3),
+                Instant::now() + Duration::from_secs(2),
+                Duration::from_secs(2),
+                || Ok(()),
+            )
+            .unwrap();
+            assert_eq!(output.stdout, b"abc");
+            assert!(checked_prefix(output).is_err());
+        }
     }
 
     #[test]

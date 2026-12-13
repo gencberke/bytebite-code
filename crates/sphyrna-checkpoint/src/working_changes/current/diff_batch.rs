@@ -62,6 +62,7 @@ pub(super) fn read_batch(
     root: &File,
     entries: &mut [Entry],
     include_patch: bool,
+    remaining: usize,
     deadline: Instant,
     #[cfg(test)] test_root: &Path,
 ) -> Result<Option<usize>> {
@@ -94,6 +95,11 @@ pub(super) fn read_batch(
     let Some(patches) = batch_patches(&data, entries) else {
         return Ok(None);
     };
+    // A batch can still fit near the aggregate cap. If it does not, use
+    // the single-file path to apply the remaining budget in display order.
+    if patches.iter().map(|patch| patch.body.len()).sum::<usize>() > remaining {
+        return Ok(None);
+    }
     let mut bytes = 0;
     for (entry, fragment) in entries.iter_mut().zip(patches) {
         if fragment.stats.len() + 2 + fragment.body.len() > PATCH_BYTES {

@@ -82,6 +82,24 @@ impl ReadContext<'_> {
         git_read::execute(self.command(), args, input, limit, deadline)
     }
 
+    pub(crate) fn status_prefix(
+        &self,
+        args: &[&str],
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<(Vec<u8>, bool)> {
+        let output = git_read::execute_within(
+            self.command(),
+            args,
+            None,
+            git_read::OutputLimit::Prefix(limit),
+            deadline,
+            std::time::Duration::from_secs(5),
+            || Ok(()),
+        )?;
+        git_read::checked_prefix(output)
+    }
+
     fn command(&self) -> std::process::Command {
         let mut command = git_read::read_command(self.root);
         command

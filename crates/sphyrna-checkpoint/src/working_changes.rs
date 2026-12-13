@@ -225,29 +225,53 @@ mod current {
         Ok((result, truncated))
     }
     fn git_directories(root: &File, deadline: Instant) -> Result<Vec<(PathBuf, u64, u64)>> {
+        let discover =
+            |args: &[&str]| git_read::checked(git_read::discover(root, args, META, deadline)?);
+        let directory = |value: &[u8]| {
+            let path = PathBuf::from(text(value)?)
+                .canonicalize()
+                .map_err(|_| invalid("Git directory is unavailable"))?;
+            let metadata =
+                std::fs::metadata(&path).map_err(|_| invalid("Git directory is unavailable"))?;
+            Ok((path, metadata.dev(), metadata.ino()))
+        };
+        let paths = discover(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--absolute-git-dir",
+            "--git-common-dir",
+        ])?;
+        let mut lines = paths.split(|byte| *byte == b'\n');
+        if let (Some(git), Some(common), Some([]), None) =
+            (lines.next(), lines.next(), lines.next(), lines.next())
+        {
+            return Ok(vec![directory(git)?, directory(common)?]);
+        }
+        // A newline inside either directory makes the combined output ambiguous.
         ["--absolute-git-dir", "--git-common-dir"]
             .into_iter()
             .map(|arg| {
-                let value = git_read::checked(git_read::discover(
-                    root,
-                    &["rev-parse", "--path-format=absolute", arg],
-                    META,
-                    deadline,
-                )?)?;
-                let path = PathBuf::from(text(value.strip_suffix(b"\n").unwrap_or(&value))?)
-                    .canonicalize()
-                    .map_err(|_| invalid("Git directory is unavailable"))?;
-                let metadata = std::fs::metadata(&path)
-                    .map_err(|_| invalid("Git directory is unavailable"))?;
-                Ok((path, metadata.dev(), metadata.ino()))
+                let value = discover(&["rev-parse", "--path-format=absolute", arg])?;
+                directory(value.strip_suffix(b"\n").unwrap_or(&value))
             })
             .collect()
     }
-    fn status(git: &ReadContext, scope: &str, deadline: Instant) -> Result<Vec<u8>> {
+    fn status(git: &ReadContext, scope: &str, deadline: Instant) -> Result<(Vec<u8>, bool)> {
         let mut args = STATUS.to_vec();
         args.push(scope);
-        git_read::checked(git.run(&args, None, META, deadline)?)
+        git.status_prefix(&args, META, deadline)
     }
+
+    fn complete_records(bytes: &[u8], truncated: bool) -> Result<&[u8]> {
+        if bytes.is_empty() || bytes.ends_with(&[0]) {
+            return Ok(bytes);
+        }
+        if truncated && let Some(end) = bytes.iter().rposition(|byte| *byte == 0) {
+            return Ok(&bytes[..=end]);
+        }
+        Err(invalid("Incomplete Git status record"))
+    }
+
     pub(crate) fn directory_git_marks(
         root: &File,
         workspace: &Path,
@@ -780,7 +804,8 @@ mod current {
             }
         };
         let before = status(&git, scope_text, deadline)?;
-        let (mut entries, truncated) = status_entries(&before, scope)?;
+        let (mut entries, omitted) = status_entries(complete_records(&before.0, before.1)?, scope)?;
+        let truncated = before.1 || omitted;
         entries.sort_by(|left, right| left.file.path.cmp(&right.file.path));
         let sizes = sizes(&git, &entries, deadline)?;
         let mut total = 0;
@@ -791,7 +816,7 @@ mod current {
             if start >= batch_end {
                 let batch_length = entries[start..]
                     .iter()
-                    .take(DIFF_BATCH.min(remaining / PATCH_BYTES))
+                    .take(if remaining == 0 { 0 } else { DIFF_BATCH })
                     .take_while(|entry| batchable(entry, &entries[start].file.layer, &sizes))
                     .count();
                 batch_end = start + batch_length;
@@ -801,6 +826,7 @@ mod current {
                         &root_fd,
                         &mut entries[start..batch_end],
                         include_patch,
+                        remaining,
                         deadline,
                         #[cfg(test)]
                         &root,
@@ -899,7 +925,7 @@ mod current {
                 != (selected_after.dev(), selected_after.ino())
             || selected_workspace.canonicalize().ok().as_ref() != Some(&workspace)
             || git_directories(&root_fd, deadline)? != git_identity
-            || status(&git, scope_text, deadline)? != before
+            || (!before.0.is_empty() && status(&git, scope_text, deadline)? != before)
         {
             return Err(changed());
         }
