@@ -1,6 +1,6 @@
 # Product
 
-ByteBite Code (repository name Sphyrna) is a personal desktop app for directing coding agents, intended for its owner and at most a few friends. Each user runs their own local app with their own provider subscriptions.
+ByteBite Code (repository name Sphyrna) is a personal desktop app for directing coding agents, intended for its owner and at most a few friends. Each user runs their own local app with their own provider subscriptions. It runs on macOS today; Windows is a separate planned phase and Linux may follow ([D-83](decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase)).
 
 It combines three references:
 

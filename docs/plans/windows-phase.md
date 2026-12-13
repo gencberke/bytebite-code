@@ -1,0 +1,454 @@
+# Windows phase
+
+Status: draft. Not started and not scheduled: the owner sets when it starts
+([D-83](../decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase)).
+Written 2026-12-13 from `main` `9d7bbbbb` on a Windows 11 machine. Everything
+under "proposed" is a recommendation, not a decision. No Linear milestone
+exists yet; [GEN-37](https://linear.app/gencberke/issue/GEN-37) covers only the
+runtime part.
+
+This is a phase plan, larger than a package plan: it holds the rules for
+maintaining several platforms, the slices, the probes and the owner decisions.
+Each slice becomes a package issue, and a risky slice gets its own plan.
+
+## Goal and user outcome
+
+A person installs ByteBite Code on Windows from one installer and does the same
+daily work as on macOS: start a Session, watch a Turn, answer Requests, stop,
+quit and find the history after a restart. Each capability works on Windows or
+says it is unavailable there. From then on the same codebase serves both
+platforms, and a change made on one does not silently break the other.
+
+Done when:
+
+- (a) An installed Windows build passes the Windows acceptance list with Codex
+  and Claude Code, on evidence recorded for that build.
+- (b) One tag yields a macOS package and a Windows package from the same commit.
+- (c) The platform rules below are in their permanent homes and checks enforce
+  the mechanical ones.
+- (d) The platform table states each capability's Windows state and matches
+  the app.
+
+**Scope:** Windows 11 on x64, the four providers (each works or is reported
+unavailable), packaging, the checks and rules that keep macOS and Windows
+together.
+**Not in scope:** Linux (kept possible, not built), Windows on ARM, the
+Microsoft Store, an in-app updater (a [product](../product.md) non-goal),
+providers hosted in WSL, any change to macOS behavior.
+
+**Completion owner:** unassigned until the phase starts. **Dependencies:** none
+on M3. [Stabilization](../roadmap.md#stabilization-before-m3) keeps its order
+and its claim on `main`; see [Working on two machines](#working-on-two-machines).
+**Path owners:** none until the phase starts; each slice then names its seam
+files. **Checks:** each slice selects by impact under [testing](../testing.md):
+`pnpm check --quick` on both platforms for shared code, the Windows engine
+suites for seams 1 to 11, native cases for visible or lifecycle changes. This
+draft grants no test budget, live run or push.
+
+## Where the code stands
+
+Read from source at `9d7bbbbb`. No workspace crate was compiled on Windows
+(see [Measured on Windows](#measured-on-windows)), so "does not compile" below
+is read from the gates, not reported by a compiler.
+
+| Part | On Windows today | Evidence |
+| --- | --- | --- |
+| UI | Modifier keys and font fallbacks already branch by platform. The window frame assumes macOS traffic lights. 15 places in 11 files split or join paths on `/`. Rendering was never tried in WebView2. | `src/lib/platform-keys.ts`, `components/app-shell/window-controls-inset.tsx`, `tauri.conf.json` |
+| Contracts | Platform-neutral. | `sphyrna-contracts` |
+| Tauri host | Written to compile elsewhere, with stubs: links and editor links return "supported on macOS", notifications are `Unavailable`, keep awake is a no-op. No `icons/icon.ico`, no `windows_subsystem`, no single-instance guard. Data lives under `app_local_data_dir`. | `external_link.rs`, `editor.rs`, `notifications.rs`, `keep_awake.rs`, `main.rs` |
+| Owned provider processes | Every spawn returns "supported only on macOS". The macOS implementation is a private launchd job, a kernel coalition, Unix sockets and a launcher binary. | `sphyrna-runtime/src/lib.rs` (`mod mac`, `mod unsupported`) |
+| Provider executables | Searches `HOME`, `/opt/homebrew/bin`, `/usr/local/bin` for a name without extension. Install and update detection knows brew, mise, npm and pnpm by POSIX paths. | `executable_search.rs`, `provider_installation.rs` |
+| Workspace and Git | Turn Changes, Session worktrees, branch switching, workspace Changes and the Files browser are compiled out or return `Unsupported`. | `sphyrna-checkpoint/src/lib.rs` |
+| Engine | Uses unix-only checkpoint items without a gate, so it does not compile. | `sphyrna-engine/src/lib.rs` (`turn_checkpoint_store`), `turn_changes.rs`, `session_worktrees.rs` |
+| History store | The ownership lock returns "not supported on this platform", so history does not open. | `sphyrna-engine/src/history_store.rs` (`lock_owner`) |
+| Agent endpoint | Transport is portable (HTTP on `127.0.0.1`). The check of which process holds a connection is macOS-only. | `sphyrna-agent-endpoint`, `sphyrna-runtime/src/connection_owner.rs` |
+| Scripts | PATH joined with `:`, `pnpm` spawned without a shell, executable names without `.exe`, `TMPDIR`. `pnpm package` throws off macOS. The agent guard hook line is POSIX shell, so the guard is silently off. No `win32` branch anywhere. | `scripts/*.mjs`, `.claude/settings.json` |
+| Tests | About half of the Rust integration test files are gated to macOS or Unix; scripted peers and many tests use `/bin/sh`, `/bin/sleep`, `python3`, `ps`. About half of the native cases call macOS tools (Swift helpers, `pbcopy`, `pmset`, `launchctl`). | `crates/*/tests`, `tests/native` |
+
+### Measured on Windows
+
+Windows 11 Pro 26300, Git 2.53.0.windows.3, Node 24.15, WebView2 159.
+
+- `cargo check --workspace` stops in `windows-sys` (no `dlltool.exe`) and
+  `libsqlite3-sys` (no `gcc.exe`) before any workspace crate: the machine has
+  the GNU Rust host and no MSVC Build Tools. Tauri supports only the MSVC
+  target ([prerequisites](https://v2.tauri.app/start/prerequisites/)).
+- `tauri-build` 2.7.4 falls back to `icons/icon.ico`; the repo has none.
+  `titleBarStyle` is documented as macOS-only in `tauri-utils`.
+- Git for Windows honors the hardening strings as written:
+  `core.hooksPath=/dev/null` disabled a hook that ran in the control;
+  `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM=/dev/null` left only the
+  repository config; `core.excludesfile` and `core.attributesfile=/dev/null`
+  and `GIT_CEILING_DIRECTORIES=/` were accepted.
+- Claude Code 2.1.346 from npm is `%APPDATA%\npm\claude.cmd`, a batch shim that
+  runs `node_modules\@anthropic-ai\claude-code\bin\claude.exe`. Beside it sits
+  an extensionless `claude` shell script, which today's search would pick and
+  Windows cannot execute. `HOME` is unset; `.codex` and `.claude` are under
+  `%USERPROFILE%`.
+- The checkout has CRLF line endings (`core.autocrlf=true`, no
+  `.gitattributes`). Developer Mode is off, so creating a symlink needs
+  elevation.
+- `@wdio/tauri-service` 1.5.1 lists Windows with the `embedded` driver the
+  native runner already uses. Not run.
+
+Vendor documentation states native Windows support for
+[Codex](https://developers.openai.com/codex/windows) and
+[Claude Code](https://code.claude.com/docs/en/setup). Antigravity and OpenCode
+on Windows are not verified.
+
+## Maintaining several platforms
+
+Proposed. The question is not how to port once but how two platforms, and
+probably Linux later, stay working while most development happens on a Mac.
+The terms below enter the glossary when the owner accepts them.
+
+### One codebase, one version
+
+One repository, one `main`, one version and one tag. A platform package is a
+build output of a commit; it is never a branch, a fork or a second source
+tree. [Long-lived side branches](../working-agreement.md#git) stay ruled out:
+`main` moves too fast for a platform branch to survive.
+
+### Support levels
+
+| Level | Meaning | Proposed |
+| --- | --- | --- |
+| Daily | The owner works on it. Full checks, including native acceptance. A defect blocks a release. | macOS |
+| Supported | Compiles and passes the deterministic checks on every integration. Has an acceptance list that runs per release candidate. Its package ships. | Windows, at the end of this phase |
+| Kept possible | Not built and not checked. Shared code must not make it harder. | Linux |
+
+The owner moves a platform between levels. Evidence never transfers between
+platforms, as it never transfers between builds.
+
+### Platform seams
+
+A platform seam is a named place where behavior differs by operating system.
+The rule: conditional compilation, `std::os::*`, `libc`, operating system
+APIs and absolute system paths appear only inside a seam. Everything else is
+platform-neutral.
+
+Each seam has one interface that states behavior and guarantees in terms no
+platform owns ("every descendant is owned", not "coalition" or "Job Object"),
+one file per platform (`macos.rs`, `windows.rs`, later `linux.rs`; `unix.rs`
+where two share code) and a typed "unavailable" result where a platform has no
+implementation. Platform crates are target-specific dependencies; `libc`
+moves under `cfg(unix)`.
+
+| # | Seam | Today | Windows, proposed mechanism |
+| --- | --- | --- | --- |
+| 1 | Owned process tree: spawn, identity, members, stop, crash cleanup, launch gate | `sphyrna-runtime` `mod mac` | A Job Object per runtime; see [slice W2](#w2-owned-provider-processes) |
+| 2 | Process usage | `process_usage.rs` | Job accounting, process times and memory counters |
+| 3 | Connection owner | `connection_owner.rs` | The TCP table's owning process, accepted when it is a member of the runtime's job |
+| 4 | Provider executable and PATH | `executable_search.rs`, `shell_path.rs` | `PATHEXT`-aware search; a shim resolves to its real executable; no login-shell PATH needed |
+| 5 | Provider install and update detection | `provider_installation.rs` | npm and native installers first; others report "update manually" |
+| 6 | Starting helper processes (Git, editors, openers) | `Command::new` in 22 source files, test modules included | One constructor that hides console windows and never goes through `cmd.exe` |
+| 7 | Store ownership lock | `history_store.rs` | An exclusive byte-range lock on a handle children do not inherit |
+| 8 | Pinned workspace access: no-follow opens, folder identity | checkpoint, `cfg(unix)` modules | Open handles that pin a folder, file identity from the volume; see [W4](#w4-workspace-and-git) |
+| 9 | Git invocation | `git_process.rs`, `git_read.rs`, `read_context.rs` | Same hardening strings (measured); working directory, line endings and tree stop differ |
+| 10 | Path spelling and display | `path_spelling.rs`, contracts, UI | Case-insensitive resolution; no `\\?\` prefix leaves the engine; workspace-relative paths use `/` |
+| 11 | Private files | `local_errors.rs`, `provider_profiles.rs`, `session_title.rs` | The profile's own access control; no mode bits |
+| 12 | Open a link or an editor | `external_link.rs`, `editor.rs` | Shell open; the editors' real executables |
+| 13 | Notifications and badge | `notifications.rs` (`NotificationSink`) | Toasts from an installed build, with activation; taskbar overlay |
+| 14 | Keep awake | `keep_awake.rs` | A power request |
+| 15 | Window: frame, material, close and quit, single instance | `window_appearance.rs`, `window_close.rs`, `tauri.conf.json` | Owner decisions; see [W5](#w5-host-and-appearance) |
+| 16 | Package and its contract | `scripts/package.mjs` | An installer and a Windows file allowlist |
+| 17 | Test drivers: quit, window visibility, clipboard, liveness, a child that refuses to stop | `tests/native`, `sphyrna-provider-test-support` | One driver interface per action |
+
+Seam 1 already has this shape: `mod mac` and `mod unsupported` expose the same
+`Job` methods. Windows work is therefore mostly additive. Where a seam must
+first be cut out of shared code, that cut is a separate commit that changes no
+macOS behavior and is verified on macOS before it lands.
+
+### Honest capabilities
+
+A capability a platform lacks is reported through the contracts as unavailable
+with a reason, and the UI presents it as it presents a provider that lacks a
+capability. `WorkspaceChangesData::Unavailable` is the existing pattern.
+Error strings such as "currently supported on macOS" are replaced by it.
+
+### The platform table
+
+One table of capability by platform: works, limited (how), unavailable (why)
+or unverified. It becomes `docs/platforms.md` when slice W0 starts and is the
+only home of that fact. Release notes quote its changes.
+
+### Checks that keep it true
+
+| When | Check | Cost |
+| --- | --- | --- |
+| Before a commit, on any machine | Seam confinement: an extension of `pnpm check:rust-boundaries` that rejects platform conditionals outside the seam list. A lint that rejects POSIX tools in tests outside seam tests. | Seconds |
+| Before a commit, on the Mac | Compile and lint the engine crates for the Windows target. Feasibility is probe P5. | Minutes, if feasible |
+| On integration | A Windows job in GitHub Actions: compile, clippy, engine suites with scripted peers, UI tests. Latest push only. Both platforms on a tag. | Runner minutes; the repository is private, see decision 8 |
+| Per release candidate, on each platform | The deterministic native cases and the acceptance list against the installed build. | A person or an agent at that machine |
+
+A red Windows job does not stop macOS work. It blocks a release tag and
+further changes to the seam that broke. The session that broke it fixes it
+when still active; otherwise it is filed.
+
+### Done, with two platforms
+
+- A platform-neutral change is done as today, plus a green Windows job.
+- A change inside a seam, or a new seam, implements every Daily and Supported
+  platform, or the platform table says unavailable or limited with a reason
+  and an issue.
+- Visible work is compared in each platform's webview before a release:
+  WebKit on macOS, WebView2 on Windows.
+- New behavior tests are platform-neutral: scripted peers sleep and spawn
+  children in Rust. Tests of one platform's mechanism sit with its seam.
+
+### What each later change pays
+
+| Kind of change | Extra cost |
+| --- | --- |
+| Platform-neutral engine or UI work | None beyond runner time |
+| Seam change | One implementation per Daily or Supported platform |
+| Visible change | One more comparison per platform at the release candidate |
+| Release | One acceptance list and one package per platform |
+| Toolchain or Tauri upgrade | Verified on each platform |
+
+### Releases
+
+`pnpm package` builds and verifies the package contract on the platform it
+runs on. A release is one tag, each platform's verified package, a
+`SHA256SUMS` file and the platform table's changes, attached to one GitHub
+Release on the owner's word. Signing identities stay on the owner's machines;
+the runners check and do not publish. While Windows is Supported and not
+Daily, a version may ship for macOS alone, with Windows marked "not released
+for this version".
+
+### Working on two machines
+
+Windows behavior can be verified only on Windows and macOS behavior only on
+macOS. A Windows-phase change that touches shared code therefore reaches
+`main` in one of two ways: through a short-lived branch that the runners build
+on both platforms, or after a macOS session ran `pnpm check --quick` on it.
+Either needs the owner's standing word to push phase branches, since pushing
+is otherwise only when asked. A change confined to `windows.rs` files, Windows
+script branches and Windows configuration cannot change the macOS build and
+lands directly.
+
+### Linux later
+
+Kept cheap by three habits: seams are named by concept, shared Unix code stays
+`cfg(unix)` rather than macOS-only, and seam interfaces promise behavior, not
+a mechanism. The store lock and the checkpoint crate already carry Linux
+branches. Linux would need seam 1 (control groups or a subreaper), the host
+seams, a WebKitGTK visual pass and packaging. None of it is built or checked.
+
+### Alternatives rejected
+
+- **A Windows branch or fork.** It would drift within days and double every
+  fix.
+- **The engine in WSL.** Providers, repositories and paths would live in
+  Linux; it is not a Windows app.
+- **Plain child processes without ownership.** Quit awaiting owned runtimes,
+  orphan cleanup and the agent endpoint's origin check all depend on it.
+
+## Slices
+
+Sizes are relative: S, M, L, XL. "macOS risk" is the chance of disturbing the
+daily app.
+
+| Slice | Outcome | Size | macOS risk |
+| --- | --- | --- | --- |
+| W0 | A Windows machine builds, checks and opens the app; the engine compiles | M | Low |
+| W1 | History persists; a second launch focuses the first | S | None |
+| W2 | Provider processes are owned and always cleaned up | L | Low |
+| W3 | First real Turns with Claude Code and Codex, proven by the native runner | M | Low |
+| W4 | Workspace and Git capabilities | XL | Medium |
+| W5 | Host capabilities and appearance | M to L | Low |
+| W6 | An installer and a release procedure | M | Low |
+| W7 | Remaining providers, test debt, rules moved to their homes | L | Low |
+
+Order: W0, W1, W2, W3. Then W4, W5 and W6 in any order; W7 last. A throwaway
+unsigned installer is built at the end of W3 so packaging problems appear
+early. That build is the first usable one: Sessions that persist with Claude
+Code and Codex, and everything else honestly unavailable.
+
+### W0: development and compile
+
+- Prerequisites written down: MSVC Build Tools, the pinned Rust toolchain for
+  the MSVC target, Node and pnpm, Git long paths.
+- `.gitattributes` with `* text=auto eol=lf`; the format, contract and docs
+  checks pass on a Windows checkout.
+- Scripts: `path.delimiter`, a `pnpm` spawn that works with shims, `.exe`
+  names, a temp folder mechanism that does not rely on `TMPDIR`, a hook line
+  that runs without a POSIX shell.
+- `icons/icon.ico` from the icon build; `windows_subsystem`.
+- The engine compiles: the checkpoint-backed capabilities sit behind seam 8
+  and report unavailable; `sphyrna-scripted-opencode` drops its Unix-only call.
+- The seam confinement check, the platform table and the Windows runner job.
+
+Acceptance: `pnpm check --quick --all` runs on Windows with every exclusion
+named; `pnpm dev` opens a window that states what is unavailable;
+`pnpm check --quick --all` on macOS is unchanged.
+
+### W1: durable store and single instance
+
+The store lock (seam 7), private files (seam 11) and a single-instance guard:
+on Windows a second launch is a second process, which would otherwise meet
+"History is already open". Acceptance: history survives a restart and a kill;
+two launches show one window; the store suites run on Windows.
+
+### W2: owned provider processes
+
+The guarantees are those in [architecture](../architecture.md): the record is
+committed before the provider can execute; cleanup removes a record only after
+confirmed cleanup and its failure blocks new work; a job is asked to end before
+it is ended; startup reaps what a crash left; an identity survives PID reuse.
+
+| Guarantee | macOS | Windows, proposed |
+| --- | --- | --- |
+| Every descendant is owned | Coalition inherited from a launchd job | Job Object; children cannot break away |
+| Cannot run before its record | Launcher handshake over a private socket | Born inside the job or created suspended, then released; no launcher binary |
+| Survives PID reuse | Unique id, pid version, boot UUID | PID with creation time |
+| Nothing outlives a crash | Reaped at next start | The kernel ends the job when the app's handle closes; next start verifies |
+| Asked before ended | Input closed, SIGTERM, then stop and kill sweep | Input closed, bounded wait, then the job is terminated at once |
+| Transport | Unix sockets with peer credentials | Anonymous pipes |
+
+Also here: seams 2 to 6, environment names compared without case, and Windows
+twins of the kill-sweep and orphan tests with a liveness helper that needs no
+`ps`. Acceptance: the scripted engine suites for one provider pass; no process
+remains after Stop, Quit, or killing the app.
+
+### W3: first Turns and the native runner
+
+The native runner starts, drives and quits the Windows app (seam 17, first
+actions only). Claude Code and Codex: checks, sign-in, models, a Turn with
+file work, approvals, Stop, restart and continue. Deterministic cases first,
+then live cases under the standing permission in
+[D-63](../decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission).
+The window uses the system frame until decision 3 is made. External links
+(seam 12) come here because sign-in needs them.
+
+### W4: workspace and Git
+
+The largest and least certain slice, and decision 2. If ported, in this order:
+Files browser and workspace Changes (read only), Turn Changes, branch
+switching, Session worktrees. Known Windows differences to design for:
+
+- Holding a folder handle open appears to prevent renaming it or its
+  ancestors, which would pin a workspace more simply than on Unix. Probe P13.
+  A library such as `cap-std` may supply descriptor-relative access; it is a
+  dependency with weight and the owner's choice.
+- The hardened Git reads ignore system and global configuration, and Git for
+  Windows sets `core.autocrlf` there. Every file of a CRLF checkout may then
+  read as modified. Probe P6.
+- A running process locks its working folder, so deleting a workspace or
+  worktree under a live runtime fails. Probe P10.
+- No executable bit; symlinks need privilege; paths are case-insensitive and
+  limited to 260 characters unless long paths are on; reserved names exist.
+
+### W5: host and appearance
+
+Notifications with activation and a taskbar overlay, keep awake, editor links,
+close and quit on every path (the close button, Alt+F4, the end of the
+Windows session) per the
+[window close spec](../specs/window-close-and-quit.md), which already says a
+platform without a background surface confirms or shuts down. Then the window
+frame and material (decisions 3 and 4), scrollbars, fonts, dropped
+attachments, and a comparison of every approved composite in WebView2.
+
+### W6: package and release
+
+`tauri.windows.conf.json`, a per-user installer that needs no administrator,
+the WebView2 bootstrap, the Windows package contract in `pnpm package` (file
+allowlist, no test hooks or acceptance code, version, signature when there is
+one), `SHA256SUMS` and the release procedure. Acceptance runs against the
+installed build.
+
+### W7: remaining providers, test debt, closeout
+
+Antigravity and OpenCode work or are reported unavailable. Each gated test
+file is classified: platform-neutral (ungate and fix), macOS mechanism (stays),
+or needs a Windows twin. The remaining native cases are ported through the
+driver interface. The rules move to their homes
+([What moves where](#what-moves-where)) and this plan is archived.
+
+## Probes
+
+Cheap experiments that can change the plan. Run P1 to P4 and P6 before W2
+is sized.
+
+| # | Question | Changes |
+| --- | --- | --- |
+| P1 | Do `claude.exe` and `codex.exe` run inside a Job Object that forbids breakaway, including Codex's own Windows sandbox and a browser a provider opens? | W2 |
+| P2 | Does closing input end each provider cleanly, and what is lost when the job is terminated? | W2 stop mapping |
+| P3 | Is `codex app-server --stdio` the same protocol on Windows, and what do its sandbox modes ask for? | W3 |
+| P4 | Claude Code's `stream-json` on Windows: path forms in events, JSON arguments passed without `cmd.exe` | W3, seam 10 |
+| P5 | Can the Mac compile the engine crates for a Windows target? | The pre-commit check |
+| P6 | Do hardened Git reads show phantom modifications in a CRLF checkout? | W4, seam 9 |
+| P7 | One native case end to end through the embedded driver in WebView2 | W3 |
+| P8 | The window frame options, as pictures | Decision 3 |
+| P9 | Runner minutes per Windows job with a cache, and current private-repository pricing | Decision 8 |
+| P10 | Deleting a workspace or worktree while a runtime works in it | W4, Session deletion |
+| P11 | Do `agy` and `opencode` exist for Windows and speak ACP over stdio? | W7 |
+| P12 | Toasts from a development build and from an installed build; activation | W5 |
+| P13 | Does an open folder handle pin the folder and its ancestors against rename? | W4 design |
+
+## Risks
+
+1. **Ownership cannot be matched.** A provider that needs to break away from
+   its job would force a weaker guarantee. P1 answers it.
+2. **Pinned workspace access is expensive on Windows.** W4 may be cut to
+   "unavailable" for a first release (decision 2).
+3. **Upkeep slows the macOS course.** Contained by the support levels and the
+   rule that a red Windows job does not stop macOS work; measured by P9.
+4. **A seam cut regresses macOS.** Additive first; a cut is its own
+   behavior-neutral commit verified on macOS.
+5. **Windows file semantics**: locked files and folders, line endings, long
+   paths, case. P6 and P10.
+6. **Unsigned packages.** SmartScreen warns on a download, and Smart App
+   Control on Windows 11 blocks unsigned apps
+   ([signing](https://v2.tauri.app/distribute/sign/windows/)). Decision 7.
+7. **Test debt.** Without W7 Windows would ship with little evidence.
+8. **Provider differences.** Paths in events, sandbox prompts, missing CLIs.
+   P3, P4, P11.
+9. **Two machines.** Without push authority for phase branches every shared
+   change waits for a manual hand-over (decision 9).
+
+## Owner decisions
+
+Recommendation first. None blocks this draft; decisions 1 and 2 block sizing.
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| 1 | When does the phase start, and may the probes run earlier? | Run the probes when convenient: they change nothing in the repository. Start W0 on its own word. |
+| 2 | Does the first Windows release include workspace and Git capabilities? | No. Ship W3's build for the owner's use, then do W4. The phase is not done until W4 is delivered or deliberately cut. |
+| 3 | Window frame: the system title bar, or a frame the app draws | The system title bar through W3; decide with pictures in W5 (P8). |
+| 4 | Translucency on Windows | Unavailable in the first release; the setting says so. |
+| 5 | Windows versions | Windows 11 on x64. Windows 10 untested; ARM not built. |
+| 6 | Closing the last window | As the spec already says: confirm or shut down. No tray icon. |
+| 7 | Distribution and signing: the repository is private, so only collaborators can download a Release | Unsigned while only the owner installs it; decide access and signing before a friend does. |
+| 8 | Runners: GitHub Actions on the private repository, a public repository, self-hosted, or none | GitHub Actions with the Windows job on the latest push and both platforms on tags, after P9 shows the cost. |
+| 9 | May Windows-phase sessions push short-lived branches without asking each time? | Yes, for branches named for a phase issue only. |
+| 10 | When do the seam and test rules bind macOS sessions? | At W0, not before, so the current course is undisturbed. Until then more macOS-only tests accrue. |
+| 11 | New dependencies | The `windows` crate, a single-instance plugin and a toast mechanism, each confirmed in its slice. |
+
+## What moves where
+
+On acceptance of the rules, and again at closeout:
+
+| Fact | Home |
+| --- | --- |
+| Supported platforms and levels | [Product](../product.md), a decision |
+| Seam rule and seam list | [Architecture](../architecture.md), with its planned structure changes |
+| Platform-neutral tests; evidence does not transfer between platforms | [Testing](../testing.md) |
+| Two-machine hand-over, push authority | [Working agreement](../working-agreement.md#git) |
+| Capability by platform | `docs/platforms.md` |
+| Windows prerequisites and commands | The [map](../README.md) |
+| New terms | [Glossary](../glossary.md) |
+| The milestone and one package issue per slice | Linear |
+
+## Next step
+
+The owner answers decisions 1 and 2. Then the milestone and package issues are
+filed from the slices, and probes P1 to P4 and P6 run on the Windows machine.
+
+## Implementation review
+
+- **State:** not applicable; nothing is implemented.
+- **Last review:** none. The findings come from one session's source reading,
+  two delegated read-only audits and the measurements above; no independent
+  review of this plan has run.
+- **Open findings:** not assessed.

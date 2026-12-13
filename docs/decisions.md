@@ -1875,3 +1875,15 @@ tasks fold with the work. The [checkpoint](design/ui-implementation-checkpoint.m
 pins these and the related panel, archive, Usage and Activity choices. Settings
 remains open. These decisions supersede the earlier task dock and card age
 rules in those states.
+
+## D-83: Windows is a separate phase on the same codebase
+
+Status: accepted
+
+Owner, 2026-12-13. Windows support is its own phase beside M1 to M3. It does
+not change the current course ([stabilization](roadmap.md#stabilization-before-m3),
+then M3) and starts on the owner's word. Development continues afterwards, so
+macOS and Windows are maintained together from one codebase; Linux will
+probably join later and is not planned yet. The
+[phase plan](plans/windows-phase.md) holds the proposed platform rules, the
+slices and the questions it waits on. Those proposals are not decided here.

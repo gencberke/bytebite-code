@@ -47,6 +47,10 @@ for the next batch.
   reading position, long child lists, tool output and usage limits.
 - [Delivery recovery](plans/delivery-recovery.md) covers interrupted results,
   replay and confirmation.
+- Handoff note, 2026-12-13, from a session on a Windows machine: the
+  [Windows phase](plans/windows-phase.md) is drafted and not started (D-83).
+  Linear was unreachable there, so no milestone or package issue exists and
+  GEN-37 carries no note. Move this into Linear once access returns.
 
 Recheck `git worktree list`, `git status -sb` in each relevant checkout and
 branch ancestry. Match [checks](testing.md#command-routes) and

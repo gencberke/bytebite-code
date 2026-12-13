@@ -175,6 +175,17 @@ owns the delivered pre-M2 scope and
 [GEN-285](https://linear.app/gencberke/issue/GEN-285) its follow-up. M1 installed acceptance closed on 2026-11-29
 ([GEN-29](https://linear.app/gencberke/issue/GEN-29)).
 
+## Windows phase
+
+A separate phase beside M1 to M3
+([D-83](decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase)):
+ByteBite Code on Windows from the same codebase, with rules that keep macOS
+and Windows working as development continues. It does not change the order
+above and has not started; the owner sets when it does. The
+[phase plan](plans/windows-phase.md) is a draft with slices W0 to W7, the
+proposed platform rules, probes and the owner decisions it waits on. Linux is
+expected later and is not planned.
+
 ## M2 delivery order
 
 [D-71](decisions.md#d-71-m2-scope-and-choices-settled-at-its-start) settled the
