@@ -1,0 +1,33 @@
+# M2 stabilization
+
+Status: active. [GEN-310](https://linear.app/gencberke/issue/GEN-310) and
+[GEN-70](https://linear.app/gencberke/issue/GEN-70) coordinate the
+[pre-M3 roadmap](../roadmap.md#stabilization-before-m3).
+
+1. Preserve the [design references](../design/ui-implementation-checkpoint.md)
+   at `fb2f63b9`. Integrate composer, task, panel, archive and balance changes
+   with sender navigation and Activity age. Keep Settings provisional.
+2. Count starts with scripted peers. Separate receipt replay, fresh messages
+   and reset timers. Stop during delivery, restart and explicitly resume.
+   Verify that agent input cannot request compaction or lose its sender.
+3. Compare covered and ready replies, measure the output close and scan
+   synthetic Usage histories. Preserve report totals and literal content.
+4. Audit one staged app against the references. Recheck affected actions
+   after corrections. Keep visual acceptance, packaging and M3 separate.
+
+## Review record
+
+- **State:** no blocking findings in the reviewed changes.
+- **Last review:** 2026-12-13, independent Codex agents qa_candidate and
+  product_design on `fb2f63b9` plus
+  `5d82f2210af0ac8da8338bca512a888846961b43bc45a66ead29c36d444d0294`.
+  QA verified the Stop and sender evidence and found agent-initiated manual
+  compaction. Design found ambiguous Resume actions, a stale first question
+  and a clipped effort label. A QA follow-up on `eebb237d` confirmed
+  refusal of new compaction requests and identified older queued commands.
+  On the `9b14187e` candidate QA checked the saved queue guard and its
+  red-to-green regression. Product Design rechecked all three findings on
+  native captures. Neither review grants owner acceptance.
+- **Open findings:** GEN-70 for fresh agent work and repeated future resets,
+  GEN-225 for dismissal latency and GEN-35 for WebContent retention. No new
+  chain cap or release decision is implied.

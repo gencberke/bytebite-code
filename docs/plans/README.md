@@ -16,6 +16,7 @@ link for who is working, what is next and what waits for acceptance.
 
 | Plan | Purpose |
 | --- | --- |
+| [M2 stabilization](m2-stabilization.md) | Combined December 13 candidate, delivery safety, measurements and review ([GEN-310](https://linear.app/gencberke/issue/GEN-310)). |
 | [Delivery recovery](delivery-recovery.md) | Provider receipts, queued attempts and lost wait replies ([GEN-313](https://linear.app/gencberke/issue/GEN-313)). |
 | [Live conversation](live-conversation.md) | Stop, navigation, tool details, subagents, reading position, reply rendering and usage limits ([GEN-311](https://linear.app/gencberke/issue/GEN-311), [GEN-312](https://linear.app/gencberke/issue/GEN-312), [GEN-232](https://linear.app/gencberke/issue/GEN-232)). |
 | [Workspace Changes read boundary](changes-read-boundary.md) | Workspace binding, Git read isolation, per-file patches and large status listings ([GEN-99](https://linear.app/gencberke/issue/GEN-99)). |

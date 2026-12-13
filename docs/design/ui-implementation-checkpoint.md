@@ -18,6 +18,17 @@ approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
 the GEN-30 checklist). A later visible change is compared with it and needs its
 own acceptance. Existing accepted states retain their baseline.
 
+**December 13 decisions.** [GEN-310](https://linear.app/gencberke/issue/GEN-310)
+pins `app-shell/design-comparison:compare` at `fb2f63b9`. Compose A's body
+with B's question, approval and queue tray. Working follows the latest message,
+Completed lives inside Worked for. Use Summary A, fixed Archived without an
+outer box, New tab B with A tabs and Changes A, and Usage C with bars in both
+states. Settings A is provisional. [GEN-304](https://linear.app/gencberke/issue/GEN-304)
+uses the top-row activity time at `e65abea7`. The sender state
+`session-timeline/user-message:agentMessage` is pending
+[GEN-301](https://linear.app/gencberke/issue/GEN-301) review. These choices
+do not establish parity or acceptance of the integrated app.
+
 **Live conversation (2026-12-12).** These additional data states use existing
 components and await owner review. The queue and guidance keep their drawings.
 

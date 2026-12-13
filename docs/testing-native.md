@@ -81,8 +81,8 @@ with stderr, child cleanup, saved details and the typed local error log.
 ## Reported Turn progress
 
 Run `pnpm test:native --ui-parity --case codex-progress` and the equivalent
-`--case claude-progress` for the two scripted peers. Both check the task dock
-on the card composer and the context in the Session details, then verify saved
+`--case claude-progress` for the two scripted peers. Both check the collapsible task list
+after the latest message and the context in the Session details, then verify saved
 per-Turn usage and task status after restarting the app. Codex exercises a
 known window and preserved Plan
 Item; Claude exercises a missing window and distinct complete, partial and
@@ -1153,6 +1153,14 @@ and `queueInsteadOfSteer`. The latter uses Claude for its example, while the
 scripted peer exercises a saved Codex Plan Session.
 Run `pnpm test:native --ui-parity --case queue-recovery` for Stop, paused queue
 persistence, the Resume hint, passive-only restart, provider failure and explicit Resume.
+The `workspace-files` case filters loaded paths and opens a match by keyboard
+from New tab. The `delegation-archive` case also opens an archived parent from
+the fixed sidebar section and restores it without triggering result delivery.
+
+Use `--ui-parity --case agent-sender` to send one keyed agent message twice,
+stop the target, restart, resume and open the sender from history. Count
+provider inputs separately from visible labels.
+
 Use `--ui-parity --case queue-during-stop` for the first message entered
 while Stop is pending. It must survive restart and reach the peer once on Resume.
 These cases drive the assembled real app against the external scripted Codex peer and

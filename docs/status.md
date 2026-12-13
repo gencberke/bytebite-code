@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-12. **ByteBite Code has shipped M2. The current focus is
+Updated 2026-12-13. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
 [stabilization before M3](roadmap.md#stabilization-before-m3).**
 For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
@@ -29,8 +29,9 @@ and [domain specs](specs/README.md) for provider differences.
 
 ## Before resuming
 
-The December 12 candidate combines the local conversation and delivery
-changes with the updated documentation on main. The December 9 install
+The December 13 candidate builds on the December 12 conversation and delivery
+changes. It integrates the [selected designs](design/ui-implementation-checkpoint.md),
+sender navigation, and checks for duplicate or unintended provider work. The December 9 install
 does not include them. Try them together in the
 [development app with its own store](README.md#development-commands).
 See [GEN-70](https://linear.app/gencberke/issue/GEN-70) for the candidate

@@ -1865,3 +1865,13 @@ critical risks and audit the assembled app and fixtures before M3.
 Each durable rule has one home. Specs describe intended behavior and its
 decision status. Code, test evidence and Linear answer separate delivery
 questions. See [spec maintenance](workflows/spec.md).
+
+## D-82: Keep tasks with their Turn and requests with the composer
+
+2026-12-13 · Owner, [GEN-310](https://linear.app/gencberke/issue/GEN-310).
+The composer keeps the model name as space narrows. Questions, approvals and
+queued messages use one tray. Live tasks follow the latest message and saved
+tasks fold with the work. The [checkpoint](design/ui-implementation-checkpoint.md)
+pins these and the related panel, archive, Usage and Activity choices. Settings
+remains open. These decisions supersede the earlier task dock and card age
+rules in those states.
