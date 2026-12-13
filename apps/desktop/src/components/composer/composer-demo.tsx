@@ -19,6 +19,7 @@ import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
 import { useDemoHarness } from './use-demo-harness'
+import { cn } from '@/lib/class-names'
 
 export type ComposerDemoProps = {
   turn?: ComposerTurnState
@@ -29,11 +30,15 @@ export type ComposerDemoProps = {
   instanceId?: string
   canSteer?: boolean
   queued?: QueuedMessageView[]
+  initiallyCollapsedQueue?: boolean
+  /** Pending (GEN-310): join a request and the live queue to the composer while either exists. */
+  dockPreview?: { frame: string; tray: string }
   attachments?: AttachmentView[]
   skills?: SkillPillView[]
   codex?: boolean
   /** The work mode the Session starts in (`runtimeModes`). */
   modeId?: string
+  showModeLabel?: boolean
   disabledReason?: string
   /** Opens the work mode's menu, the model picker or its effort panel, for a fixture that shows it. */
   open?: 'modes' | 'models' | 'effort'
@@ -51,6 +56,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
   const [turn, setTurn] = useState(props.turn ?? 'idle')
   const [draft, setDraft] = useState(props.draft ?? '')
   const [queued, setQueued] = useState(props.queued ?? [])
+  const [collapsed, setCollapsed] = useState(!!props.initiallyCollapsedQueue)
   const [attachments, setAttachments] = useState(props.attachments ?? [])
   const [skills, setSkills] = useState(props.skills ?? [])
   const [modeId, setModeId] = useState(props.modeId ?? 'ask')
@@ -71,15 +77,26 @@ export function ComposerDemo(props: ComposerDemoProps) {
       })
     )
 
-  return (
-    <div className="flex flex-col gap-2">
+  const queue = (
+    <QueuedMessages
+      messages={queued}
+      collapsed={collapsed}
+      onCollapsedChange={setCollapsed}
+      canSteer={props.canSteer ?? false}
+      onSteer={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
+      onDelete={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
+    />
+  )
+  const dock = props.tray || queued.length ? props.dockPreview : undefined
+  const tray = (
+    <>
       {props.tray}
-      <QueuedMessages
-        messages={queued}
-        canSteer={props.canSteer ?? false}
-        onSteer={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
-        onDelete={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
-      />
+      {queue}
+    </>
+  )
+  return (
+    <div className={cn('flex flex-col', dock?.frame ?? 'gap-2')}>
+      {dock ? <div className={dock.tray}>{tray}</div> : tray}
       <CardComposer
         draft={draft}
         onDraftChange={setDraft}
@@ -132,7 +149,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
             modes={runtimeModes}
             modeId={modeId}
             onModeChange={setModeId}
-            iconOnly
+            iconOnly={!props.showModeLabel}
             defaultOpen={props.open === 'modes'}
           />
         }
