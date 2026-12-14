@@ -411,7 +411,9 @@ fn private(metadata: &fs::Metadata) -> bool {
 
 fn open_log_file(path: &Path, append: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.read(!append).append(append).create(append);
+    // Read access on every handle: Windows locks a file only through a handle
+    // opened for reading or writing, and an append-only handle is neither.
+    options.read(true).append(append).create(append);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
