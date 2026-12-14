@@ -493,25 +493,25 @@ impl Engine {
                 }
                 return;
             }
-            let neutral = if workspace.is_none() {
-                Some(CheckDirectory::create())
-            } else {
-                None
-            };
+            let mut neutral = None;
+            let directory = workspace
+                .map(Ok)
+                .or_else(|| provider.passive_check_directory())
+                .unwrap_or_else(|| {
+                    CheckDirectory::create().map(|directory| {
+                        let path = directory.0.clone();
+                        neutral = Some(directory);
+                        path
+                    })
+                });
             let mut installed = None;
-            let mut result = match (neutral.as_ref(), workspace) {
-                (Some(Err(error)), _) => Err(error.clone()),
-                (Some(Ok(directory)), _) => {
+            let mut result = match directory {
+                Ok(path) => {
                     provider
-                        .inspect_with_version(directory.0.clone(), Some(registry), &mut installed)
+                        .inspect_with_version(path, Some(registry), &mut installed)
                         .await
                 }
-                (None, Some(workspace)) => {
-                    provider
-                        .inspect_with_version(workspace, Some(registry), &mut installed)
-                        .await
-                }
-                (None, None) => Err("Provider check has no directory".into()),
+                Err(error) => Err(error),
             };
             let signed_out_version = installed.filter(|_| {
                 result

@@ -218,6 +218,11 @@ pub trait Provider: Send + Sync + 'static {
             capabilities: ProviderCapabilities::default(),
         }
     }
+    /// Some CLIs register every check directory as a project. They can supply
+    /// a kept directory for checks without a selected workspace.
+    fn passive_check_directory(&self) -> Option<Result<PathBuf, String>> {
+        None
+    }
     async fn inspect(
         &self,
         _workspace: PathBuf,

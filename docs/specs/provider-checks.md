@@ -34,8 +34,10 @@ blocked version), at most once every ten seconds, so an account signed in or
 installed from a terminal turns ready without pressing Check (GEN-245). Provider lists keep instance order as results arrive. Installer
 release lookups use their own schedule and preference.
 
-If no workspace has been selected, a check uses a fresh disposable directory,
-removes it after the provider runtime exits, and leaves the workspace draft empty.
+Without a workspace, OpenCode checks reuse the usage reader’s neutral directory
+so that OpenCode registers at most one project across checks and restarts.
+Other providers use a fresh disposable directory. The engine
+removes it after the provider runtime exits and leaves the workspace draft empty.
 If the host crashes, runtime recovery can reap the process but does not yet track
 or remove that disposable check directory.
 Switching the New session draft between providers or valid workspaces reuses the

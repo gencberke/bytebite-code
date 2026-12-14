@@ -158,6 +158,32 @@ async fn wait_turn(engine: &Engine, session: &str, count: usize) {
     .await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn passive_checks_reuse_one_opencode_project_across_restarts() {
+    let fixture = Fixture::new("text");
+    for _ in 0..2 {
+        let engine = fixture.open_with_worktrees();
+        engine.start_provider_checks();
+        wait(|| {
+            engine
+                .subscribe()
+                .snapshot
+                .provider_checks
+                .iter()
+                .any(|check| !check.checking && check.availability.is_some())
+        })
+        .await;
+        engine.shutdown().await;
+    }
+    let launches = fs::read_to_string(fixture.control.join("launch-folders")).unwrap();
+    let folders: Vec<_> = launches
+        .lines()
+        .filter_map(|line| line.strip_suffix("\t--standalone models"))
+        .collect();
+    assert_eq!(folders.len(), 2, "{launches}");
+    assert_eq!(folders[0], folders[1]);
+}
+
 /// Check the provider and choose the free model, which offers no effort
 /// until a Session reports one (GEN-302 slice 5).
 async fn configured(engine: &Engine, workspace: &Path) {

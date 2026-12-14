@@ -340,6 +340,10 @@ impl Provider for OpenCodeProvider {
         Job::reap(token)
     }
 
+    fn passive_check_directory(&self) -> Option<Result<PathBuf, String>> {
+        Some(usage_limits::read_directory())
+    }
+
     async fn inspect(
         &self,
         workspace: PathBuf,

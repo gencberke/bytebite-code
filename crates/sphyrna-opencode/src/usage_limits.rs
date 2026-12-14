@@ -25,9 +25,9 @@ fn failure(failure: ProbeFailure) -> String {
 }
 
 /// OpenCode records a project for every folder one of its servers starts in.
-/// A usage read repeats every few minutes, so each runs in the same kept,
+/// Passive checks and usage reads therefore share the same kept,
 /// empty folder, which OpenCode records once.
-fn read_directory() -> Result<PathBuf, String> {
+pub(super) fn read_directory() -> Result<PathBuf, String> {
     let path = std::env::temp_dir().join("bytebite-code-opencode-usage");
     let kept = match std::fs::create_dir(&path) {
         Ok(()) => true,
