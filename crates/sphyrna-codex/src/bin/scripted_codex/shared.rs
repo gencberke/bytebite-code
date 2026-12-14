@@ -256,6 +256,11 @@ pub(super) async fn serve(dir: &Path, scenario: &str) {
                         } else if background && (dir.join(format!("complete-{thread}")).exists()
                             || active.prompt.starts_with("A background task"))
                         {
+                            if active.id == conversation.task_turn && conversation.tasks.len() == 1 {
+                                notify("item/completed", json!({"threadId":thread,"turnId":active.id,
+                                    "item":{"type":"agentMessage","id":"assistant","text":"One command finished. The other is still running."}
+                                })).await;
+                            }
                             conversation.terminal(dir, thread, "completed").await;
                         } else if active.response.is_some()
                             && (dir.join("resolution").exists() || dir.join(format!("resolve-{thread}")).exists())

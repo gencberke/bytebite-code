@@ -208,7 +208,7 @@ export function HistoryTurn({
             (!unsettled && (
               <StandaloneBackgroundTaskEnds
                 sessionId={history.scope.sessionId}
-                turnId={turn.id}
+                turn={turn}
                 continuedTasks={continuedTasks}
                 subagents={subagents}
               />

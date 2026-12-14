@@ -240,6 +240,10 @@ wait and clock from the saved working Turn. After reopening, the original saved 
 previous detail preference before a fresh save changes the view. General and Session view captures compare the
 connected capability set to the Application Settings fixture in both themes.
 
+`pnpm test:native --ui-parity --case background-tasks-ui` checks that a command
+ending inside its Turn folds into the work and can be inspected there. A task
+that outlives its Turn remains visible through Stop and its later end.
+
 `pnpm test:native --ui-parity --case provider-updates` uses a disposable
 Homebrew layout and scripted provider peers. One click in Providers upgrades
 two eligible casks once each. The suite exercises the real installer

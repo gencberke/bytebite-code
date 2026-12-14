@@ -113,11 +113,13 @@ settings the provider reports for the Turn are still verified as today.
 | Turn active | The user stops the Turn | The Turn is interrupted. Running tasks are not stopped. |
 
 The conversation shows a running task at its original work item while its Turn
-is active. After the Turn settles, the row stays visible below the Turn line.
-When the task ends, its work row folds with the rest of the work. Its end line
-opens the provider-origin continuation, when present in the timeline, or sits
-below the owning Turn's answer and changes. Expanded task output can be retried
-after a read error.
+is active. A task that ends at or before the Turn settles folds with the work.
+Expanding the Turn shows its outcome and output there, including a failed exit.
+A task still running when the Turn settles stays visible below the Turn line.
+When it ends, its work row folds and its end line opens the provider-origin
+continuation, when present in the timeline, or sits below the owning Turn's
+answer and changes. A saved Turn without a settlement time keeps the end line.
+Expanded task output can be retried after a read error.
 
 ### Continuation
 
