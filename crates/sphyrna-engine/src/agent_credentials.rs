@@ -149,7 +149,8 @@ impl CredentialIndex {
 
     /// The scope a token presented on the connection from `client` speaks
     /// for: it is live, and its runtime's root process holds that connection.
-    #[cfg(test)]
+    // Only the connection-owner tests call it; that seam is macOS-only until W2.
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn resolve(&self, token: &str, client: SocketAddr) -> Option<CallerScope> {
         self.candidate(token)?
             .accept(client)
@@ -267,6 +268,8 @@ fn hash(token: &str) -> TokenHash {
 /// A stand-in for the endpoint's listener in tests: connections to it come
 /// from this test process, which plays the runtime's root process.
 #[cfg(test)]
+// Off macOS only `url` is read; the listener still holds its port.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) struct TestEndpoint {
     listener: std::net::TcpListener,
     pub(super) url: String,
@@ -286,6 +289,8 @@ impl TestEndpoint {
     }
 
     /// The client address of a new connection this process holds open.
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     pub(super) fn connect(&self) -> SocketAddr {
         let stream = std::net::TcpStream::connect(self.listener.local_addr().unwrap()).unwrap();
         let (accepted, client) = self.listener.accept().unwrap();
@@ -296,6 +301,9 @@ impl TestEndpoint {
     /// The client address of a connection a process outside this one's
     /// tree holds open, and that process, which ends when the returned guard
     /// drops. A shell that exits at once starts it, so launchd adopts it.
+    // Only for tests of the connection owner, which is macOS-only until its
+    // Windows seam (W2); started through `/bin/sh` and `/usr/bin/nc`.
+    #[cfg(target_os = "macos")]
     pub(super) fn connect_from_another_process(&self) -> (SocketAddr, OtherProcess) {
         let port = self.listener.local_addr().unwrap().port();
         let output = std::process::Command::new("/bin/sh")
@@ -323,6 +331,9 @@ impl TestEndpoint {
     /// The client address of a connection a child of this process holds
     /// open, as a provider behind a wrapper holds its own, that child and
     /// the accepted end.
+    // Only for tests of the connection owner, which is macOS-only until its
+    // Windows seam (W2); started through `/bin/sh` and `/usr/bin/nc`.
+    #[cfg(target_os = "macos")]
     pub(super) fn connect_from_a_child_process(
         &self,
     ) -> (SocketAddr, std::process::Child, std::net::TcpStream) {
@@ -337,21 +348,21 @@ impl TestEndpoint {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 pub(super) struct OtherProcess {
     pid: u32,
     /// The accepted end, held open until the process ends.
     _connection: std::net::TcpStream,
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 impl OtherProcess {
     pub(super) fn process(&self) -> sphyrna_provider::RootProcess {
         sphyrna_runtime::running_process(self.pid).unwrap()
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 impl Drop for OtherProcess {
     fn drop(&mut self) {
         unsafe { libc::kill(self.pid as i32, libc::SIGKILL) };
@@ -379,6 +390,8 @@ mod tests {
         grant.authorization.strip_prefix("Bearer ").unwrap()
     }
 
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     fn issued(
         index: &Arc<CredentialIndex>,
         session: &str,
@@ -388,6 +401,8 @@ mod tests {
         (grant, registration)
     }
 
+    // Needs the connection owner, which is macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     #[test]
     fn nothing_is_issued_before_the_endpoint_runs_or_after_quit() {
         let endpoint = TestEndpoint::bind();
@@ -405,6 +420,8 @@ mod tests {
         assert!(index.issue(scope("b")).is_none());
     }
 
+    // Needs the connection owner, which is macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_token_resolves_to_its_own_scope_until_its_registration_drops() {
         let endpoint = TestEndpoint::bind();
@@ -434,6 +451,8 @@ mod tests {
         assert!(index.resolve("", client).is_none());
     }
 
+    // Needs the connection owner, which is macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_token_is_accepted_only_from_its_runtime_root_process_or_below_it() {
         let endpoint = TestEndpoint::bind();

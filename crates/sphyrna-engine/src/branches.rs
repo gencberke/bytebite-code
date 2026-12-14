@@ -571,13 +571,17 @@ fn same_worktree(folder: &Path, root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::{DRAFT_CHANGED, INTERRUPTED, STOP_TO_SWITCH, SWITCHING};
     use async_trait::async_trait;
-    use sphyrna_contracts::{
-        BranchSwitchOutcome, BranchTarget, CommandReceipt, DraftState, EngineUpdate,
-        SwitchBranchRequest,
-    };
     use tokio::time::{Duration, sleep, timeout};
+    // Only the branch-switching tests use these; they need the Unix file APIs until W4.
+    #[cfg(unix)]
+    use {
+        super::{DRAFT_CHANGED, INTERRUPTED, STOP_TO_SWITCH, SWITCHING},
+        sphyrna_contracts::{
+            BranchSwitchOutcome, BranchTarget, CommandReceipt, DraftState, EngineUpdate,
+            SwitchBranchRequest,
+        },
+    };
 
     /// Finishes every Turn except one whose prompt is "hold", which stays working.
     struct Peer;
@@ -679,6 +683,8 @@ mod tests {
         .unwrap();
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn switch(target: BranchTarget, branch: &str, confirmed: bool) -> SwitchBranchRequest {
         SwitchBranchRequest {
             target,
@@ -689,6 +695,8 @@ mod tests {
         }
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn draft_switch(engine: &Engine, branch: &str, confirmed: bool) -> SwitchBranchRequest {
         let revision = engine
             .0
@@ -704,12 +712,16 @@ mod tests {
         }
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn head(workspace: &std::path::Path) -> String {
         git(workspace, &["symbolic-ref", "--short", "HEAD"])
             .trim()
             .into()
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn draft_at(engine: &Engine, workspace: &std::path::Path) {
         let workspace = workspace.to_string_lossy().into_owned();
         engine.0.state.lock().unwrap().draft = Some(DraftState {
@@ -730,6 +742,8 @@ mod tests {
         });
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn send(engine: &Engine, session_id: &str, command_id: &str, text: &str) -> CommandReceipt {
         engine.dispatch(Command::SendMessage {
             command_id: command_id.into(),
@@ -738,11 +752,15 @@ mod tests {
         })
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn on_stage(engine: &Engine, hook: impl Fn(&str) + Send + Sync + 'static) {
         *engine.0.branch_switch_hook.lock().unwrap() = Some(Arc::new(hook));
     }
 
     /// Blocks until every queue kick scheduled so far has run to its end.
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn settle_queue_kicks(engine: &Engine) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while engine
@@ -762,6 +780,8 @@ mod tests {
         }
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn no_turn_starts_in_the_checkout_while_its_branch_switches() {
         let dir = tempfile::tempdir().unwrap();
@@ -846,6 +866,8 @@ mod tests {
         assert!(receipt.accepted, "{receipt:?}");
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_turn_started_while_the_switch_opens_the_checkout_stops_it() {
         let dir = tempfile::tempdir().unwrap();
@@ -878,6 +900,8 @@ mod tests {
         assert!(engine.0.state.lock().unwrap().branch_switches.is_empty());
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn working_sessions_anywhere_in_the_same_worktree_need_confirmation() {
         let dir = tempfile::tempdir().unwrap();
@@ -961,6 +985,8 @@ mod tests {
         assert_eq!(engine.read_session_checkouts().unwrap(), vec![]);
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test]
     async fn own_working_turn_refuses_and_other_working_sessions_need_confirmation() {
         let dir = tempfile::tempdir().unwrap();
@@ -1018,6 +1044,8 @@ mod tests {
         );
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_draft_checkout_follows_a_switch() {
         let dir = tempfile::tempdir().unwrap();
@@ -1090,6 +1118,8 @@ mod tests {
         );
     }
 
+    // Only for the branch-switching tests, which need the Unix file APIs until W4.
+    #[cfg(unix)]
     fn draft_revision(engine: &Engine) -> String {
         engine
             .0
@@ -1103,6 +1133,8 @@ mod tests {
             .clone()
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_draft_switch_chosen_in_one_project_never_switches_another() {
         let dir = tempfile::tempdir().unwrap();
@@ -1151,6 +1183,8 @@ mod tests {
         assert_eq!(head(&second), "feature");
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_draft_that_moves_on_while_the_checkout_is_claimed_switches_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1186,6 +1220,8 @@ mod tests {
         assert!(engine.0.state.lock().unwrap().branch_switches.is_empty());
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_session_switch_moves_the_draft_bound_to_the_same_worktree() {
         let dir = tempfile::tempdir().unwrap();
@@ -1227,6 +1263,8 @@ mod tests {
         assert_eq!(published.map(|c| c.label), Some("feature".into()));
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_switch_names_every_session_in_its_worktree_and_no_other() {
         let dir = tempfile::tempdir().unwrap();
@@ -1279,6 +1317,8 @@ mod tests {
         assert_eq!(head(&nested), "nested");
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn a_draft_that_moves_on_during_the_last_probe_switches_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1314,6 +1354,8 @@ mod tests {
         assert!(engine.0.state.lock().unwrap().branch_switches.is_empty());
     }
 
+    // Branch switching needs the Unix file APIs; Windows refuses it until W4.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn an_interrupted_checkout_refreshes_its_views_and_holds_queued_work() {
         let dir = tempfile::tempdir().unwrap();

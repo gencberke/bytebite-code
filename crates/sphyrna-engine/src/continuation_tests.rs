@@ -135,6 +135,9 @@ async fn a_send_accepted_after_terminal_waits_for_runtime_cleanup() {
     engine.shutdown().await;
 }
 
+// The child kills itself with SIGKILL and the parent reads the signal; a Windows
+// twin needs its own abrupt self-termination and exit-status check.
+#[cfg(unix)]
 #[test]
 fn loss_after_confirmation_before_store_keeps_session_read_only() {
     use std::{

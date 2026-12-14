@@ -1131,6 +1131,16 @@ async fn a_panicking_update_does_not_leave_the_provider_updating() {
         Some("The update stopped unexpectedly. Check again and retry.")
     );
     assert!(failed.fallback_command.is_some());
+    // Recovery starts the provider's check again in the same step that shows
+    // Failed, so the draft is checking at that moment; wait for that check.
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .filter(|draft| !draft.checking)
+    })
+    .await;
     // The provider accepts work again and the update can be retried.
     let started = engine.dispatch(Command::StartSession {
         command_id: "after-panic".into(),

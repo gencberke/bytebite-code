@@ -1581,6 +1581,8 @@ async fn a_list_reported_after_a_profile_change_is_dropped() {
     // Another installation: the profile keeps its instance, its launch changes.
     let other = workspace.join("codex");
     std::fs::write(&other, "#!/bin/sh\n").unwrap();
+    // The fake peer never runs it; Windows has no mode bits to set.
+    #[cfg(unix)]
     std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let registry = ProviderRegistry::new("default", Arc::new(peer.clone()))
         .unwrap()

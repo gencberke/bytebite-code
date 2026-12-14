@@ -1,3 +1,6 @@
+// Checkpoint capture needs the Unix file-descriptor APIs; Windows reports it
+// unavailable until W4. Some fixtures also use names Windows cannot create.
+#![cfg(unix)]
 use sphyrna_checkpoint::{Checkpoint, CheckpointError, GitRepository, IgnoredFiles};
 use std::{
     fs,

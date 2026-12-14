@@ -210,12 +210,11 @@ async fn text_frames_supply_one_authoritative_message_for_the_streamed_text() {
     let init = peer.start().await;
     assert_eq!(init["model"], "scripted-model");
     assert_eq!(init["permissionMode"], "default");
+    // Compared as canonical paths, as the adapter compares them: Windows
+    // spells a canonical path with a `\\?\` prefix that a working folder lacks.
     assert_eq!(
-        init["cwd"],
-        fs::canonicalize(&fixture.workspace)
-            .unwrap()
-            .to_string_lossy()
-            .as_ref()
+        fs::canonicalize(init["cwd"].as_str().unwrap()).unwrap(),
+        fs::canonicalize(&fixture.workspace).unwrap()
     );
     let frames = peer.through_result().await;
     let deltas: String = frames
@@ -584,6 +583,9 @@ async fn tool_error_and_interrupt_without_terminal_are_controllable() {
     assert!(peer.finish().await.success());
 }
 
+// The peer's descendant is `/bin/sleep` and liveness is read with `/bin/kill -0`;
+// a Windows twin needs a Rust child and a liveness helper without `kill`.
+#[cfg(unix)]
 #[tokio::test]
 async fn descendant_is_recorded_and_reaped_on_normal_peer_exit() {
     let fixture = Fixture::new();

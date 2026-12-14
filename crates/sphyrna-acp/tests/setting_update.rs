@@ -2,6 +2,9 @@
 //! follows the reply (GEN-302: OpenCode 2.4.2 once reported a new effort only
 //! in that update, GEN-288). The agent here is a shell that reads the
 //! `session/set_config_option` request and prints scripted frames.
+// Owned provider processes are macOS-only until W2, and the agent here is a
+// `/bin/sh` script; a Windows twin needs a native scripted agent.
+#![cfg(target_os = "macos")]
 use serde_json::{Value, json};
 use sphyrna_acp::{CallFailure, Connection};
 use std::path::Path;

@@ -1,4 +1,6 @@
 //! GEN-223: Claude Code signs in through `claude auth login` in the instance's own directory.
+// The fake `claude` is a `/bin/sh` script with mode bits; a Windows twin needs a native fake.
+#![cfg(unix)]
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_provider::{Provider, sign_in::SignInRequest};
 use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};

@@ -1,3 +1,6 @@
+// Turn changes need Turn checkpoints, which need the Unix file APIs; Windows has
+// no checkpoint store until W4, so every Turn there settles `CaptureFailed`.
+#![cfg(unix)]
 use async_trait::async_trait;
 use sphyrna_contracts::{
     BackgroundTaskKind, BranchSwitchOutcome, BranchTarget, Command, EngineUpdate, HistoryWindow,
@@ -831,7 +834,8 @@ async fn a_switch_that_changes_nothing_keeps_the_open_window_measured() {
 
 /// Puts a `git` that logs its arguments ahead of the real one on `PATH`,
 /// and restores `PATH` when dropped. Safe only while no other test runs:
-/// every test in this file holds `CHECKPOINT_TESTS`.
+/// every test in this file holds `CHECKPOINT_TESTS`. A `/bin/sh` wrapper with
+/// mode bits and a `:`-joined `PATH`; Windows needs a native wrapper.
 struct LoggedGit {
     path: Option<std::ffi::OsString>,
     log: PathBuf,

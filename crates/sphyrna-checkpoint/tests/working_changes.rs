@@ -1,3 +1,6 @@
+// Workspace Changes needs the Unix file APIs; Windows reports it unavailable
+// until W4. Some fixtures also use names Windows cannot create (a tab).
+#![cfg(unix)]
 use sphyrna_checkpoint::{read_saved_session_workspace_change_counts, read_workspace_changes};
 use sphyrna_contracts::{
     WorkspaceChangeLayer as Layer, WorkspaceChangesData, WorkspaceFileChange,

@@ -1104,6 +1104,9 @@ fn enqueue_versioned(engine: &Engine, session: &str) {
     );
 }
 
+// Deletes the workspace while the first Turn's provider runs in it; Windows keeps a
+// process's working folder in use, so it cannot vanish under a live runtime (P10, W4).
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_workspace_pauses_queue_before_provider_preparation() {
     let (root, gate, _provider, engine, session) = version_fixture().await;

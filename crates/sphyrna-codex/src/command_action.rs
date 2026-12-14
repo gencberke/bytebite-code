@@ -260,6 +260,9 @@ mod tests {
         command_action(&native, "", None, Path::new("/work/app")).map(|a| (a.kind, a.target))
     }
 
+    // The fixture's absolute paths are POSIX paths, which Windows does not
+    // count as absolute; a Windows twin needs drive paths.
+    #[cfg(unix)]
     #[test]
     fn read_links_use_the_workspace_and_require_a_path() {
         let workspace = Path::new("/work/app");

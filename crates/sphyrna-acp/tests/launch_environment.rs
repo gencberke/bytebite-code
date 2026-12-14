@@ -2,6 +2,9 @@
 //! place of inherited values of the same name (GEN-302: OpenCode reads its
 //! launch rules from `OPENCODE_CONFIG_CONTENT`, which the user may also have
 //! set). The agent here is a shell that prints the values as its only frame.
+// Owned provider processes are macOS-only until W2, and the agent here is a
+// `/bin/sh` script; a Windows twin needs a native scripted agent.
+#![cfg(target_os = "macos")]
 use serde_json::json;
 use sphyrna_acp::{Connection, Incoming};
 use std::path::Path;

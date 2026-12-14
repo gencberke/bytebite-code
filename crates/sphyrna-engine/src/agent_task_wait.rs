@@ -83,7 +83,8 @@ pub(super) struct OpenTaskWaits(HashMap<String, (String, Option<Vec<String>>)>);
 
 impl OpenTaskWaits {
     /// Whether a wait of `parent` is open.
-    #[cfg(test)]
+    // Test-only; its one caller, `agent_calls_tests`, is macOS-only until W2.
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn open_for(&self, parent: &str) -> bool {
         self.0.values().any(|(session, _)| session == parent)
     }

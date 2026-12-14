@@ -311,11 +311,9 @@ mod tests {
         assert_eq!(listed[0].argument_hint.as_deref(), Some("objective"));
         assert_eq!(listed[1].kind, ProviderCommandKind::Skill);
         assert_eq!(listed[1].source, ProviderCommandSource::Project);
+        // Compared by path components: the path is spelled with the platform's separator.
         assert!(
-            listed[1]
-                .skill_path
-                .as_deref()
-                .unwrap()
+            std::path::Path::new(listed[1].skill_path.as_deref().unwrap())
                 .ends_with("probe-echo/SKILL.md")
         );
     }

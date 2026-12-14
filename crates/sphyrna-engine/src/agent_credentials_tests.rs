@@ -6,17 +6,21 @@
 use super::agent_credentials::{TestEndpoint, this_process};
 use super::*;
 use async_trait::async_trait;
-use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use sphyrna_contracts::{Command, TurnStatus};
 use sphyrna_provider::execution::RuntimeReuseKey;
 use sphyrna_provider::{AgentEndpointGrant, ProviderRuntime, TurnEnd};
 use std::collections::HashMap;
-use std::future::pending;
-use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Mutex;
 use tokio::sync::Notify;
-use tokio::time::{Duration, advance};
+use tokio::time::Duration;
+// Only the connection-owner tests use these.
+#[cfg(target_os = "macos")]
+use {
+    sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply},
+    std::{future::pending, net::SocketAddr},
+    tokio::time::advance,
+};
 
 static ENDPOINT: std::sync::LazyLock<TestEndpoint> = std::sync::LazyLock::new(TestEndpoint::bind);
 
@@ -51,22 +55,32 @@ impl Script {
         (generation, grant.clone())
     }
 
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     fn launch_count(&self) -> usize {
         self.launches.lock().unwrap().len()
     }
 
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     fn lose(&self, generation: RuntimeGeneration) {
         self.exits.lock().unwrap()[&generation].notify_one();
     }
 
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     fn closed(&self, generation: RuntimeGeneration) -> bool {
         self.closed.lock().unwrap().contains(&generation)
     }
 
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     fn closing(&self, generation: RuntimeGeneration) -> bool {
         self.closing.lock().unwrap().contains(&generation)
     }
 
+    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+    #[cfg(target_os = "macos")]
     fn hold_close(&self, hold: bool) {
         self.hold_close
             .store(hold, std::sync::atomic::Ordering::SeqCst);
@@ -129,9 +143,12 @@ impl Provider for Peer {
 }
 
 /// One process whose Sessions each hold their own attachment, as Codex does.
+#[cfg(target_os = "macos")]
 #[derive(Clone)]
 struct SharedPeer(Arc<Script>);
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[async_trait]
 impl Provider for SharedPeer {
     fn for_turn(&self) -> Arc<dyn Provider> {
@@ -162,8 +179,12 @@ impl Provider for SharedPeer {
     }
 }
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 struct Host(Arc<Script>);
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[async_trait]
 impl sphyrna_provider::execution::SharedProviderRuntime for Host {
     async fn open_attachment(
@@ -242,6 +263,8 @@ fn start(engine: &Engine, text: &str) -> String {
     receipt.session_id.unwrap()
 }
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 fn follow(engine: &Engine, session: &str, text: &str) {
     let receipt = engine.dispatch(Command::SendMessage {
         command_id: format!("follow-{text}"),
@@ -273,6 +296,8 @@ async fn completed(engine: &Engine, session: &str, position: u32) {
     .await;
 }
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 fn token(grant: &Option<AgentEndpointGrant>) -> String {
     let grant = grant
         .as_ref()
@@ -285,11 +310,15 @@ fn token(grant: &Option<AgentEndpointGrant>) -> String {
         .to_string()
 }
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 fn client() -> SocketAddr {
     ENDPOINT.connect()
 }
 
 /// One request as the endpoint makes it: the gate, then the answer.
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 async fn request(
     engine: &Engine,
     token: &str,
@@ -305,6 +334,8 @@ async fn request(
 
 /// The Session the endpoint would act for with this token, or `None` when it
 /// would answer `401`.
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 async fn caller(engine: &Engine, token: &str) -> Option<String> {
     match request(engine, token, client(), Some(AgentCall::Capabilities)).await {
         Ok(Some(AgentReply::Capabilities(capabilities))) => Some(capabilities.caller.session_id),
@@ -313,6 +344,8 @@ async fn caller(engine: &Engine, token: &str) -> Option<String> {
     }
 }
 
+// Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 async fn refused(engine: &Engine, token: &str) -> bool {
     caller(engine, token).await.is_none()
         && matches!(
@@ -321,6 +354,8 @@ async fn refused(engine: &Engine, token: &str) -> bool {
         )
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn each_attachment_carries_its_own_credential_and_a_reused_one_keeps_it() {
     let workspace = tempfile::tempdir().unwrap();
@@ -367,6 +402,8 @@ async fn no_credential_is_issued_while_the_endpoint_is_not_running() {
     engine.shutdown().await;
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn losing_the_process_revokes_the_credential() {
     let workspace = tempfile::tempdir().unwrap();
@@ -383,6 +420,8 @@ async fn losing_the_process_revokes_the_credential() {
     engine.shutdown().await;
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_quiet_release_revokes_and_the_next_attachment_gets_a_new_credential() {
     let workspace = tempfile::tempdir().unwrap();
@@ -412,6 +451,8 @@ async fn a_quiet_release_revokes_and_the_next_attachment_gets_a_new_credential()
     engine.shutdown().await;
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn quit_revokes_every_credential_and_issues_no_more() {
     let workspace = tempfile::tempdir().unwrap();
@@ -446,6 +487,8 @@ async fn quit_revokes_every_credential_and_issues_no_more() {
     );
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_shared_process_revokes_only_the_attachment_that_ended() {
     let workspace = tempfile::tempdir().unwrap();
@@ -477,6 +520,8 @@ async fn a_shared_process_revokes_only_the_attachment_that_ended() {
     engine.shutdown().await;
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_credential_ends_when_teardown_begins_not_when_it_finishes() {
     let workspace = tempfile::tempdir().unwrap();
@@ -499,6 +544,8 @@ async fn a_credential_ends_when_teardown_begins_not_when_it_finishes() {
     engine.shutdown().await;
 }
 
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_not_live() {
     let workspace = tempfile::tempdir().unwrap();
@@ -542,6 +589,8 @@ async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_no
 
 /// The refusal is logged once for the credential, in the local error log's
 /// own words, and an accepted request logs nothing.
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
     // Its own listener, so no other test's connection is accepted in between.
@@ -605,6 +654,8 @@ async fn a_credential_is_refused_on_a_connection_its_runtime_does_not_hold() {
 /// The gate reads the runtime's sockets once per request; the answer only
 /// checks that the credential is still live, so a revocation between the two,
 /// such as while the body arrives, still refuses the call.
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answer() {
     let workspace = tempfile::tempdir().unwrap();
@@ -630,6 +681,8 @@ async fn a_credential_revoked_after_the_gate_accepted_it_is_refused_by_the_answe
 /// An adapter withdraws a credential when the provider refuses the server
 /// entry carrying it; a request the gate accepted just before is refused by
 /// the answer too (GEN-300, second outside review item 7).
+// Needs the connection owner, which is macOS-only until its Windows seam (W2).
+#[cfg(target_os = "macos")]
 #[tokio::test(start_paused = true)]
 async fn a_credential_withdrawn_after_the_gate_accepted_it_is_refused_by_the_answer() {
     let workspace = tempfile::tempdir().unwrap();

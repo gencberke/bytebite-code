@@ -76,6 +76,13 @@ async fn complete(engine: &Engine, session_id: &str, text: &str, control: &Path)
     .await;
 }
 
+/// The folder a peer input ran in, canonical like the folders it is compared
+/// with: Windows spells a canonical path with a `\\?\` prefix that a working
+/// folder lacks, and macOS reports a working folder already canonical.
+fn cwd(entry: &Value) -> PathBuf {
+    fs::canonicalize(entry["cwd"].as_str().unwrap()).unwrap()
+}
+
 fn inputs(control: &Path) -> Vec<Value> {
     fs::read_to_string(control.join("peer.jsonl"))
         .unwrap()
@@ -157,15 +164,15 @@ async fn managed_sessions_keep_distinct_paths_and_resume_the_same_workspace_afte
     assert_eq!(accepted_id(&continued), session_id);
     complete(&engine, session_id, "Resume original", &root).await;
     let inputs = inputs(&root);
-    assert_eq!(Path::new(inputs[0]["cwd"].as_str().unwrap()), old_workspace);
+    assert_eq!(cwd(&inputs[0]), old_workspace);
     assert_eq!(
         inputs[1..3]
             .iter()
-            .map(|entry| PathBuf::from(entry["cwd"].as_str().unwrap()))
+            .map(cwd)
             .collect::<std::collections::HashSet<_>>(),
         [workspace.clone(), second_workspace.clone()].into()
     );
-    assert_eq!(Path::new(inputs[3]["cwd"].as_str().unwrap()), workspace);
+    assert_eq!(cwd(&inputs[3]), workspace);
     assert_eq!(
         inputs[3]["conversation_reference"],
         first_summary.provider_conversation_reference.unwrap()

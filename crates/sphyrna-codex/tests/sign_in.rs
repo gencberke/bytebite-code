@@ -1,4 +1,6 @@
 //! GEN-223: Codex signs in through `codex login` in the instance's CODEX_HOME.
+// The fake `codex` is a `/bin/sh` script with mode bits; a Windows twin needs a native fake.
+#![cfg(unix)]
 use sphyrna_codex::CodexProvider;
 use sphyrna_provider::{Provider, sign_in::SignInRequest};
 use std::{

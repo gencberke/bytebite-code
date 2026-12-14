@@ -4,6 +4,9 @@
 //! next Turn's first frame (GEN-302, fifth outside review). The agent here is
 //! a shell that reads nothing for a moment, so a large frame fills the pipe,
 //! and then copies everything it receives to a file.
+// Owned provider processes are macOS-only until W2, and the agent here is a
+// `/bin/sh` script; a Windows twin needs a native scripted agent.
+#![cfg(target_os = "macos")]
 use serde_json::{Value, json};
 use sphyrna_acp::Connection;
 use std::{

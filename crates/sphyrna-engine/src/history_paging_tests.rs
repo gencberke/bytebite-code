@@ -5171,11 +5171,19 @@ fn b2_real_store_cold_start_bounded_reads_and_live_lock_measurement() {
         before, after,
         "read and fragment paths must not write SQLite"
     );
-    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-    assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+    // Peak memory is read with `getrusage`, which only Unix has; elsewhere the
+    // report says null until that platform's process usage seam answers it.
+    #[cfg(unix)]
+    let max_rss = {
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+        Some(usage.ru_maxrss)
+    };
+    #[cfg(not(unix))]
+    let max_rss: Option<i64> = None;
     println!(
         "PH9_ENGINE {}",
-        serde_json::json!({"smallSessions":40,"largeSessionItems":2127,"hugeTextBytes":huge_bytes,"textChunks":chunks,"maxTextRowsDecoded":max_text_rows,"maxTextBytesDecoded":max_text_bytes,"fullTextTraversalMs":text_ms,"coldPageRowsDecoded":cold_work.page_rows,"coldPageHeaderBytesDecoded":cold_work.header_bytes,"encodedPageBytes":encoded,"startupMs":startup_ms,"coldPageMs":cold_ms,"warmPageMs":warm_ms,"maxLockWaitMs":max_lock_ms,"maxIngestMsUnderReads":max_ingest_ms,"maxRssNativeUnits":usage.ru_maxrss,"os":std::env::consts::OS})
+        serde_json::json!({"smallSessions":40,"largeSessionItems":2127,"hugeTextBytes":huge_bytes,"textChunks":chunks,"maxTextRowsDecoded":max_text_rows,"maxTextBytesDecoded":max_text_bytes,"fullTextTraversalMs":text_ms,"coldPageRowsDecoded":cold_work.page_rows,"coldPageHeaderBytesDecoded":cold_work.header_bytes,"encodedPageBytes":encoded,"startupMs":startup_ms,"coldPageMs":cold_ms,"warmPageMs":warm_ms,"maxLockWaitMs":max_lock_ms,"maxIngestMsUnderReads":max_ingest_ms,"maxRssNativeUnits":max_rss,"os":std::env::consts::OS})
     );
 }
 
