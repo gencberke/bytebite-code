@@ -41,5 +41,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Notifications from an installed bundle only (GEN-41).
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
+# A second launch is a second process on Windows; it hands over to the first.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

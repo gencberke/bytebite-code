@@ -1097,7 +1097,48 @@ fn lock_owner(file: &File) -> Result<(), String> {
         Ok(())
     }
 }
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+// A Windows byte-range lock is mandatory and belongs to one handle: held on
+// byte zero it would stop SQLite's own handle from reading the first page.
+// The ownership byte therefore lies far beyond any page a database can have
+// (SQLite's limit is 2^48 bytes) and beyond SQLite's own lock bytes at
+// 0x40000000; Windows locks bytes past the end of a file. Like the lock above
+// it is nonblocking, covers every name of the file and is released by close
+// or death. A provider being spawned cannot keep it: std opens files with
+// handles that child processes do not inherit.
+#[cfg(windows)]
+fn lock_owner(file: &File) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{
+        Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx},
+        System::IO::OVERLAPPED,
+    };
+    const OWNER_BYTE: u64 = 1 << 62;
+    // SAFETY: OVERLAPPED is a plain C record, zeroed and then given the lock's
+    // offset. The call is synchronous on a handle opened without overlapped
+    // I/O, and the borrowed file remains open for the store lifetime.
+    let mut region: OVERLAPPED = unsafe { std::mem::zeroed() };
+    region.Anonymous.Anonymous.Offset = OWNER_BYTE as u32;
+    region.Anonymous.Anonymous.OffsetHigh = (OWNER_BYTE >> 32) as u32;
+    let locked = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut region,
+        )
+    };
+    if locked == 0 {
+        Err(format!(
+            "History is already open or cannot be locked: {}",
+            std::io::Error::last_os_error()
+        ))
+    } else {
+        Ok(())
+    }
+}
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn lock_owner(_file: &File) -> Result<(), String> {
     Err("History ownership locking is not supported on this platform".into())
 }
@@ -1132,6 +1173,30 @@ mod tests {
             spawner.join().unwrap();
         }
         assert_eq!(refused, Vec::<String>::new());
+    }
+    #[test]
+    fn one_owner_holds_a_store_until_it_closes_and_reads_it_meanwhile() {
+        let directory = tempfile::tempdir().unwrap();
+        let owner = HistoryStore::open(directory.path()).unwrap();
+        // The owner's own SQLite connection is not locked out by its ownership.
+        let tables: u32 = owner
+            .connection
+            .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+            .unwrap();
+        assert!(tables > 0);
+        let refused = HistoryStore::open(directory.path()).err().unwrap();
+        assert!(refused.contains("already open"), "{refused}");
+        // Another name of the same file is the same store.
+        let alias = tempfile::tempdir().unwrap();
+        std::fs::hard_link(
+            directory.path().join("history.sqlite3"),
+            alias.path().join("history.sqlite3"),
+        )
+        .unwrap();
+        let refused = HistoryStore::open(alias.path()).err().unwrap();
+        assert!(refused.contains("already open"), "{refused}");
+        drop(owner);
+        drop(HistoryStore::open(directory.path()).unwrap());
     }
     const COMPLETED: &str =
         include_str!("../../../tests/fixtures/session-foundation/completed-v1.sql");

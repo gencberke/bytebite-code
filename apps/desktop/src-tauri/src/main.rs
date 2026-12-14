@@ -1,3 +1,10 @@
+// A release build on Windows is a window application: without this, Windows
+// opens a console window beside the app. Debug builds keep the console.
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
 use sphyrna_antigravity::AntigravityProvider;
 use sphyrna_antigravity::ExecutableSearch as AntigravityExecutableSearch;
 use sphyrna_claude::ClaudeProvider;
@@ -560,7 +567,11 @@ fn main() {
     let startup_errors = Arc::new(OnceLock::<ErrorLog>::new());
     let setup_errors = startup_errors.clone();
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Registered before every other plugin, so a second launch ends before it opens anything.
+    #[cfg(windows)]
+    let builder = window_close::hand_second_launch_to_first(builder);
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(attachment_commands::AttachmentSelections::default())
         .manage(window_close::Lifetime::default())
