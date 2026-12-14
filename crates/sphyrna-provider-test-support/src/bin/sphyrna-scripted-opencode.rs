@@ -1,7 +1,12 @@
 //! Deterministic external peer for the OpenCode adapter; not an OpenCode implementation.
 //!
 //! It answers the ways the adapter runs `opencode`: `--version`, `--standalone
-//! models` and `acp` (Agent Client Protocol, JSON-RPC 2.0 lines on stdio). Message shapes follow OpenCode 2.4.2 as the
+//! models`, `--standalone api GET /api/experimental/usage/limits` and `acp`
+//! (Agent Client Protocol, JSON-RPC 2.0 lines on stdio). The usage read
+//! prints an OpenCode Go allowance as 2.4.5 does, with 12% of the session, 30%
+//! of the week and 55% of the month used; each read is journaled to
+//! `usage-reads.jsonl` with its folder, the control file `no-go-allowance` leaves the
+//! allowance out and `usage-fails` answers as a failed request does. Message shapes follow OpenCode 2.4.2 as the
 //! OpenCode protocol findings record it: number request ids, the options
 //! `once`, `always` and `reject`, questions as a form with `q0` and
 //! `q0_custom`, open requests withdrawn with `$/cancel_request` after a
@@ -84,7 +89,7 @@ use std::{
     path::PathBuf,
     process::exit,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const SESSION: &str = "ses_scripted1";
@@ -126,6 +131,41 @@ fn main() {
                     println!("openrouter/vendor-{index:04}/a-model-with-a-long-name");
                 }
             }
+        }
+        [
+            "--standalone",
+            "api",
+            "GET",
+            "/api/experimental/usage/limits",
+        ] => {
+            journal(
+                "usage-reads.jsonl",
+                &json!({"pid": std::process::id(), "directory": env::current_dir().unwrap()}),
+            );
+            let control = |name: &str| {
+                env::var_os("SPHYRNA_OPENCODE_CONTROL_DIR")
+                    .is_some_and(|control| PathBuf::from(control).join(name).exists())
+            };
+            if control("usage-fails") {
+                println!("HTTP 503 Service Unavailable");
+                exit(1);
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64;
+            let window = |percent: u32, hours: u64| json!({"percent":percent,"limited":false,"resetsAt":now + hours * 3_600_000});
+            let mut data = json!({"workspace":{"id":"wrk_scripted","name":"Default",
+                "usageURL":"https://opencode.ai/console/wrk_scripted/activity/overview"},
+                "go":{"rolling":window(12, 2),"weekly":window(30, 81),"monthly":window(55, 400)},
+                "budgets":[]});
+            if control("no-go-allowance") {
+                data.as_object_mut().unwrap().remove("go");
+            }
+            println!(
+                "{}",
+                json!({"location":{"directory":env::current_dir().unwrap()},"data":data})
+            );
         }
         // A process below the agent's, as OpenCode's own server is, calling
         // the app's endpoint: the address and header come on its input, never
@@ -175,7 +215,10 @@ fn main() {
             .serve()
         }
         _ => {
-            eprintln!("usage: sphyrna-scripted-opencode --version | --standalone models | acp");
+            eprintln!(
+                "usage: sphyrna-scripted-opencode --version | --standalone models | \
+                 --standalone api GET /api/experimental/usage/limits | acp"
+            );
             exit(2);
         }
     }

@@ -17,6 +17,7 @@ mod request;
 mod steering;
 mod subagent;
 mod turn;
+mod usage_limits;
 
 use async_trait::async_trait;
 use sphyrna_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer, Incoming};
@@ -233,6 +234,20 @@ impl Provider for OpenCodeProvider {
 
     fn caps_quiet_runtimes(&self) -> bool {
         true
+    }
+
+    fn reads_usage_limits(&self) -> bool {
+        true
+    }
+
+    /// The read keeps its own folder instead of the caller's per-read one.
+    async fn read_usage_limits(
+        &self,
+        _workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<sphyrna_contracts::UsageLimitsReport, String> {
+        let path = self.resolve_executable().await?;
+        usage_limits::read(&path, registry).await
     }
 
     fn lists_commands(&self) -> bool {

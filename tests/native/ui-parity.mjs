@@ -100,7 +100,7 @@ import {
 import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
 import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
 import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
-import { usageComparison, usageLimits } from './usage-limits.mjs'
+import { usageComparison, usageLimits, usageProviders, UsageProvidersApp } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
 import { coveredReplacement, replacementComparison } from './covered-replacement.mjs'
@@ -1366,6 +1366,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
+  if (only === 'usage-providers')
+    await scenario('usage-providers', 'ordinary', (app) => usageProviders(app, { shot }), undefined, UsageProvidersApp)
   if (only === 'covered-replacement')
     await scenario('covered-replacement', 'large-content', async (app) => {
       await coveredReplacement(app, { shot })

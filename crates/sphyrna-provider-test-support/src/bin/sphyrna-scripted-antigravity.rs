@@ -1,7 +1,11 @@
 //! Deterministic external peer for the Antigravity adapter; not an Antigravity implementation.
 //!
-//! It answers the three ways the adapter runs `agy`: `--version`, `models` and
-//! `acp` (Agent Client Protocol, JSON-RPC 2.0 lines on stdio). Message shapes
+//! It answers the ways the adapter runs `agy`: `--version`, `models`, `usage
+//! --json` and `acp` (Agent Client Protocol, JSON-RPC 2.0 lines on stdio).
+//! `usage --json` prints two quota groups as agy 1.5.30 does: Gemini with 60%
+//! of its five hours and 25% of its week used, and an untouched Claude and
+//! GPT group; each read is journaled to `usage-reads.jsonl`, and the control
+//! file `usage-fails` makes it exit with an error instead. Message shapes
 //! follow the probes recorded in the Antigravity protocol findings; the
 //! scripted order and every failure are fixtures.
 //!
@@ -47,7 +51,7 @@ use std::{
     path::PathBuf,
     process::exit,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const SESSION: &str = "scripted-session-1";
@@ -102,6 +106,37 @@ fn main() {
                  gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
             );
         }
+        Some("usage") if args[1..] == ["--json"] => {
+            journal("usage-reads.jsonl", &json!({"pid": std::process::id()}));
+            let fails = env::var_os("SPHYRNA_ANTIGRAVITY_CONTROL_DIR")
+                .is_some_and(|control| PathBuf::from(control).join("usage-fails").exists());
+            if fails || scenario == "signed-out" {
+                eprintln!("Error: could not fetch quota.");
+                exit(1);
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64;
+            // An untouched window ends one whole window after each read.
+            println!(
+                "{}",
+                json!({"conversation_id":"","status":"SUCCESS","num_turns":0,
+                "command":{"name":"usage","data":{"groups":[
+                    {"name":"Gemini Models","buckets":[
+                        {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly",
+                         "description":"You have used some of your weekly limit.",
+                         "remaining_fraction":0.75,"reset_time":iso(now + 3 * 86_400)},
+                        {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h",
+                         "description":"You have used some of your five hour limit.",
+                         "remaining_fraction":0.4,"reset_time":iso(now + 2 * 3_600)}]},
+                    {"name":"Claude and GPT models","buckets":[
+                        {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly",
+                         "remaining_fraction":1},
+                        {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h",
+                         "remaining_fraction":1,"reset_time":iso(now + 5 * 3_600)}]}]}}})
+            );
+        }
         Some("acp") => {
             journal(
                 "launches.jsonl",
@@ -128,10 +163,32 @@ fn main() {
             .serve()
         }
         _ => {
-            eprintln!("usage: sphyrna-scripted-antigravity --version | models | acp");
+            eprintln!(
+                "usage: sphyrna-scripted-antigravity --version | models | usage --json | acp"
+            );
             exit(2);
         }
     }
+}
+
+/// Epoch seconds as the `Z` time agy prints.
+fn iso(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
 }
 
 /// Append one row to a journal in the control directory, if there is one.

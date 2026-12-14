@@ -610,6 +610,7 @@ its public entry and the modules listed after it.
 | `turn` | One prompt: streamed replies and reasoning, tool calls, tasks, usage, Requests and Stop |
 | `request` | Antigravity's approvals and permission-method questions, and its form wording, on the shared Request code |
 | `catalog` | The model catalog from `agy models` |
+| `usage_limits` | Reading plan usage limits from `agy usage --json` |
 | `permission_mode` | The app's permission modes and Antigravity's `mode` setting |
 | `compatibility` | Antigravity's version policy |
 
@@ -620,6 +621,7 @@ its public entry and the modules listed after it.
 | `lib.rs` | `OpenCodeProvider`, its executable search, checks, descriptor, work-mode catalog and runtime reuse key, and the attached runtime with its conversation, settings and the app's agent endpoint server (slice 7) |
 | `turn` | One prompt: streamed replies and reasoning, tool calls with their diffs, context and Turn usage, Requests, withdrawn requests, denials and Stop |
 | `model_options` | What a Session reports about the model it set: its efforts and every model's display name (slice 5) |
+| `usage_limits` | Reading the OpenCode Go allowance from OpenCode's own server, in one kept folder |
 | `request` | Approvals answered with Allow once and OpenCode's form wording, on the shared Request code |
 | `subagent` | OpenCode's child sessions: their entries and work, their `agent` background tasks, and ending them all when Stop closes the process (D-76) |
 | `permission_mode` | Full access, the one mode OpenCode offers, and OpenCode's `build` agent (D-76) |

@@ -830,13 +830,25 @@ export const DOMAINS = [
     appTests: ['tests/app/usage-mapping.test.mjs', 'tests/app/usage-history-mapping.test.mjs'],
     componentTests: ['apps/desktop/tests/provider-usage-clock.test.tsx'],
     toolingTests: [],
-    engineSuites: ['sphyrna-codex::usage_limits', 'sphyrna-codex::usage_history', 'sphyrna-engine::usage_limits_watch'],
+    engineSuites: [
+      'sphyrna-codex::usage_limits',
+      'sphyrna-antigravity::usage_limits',
+      'sphyrna-opencode::usage_limits',
+      'sphyrna-codex::usage_history',
+      'sphyrna-engine::usage_limits_watch'
+    ],
     nativeCases: [
       {
         id: 'usage-limits',
         args: ['--ui-parity', '--case', 'usage-limits'],
         evidenceTier: 'native-scripted-provider',
         description: 'Provider usage limits popover and live updates'
+      },
+      {
+        id: 'usage-providers',
+        args: ['--ui-parity', '--case', 'usage-providers'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Antigravity and OpenCode limits in the popover and on Settings → Usage'
       },
       {
         id: 'usage-page',

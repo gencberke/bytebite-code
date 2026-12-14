@@ -9,6 +9,7 @@ mod request;
 mod steering;
 mod subagent;
 mod turn;
+mod usage_limits;
 
 use async_trait::async_trait;
 use sphyrna_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer};
@@ -234,6 +235,18 @@ impl Provider for AntigravityProvider {
                 version,
             })
         })
+    }
+
+    fn reads_usage_limits(&self) -> bool {
+        true
+    }
+    async fn read_usage_limits(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<sphyrna_contracts::UsageLimitsReport, String> {
+        let path = self.resolve_executable().await?;
+        usage_limits::read(&path, &workspace, registry).await
     }
 
     fn lists_commands(&self) -> bool {

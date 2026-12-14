@@ -126,6 +126,31 @@ test('two accounts of one model-only window pool together', () => {
   assert.equal(Math.round(week.lowest * 100), 40)
 })
 
+test('model families metered apart are never averaged into one figure', () => {
+  const view = usageView(
+    [
+      limits(
+        'antigravity',
+        'Antigravity',
+        [window('session', 60, 2, 300, 'Gemini'), window('session', 0, 5, 300, 'Claude and GPT')],
+        { plan: null }
+      )
+    ],
+    instances,
+    now
+  )
+  const [session] = view.providers[0].windows
+  assert.deepEqual(
+    session.meters.map((meter) => [meter.label, Math.round(meter.left * 100)]),
+    [
+      ['Gemini', 40],
+      ['Claude and GPT', 100]
+    ]
+  )
+  assert.equal(Math.round(session.left * 100), 40, 'the card shows the family closest to its limit, not 70%')
+  assert.equal(view.providers[0].plan, undefined)
+})
+
 test('a window past its reset reads full, without a refill time, and turns nothing red', () => {
   const view = usageView(
     [limits('claude', 'Claude', [window('session', 97, -0.5, 300), window('weekly', 40, 81, 10080)])],

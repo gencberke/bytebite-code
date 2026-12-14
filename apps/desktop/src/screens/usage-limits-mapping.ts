@@ -38,7 +38,7 @@ export function usageView(
   let nextResetAtMs: number | undefined
   const providers = [...byProvider].map(([provider, accounts]): ProviderUsageView => {
     const several = accounts.length > 1
-    const windows = new Map<string, { order: number; meters: (UsageMeterView & { scoped: boolean })[] }>()
+    const windows = new Map<string, { order: number; meters: (UsageMeterView & { scope: string | null })[] }>()
     for (const account of accounts) {
       const name = instances.find((instance) => instance.id === account.providerInstance)?.name
       for (const window of account.windows) {
@@ -56,7 +56,7 @@ export function usageView(
             ? 1 - (resetsAtMs - nowMs) / (window.windowDurationMins * MINUTE)
             : undefined
         card.meters.push({
-          scoped: window.scope !== null,
+          scope: window.scope,
           label: [several ? name : undefined, window.scope ?? undefined].filter(Boolean).join(' · ') || undefined,
           left: expired ? 1 : 1 - window.usedPercent / 100,
           resetLabel: resetsAtMs !== null ? refillLabel(resetsAtMs, nowMs) : undefined,
@@ -74,17 +74,21 @@ export function usageView(
         .sort(([, a], [, b]) => a.order - b.order)
         .map(([label, card]): UsageWindowView => {
           // A window with a model-scoped meter names the unscoped one too.
-          const meters = card.meters.map(({ scoped: _, ...meter }) =>
+          const meters = card.meters.map(({ scope: _, ...meter }) =>
             card.meters.length > 1 ? { ...meter, label: meter.label ?? allModelsLabel } : meter
           )
           // The card's figure pools accounts of one scope, the account-wide one when there is one: a
           // model-only window is a limit of its own, never averaged in (T3 Code pools only accounts).
-          const pooled = card.meters.some((meter) => !meter.scoped)
-            ? card.meters.filter((meter) => !meter.scoped)
-            : card.meters
+          // Without an account-wide one, as Antigravity meters each model family apart, it is the
+          // scope with the least left.
+          const scopes = new Map<string | null, number[]>()
+          for (const meter of card.meters) scopes.set(meter.scope, [...(scopes.get(meter.scope) ?? []), meter.left])
+          const pooled = [...(scopes.has(null) ? [scopes.get(null)!] : scopes.values())].map(
+            (shares) => shares.reduce((sum, share) => sum + share, 0) / shares.length
+          )
           return {
             label,
-            left: pooled.reduce((sum, meter) => sum + meter.left, 0) / pooled.length,
+            left: Math.min(...pooled),
             lowest: Math.min(...meters.map((meter) => meter.left)),
             meters
           }

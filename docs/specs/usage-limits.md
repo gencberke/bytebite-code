@@ -2,7 +2,8 @@
 
 Status: agreed
 
-D-50, [GEN-202](https://linear.app/gencberke/issue/GEN-202) and [GEN-113](https://linear.app/gencberke/issue/GEN-113).
+D-50, [GEN-202](https://linear.app/gencberke/issue/GEN-202), [GEN-113](https://linear.app/gencberke/issue/GEN-113)
+and, for Antigravity and OpenCode, [GEN-318](https://linear.app/gencberke/issue/GEN-318).
 
 The bottom-left popover uses the lowest remaining window per provider
 (GEN-299). Expand a provider to see all windows with bars. Expanding only
@@ -14,7 +15,11 @@ row P15. Upstream reference: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d4
 (`codexUsageLimits.ts`, `claudeUsageLimits.ts`, `provider-core/server/usageLimits.ts`,
 `managedProvider.ts`, `contracts/providerUsageLimits.ts`), studied from source.
 Protocol fields were confirmed against Codex 0.167.0's generated app-server
-schema and Claude Code 2.1.311's control-request schema.
+schema and Claude Code 2.1.311's control-request schema. Antigravity and
+OpenCode (owner request, 2026-12-14) follow `antigravityUsageLimits.ts` and
+`provider-opencode/src/server/usageLimits.ts` at the same revision for what a
+window means. Their source is each CLI's own usage command, observed on
+Antigravity 1.5.30 and OpenCode 2.4.5 on 2026-12-14.
 
 ## Purpose
 
@@ -36,9 +41,9 @@ Detecting that a Turn hit its limit and resuming it later is
 | `providerInstance`, `provider` | The instance and its provider name, as in its check. |
 | `reading` | A read is in flight. Earlier windows stay visible meanwhile. |
 | `checkedAtMs` | When the windows were last confirmed, epoch milliseconds. Absent before the first successful read. |
-| `plan` | The provider's raw plan identifier (`plus`, `pro`, `max`, …). The UI words it. |
+| `plan` | The provider's raw plan identifier (`plus`, `pro`, `max`, `go`, …). The UI words it. Absent when the provider names none. |
 | `windows` | The usage windows, ordered session, weekly, monthly, other, then by id. |
-| `unavailable` | `unsupported`: the account has no plan limits (API key, Bedrock, Vertex). `readFailed` with a message: the read failed and no earlier windows exist. |
+| `unavailable` | `unsupported`: the account has no plan limits (API key, Bedrock, Vertex, an OpenCode account without a Go allowance). `readFailed` with a message: the read failed and no earlier windows exist. |
 
 A `UsageWindow` has a stable `id`, a `kind` (session, weekly, monthly, other),
 an optional `scope` (the provider's name for a narrower bucket, such as a
@@ -98,6 +103,51 @@ setup, initializes it and sends the control request
   `five_hour` and `seven_day` are mapped; T3 Code maps the same two plus a
   model-scoped window it can name only after a read.
 
+**Antigravity.** A read runs `agy usage --json` as an owned process, as the
+check runs `agy models`, with the check's ten seconds. It opens no
+conversation and reports zero Turns and tokens. It leaves one CLI log file,
+as `agy models` does.
+
+- The reply must have `status` `SUCCESS` and `command.data.groups`. Anything
+  else, a failed exit or a reply without a usable bucket is a failed read.
+- Each group is a set of models sharing limits. Its `name` without a final
+  word "models" is the scope of its windows: "Gemini Models" reads "Gemini".
+- Each bucket with a `remaining_fraction` becomes a window named by the
+  bucket's `id` (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`). The used
+  share is 100 times one minus the fraction. `window` `5h` is a session
+  window of 300 minutes, `weekly` a weekly window of 10080 minutes, anything
+  else kind `other` without a duration. A `disabled` bucket is left out. A
+  later bucket with the same id replaces an earlier one.
+- `reset_time` is an ISO time. An untouched bucket reports a reset one whole
+  window after each read, which moves with every read. As in T3 Code, a
+  bucket with nothing spent, no `description` and a reset within a minute of
+  one whole window after the read names no reset time.
+- No plan is reported. No update arrives during a Turn.
+- Not observed: an API-key account and a signed-out CLI. A signed-out
+  instance fails its check, so no read runs.
+
+**OpenCode.** A read runs
+`opencode --standalone api GET /api/experimental/usage/limits` as an owned
+process, with the check's ten seconds. `--standalone` asks a private server
+and leaves OpenCode's background service alone, as the model listing does. It
+opens no conversation.
+
+- The reply's `data` is the OpenCode Console workspace the CLI is signed in
+  to. `data: null` (not signed in to Console) and a workspace without `go`
+  are `unsupported`. A reply without `data`, or a failed exit, is a failed read.
+- `go.rolling` becomes a session window `go_rolling` (300 minutes),
+  `go.weekly` a weekly window `go_weekly` (10080 minutes) and `go.monthly` a
+  monthly window `go_monthly`, the ids T3 Code uses. `percent` is the share
+  used, already 0–100, and `resetsAt` epoch milliseconds. A window without a
+  `percent` is left out.
+- The plan is `go`. No update arrives during a Turn.
+- OpenCode records a project for every folder one of its servers starts in.
+  Every read therefore runs in the same kept, empty folder
+  (`bytebite-code-opencode-usage` in the temporary directory), which OpenCode
+  records once, not in the read's disposable directory.
+- Console `budgets` are not shown: none was observed, and T3 Code does not
+  read them.
+
 ## When limits are read
 
 - After each successful provider check of an instance whose adapter reads
@@ -121,7 +171,8 @@ setup, initializes it and sends the control request
   provider updates, during runtime recovery failure, after a storage failure
   or while the app closes.
 
-A read runs in a disposable directory, registers its runtime durably and is
+A read runs in a disposable directory (OpenCode's in its one kept folder,
+see above), registers its runtime durably and is
 cancelled and awaited at shutdown, like a provider check. A newer read or
 removing the instance makes an older read's result stale; it is discarded.
 
@@ -158,6 +209,12 @@ removing the instance makes an older read's result stale; it is discarded.
 
 ## Display
 
+A card names one window kind and holds a meter per account and scope. Its
+figure is what is left on the account-wide meters, averaged across accounts.
+Without an account-wide meter, each scope is averaged across its accounts and
+the card shows the scope with the least left: Antigravity meters each model
+family apart, so their average would be a number no provider reported.
+
 A window whose reset time has passed has refilled; the next read brings its
 new numbers. Until then the UI shows it full, without a refill time or
 elapsed marker, and it never makes the status bar icon read as nearly spent.
@@ -173,6 +230,8 @@ old figure is known to be stale, so Sphyrna does not show it.
   a reset time or a plan.
 - A usage read never sends a model request and never changes provider
   configuration.
+- The app asks each provider's own CLI. It never reads a provider's stored
+  credentials and never calls a provider's web API itself.
 - A read's process is owned and reaped like a provider check's.
 
 ## Differences from the reference
@@ -184,6 +243,18 @@ old figure is known to be stale, so Sphyrna does not show it.
 - T3 Code's client suppresses automatic usage-page refreshes for five minutes;
   that throttle belongs to the UI here when it is built.
 - Reset credits and the `/usage-limits` composer command are later.
+- T3 Code reads Antigravity's limits itself: it takes the OAuth token from a
+  profile it owns, refreshes it at Google and calls two Cloud Code endpoints,
+  merging their buckets. Sphyrna uses the installed CLI's own sign-in, where
+  no such token file exists, and asks `agy usage`, which reports the same
+  groups. T3 Code's fallback to per-model quotas for older accounts is not
+  built, since the CLI does not print them. T3 Code names the families itself
+  ("Gemini", "Claude & GPT (shared)"); Sphyrna shows the provider's group
+  name without its final "models".
+- T3 Code reads OpenCode Go's usage from `opencode.ai` with an API key taken
+  from OpenCode's files, and reports `unsupported` for an account connected
+  through Console sign-in. Sphyrna asks OpenCode's own server, which answers
+  for either.
 
 ## Open questions
 
@@ -192,3 +263,5 @@ None.
 ## Acceptance
 
 Read a limit successfully and then fail a refresh. Check the retained windows and original timestamp. Remove the profile and verify late results are ignored.
+For Antigravity and OpenCode, open Usage with each CLI signed in and compare
+the windows with `agy usage` and with OpenCode Console's usage page.

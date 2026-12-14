@@ -136,6 +136,7 @@ An approval offers Allow once and Deny, each only when the agent offered it.
 | Install | Search `PATH` and `~/.local/bin` for `agy`, or use the instance's configured path. |
 | Version | `agy --version` prints the bare version. 1.5.20 is the floor. |
 | Sign-in and models | `agy models`: a list proves access and gives the catalog. Model ids with a `-low`, `-medium`, `-high` or `-xhigh` suffix group under one base model with those thinking levels. A model listed without a thinking level is not offered, because every Turn names one. No conversation is created. |
+| Plan usage limits | `agy usage --json` prints the account's quota groups, read after each successful check and while Usage is open ([usage limits](usage-limits.md#sources), GEN-318). No conversation is created. |
 
 Checks never start a Turn, write a transcript or start a login.
 
@@ -274,7 +275,7 @@ disposable workspace with the real CLI at low thinking.
 
 ## Later slices
 
-Usage limits (T3 reads the agent's quota groups), usage history, skills in the
+Usage history, skills in the
 composer, provider-native subagent batches (see
 [provider subagents](provider-subagents.md)) and title generation follow the
 first slice, each under its own spec. So do several Antigravity accounts (the
