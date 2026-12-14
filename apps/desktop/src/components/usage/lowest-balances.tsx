@@ -81,7 +81,7 @@ function LowestBalance({ entry }: { entry: ProviderUsageView }) {
                 )}
               </h3>
               {w.meters.map((m, index) => (
-                <div key={index} className="flex items-center gap-3 tabular-nums">
+                <div key={m.id ?? index} className="flex items-center gap-3 tabular-nums">
                   <span title={m.label} className="w-16 shrink-0 truncate">
                     {m.label ?? 'All models'}
                   </span>

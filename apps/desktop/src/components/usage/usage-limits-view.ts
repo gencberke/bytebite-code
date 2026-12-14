@@ -5,6 +5,8 @@ import type { ProviderView } from '@/components/session-list/session-list-view'
  * Shares are what is left, 0 to 1; labels arrive formatted.
  */
 export type UsageMeterView = {
+  /** Stable account and window identity for live readings. */
+  id?: string
   /** Names the account or model when a window holds more than one, e.g. "Work" or "Opus". */
   label?: string
   left: number

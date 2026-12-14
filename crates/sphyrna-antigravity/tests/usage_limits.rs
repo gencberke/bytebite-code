@@ -117,8 +117,8 @@ async fn a_successful_check_reads_each_quota_group_and_a_failed_refresh_keeps_th
             )
         })
         .collect();
-    // Each group keeps its own five hours and week. The untouched group names
-    // no reset, though the CLI prints one whole window ahead for its session.
+    // Argon has a separate five-hour allowance and no weekly row. Untouched
+    // windows have no reset, even when the CLI prints a whole window ahead.
     let (session, weekly) = (UsageWindowKind::Session, UsageWindowKind::Weekly);
     assert_eq!(
         windows,
@@ -137,6 +137,14 @@ async fn a_successful_check_reads_each_quota_group_and_a_failed_refresh_keeps_th
                 Some("Gemini"),
                 60.0,
                 Some(true),
+                Some(300)
+            ),
+            (
+                "gemini-argon-5h",
+                session,
+                Some("Gemini Argon"),
+                0.0,
+                None,
                 Some(300)
             ),
             (

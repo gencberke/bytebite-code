@@ -38,7 +38,7 @@ export function usageView(
   let nextResetAtMs: number | undefined
   const providers = [...byProvider].map(([provider, accounts]): ProviderUsageView => {
     const several = accounts.length > 1
-    const windows = new Map<string, { order: number; meters: (UsageMeterView & { scope: string | null })[] }>()
+    const windows = new Map<string, { order: number; meters: (UsageMeterView & { bucket: string | null })[] }>()
     for (const account of accounts) {
       const name = instances.find((instance) => instance.id === account.providerInstance)?.name
       for (const window of account.windows) {
@@ -56,7 +56,8 @@ export function usageView(
             ? 1 - (resetsAtMs - nowMs) / (window.windowDurationMins * MINUTE)
             : undefined
         card.meters.push({
-          scope: window.scope,
+          id: JSON.stringify([account.providerInstance, window.id]),
+          bucket: window.scope === null ? null : window.id,
           label: [several ? name : undefined, window.scope ?? undefined].filter(Boolean).join(' · ') || undefined,
           left: expired ? 1 : 1 - window.usedPercent / 100,
           resetLabel: resetsAtMs !== null ? refillLabel(resetsAtMs, nowMs) : undefined,
@@ -74,16 +75,20 @@ export function usageView(
         .sort(([, a], [, b]) => a.order - b.order)
         .map(([label, card]): UsageWindowView => {
           // A window with a model-scoped meter names the unscoped one too.
-          const meters = card.meters.map(({ scope: _, ...meter }) =>
-            card.meters.length > 1 ? { ...meter, label: meter.label ?? allModelsLabel } : meter
-          )
+          const meters = card.meters.map(({ bucket, ...meter }) => {
+            if (card.meters.length === 1) return meter
+            const duplicate = card.meters.some((other) => other.label === meter.label && other.bucket !== bucket)
+            const label = meter.label ?? allModelsLabel
+            return { ...meter, label: duplicate && bucket ? `${label} · ${bucket}` : label }
+          })
           // The card's figure pools accounts of one scope, the account-wide one when there is one: a
           // model-only window is a limit of its own, never averaged in (T3 Code pools only accounts).
           // Without an account-wide one, as Antigravity meters each model family apart, it is the
           // scope with the least left.
-          const scopes = new Map<string | null, number[]>()
-          for (const meter of card.meters) scopes.set(meter.scope, [...(scopes.get(meter.scope) ?? []), meter.left])
-          const pooled = [...(scopes.has(null) ? [scopes.get(null)!] : scopes.values())].map(
+          // A display name can cover several independent buckets on the same account.
+          const buckets = new Map<string | null, number[]>()
+          for (const { bucket, left } of card.meters) buckets.set(bucket, [...(buckets.get(bucket) ?? []), left])
+          const pooled = [...(buckets.has(null) ? [buckets.get(null)!] : buckets.values())].map(
             (shares) => shares.reduce((sum, share) => sum + share, 0) / shares.length
           )
           return {

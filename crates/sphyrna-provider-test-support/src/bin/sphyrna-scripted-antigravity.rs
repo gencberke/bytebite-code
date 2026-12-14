@@ -127,6 +127,8 @@ fn main() {
                         {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly",
                          "description":"You have used some of your weekly limit.",
                          "remaining_fraction":0.75,"reset_time":iso(now + 3 * 86_400)},
+                        {"id":"gemini-argon-5h","name":"Five Hour Limit Remaining","window":"5h",
+                         "remaining_fraction":1},
                         {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h",
                          "description":"You have used some of your five hour limit.",
                          "remaining_fraction":0.4,"reset_time":iso(now + 2 * 3_600)}]},

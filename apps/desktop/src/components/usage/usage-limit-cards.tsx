@@ -47,14 +47,16 @@ function UsageLimitWindow({ window }: { window: UsageWindowView }) {
     <div className="flex flex-col gap-3 rounded-lg bg-inset p-3">
       <div className="flex items-baseline gap-1.5">
         <span className="text-muted-foreground">{window.label}</span>
-        <span className={cn('ml-auto text-title leading-none font-medium tabular-nums', critical && 'text-destructive')}>
+        <span
+          className={cn('ml-auto text-title leading-none font-medium tabular-nums', critical && 'text-destructive')}
+        >
           {percent(window.left)}%
         </span>
         <span className="text-muted-foreground">left</span>
       </div>
       <div className={cn('grid gap-x-4 gap-y-3', window.meters.length > 1 && 'grid-cols-2')}>
         {window.meters.map((meter, index) => (
-          <UsageLimitMeter key={meter.label ?? index} meter={meter} />
+          <UsageLimitMeter key={meter.id ?? index} meter={meter} />
         ))}
       </div>
     </div>
@@ -66,8 +68,14 @@ function UsageLimitMeter({ meter }: { meter: UsageMeterView }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-baseline gap-1.5 tabular-nums">
-        {meter.label ? <span className="min-w-0 truncate text-foreground">{meter.label}</span> : null}
-        <span className={cn('shrink-0 text-muted-foreground', critical && 'text-destructive')}>{percent(meter.left)}%</span>
+        {meter.label ? (
+          <span title={meter.label} className="min-w-0 truncate text-foreground">
+            {meter.label}
+          </span>
+        ) : null}
+        <span className={cn('shrink-0 text-muted-foreground', critical && 'text-destructive')}>
+          {percent(meter.left)}%
+        </span>
         {meter.resetLabel ? (
           <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
             <ArrowRotateCwIcon aria-hidden="true" className="size-3" />

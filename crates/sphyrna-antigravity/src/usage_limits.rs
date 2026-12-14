@@ -58,12 +58,22 @@ pub(crate) async fn read(
 
 /// The model family a quota group covers: the group's own name without the
 /// word every group ends in ("Gemini Models" reads "Gemini").
-fn family(group: &Value) -> Option<String> {
-    let name = group["name"].as_str()?.trim();
+fn family(group: &Value, id: &str) -> Option<String> {
+    let name = group["name"].as_str().unwrap_or_default().trim();
     let family = name
         .rsplit_once(' ')
         .filter(|(_, last)| last.eq_ignore_ascii_case("models"))
         .map_or(name, |(family, _)| family.trim_end());
+    // Argon can share a group with Gemini while having its own allowance.
+    // Keep a more specific group name when the CLI provides one.
+    if id.starts_with("gemini-argon-")
+        && (family.is_empty() || family.eq_ignore_ascii_case("gemini"))
+    {
+        return Some("Gemini Argon".into());
+    }
+    if id.starts_with("gemini-") && family.is_empty() {
+        return Some("Gemini".into());
+    }
     (!family.is_empty()).then(|| family.to_owned())
 }
 
@@ -78,7 +88,6 @@ pub(crate) fn report(printed: &Value, requested_at_ms: f64) -> Result<UsageLimit
         .ok_or(NOT_READ)?;
     let mut windows: Vec<UsageWindow> = Vec::new();
     for group in groups {
-        let scope = family(group);
         for bucket in group["buckets"].as_array().into_iter().flatten() {
             let (Some(id), Some(remaining)) = (
                 bucket["id"].as_str().filter(|id| !id.is_empty()),
@@ -115,7 +124,7 @@ pub(crate) fn report(printed: &Value, requested_at_ms: f64) -> Result<UsageLimit
             windows.push(UsageWindow {
                 id: id.into(),
                 kind,
-                scope: scope.clone(),
+                scope: family(group, id),
                 used_percent: (1.0 - remaining.clamp(0.0, 1.0)) * 100.0,
                 resets_at_ms,
                 window_duration_mins: duration,
@@ -178,6 +187,28 @@ mod tests {
             ]
         );
         assert_eq!(report.windows[0].scope.as_deref(), Some("Gemini"));
+    }
+
+    #[test]
+    fn argon_is_a_separate_allowance_even_inside_the_gemini_group() {
+        let report = report(
+            &printed(json!([
+                {"name":"Gemini Models","buckets":[
+                    {"id":"gemini-5h","window":"5h","remaining_fraction":0},
+                    {"id":"gemini-argon-5h","window":"5h","remaining_fraction":1}
+                ]},
+                {"name":"Gemini 4 Argon Models","buckets":[
+                    {"id":"gemini-argon-wtu-weekly","window":"weekly","remaining_fraction":0.5}
+                ]},
+                {"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":1}]}
+            ])),
+            READ_AT,
+        )
+        .unwrap();
+        assert_eq!(report.windows[0].scope.as_deref(), Some("Gemini"));
+        assert_eq!(report.windows[1].scope.as_deref(), Some("Gemini Argon"));
+        assert_eq!(report.windows[2].scope.as_deref(), Some("Gemini 4 Argon"));
+        assert_eq!(report.windows[3].scope.as_deref(), Some("Gemini"));
     }
 
     #[test]

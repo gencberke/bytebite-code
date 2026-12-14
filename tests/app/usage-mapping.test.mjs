@@ -151,6 +151,24 @@ test('model families metered apart are never averaged into one figure', () => {
   assert.equal(view.providers[0].plan, undefined)
 })
 
+test('distinct buckets on one account never pool even when their family names match', () => {
+  const view = usageView(
+    [
+      limits('antigravity', 'Antigravity', [
+        { ...window('session', 100, 2, 300, 'Gemini'), id: 'gemini-5h' },
+        { ...window('session', 0, 5, 300, 'Gemini'), id: 'gemini-argon-5h' }
+      ])
+    ],
+    instances,
+    now
+  )
+  const [session] = view.providers[0].windows
+  assert.equal(session.left, 0)
+  const [gemini, argon] = session.meters
+  assert.notEqual(gemini.label, argon.label)
+  assert.notEqual(gemini.id, argon.id)
+})
+
 test('a window past its reset reads full, without a refill time, and turns nothing red', () => {
   const view = usageView(
     [limits('claude', 'Claude', [window('session', 97, -0.5, 300), window('weekly', 40, 81, 10080)])],

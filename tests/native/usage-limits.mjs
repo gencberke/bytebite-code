@@ -140,6 +140,7 @@ export async function usageProviders(app, { shot }) {
   Object.assign(observed, { antigravitySession: antigravity.session, antigravityWeekly: antigravity.weekly })
   // An untouched group names no refill time; each family keeps its own meter.
   assert.match(antigravity.session, /Claude and GPT100% left—/, antigravity.session)
+  assert.match(antigravity.session, /Gemini Argon100% left—/, antigravity.session)
   assert.match(antigravity.session, /Gemini40% left\d/, antigravity.session)
   assert.match(antigravity.weekly, /Claude and GPT100% left—/, antigravity.weekly)
   assert.match(antigravity.weekly, /Gemini75% left\d/, antigravity.weekly)
@@ -166,6 +167,7 @@ export async function usageProviders(app, { shot }) {
     openCode: await page('OpenCode').getProperty('textContent')
   }
   assert.match(observed.page.antigravity, /Session40%left/, observed.page.antigravity)
+  assert.match(observed.page.antigravity, /Gemini Argon100%/, observed.page.antigravity)
   assert.match(observed.page.antigravity, /Weekly75%left/, observed.page.antigravity)
   assert.match(
     observed.page.openCode,

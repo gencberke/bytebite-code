@@ -112,6 +112,10 @@ as `agy models` does.
   else, a failed exit or a reply without a usable bucket is a failed read.
 - Each group is a set of models sharing limits. Its `name` without a final
   word "models" is the scope of its windows: "Gemini Models" reads "Gemini".
+  Buckets starting with `gemini-argon-` have their own allowance. They use
+  "Gemini Argon" if the group is unnamed or just "Gemini", and retain a more
+  specific group name when present. Other `gemini-` buckets in an unnamed
+  group use "Gemini".
 - Each bucket with a `remaining_fraction` becomes a window named by the
   bucket's `id` (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`). The used
   share is 100 times one minus the fraction. `window` `5h` is a session
@@ -211,9 +215,10 @@ removing the instance makes an older read's result stale; it is discarded.
 
 A card names one window kind and holds a meter per account and scope. Its
 figure is what is left on the account-wide meters, averaged across accounts.
-Without an account-wide meter, each scope is averaged across its accounts and
-the card shows the scope with the least left: Antigravity meters each model
-family apart, so their average would be a number no provider reported.
+Without an account-wide meter, the card averages each bucket by window id
+across accounts and shows the bucket with the least left. Two separate
+buckets can have the same family name. When labels would be identical the
+meters append the bucket ids to distinguish them.
 
 A window whose reset time has passed has refilled; the next read brings its
 new numbers. Until then the UI shows it full, without a refill time or
