@@ -252,6 +252,11 @@ Quit Sphyrna through the native application menu during a running Codex Turn. Th
 visible macOS test session and permission for native keyboard or Accessibility
 input respectively. Routine teardown uses an acceptance-only shutdown command.
 
+`pnpm test:native --codex --case C7-window-layout` ([GEN-317](https://linear.app/gencberke/issue/GEN-317))
+moves and resizes the window, adjusts both panels and hides the sidebar.
+It checks the frame and sidebar after Quit and relaunch, then checks the
+same Session's widths before and after narrowing the window.
+
 `pnpm test:native --codex --case C7-window-close` ([GEN-76](https://linear.app/gencberke/issue/GEN-76))
 starts a scripted streamed Codex Turn, presses the window's own close button
 through Accessibility and checks that the host keeps running with no window on

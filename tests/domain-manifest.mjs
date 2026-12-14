@@ -207,6 +207,12 @@ export const DOMAINS = [
         description: 'Activity view and Session archive and restore beside their fixtures (GEN-77, GEN-45)'
       },
       {
+        id: 'window-layout',
+        args: ['--codex', '--case', 'C7-window-layout'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Window frame, sidebar visibility and preferred panel widths survive relaunch'
+      },
+      {
         id: 'window-close',
         args: ['--codex', '--case', 'C7-window-close'],
         evidenceTier: 'native-scripted-provider',

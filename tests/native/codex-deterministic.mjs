@@ -38,6 +38,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C5-silent-exit',
     'C6',
     'C6-menu',
+    'C7-window-layout',
     'C7-window-close',
     'C7-window-close-confirm',
     'C8-notify-completed',
@@ -669,6 +670,58 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.browser.url(origin)
     await app.browser.$('[data-engine-ready="true"]').waitForExist()
   })
+  await scenario(
+    'C7-window-layout',
+    'ordinary',
+    async (app) => {
+      await app.setup()
+      await app.send()
+      await app.partial()
+      await app.gate('continue')
+      await app.terminal('completed', { expand: false })
+      await app.browser.setWindowRect(64, 80, 1100, 680)
+      await app.browser.$('button[aria-label="Show side panel"]').click()
+      const handle = (label) => app.browser.$(`[role="separator"][aria-label="Resize ${label}"]`)
+      const width = async (label) => Number(await handle(label).getAttribute('aria-valuenow'))
+      for (const [label, key] of [
+        ['sidebar', 'ArrowRight'],
+        ['panel', 'ArrowLeft']
+      ]) {
+        await handle(label).waitForDisplayed()
+        const initial = await width(label)
+        await handle(label).execute((element) => element.focus())
+        await app.browser.keys(key)
+        assert.ok((await width(label)) > initial)
+      }
+      const sidebar = await width('sidebar')
+      const panel = await width('panel')
+      await app.browser.$('button[aria-label="Hide sidebar"]').click()
+      const frame = await app.browser.getWindowRect()
+      await app.capture('before-quit')
+      await app.close()
+      await app.open()
+      await app.browser.$('button[aria-label="Show sidebar"]').waitForDisplayed()
+      assert.deepEqual(await app.browser.getWindowRect(), frame)
+      await app.capture('after-relaunch')
+      await app.browser.$('button[aria-label="Show sidebar"]').click()
+      assert.equal(await width('sidebar'), sidebar)
+      await app.selectSession(app.result.initialIdentity.session, { expand: false })
+      await handle('panel').waitForDisplayed()
+      assert.equal(await width('panel'), panel)
+      await app.browser.setWindowSize(800, 650)
+      await until(async () => (await width('panel')) < panel, 'narrow frame fits both panels')
+      await app.browser.setWindowSize(frame.width, frame.height)
+      await until(
+        async () => (await width('panel')) === panel && (await width('sidebar')) === sidebar,
+        'preferred widths return'
+      )
+      app.result.layout = { frame, sidebar, panel }
+      app.result.assertions.push('Window frame, hidden sidebar and both panel widths survive Quit and relaunch.')
+    },
+    (app) => {
+      app.environment = { SPHYRNA_ACCEPTANCE_LAYOUT: `Layout-${Date.now()}` }
+    }
+  )
   // GEN-76: closing the last window keeps work running (the default), the Dock reopens it and Dock Quit
   // still takes the awaited shutdown. Needs a visible session with Accessibility access.
   await scenario('C7-window-close', 'streamed', async (app) => {

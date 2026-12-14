@@ -4,6 +4,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { PanelResizeHandle } from './panel-resize-handle'
+import { usePanelWidth } from './window-layout'
 import { WindowControlsInset } from './window-controls-inset'
 
 const SIDEBAR = { initial: 280, min: 220, max: 500 }
@@ -30,6 +31,7 @@ type AppShellProps = {
   rightPanel?: ReactNode
   /** The sidebar's foot. With the sidebar hidden it runs along the bottom of the window. */
   statusBar?: ReactNode
+  rememberLayout?: boolean
   sidebarCollapsed: boolean
   onSidebarCollapsedChange: (collapsed: boolean) => void
   /**
@@ -61,6 +63,7 @@ export function AppShell({
   children,
   rightPanel,
   statusBar,
+  rememberLayout = false,
   sidebarCollapsed,
   onSidebarCollapsedChange,
   translucent = false,
@@ -70,8 +73,8 @@ export function AppShell({
 }: AppShellProps) {
   const body = useRef<HTMLDivElement>(null)
   const [bodyWidth, setBodyWidth] = useState<number>()
-  const [preferredSidebarWidth, setSidebarWidth] = useState(SIDEBAR.initial)
-  const [preferredRightWidth, setRightWidth] = useState(RIGHT_PANEL.initial)
+  const [preferredSidebarWidth, setSidebarWidth] = usePanelWidth('sidebar', SIDEBAR, rememberLayout)
+  const [preferredRightWidth, setRightWidth] = usePanelWidth('workspace', RIGHT_PANEL, rememberLayout)
 
   useLayoutEffect(() => {
     const element = body.current

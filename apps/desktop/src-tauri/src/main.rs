@@ -604,6 +604,8 @@ fn main() {
                 app.handle().clone(),
             ));
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                window_appearance::remember_frame(&window);
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);

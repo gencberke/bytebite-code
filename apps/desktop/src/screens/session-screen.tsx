@@ -2,6 +2,7 @@ import { ChatImageContext } from '@/components/session-timeline/chat-workspace-i
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
+import { useSidebarCollapsed } from '@/components/app-shell/window-layout'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
@@ -67,7 +68,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const { select, openDraft, addProject } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useSidebarCollapsed()
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
   // The first run can end in Settings → Providers, where a signed-out account signs in (GEN-245).
   const [settingsOpen, setSettingsOpen] = useState(
@@ -296,6 +297,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     <TimelineDetailSettings source={controller.source.settings}>
       <OpenFileContext.Provider value={openFile}>
         <AppShell
+          rememberLayout
           className="h-dvh"
           translucent={appearance ? appearance.translucency !== 'off' : false}
           covered={modalCovered}

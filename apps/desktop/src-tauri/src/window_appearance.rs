@@ -26,6 +26,28 @@ pub fn saved(engine: &Engine) -> AppearancePreferences {
         .unwrap_or_default()
 }
 
+/// AppKit restores the frame in screen coordinates and tracks subsequent moves and resizes.
+#[cfg(target_os = "macos")]
+pub fn remember_frame(window: &WebviewWindow) {
+    let name = if crate::acceptance::ENABLED {
+        let Ok(name) = std::env::var("SPHYRNA_ACCEPTANCE_LAYOUT") else {
+            return;
+        };
+        name
+    } else {
+        "ByteBiteMain".to_owned()
+    };
+    let _ = window.with_webview(move |view| {
+        // The webview owns the NSWindow throughout this main-thread callback.
+        if let Some(native) = unsafe { view.ns_window().cast::<objc2_app_kit::NSWindow>().as_ref() }
+        {
+            let name = objc2_foundation::NSString::from_str(&name);
+            native.setFrameUsingName(&name);
+            native.setFrameAutosaveName(&name);
+        }
+    });
+}
+
 fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {
     let theme = match mode {
         AppearanceMode::System => None,

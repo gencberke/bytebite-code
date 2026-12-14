@@ -435,7 +435,15 @@ mod enabled {
     pub(crate) fn configure_builder(
         builder: tauri::Builder<tauri::Wry>,
     ) -> tauri::Builder<tauri::Wry> {
-        let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+        let mut builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+        if let Ok(name) = std::env::var("SPHYRNA_ACCEPTANCE_LAYOUT") {
+            let name = serde_json::to_string(&name).unwrap();
+            builder = builder.plugin(
+                tauri::plugin::Builder::<tauri::Wry>::new("acceptance-layout")
+                    .js_init_script(format!("window.__SPHYRNA_LAYOUT__ = {name};"))
+                    .build(),
+            );
+        }
         #[cfg(target_os = "macos")]
         let builder = if background() {
             builder.activate_ignoring_other_apps(false)
