@@ -55,7 +55,10 @@ use std::{
     },
     pin::Pin,
     ptr::{null, null_mut},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -172,7 +175,8 @@ pub struct Job {
     /// The job's name, also the id of its record in the registry.
     name: String,
     /// `None` once cleaned up, or for a reaped record whose job was gone.
-    job: Option<OwnedHandle>,
+    /// Shared only with a reading of the job's resource use, for its length.
+    job: Option<Arc<OwnedHandle>>,
     /// The root process. Holding it keeps its PID from being reused.
     process: Option<OwnedHandle>,
     cleaned: bool,
@@ -250,7 +254,7 @@ impl Job {
         let mut job = Self {
             root: token.root.unwrap_or_else(no_identity),
             name: token.job,
-            job: Some(job),
+            job: Some(Arc::new(job)),
             process: None,
             cleaned: false,
             registry: None,
@@ -452,7 +456,7 @@ impl Job {
                 ..no_identity()
             },
             name,
-            job: Some(job_handle),
+            job: Some(Arc::new(job_handle)),
             process: Some(launch.process),
             cleaned: false,
             registry,
@@ -478,6 +482,9 @@ impl Job {
             pid_version: 0,
             coalition: job_coalition(&job.name),
         };
+        if let Some(handle) = &job.job {
+            register_owned_job(job.root.coalition, handle);
+        }
         job.record()?;
         job.stderr = stderr_server.map(StderrCapture::start);
         let thread = launch.thread;
@@ -921,6 +928,32 @@ fn job_name() -> String {
     unpredictable_name(JOB_NAME_PREFIX)
 }
 
+/// The jobs this process owns by their coalition, so resource use can find
+/// a job from the number the engine keeps (platform seam 2). Only a weak
+/// reference is kept: the `Job` alone keeps its job alive, and closing its
+/// handle still ends every member.
+static OWNED_JOBS: Mutex<BTreeMap<u64, Weak<OwnedHandle>>> = Mutex::new(BTreeMap::new());
+
+fn owned_jobs() -> std::sync::MutexGuard<'static, BTreeMap<u64, Weak<OwnedHandle>>> {
+    // The map holds no invariant a panic could break halfway.
+    let mut jobs = OWNED_JOBS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    jobs.retain(|_, job| job.strong_count() > 0);
+    jobs
+}
+
+fn register_owned_job(coalition: u64, job: &Arc<OwnedHandle>) {
+    owned_jobs().insert(coalition, Arc::downgrade(job));
+}
+
+/// The live job with this coalition, if this process owns it. Holding the
+/// result keeps the job's handle open for as long as it is held, so a
+/// reading drops it at once.
+pub(crate) fn owned_job(coalition: u64) -> Option<Arc<OwnedHandle>> {
+    owned_jobs().get(&coalition)?.upgrade()
+}
+
 /// The job's id, reported as `Identity::coalition`: the last 64 random bits
 /// of its name, so it is unique to the job and found again from the record.
 /// Never 0, which a record without a known coalition reports.
@@ -1253,18 +1286,18 @@ fn resume(thread: &OwnedHandle) -> Result<(), String> {
 }
 
 /// Wait up to `limit` for `process` to exit; whether it has.
-fn wait(process: &OwnedHandle, limit: Duration) -> bool {
+pub(crate) fn wait(process: &OwnedHandle, limit: Duration) -> bool {
     // Never `u32::MAX`, which waits forever.
     let milliseconds = limit.as_millis().min(u128::from(u32::MAX - 1)) as u32;
     // SAFETY: `process` is a live process handle with the synchronize right.
     unsafe { WaitForSingleObject(process.as_raw_handle(), milliseconds) == WAIT_OBJECT_0 }
 }
 
-fn exited(process: &OwnedHandle) -> bool {
+pub(crate) fn exited(process: &OwnedHandle) -> bool {
     wait(process, Duration::ZERO)
 }
 
-fn creation_time(process: &OwnedHandle) -> io::Result<u64> {
+pub(crate) fn creation_time(process: &OwnedHandle) -> io::Result<u64> {
     let mut created = FILETIME::default();
     let mut ended = FILETIME::default();
     let mut kernel = FILETIME::default();
@@ -1288,7 +1321,7 @@ fn creation_time(process: &OwnedHandle) -> io::Result<u64> {
 
 /// The process `pid` with query and wait rights, or `None` when no process
 /// has that PID now.
-fn open_process(pid: u32) -> io::Result<Option<OwnedHandle>> {
+pub(crate) fn open_process(pid: u32) -> io::Result<Option<OwnedHandle>> {
     // SAFETY: plain call; a null result is checked.
     let raw = unsafe {
         OpenProcess(
@@ -1309,7 +1342,7 @@ fn open_process(pid: u32) -> io::Result<Option<OwnedHandle>> {
     Ok(Some(unsafe { OwnedHandle::from_raw_handle(raw) }))
 }
 
-fn in_job(process: &OwnedHandle, job: &OwnedHandle) -> io::Result<bool> {
+pub(crate) fn in_job(process: &OwnedHandle, job: &OwnedHandle) -> io::Result<bool> {
     let mut result = 0;
     // SAFETY: both handles are live; `result` is a valid BOOL.
     if unsafe { IsProcessInJob(process.as_raw_handle(), job.as_raw_handle(), &mut result) } == 0 {
@@ -1319,7 +1352,7 @@ fn in_job(process: &OwnedHandle, job: &OwnedHandle) -> io::Result<bool> {
 }
 
 /// The PIDs the job lists now.
-fn process_ids(job: &OwnedHandle) -> io::Result<Vec<u32>> {
+pub(crate) fn process_ids(job: &OwnedHandle) -> io::Result<Vec<u32>> {
     let header = size_of::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() - size_of::<usize>();
     let mut capacity = 64usize;
     for _ in 0..8 {

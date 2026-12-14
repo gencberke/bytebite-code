@@ -51,7 +51,7 @@ pub fn holds_connection(root: RootProcess, client: SocketAddr, server: SocketAdd
 /// it is listed, so a listing asks for no more children than the budget has
 /// room for, and once it is spent nothing more is listed. `children` returns
 /// at most the number of processes it is given.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 fn walk(
     root: RootProcess,
     mut holds: impl FnMut(RootProcess) -> bool,
@@ -311,7 +311,216 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows (platform seam 3). The system's TCP table names the process that
+/// opened each connection and when; that process is then looked for below
+/// the root with the same walk and bounds as on macOS. A process is its PID
+/// with its creation time, and Windows records only a parent's PID, which a
+/// later process can reuse, so a child counts only when that PID names the
+/// parent right now, the parent still running, and the child is younger
+/// than it.
+///
+/// What this accepts that macOS would not: the table names the process that
+/// opened the socket, not every process holding it, so a connection a
+/// descendant opened and then handed to a process outside the tree (by
+/// inheritance or duplication) still counts as the descendant's while it
+/// runs. What it refuses that macOS accepts: a connection opened by a
+/// process that has exited, held on by another, and a descendant whose
+/// parent in the chain has exited (on macOS it is adopted by launchd and is
+/// not found either).
+#[cfg(windows)]
+mod imp {
+    use super::RootProcess;
+    use crate::windows::{creation_time, exited, open_process};
+    use std::{
+        mem::size_of,
+        net::{Ipv4Addr, SocketAddrV4},
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE, NO_ERROR},
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCP6ROW_OWNER_MODULE, MIB_TCPROW_OWNER_MODULE,
+            TCP_TABLE_OWNER_MODULE_CONNECTIONS,
+        },
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+
+    const AF_INET: u32 = 2;
+    const AF_INET6: u32 = 23;
+
+    pub(super) fn running_process(pid: u32) -> Option<RootProcess> {
+        let process = open_process(pid).ok()??;
+        if exited(&process) {
+            return None;
+        }
+        Some(RootProcess {
+            pid,
+            unique_id: creation_time(&process).ok()?,
+        })
+    }
+
+    /// The rows of one TCP table of the family `family`, each `Row` sized as
+    /// the table class lays it out. The table is sized by a first call and
+    /// read again if connections opened in between outgrew it.
+    fn table<Row: Copy>(family: u32) -> Option<Vec<Row>> {
+        let mut size = 0u32;
+        for _ in 0..4 {
+            // A buffer of u64 is aligned for every row; the count leads it.
+            let mut buffer = vec![0u64; (size as usize).div_ceil(size_of::<u64>()).max(1)];
+            let mut given = (buffer.len() * size_of::<u64>()) as u32;
+            // SAFETY: `buffer` is `given` bytes long and writable; the call
+            // writes at most that and reports the size it needs otherwise.
+            let result = unsafe {
+                GetExtendedTcpTable(
+                    buffer.as_mut_ptr().cast(),
+                    &mut given,
+                    0,
+                    family,
+                    TCP_TABLE_OWNER_MODULE_CONNECTIONS,
+                    0,
+                )
+            };
+            match result {
+                NO_ERROR => {
+                    // The table: a u32 count, then the rows, aligned for them.
+                    let count = buffer[0] as u32 as usize;
+                    let offset = size_of::<u32>().next_multiple_of(align_of::<Row>());
+                    if offset + count * size_of::<Row>() > given as usize {
+                        return None;
+                    }
+                    // SAFETY: the call wrote `count` rows of this class after
+                    // the count, within the bytes it reported.
+                    let rows = unsafe {
+                        std::slice::from_raw_parts(
+                            buffer.as_ptr().cast::<u8>().add(offset).cast::<Row>(),
+                            count,
+                        )
+                    };
+                    return Some(rows.to_vec());
+                }
+                ERROR_INSUFFICIENT_BUFFER => size = given + 4096,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn port(raw: u32) -> u16 {
+        u16::from_be(raw as u16)
+    }
+
+    /// The process that opened the connection from `client` to `server`,
+    /// and when the connection was opened (100 ns units since 1601), found
+    /// in the IPv4 table or, for a dual-stack socket, the IPv6 one.
+    fn connection(client: SocketAddrV4, server: SocketAddrV4) -> Option<(u32, i64)> {
+        let address = |raw: u32| Ipv4Addr::from(raw.to_ne_bytes());
+        let found = table::<MIB_TCPROW_OWNER_MODULE>(AF_INET)?
+            .into_iter()
+            .find(|row| {
+                SocketAddrV4::new(address(row.dwLocalAddr), port(row.dwLocalPort)) == client
+                    && SocketAddrV4::new(address(row.dwRemoteAddr), port(row.dwRemotePort))
+                        == server
+            })
+            .map(|row| (row.dwOwningPid, row.liCreateTimestamp));
+        if found.is_some() {
+            return found;
+        }
+        let mapped = |raw: [u8; 16]| std::net::Ipv6Addr::from(raw).to_ipv4_mapped();
+        table::<MIB_TCP6ROW_OWNER_MODULE>(AF_INET6)?
+            .into_iter()
+            .find(|row| {
+                mapped(row.ucLocalAddr) == Some(*client.ip())
+                    && port(row.dwLocalPort) == client.port()
+                    && mapped(row.ucRemoteAddr) == Some(*server.ip())
+                    && port(row.dwRemotePort) == server.port()
+            })
+            .map(|row| (row.dwOwningPid, row.liCreateTimestamp))
+    }
+
+    /// Every process with the PID of its parent, as recorded at its start.
+    fn parents() -> Option<Vec<(u32, u32)>> {
+        // SAFETY: plain call; the result is checked.
+        let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if raw == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        // SAFETY: a valid result is a new handle that nothing else owns.
+        let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut processes = Vec::new();
+        // SAFETY: `snapshot` is live; `entry` is a sized PROCESSENTRY32W.
+        let mut listed = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
+        while listed {
+            processes.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            // SAFETY: as for `Process32FirstW`.
+            listed = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } != 0;
+        }
+        Some(processes)
+    }
+
+    /// The running children of `parent`, at most `limit`: processes whose
+    /// recorded parent PID names `parent` while it still runs as itself,
+    /// and that are younger than it. A process whose parent exited before
+    /// its PID was reused is older than the reuser, so it is not taken.
+    fn children(
+        parent: RootProcess,
+        limit: usize,
+        processes: &mut Option<Option<Vec<(u32, u32)>>>,
+    ) -> Vec<RootProcess> {
+        if limit == 0 || running_process(parent.pid) != Some(parent) {
+            return Vec::new();
+        }
+        let Some(processes) = processes.get_or_insert_with(parents) else {
+            return Vec::new();
+        };
+        processes
+            .iter()
+            .filter(|(pid, recorded)| *recorded == parent.pid && *pid != parent.pid)
+            .filter_map(|(pid, _)| running_process(*pid))
+            .filter(|child| child.unique_id > parent.unique_id)
+            .take(limit)
+            .collect()
+    }
+
+    pub(super) fn holds_connection(
+        root: RootProcess,
+        client: SocketAddrV4,
+        server: SocketAddrV4,
+    ) -> bool {
+        let Some((pid, opened)) = connection(client, server) else {
+            return false;
+        };
+        let Some(owner) = running_process(pid) else {
+            return false;
+        };
+        // A process created after the connection was opened did not open
+        // it: the PID of the process that did has been reused.
+        let Ok(created) = i64::try_from(owner.unique_id) else {
+            return false;
+        };
+        if created > opened {
+            return false;
+        }
+        let mut processes = None;
+        super::walk(
+            root,
+            |process| process == owner,
+            |parent, limit| children(parent, limit, &mut processes),
+        )
+            // Checked again after the walk, as on macOS: the connection and
+            // the process that opened it are still the ones found.
+            && connection(client, server).is_some_and(|(again, _)| again == pid)
+            && running_process(pid) == Some(owner)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use super::RootProcess;
     use std::net::SocketAddrV4;

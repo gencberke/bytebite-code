@@ -177,8 +177,7 @@ fn select(
 }
 
 /// The tasks a parent Session delegated, oldest first.
-// Test-only; its one caller, `agent_calls_tests`, is macOS-only until W2.
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 pub(super) fn of_parent(
     connection: &Connection,
     parent_session_id: &str,

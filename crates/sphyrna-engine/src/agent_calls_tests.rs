@@ -1,10 +1,6 @@
 //! The agent endpoint's tools against the real engine (GEN-300): each call
 //! passes the gate and the answer as the endpoint makes them, with scripted
 //! peers whose Turns are held working until a test releases them.
-// Every peer binds its grant to this process and every call passes the gate, and
-// both need the connection owner, which is macOS-only until its Windows seam (W2).
-// The child modules below share this harness and go with it.
-#![cfg(target_os = "macos")]
 use super::agent_credentials::{TestEndpoint, this_process};
 use super::*;
 use async_trait::async_trait;

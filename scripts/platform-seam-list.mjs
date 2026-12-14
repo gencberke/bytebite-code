@@ -90,10 +90,6 @@ export const CONFINED_LATER = [
     reason: 'a test module gated to macOS inside the adapter; belongs with the owned process tree tests'
   },
   {
-    file: 'crates/sphyrna-engine/src/agent_credentials.rs',
-    reason: 'test helpers that start another process to hold a connection; belong with the connection owner tests'
-  },
-  {
     file: 'crates/sphyrna-engine/src/lib.rs',
     reason: 'forgets a deleted Session’s workspace read identity only on Unix; belongs to pinned workspace access'
   },
@@ -111,8 +107,12 @@ export const CONFINED_LATER = [
 export const TESTS_OF_ONE_PLATFORM = [
   {
     reason:
-      'the Windows twin of the owned-process tests in sphyrna-runtime’s macOS module: Job Object ownership, launch gate, cleanup and reaping on real processes (W2)',
-    files: ['crates/sphyrna-runtime/tests/windows_owned_processes.rs']
+      'the Windows twins of sphyrna-runtime’s macOS tests on real processes: Job Object ownership, launch gate, cleanup and reaping; which process holds a connection; process usage (W2)',
+    files: [
+      'crates/sphyrna-runtime/tests/windows_connection_owner.rs',
+      'crates/sphyrna-runtime/tests/windows_owned_processes.rs',
+      'crates/sphyrna-runtime/tests/windows_process_usage.rs'
+    ]
   },
   {
     reason: 'start a provider through owned provider processes, which only macOS implements (W2, W3)',
@@ -160,6 +160,7 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/sphyrna-codex/tests/sign_in.rs',
       'crates/sphyrna-codex/tests/work_modes.rs',
       'crates/sphyrna-engine/src/continuation_tests.rs',
+      'crates/sphyrna-engine/src/resource_usage_tests.rs',
       'crates/sphyrna-engine/tests/command_catalog.rs',
       'crates/sphyrna-engine/tests/process_lifecycle.rs',
       'crates/sphyrna-engine/tests/provider_registry.rs',
@@ -185,17 +186,8 @@ export const TESTS_OF_ONE_PLATFORM = [
   },
   {
     reason:
-      'pass the agent endpoint’s gate, which asks which process holds a connection; only macOS answers (W2). The two source files hold helpers only these tests call',
-    files: [
-      'crates/sphyrna-engine/src/agent_calls_tests.rs',
-      'crates/sphyrna-engine/src/agent_credentials_tests.rs',
-      'crates/sphyrna-engine/src/agent_task_wait.rs',
-      'crates/sphyrna-engine/src/delegated_tasks.rs'
-    ]
-  },
-  {
-    reason: 'read process usage, which only macOS reports; the paging measurement prints no peak memory elsewhere (W2)',
-    files: ['crates/sphyrna-engine/src/history_paging_tests.rs', 'crates/sphyrna-engine/src/resource_usage_tests.rs']
+      'the paging measurement reads peak memory with getrusage, which only Unix has; process usage reports no peak on any platform, so Windows prints none',
+    files: ['crates/sphyrna-engine/src/history_paging_tests.rs']
   },
   {
     reason:

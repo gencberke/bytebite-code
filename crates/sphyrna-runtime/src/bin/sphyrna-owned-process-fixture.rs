@@ -1,5 +1,6 @@
-//! A child for the owned-process tests (`tests/windows_owned_processes.rs`):
-//! each mode behaves as one kind of provider process does. Never packaged.
+//! A child for the Windows tests of the runtime's platform seams (owned
+//! processes, connection owner, process usage): each mode behaves as one kind
+//! of provider process does. Never packaged.
 //! It starts no window: its own grandchild shares its console.
 use sphyrna_provider::RuntimeRegistry;
 use std::{
@@ -56,6 +57,41 @@ fn main() {
         // Own a job running this fixture's `tree`, report it, and hold it
         // until killed.
         "own" => own(),
+        // Connect to the loopback port and hold the connection until the
+        // input ends.
+        "connect" => {
+            let _connection =
+                std::net::TcpStream::connect(("127.0.0.1", port(argument(1)))).unwrap();
+            say("connected");
+            drain_input();
+        }
+        // Start a child that connects, sharing this one's input, and stay
+        // until the input ends: the connection is held one level below.
+        "relay" => {
+            let mut child = connector(argument(1), Stdio::piped());
+            let mut line = String::new();
+            io::BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            say(&format!("holder {}", child.id()));
+            drain_input();
+            let _ = child.wait();
+        }
+        // Start a child that connects, sharing this one's input, name it, and
+        // exit at once: the holder is left outside the starting tree.
+        "detach" => detach(argument(1)),
+        // Spend CPU until the input ends.
+        "busy" => {
+            std::thread::spawn(|| {
+                drain_input();
+                std::process::exit(0);
+            });
+            say("busy");
+            let mut value = 0u64;
+            loop {
+                value = std::hint::black_box(value.wrapping_mul(31).wrapping_add(7));
+            }
+        }
         mode => {
             eprintln!("unknown fixture mode {mode:?}");
             std::process::exit(64);
@@ -75,6 +111,28 @@ fn say(line: &str) {
 
 fn drain_input() {
     let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+}
+
+fn port(text: &str) -> u16 {
+    text.parse().expect("a port")
+}
+
+/// This fixture's `connect` to `port`, inheriting this one's input, so it
+/// ends with it.
+fn connector(port: &str, output: Stdio) -> std::process::Child {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["connect", port])
+        .stdout(output)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+// The holder is left running on purpose: it ends when the input does.
+#[allow(clippy::zombie_processes)]
+fn detach(port: &str) {
+    let holder = connector(port, Stdio::null());
+    say(&format!("holder {}", holder.id()));
 }
 
 fn park() -> ! {

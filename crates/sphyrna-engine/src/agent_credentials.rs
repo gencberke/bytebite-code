@@ -149,8 +149,7 @@ impl CredentialIndex {
 
     /// The scope a token presented on the connection from `client` speaks
     /// for: it is live, and its runtime's root process holds that connection.
-    // Only the connection-owner tests call it; that seam is macOS-only until W2.
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(test)]
     pub(super) fn resolve(&self, token: &str, client: SocketAddr) -> Option<CallerScope> {
         self.candidate(token)?
             .accept(client)
@@ -268,8 +267,6 @@ fn hash(token: &str) -> TokenHash {
 /// A stand-in for the endpoint's listener in tests: connections to it come
 /// from this test process, which plays the runtime's root process.
 #[cfg(test)]
-// Off macOS only `url` is read; the listener still holds its port.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) struct TestEndpoint {
     listener: std::net::TcpListener,
     pub(super) url: String,
@@ -289,8 +286,6 @@ impl TestEndpoint {
     }
 
     /// The client address of a new connection this process holds open.
-    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
-    #[cfg(target_os = "macos")]
     pub(super) fn connect(&self) -> SocketAddr {
         let stream = std::net::TcpStream::connect(self.listener.local_addr().unwrap()).unwrap();
         let (accepted, client) = self.listener.accept().unwrap();
@@ -300,29 +295,36 @@ impl TestEndpoint {
 
     /// The client address of a connection a process outside this one's
     /// tree holds open, and that process, which ends when the returned guard
-    /// drops. A shell that exits at once starts it, so launchd adopts it.
-    // Only for tests of the connection owner, which is macOS-only until its
-    // Windows seam (W2); started through `/bin/sh` and `/usr/bin/nc`.
-    #[cfg(target_os = "macos")]
+    /// drops. A process that exits at once starts it, so it has no parent in
+    /// this tree (on macOS launchd adopts it).
     pub(super) fn connect_from_another_process(&self) -> (SocketAddr, OtherProcess) {
-        let port = self.listener.local_addr().unwrap().port();
-        let output = std::process::Command::new("/bin/sh")
-            .args([
-                "-c",
-                &format!("/usr/bin/nc -d 127.0.0.1 {port} >/dev/null 2>&1 & echo $!"),
-            ])
-            .output()
-            .unwrap();
-        let pid = String::from_utf8(output.stdout)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let mut starter = connection_holder(self.listener.local_addr().unwrap().port(), true);
+        // The test harness prints its own text around the holder's, on the
+        // same line. The output is not read to its end, which never comes
+        // while the holder runs if it inherited the starter's output, so the
+        // read is bounded.
+        let output = starter.stdout.take().unwrap();
+        let (sender, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let pid = std::io::BufRead::lines(std::io::BufReader::new(output))
+                .map_while(Result::ok)
+                .find_map(|line| line.rsplit_once("holder ")?.1.trim().parse::<u32>().ok());
+            let _ = sender.send(pid);
+        });
+        let pid = said
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .ok()
+            .flatten()
+            .expect("the holder's pid");
         let (accepted, client) = self.listener.accept().unwrap();
+        // Taken first: waiting closes a child's input, which the holder shares.
+        let input = starter.stdin.take();
+        starter.wait().unwrap();
         (
             client,
             OtherProcess {
                 pid,
+                input,
                 _connection: accepted,
             },
         )
@@ -331,41 +333,71 @@ impl TestEndpoint {
     /// The client address of a connection a child of this process holds
     /// open, as a provider behind a wrapper holds its own, that child and
     /// the accepted end.
-    // Only for tests of the connection owner, which is macOS-only until its
-    // Windows seam (W2); started through `/bin/sh` and `/usr/bin/nc`.
-    #[cfg(target_os = "macos")]
     pub(super) fn connect_from_a_child_process(
         &self,
     ) -> (SocketAddr, std::process::Child, std::net::TcpStream) {
-        let port = self.listener.local_addr().unwrap().port().to_string();
-        let child = std::process::Command::new("/usr/bin/nc")
-            .args(["-d", "127.0.0.1", &port])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
+        let child = connection_holder(self.listener.local_addr().unwrap().port(), false);
         let (accepted, client) = self.listener.accept().unwrap();
         (client, child, accepted)
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+/// Set on a run of this test binary that holds a connection to this port
+/// instead of testing: see `holds_a_connection_for_another_test`.
+#[cfg(test)]
+const HOLDER_PORT: &str = "SPHYRNA_TEST_CONNECTION_HOLDER_PORT";
+/// Set with `HOLDER_PORT` on a run that starts the holder and exits at once.
+#[cfg(test)]
+const HOLDER_DETACHED: &str = "SPHYRNA_TEST_CONNECTION_HOLDER_DETACHED";
+
+/// This test binary run as a connection holder: a Rust child on every
+/// platform, in place of a shell and `nc`. It holds its connection until its
+/// input ends; started `detached`, it starts that holder with its own input
+/// and output closed, prints `holder <pid>` and exits.
+#[cfg(test)]
+fn connection_holder(port: u16, detached: bool) -> std::process::Child {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "agent_credentials::tests::holds_a_connection_for_another_test",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(HOLDER_PORT, port.to_string())
+        .env_remove(HOLDER_DETACHED)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if detached {
+        command
+            .env(HOLDER_DETACHED, "1")
+            .stdout(std::process::Stdio::piped());
+    }
+    command.spawn().unwrap()
+}
+
+#[cfg(test)]
 pub(super) struct OtherProcess {
     pid: u32,
+    /// The holder's input; closing it ends the holder.
+    input: Option<std::process::ChildStdin>,
     /// The accepted end, held open until the process ends.
     _connection: std::net::TcpStream,
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 impl OtherProcess {
     pub(super) fn process(&self) -> sphyrna_provider::RootProcess {
         sphyrna_runtime::running_process(self.pid).unwrap()
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 impl Drop for OtherProcess {
     fn drop(&mut self) {
-        unsafe { libc::kill(self.pid as i32, libc::SIGKILL) };
+        self.input.take();
     }
 }
 
@@ -390,8 +422,6 @@ mod tests {
         grant.authorization.strip_prefix("Bearer ").unwrap()
     }
 
-    // Only for the connection-owner tests, which are macOS-only until its Windows seam (W2).
-    #[cfg(target_os = "macos")]
     fn issued(
         index: &Arc<CredentialIndex>,
         session: &str,
@@ -401,8 +431,6 @@ mod tests {
         (grant, registration)
     }
 
-    // Needs the connection owner, which is macOS-only until its Windows seam (W2).
-    #[cfg(target_os = "macos")]
     #[test]
     fn nothing_is_issued_before_the_endpoint_runs_or_after_quit() {
         let endpoint = TestEndpoint::bind();
@@ -420,8 +448,6 @@ mod tests {
         assert!(index.issue(scope("b")).is_none());
     }
 
-    // Needs the connection owner, which is macOS-only until its Windows seam (W2).
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_token_resolves_to_its_own_scope_until_its_registration_drops() {
         let endpoint = TestEndpoint::bind();
@@ -451,8 +477,6 @@ mod tests {
         assert!(index.resolve("", client).is_none());
     }
 
-    // Needs the connection owner, which is macOS-only until its Windows seam (W2).
-    #[cfg(target_os = "macos")]
     #[test]
     fn a_token_is_accepted_only_from_its_runtime_root_process_or_below_it() {
         let endpoint = TestEndpoint::bind();
@@ -488,6 +512,33 @@ mod tests {
         // Withdrawn by the adapter when the provider refused its entry.
         theirs.origin.withdraw();
         assert!(index.resolve(token(&theirs), foreign).is_none());
+    }
+
+    /// Not a test: the connection holder other tests start, as a run of
+    /// this binary (`connection_holder`). Run without its port, it does
+    /// nothing.
+    #[test]
+    #[ignore = "a peer process other tests start"]
+    fn holds_a_connection_for_another_test() {
+        let Some(port) = std::env::var_os(HOLDER_PORT) else {
+            return;
+        };
+        if std::env::var_os(HOLDER_DETACHED).is_some() {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(std::env::args_os().skip(1))
+                .env_remove(HOLDER_DETACHED)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // Left running on purpose: it ends when the shared input does.
+            #[allow(clippy::zombie_processes)]
+            let holder = command.spawn().unwrap();
+            println!("holder {}", holder.id());
+            return;
+        }
+        let port: u16 = port.to_str().unwrap().parse().unwrap();
+        let _connection = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
     }
 
     #[test]

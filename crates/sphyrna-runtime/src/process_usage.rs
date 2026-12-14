@@ -302,19 +302,170 @@ mod mac {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub use windows::{app_processes, power_state, read_owned};
+
+/// Windows (platform seam 2). A coalition is the id of a Job Object this
+/// process owns (see `Identity::coalition` in the runtime's Windows module),
+/// found through the jobs this process registered when it started them; the
+/// engine keeps only the number. Each pass lists those jobs' members, not
+/// the user's whole process table, so its work grows with the owned
+/// processes. A job this process does not own, or that has ended, reads as
+/// empty.
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use crate::windows::{exited, in_job, open_process, owned_job, process_ids};
+    use std::{
+        io,
+        mem::size_of,
+        os::windows::io::{AsRawHandle, OwnedHandle},
+    };
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::{
+            Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
+            ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX},
+            Threading::GetProcessTimes,
+        },
+    };
+
+    /// The coalition of a reading that belongs to no owned job, such as the
+    /// app's own process: never the id of a job, which is at least 1.
+    const NO_JOB: u64 = 0;
+
+    fn ticks(time: FILETIME) -> u64 {
+        (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+    }
+
+    /// CPU time and memory of an open process. Memory is its private bytes
+    /// (`PROCESS_MEMORY_COUNTERS_EX::PrivateUsage`, the commit charge Task
+    /// Manager shows as "Commit size"): memory only it uses, resident or
+    /// paged out, as macOS's physical footprint counts private and
+    /// compressed memory, not the shared pages a working set includes.
+    fn read(pid: u32, process: &OwnedHandle, coalition: u64) -> Option<ProcessReading> {
+        let (mut created, mut ended, mut kernel, mut user) = Default::default();
+        // SAFETY: `process` is a live handle with query access; each pointer
+        // is a valid FILETIME.
+        let timed = unsafe {
+            GetProcessTimes(
+                process.as_raw_handle(),
+                &mut created,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        let mut memory = PROCESS_MEMORY_COUNTERS_EX {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: `memory` is a sized PROCESS_MEMORY_COUNTERS_EX, which the
+        // call fills as far as `cb` says.
+        let measured = unsafe {
+            GetProcessMemoryInfo(
+                process.as_raw_handle(),
+                (&mut memory as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+                memory.cb,
+            )
+        };
+        if timed == 0 || measured == 0 {
+            return None;
+        }
+        Some(ProcessReading {
+            pid,
+            // The handle is held throughout, so the PID names one process.
+            unique_id: ticks(created),
+            pid_version: 0,
+            coalition,
+            // 100 ns units.
+            cpu_ns: ticks(kernel)
+                .saturating_add(ticks(user))
+                .saturating_mul(100),
+            footprint: memory.PrivateUsage as u64,
+        })
+    }
+
+    /// One pass: every running member of each owned job in `coalitions`,
+    /// and the process `extra`. A member that ends before it is opened is
+    /// left out; one that cannot be opened or read is counted in `unread`.
+    /// A job whose members cannot be listed fails the pass.
+    pub fn read_owned(coalitions: &HashSet<u64>, extra: Option<u32>) -> io::Result<ProcessPass> {
+        let mut pass = ProcessPass::default();
+        for coalition in coalitions {
+            let Some(job) = owned_job(*coalition) else {
+                continue;
+            };
+            for pid in process_ids(&job)? {
+                match open_process(pid) {
+                    Ok(None) => continue,
+                    Ok(Some(process)) => {
+                        // A PID that exited, or was reused, after the listing.
+                        if exited(&process) || !in_job(&process, &job).unwrap_or(false) {
+                            continue;
+                        }
+                        match read(pid, &process, *coalition) {
+                            Some(reading) => pass.readings.push(reading),
+                            None => pass.unread += 1,
+                        }
+                    }
+                    Err(_) => pass.unread += 1,
+                }
+            }
+        }
+        if let Some(pid) = extra
+            && !pass.readings.iter().any(|reading| reading.pid == pid)
+        {
+            match open_process(pid) {
+                Ok(Some(process)) if !exited(&process) => match read(pid, &process, NO_JOB) {
+                    Some(reading) => pass.readings.push(reading),
+                    None => pass.unread += 1,
+                },
+                Ok(_) => {}
+                Err(_) => pass.unread += 1,
+            }
+        }
+        Ok(pass)
+    }
+
+    /// Only this process: the WebView2 processes that draw the window are
+    /// started by the WebView2 runtime under its own browser process, and
+    /// nothing in their identity says which app they serve, so they are not
+    /// counted (the readout says the window is not counted).
+    pub fn app_processes() -> AppProcesses {
+        AppProcesses::Process(std::process::id())
+    }
+
+    /// Battery saver on is constrained; otherwise on battery or on mains.
+    /// Windows offers no thermal state to a desktop app, so heat is not
+    /// read. An unknown line status counts as mains.
+    pub fn power_state() -> PowerState {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        // SAFETY: `status` is a valid SYSTEM_POWER_STATUS to fill.
+        if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+            return PowerState::Plugged;
+        }
+        match (status.SystemStatusFlag, status.ACLineStatus) {
+            (1, _) => PowerState::Constrained,
+            (_, 0) => PowerState::Battery,
+            _ => PowerState::Plugged,
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn read_owned(_: &HashSet<u64>, _: Option<u32>) -> std::io::Result<ProcessPass> {
     Err(std::io::Error::other(
         "Resource use can be read only on macOS",
     ))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn app_processes() -> AppProcesses {
     AppProcesses::Process(std::process::id())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn power_state() -> PowerState {
     PowerState::Plugged
 }

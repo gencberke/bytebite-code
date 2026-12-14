@@ -1,8 +1,6 @@
 //! RU1 and RU2 of the resource usage spec (GEN-44): attribution and baselines on
 //! fixed readings, and the sampler on this machine's real processes.
 use super::*;
-// Only the sampling tests use these; they read process usage, macOS-only until W2.
-#[cfg(target_os = "macos")]
 use {
     async_trait::async_trait,
     sphyrna_contracts::{Command, EngineEvent},
@@ -217,11 +215,9 @@ fn sampling_paces_itself_by_power() {
 }
 
 /// A provider that is never asked to run: the sampler needs only the engine.
-#[cfg(target_os = "macos")]
 #[derive(Clone)]
 struct Idle;
 
-#[cfg(target_os = "macos")]
 #[async_trait]
 impl Provider for Idle {
     fn for_turn(&self) -> Arc<dyn Provider> {
@@ -238,14 +234,10 @@ impl Provider for Idle {
 }
 
 /// Samples every 200 ms, whatever the power source, so the cases do not wait on it.
-// Only for the sampling tests, which read process usage, macOS-only until W2.
-#[cfg(target_os = "macos")]
 fn pace(engine: &Engine) {
     engine.0.lock_state().unwrap().resource_usage.pace = Some(Duration::from_millis(200));
 }
 
-// Only for the sampling tests, which read process usage, macOS-only until W2.
-#[cfg(target_os = "macos")]
 fn watch(engine: &Engine, watching: bool) {
     let receipt = engine.dispatch(Command::WatchResourceUsage {
         command_id: format!("watch-{watching}-{}", uuid::Uuid::new_v4()),
@@ -255,8 +247,6 @@ fn watch(engine: &Engine, watching: bool) {
 }
 
 /// The next sample within `limit`, or `None`.
-// Only for the sampling tests, which read process usage, macOS-only until W2.
-#[cfg(target_os = "macos")]
 async fn next_sample(
     events: &mut broadcast::Receiver<EngineEvent>,
     limit: Duration,
@@ -273,8 +263,6 @@ async fn next_sample(
     }
 }
 
-// Reads this process's usage, which is macOS-only until the Windows process usage seam (W2).
-#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nothing_samples_unwatched_and_each_watch_starts_a_generation_without_cpu() {
     let workspace = tempfile::tempdir().unwrap();
@@ -340,6 +328,8 @@ async fn nothing_samples_unwatched_and_each_watch_starts_a_generation_without_cp
 
 /// RU1 on real processes: a scripted Claude runtime in its own launchd coalition is its
 /// Session's row while it lives, and has none once released.
+// Starts scripted Claude through a POSIX shell script with mode bits and the Claude
+// adapter, a macOS-only dev-dependency; Windows needs a native scripted peer (W3).
 #[cfg(target_os = "macos")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_claude_sessions_runtime_is_its_row_until_it_is_released() {
