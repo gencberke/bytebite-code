@@ -1,10 +1,7 @@
-import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
-const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const launcher = spawnSync('cargo', ['build', '-p', 'sphyrna-runtime', '--bin', 'bytebite-code-launcher'], {
-  stdio: 'inherit',
-  env
+import { runTool } from './toolchain.mjs'
+const launcher = runTool('cargo', ['build', '-p', 'sphyrna-runtime', '--bin', 'bytebite-code-launcher'], {
+  stdio: 'inherit'
 })
 if (launcher.status !== 0) process.exit(launcher.status ?? 1)
-const app = spawnSync('pnpm', ['--dir', 'apps/desktop', 'tauri', 'dev'], { stdio: 'inherit', env })
+const app = runTool('pnpm', ['--dir', 'apps/desktop', 'tauri', 'dev'], { stdio: 'inherit' })
 process.exit(app.status ?? 1)

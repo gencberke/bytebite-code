@@ -1,9 +1,8 @@
-import { spawnSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { nativeExecutables, stageProcesses } from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { runTool, toolEnvironment } from './toolchain.mjs'
 
 // --release builds the release profile instead of debug. --stage then copies the
 // built executables to a private staging folder, as the native runner does, and
@@ -24,12 +23,10 @@ if (measure && !stage) {
   process.exit(2)
 }
 const targetDirectory = measure ? 'target/measure' : 'target'
-const env = {
-  ...process.env,
-  PATH: `${homedir()}/.cargo/bin:${process.env.PATH}`,
+const env = toolEnvironment({
   VITE_SPHYRNA_ACCEPTANCE: '1',
   ...(measure ? { CARGO_TARGET_DIR: resolve(targetDirectory) } : {})
-}
+})
 const peerPackages = ['sphyrna-provider-test-support', 'sphyrna-codex', 'sphyrna-runtime']
 const peerArguments = [
   'build',
@@ -53,9 +50,9 @@ const hostArguments = [
 ]
 
 const source = stage ? sourceIdentity() : undefined
-const peer = spawnSync('cargo', peerArguments, { stdio: 'inherit', env })
+const peer = runTool('cargo', peerArguments, { stdio: 'inherit', env })
 if (peer.status !== 0) process.exit(peer.status ?? 1)
-const host = spawnSync('pnpm', hostArguments, { stdio: 'inherit', env })
+const host = runTool('pnpm', hostArguments, { stdio: 'inherit', env })
 if (host.status !== 0 || !stage) process.exit(host.status ?? 1)
 
 const after = sourceIdentity()

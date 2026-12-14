@@ -11,7 +11,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
-import { arch, cpus, homedir, loadavg, release, totalmem } from 'node:os'
+import { arch, cpus, loadavg, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   comparisonHeader,
@@ -25,6 +25,7 @@ import {
   parseMatrixArguments
 } from './measure-matrix-lib.mjs'
 import { sourceIdentity } from './source-identity.mjs'
+import { runTool, toolEnvironment } from './toolchain.mjs'
 
 let options
 try {
@@ -88,15 +89,12 @@ if (options.dryRun) {
   process.exit(0)
 }
 
-const baseEnv = {
-  ...process.env,
-  PATH: `${homedir()}/.cargo/bin:${process.env.PATH}`
-}
+const baseEnv = toolEnvironment()
 
 // Optional release measurement rebuild before running the matrix.
 if (options.build) {
   console.log('Building and staging release measurement binary...')
-  const build = spawnSync('pnpm', ['native:build', '--release', '--stage', '--measure'], {
+  const build = runTool('pnpm', ['native:build', '--release', '--stage', '--measure'], {
     stdio: 'inherit',
     env: baseEnv
   })

@@ -1,11 +1,10 @@
-import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-outcome.mjs'
 import { selectSteps } from './check-selection.mjs'
 import { MANUAL_FLOWS } from './manual-flows.mjs'
 import { changedPaths, sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { runTool, toolEnvironment } from './toolchain.mjs'
 
 // Every step runs even after an earlier one fails, so one broken check never
 // hides the state of the others. The command still exits nonzero on any failure.
@@ -51,7 +50,7 @@ const selection =
     : { run: steps.map(([name]) => name), skipped: [] }
 const selected = (quick ? quickSteps : steps).filter(([name]) => selection.run.includes(name))
 
-const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
+const env = toolEnvironment()
 const source = sourceIdentity()
 const startedAt = new Date().toISOString()
 const output = resolve('artifacts/check', startedAt.replaceAll(':', '-'))
@@ -95,7 +94,7 @@ const nativeUnverified = () => {
 for (const [name, command, args] of selected) {
   console.log(`Checking ${name}`)
   const started = Date.now()
-  const result = spawnSync(command, args, { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const result = runTool(command, args, { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   writeFileSync(resolve(output, `${name}.log`), `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ?? ''}`)
   const status = stepStatus(name, result.status)
   const needsPerson = status === 'needs a person'

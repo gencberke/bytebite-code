@@ -1,14 +1,15 @@
 // GEN-62 measurement runs on the staged release measurement build. This is not
 // behavior acceptance: it records numbers against the budgets, on generated
 // stores and scripted providers only, and never builds or restages the host.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { arch, cpus, homedir, loadavg, release, totalmem } from 'node:os'
+import { arch, cpus, loadavg, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import { measureUsage, parseMeasureArguments, readMeasureStage } from './measurement-arguments.mjs'
 import { formatSummary, readRun, summarize } from './measurement-summary.mjs'
 import { sourceIdentity } from './source-identity.mjs'
+import { runTool, toolEnvironment } from './toolchain.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../tests/native/webdriver-ports.mjs'
 import { STORES, WORKLOADS, WORKLOAD_IDS } from '../tests/native/measurement-workloads.mjs'
 
@@ -53,11 +54,7 @@ if (busy.length) {
   process.exit(1)
 }
 
-const env = {
-  ...process.env,
-  PATH: `${homedir()}/.cargo/bin:${process.env.PATH}`,
-  CARGO_TARGET_DIR: resolve('target/measure')
-}
+const env = toolEnvironment({ CARGO_TARGET_DIR: resolve('target/measure') })
 const generatorArguments = [
   'build',
   '--release',
@@ -69,7 +66,7 @@ const generatorArguments = [
   'sphyrna-measure-store'
 ]
 console.log('Building the generated-store tool')
-const build = spawnSync('cargo', generatorArguments, { stdio: 'inherit', env })
+const build = runTool('cargo', generatorArguments, { stdio: 'inherit', env })
 if (build.status !== 0) process.exit(build.status ?? 1)
 const generator = resolve('target/measure/release/sphyrna-measure-store')
 const sha256 = async (path) =>

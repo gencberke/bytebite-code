@@ -9,7 +9,7 @@
 // A line that must break a rule says so, on the line or the one above it:
 //   // ui-check-ignore raw-button: the whole row is the drag handle
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 
 const root = resolve('apps/desktop/src')
 const summary = process.argv.includes('--summary')
@@ -191,8 +191,10 @@ const walk = (directory) =>
     entry.isDirectory() ? walk(join(directory, entry.name)) : [join(directory, entry.name)]
   )
 
+// Rules and output name files relative to `root` with `/`, whatever the platform's separator.
+const sourceName = (path) => relative(root, path).split(sep).join('/')
 const files = walk(root)
-  .filter((path) => /\.tsx?$/.test(path) && !path.includes('/generated/'))
+  .filter((path) => /\.tsx?$/.test(path) && !`/${sourceName(path)}`.includes('/generated/'))
   .filter((path) => only.length === 0 || only.some((prefix) => path.startsWith(prefix)))
   .sort()
 
@@ -219,7 +221,7 @@ const ignored = (lines, index, id) =>
 
 const violations = []
 for (const path of files) {
-  const file = relative(root, path)
+  const file = sourceName(path)
   const lines = readFileSync(path, 'utf8').split('\n')
   lines.forEach((line, index) => {
     if (/^\s*(\/\/|\*|\/\*)/.test(line) || /^\s*import\b/.test(line)) return

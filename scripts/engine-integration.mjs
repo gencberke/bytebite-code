@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
 import { cp, mkdir, writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
+import { environmentWith, executableName, runTool, temporaryEnvironment, toolEnvironment } from './toolchain.mjs'
 import {
   engineTestPackages,
   engineTestUsage,
@@ -17,8 +17,8 @@ if (selection.help) {
   console.log(engineTestUsage)
   process.exit(0)
 }
-const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const metadata = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1'], {
+const env = toolEnvironment()
+const metadata = runTool('cargo', ['metadata', '--no-deps', '--format-version', '1'], {
   env,
   encoding: 'utf8',
   maxBuffer: 32 * 1024 * 1024
@@ -53,7 +53,7 @@ const featureArgs =
     : engineDiagnostics
       ? ['--features', 'sphyrna-engine/diagnostics']
       : []
-const build = spawnSync(
+const build = runTool(
   'cargo',
   ['build', '-p', 'sphyrna-provider-test-support', '-p', 'sphyrna-codex', '-p', 'sphyrna-runtime', '--bins'],
   { stdio: 'inherit', env }
@@ -61,7 +61,7 @@ const build = spawnSync(
 if (build.status !== 0) process.exit(build.status ?? 1)
 const packageNames = new Map(packages.map((pkg) => [pkg.id, pkg.name]))
 function compile(args) {
-  const compiled = spawnSync('cargo', ['test', ...args, '--no-run', '--message-format=json'], {
+  const compiled = runTool('cargo', ['test', ...args, '--no-run', '--message-format=json'], {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
     env
@@ -92,7 +92,7 @@ const stage = await stageProcesses([
     'sphyrna-scripted-claude',
     'sphyrna-scripted-antigravity',
     'sphyrna-scripted-opencode'
-  ].map((name) => resolve('target/debug', name))
+  ].map((name) => resolve('target/debug', executableName(name)))
 ])
 const output = resolve('artifacts/engine', new Date().toISOString().replaceAll(':', '-'))
 const logs = join(stage.root, 'output')
@@ -135,8 +135,8 @@ try {
       ...(artifact.test ? [artifact.test, '--exact'] : []),
       '--nocapture',
       // These suites start one owned provider process per test.
-      ...(['/sphyrna-claude/Cargo.toml', '/sphyrna-antigravity/Cargo.toml', '/sphyrna-opencode/Cargo.toml'].some(
-        (manifest) => artifact.manifest_path.endsWith(manifest)
+      ...(['sphyrna-claude', 'sphyrna-antigravity', 'sphyrna-opencode'].includes(
+        basename(dirname(artifact.manifest_path))
       )
         ? ['--test-threads=1']
         : [])
@@ -144,14 +144,13 @@ try {
     console.log(`Running ${artifact.id}${artifact.test ? ` --test ${artifact.test}` : ''}`)
     const result = spawnSync(executable, args, {
       cwd: stage.root,
-      env: {
-        ...env,
-        TMPDIR: `${stage.temporary}/`,
-        SPHYRNA_FAKE_PROVIDER: join(stage.bin, 'sphyrna-fake-provider'),
-        SPHYRNA_TEST_CLAUDE: join(stage.bin, 'sphyrna-scripted-claude'),
-        SPHYRNA_TEST_ANTIGRAVITY: join(stage.bin, 'sphyrna-scripted-antigravity'),
-        SPHYRNA_TEST_OPENCODE: join(stage.bin, 'sphyrna-scripted-opencode')
-      },
+      env: environmentWith(env, {
+        ...temporaryEnvironment(stage.temporary),
+        SPHYRNA_FAKE_PROVIDER: join(stage.bin, executableName('sphyrna-fake-provider')),
+        SPHYRNA_TEST_CLAUDE: join(stage.bin, executableName('sphyrna-scripted-claude')),
+        SPHYRNA_TEST_ANTIGRAVITY: join(stage.bin, executableName('sphyrna-scripted-antigravity')),
+        SPHYRNA_TEST_OPENCODE: join(stage.bin, executableName('sphyrna-scripted-opencode'))
+      }),
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024
     })
@@ -170,7 +169,7 @@ try {
   }
   // A selector runs exactly its requested scope. The unchanged aggregate also checks docs.
   if (!suite && !selection.test) {
-    const result = spawnSync('cargo', ['test', '--doc', ...packageArgs], {
+    const result = runTool('cargo', ['test', '--doc', ...packageArgs], {
       env,
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024

@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
+import { runTool } from './toolchain.mjs'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -112,10 +111,8 @@ export function checkRustBoundaries(metadata) {
 }
 
 function main() {
-  const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH ?? ''}` }
-  const result = spawnSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+  const result = runTool('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
     encoding: 'utf8',
-    env,
     maxBuffer: 64 * 1024 * 1024
   })
   if (result.error || result.status !== 0) throw new Error(`cargo metadata failed: ${result.error ?? result.stderr}`)

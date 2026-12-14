@@ -15,12 +15,11 @@
  *   pnpm test:suite --journey daily-driver --native
  *   pnpm test:suite --all --dry-run
  */
-import { spawnSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DOMAINS, EVIDENCE_TIERS, HOLISTIC_JOURNEYS } from '../tests/domain-manifest.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { runTool, toolEnvironment } from './toolchain.mjs'
 import {
   SUITE_USAGE,
   auditDomainManifest,
@@ -115,10 +114,7 @@ const outDir = resolve('artifacts/suite-runs', new Date().toISOString().replaceA
 await mkdir(outDir, { recursive: true })
 
 const sourceBefore = sourceIdentity()
-const env = {
-  ...process.env,
-  PATH: `${homedir()}/.cargo/bin:${process.env.PATH}`
-}
+const env = toolEnvironment()
 
 const stepResults = []
 let anyFailed = false
@@ -128,7 +124,7 @@ let anyFailed = false
 for (const [index, step] of plan.entries()) {
   console.log(`\n=== [${index + 1}/${plan.length}] ${step.id} (${step.evidenceTier}) ===`)
   const started = Date.now()
-  const child = spawnSync(step.command, step.args, {
+  const child = runTool(step.command, step.args, {
     cwd: resolve(step.cwd),
     env,
     encoding: 'utf8',

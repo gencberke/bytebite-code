@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { homedir } from 'node:os'
-const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const result = spawnSync('cargo', process.argv.slice(2), { stdio: 'inherit', env })
+import { runTool } from './toolchain.mjs'
+const result = runTool('cargo', process.argv.slice(2), { stdio: 'inherit' })
+if (result.error) console.error(`cargo could not start: ${result.error.message}`)
 process.exit(result.status ?? 1)

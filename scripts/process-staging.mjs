@@ -2,6 +2,7 @@ import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'no
 import { createHash } from 'node:crypto'
 import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { executableName } from './toolchain.mjs'
 
 // The host and the external processes it starts, as the native builder leaves them.
 const NATIVE_EXECUTABLE_NAMES = [
@@ -12,7 +13,7 @@ const NATIVE_EXECUTABLE_NAMES = [
   'sphyrna-scripted-claude',
   'sphyrna-scripted-antigravity',
   'sphyrna-scripted-opencode'
-]
+].map(executableName)
 export const nativeExecutables = (profile, targetDirectory = 'target') =>
   NATIVE_EXECUTABLE_NAMES.map((name) => resolve(targetDirectory, profile, name))
 

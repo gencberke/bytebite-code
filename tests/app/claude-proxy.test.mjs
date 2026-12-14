@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-test('Claude recorder forwards EOF and original account frame while redacting its trace', () => {
+// The recorder is a Python script the macOS native runner starts with the system
+// python3; Windows has neither that path nor a native runner yet (Windows phase, W3).
+const skip = process.platform === 'win32' && 'the recorder runs under /usr/bin/python3'
+
+test('Claude recorder forwards EOF and original account frame while redacting its trace', { skip }, () => {
   const root = mkdtempSync(join(tmpdir(), 'sphyrna-proxy-test-'))
   try {
     const target = join(root, 'target')

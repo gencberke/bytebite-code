@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp, link, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { resolve, join } from 'node:path'
+import { basename, resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import {
   stageProcesses,
@@ -13,6 +13,7 @@ import {
 } from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { NATIVE_USAGE, parseNativeArguments } from './native-arguments.mjs'
+import { environmentWith, executableName, runTool, temporaryEnvironment } from './toolchain.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../tests/native/webdriver-ports.mjs'
 
 let nativeArguments
@@ -153,7 +154,8 @@ if (!process.argv.includes('--runner')) {
   }
   if (!reusedBuild) {
     console.log('Building native acceptance application')
-    const build = spawnSync('pnpm', ['native:build', ...(profile === 'release' ? ['--release'] : [])], {
+    const build = runTool('pnpm', ['native:build', ...(profile === 'release' ? ['--release'] : [])], {
+      env: process.env,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024
     })
@@ -181,7 +183,7 @@ if (!process.argv.includes('--runner')) {
   let failure
   try {
     await mkdir(stagedRun)
-    let host = join(stage.bin, 'sphyrna-desktop')
+    let host = join(stage.bin, executableName('sphyrna-desktop'))
     let pickerEnv = {}
     if (process.env.SPHYRNA_MANUAL_PICKER === '1') {
       const bundle = join(stage.root, 'ByteBite Code Acceptance.app')
@@ -190,7 +192,7 @@ if (!process.argv.includes('--runner')) {
       await mkdir(macos, { recursive: true })
       await copyFile('tests/fixtures/native/Info.plist', join(contents, 'Info.plist'))
       for (const binary of stage.binaries) {
-        const wrapped = join(macos, binary.staged.split('/').at(-1))
+        const wrapped = join(macos, basename(binary.staged))
         await link(binary.staged, wrapped)
         const wrappedHash = createHash('sha256')
           .update(await readFile(wrapped))
@@ -243,7 +245,7 @@ if (!process.argv.includes('--runner')) {
       {
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, ...pickerEnv, TMPDIR: `${stage.temporary}/` }
+        env: environmentWith(process.env, { ...pickerEnv, ...temporaryEnvironment(stage.temporary) })
       }
     )
     await cp(stagedRun, run, { recursive: true })
@@ -299,7 +301,7 @@ if (!process.argv.includes('--runner')) {
 const run = process.argv[process.argv.indexOf('--runner') + 1]
 const binary = process.argv.includes('--binary')
   ? resolve(process.argv[process.argv.indexOf('--binary') + 1])
-  : resolve('target/debug/sphyrna-desktop')
+  : resolve('target/debug', executableName('sphyrna-desktop'))
 const build = {
   binary,
   sha256: createHash('sha256')

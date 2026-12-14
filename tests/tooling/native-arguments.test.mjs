@@ -7,6 +7,7 @@ import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { parseNativeArguments } from '../../scripts/native-arguments.mjs'
 import { cleanupStage, stageAcceptanceRelease } from '../../scripts/process-staging.mjs'
+import { executableName } from '../../scripts/toolchain.mjs'
 
 test('documented native invocations are accepted', () => {
   const parsed = parseNativeArguments(['--built', '--projects', '--case', 'PJMigration-success'])
@@ -93,7 +94,7 @@ const expectedExecutables = [
   'sphyrna-scripted-claude',
   'sphyrna-scripted-antigravity',
   'sphyrna-scripted-opencode'
-]
+].map(executableName)
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
 function retainedStage(t) {
@@ -154,13 +155,13 @@ test('acceptance refuses debug and measurement stage identities', async (t) => {
 
 test('acceptance refuses a changed executable or an incomplete name set', async (t) => {
   const fixture = retainedStage(t)
-  writeFileSync(join(fixture.bin, 'sphyrna-scripted-antigravity'), 'changed after the build')
-  await assert.rejects(fixture.stage(), /sphyrna-scripted-antigravity differs from its identity record/)
+  writeFileSync(join(fixture.bin, executableName('sphyrna-scripted-antigravity')), 'changed after the build')
+  await assert.rejects(fixture.stage(), /sphyrna-scripted-antigravity(\.exe)? differs from its identity record/)
   const records = fixture.identity.stage.binaries
   const last = records.pop()
   fixture.record()
   await assert.rejects(fixture.stage(), /must list the seven acceptance executables/)
   records.push({ ...last, staged: records[0].staged })
   fixture.record()
-  await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop'/)
+  await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop(\.exe)?'/)
 })
