@@ -4,7 +4,11 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{io::AsyncReadExt, net::UnixStream, task::JoinHandle, time::timeout};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    task::JoinHandle,
+    time::timeout,
+};
 
 const TAIL_LIMIT: usize = 8 * 1024;
 const DRAIN_DEADLINE: Duration = Duration::from_millis(250);
@@ -15,7 +19,9 @@ pub(super) struct StderrCapture {
 }
 
 impl StderrCapture {
-    pub(super) fn start(mut socket: UnixStream) -> Self {
+    /// Drain `socket`, the provider's stderr (a Unix socket on macOS, a pipe
+    /// on Windows), into the bounded tail.
+    pub(super) fn start<S: AsyncRead + Unpin + Send + 'static>(mut socket: S) -> Self {
         let tail = Arc::new(Mutex::new(Tail(VecDeque::with_capacity(TAIL_LIMIT))));
         let buffer = tail.clone();
         let drain = tokio::spawn(async move {

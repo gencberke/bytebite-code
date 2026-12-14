@@ -5,10 +5,16 @@
 
 /** Places where behavior differs by operating system. */
 export const SEAMS = [
-  { seam: 'Owned process tree', files: ['crates/sphyrna-runtime/src/lib.rs'] },
+  {
+    seam: 'Owned process tree',
+    files: ['crates/sphyrna-runtime/src/lib.rs', 'crates/sphyrna-runtime/src/windows.rs']
+  },
   { seam: 'Process usage', files: ['crates/sphyrna-runtime/src/process_usage.rs'] },
   { seam: 'Connection owner', files: ['crates/sphyrna-runtime/src/connection_owner.rs'] },
-  { seam: 'Provider executable and PATH', files: ['crates/sphyrna-runtime/src/shell_path.rs'] },
+  {
+    seam: 'Provider executable and PATH',
+    files: ['crates/sphyrna-runtime/src/executable_search.rs', 'crates/sphyrna-runtime/src/shell_path.rs']
+  },
   { seam: 'Provider install and update detection', files: ['crates/sphyrna-runtime/src/provider_installation.rs'] },
   { seam: 'Store ownership lock', files: ['crates/sphyrna-engine/src/history_store.rs'] },
   {
@@ -103,6 +109,11 @@ export const CONFINED_LATER = [
  * Windows run does not cover; a file leaves when its tests run on both.
  */
 export const TESTS_OF_ONE_PLATFORM = [
+  {
+    reason:
+      'the Windows twin of the owned-process tests in sphyrna-runtime’s macOS module: Job Object ownership, launch gate, cleanup and reaping on real processes (W2)',
+    files: ['crates/sphyrna-runtime/tests/windows_owned_processes.rs']
+  },
   {
     reason: 'start a provider through owned provider processes, which only macOS implements (W2, W3)',
     files: [

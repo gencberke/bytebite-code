@@ -10,8 +10,10 @@ pub mod process_usage;
 pub mod provider_installation;
 mod shell_path;
 mod sign_in;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod stderr_tail;
+#[cfg(windows)]
+mod windows;
 pub use connection_owner::{holds_connection, running_process};
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
 pub use jsonl_transport::{
@@ -1785,8 +1787,10 @@ mod mac {
 pub use mac::launcher;
 #[cfg(target_os = "macos")]
 pub use mac::{Input, Job, Output};
+#[cfg(windows)]
+pub use windows::{Input, Job, Output, launcher};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod unsupported {
     use super::*;
     // Never constructed. Callers close a runtime's input by dropping it, so the
@@ -1890,9 +1894,9 @@ mod unsupported {
         Err("Provider runtime ownership is currently supported only on macOS".into())
     }
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use unsupported::launcher;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use unsupported::{Input, Job, Output};
 
 /// Pass private input on stdin and collect bounded stdout after an owned
