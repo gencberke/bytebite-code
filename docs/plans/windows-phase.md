@@ -453,9 +453,9 @@ On acceptance of the rules, and again at closeout:
 
 ## Progress
 
-State of the branch `windows-phase-w0` on 2026-12-14: W0 and W1 are committed
-(`ff0c4064` to `c8078d65`, ten commits, not pushed) and W2 is uncommitted in
-the worktree `../sphyrna-w0`. Nothing here was run on macOS: every change to
+State of the branch `windows-phase-w0` on 2026-12-14: W0, W1 and the first
+two seams of W2 are committed (from `ff0c4064`, not pushed); the worktree is
+`../sphyrna-w0` on the Windows machine. Nothing here was run on macOS: every change to
 shared code is unverified there, and the branch must pass
 `pnpm check --quick --all` on the Mac before it merges.
 
@@ -475,10 +475,12 @@ shared code is unverified there, and the branch must pass
 | W1 | Private files | No change: app data lies under the user's profile. |
 | W2 | Owned provider processes (seam 1) | Done in `sphyrna-runtime/src/windows.rs` with 19 tests of real processes; reviewed independently and the findings fixed. Probe P1 with Claude Code: `claude.exe --version` and `--help` ran as job children with no breakaway; the only other member was the hidden console host. |
 | W2 | Provider executable search (seam 4) | Written: `.exe` before a `.cmd` shim, an npm shim resolved to its real executable, no `\\?\` prefix in the result. Found the real Claude Code on the Windows machine. |
-| W2 | Process usage, connection owner, install detection, one constructor for helper processes (seams 2, 3, 5, 6) | Not started. |
+| W2 | Connection owner (seam 3) | Done: the TCP table names the process that opened a connection, and the root's descendants are walked by parent and creation time, with the bounds macOS uses. With it the engine's tests of the agent endpoint's gate, Session tools and delegated tasks run on Windows (350 engine unit tests, 204 before). Not reviewed independently. |
+| W2 | Process usage (seam 2) | Done for provider processes: CPU time and private committed memory of each owned job's members, and battery or mains. The app is read as its own process only; its WebView2 processes are not counted. Not reviewed independently. |
+| W2 | Install detection, one constructor for helper processes, sign-in without a POSIX shell (seams 5, 6) | Not started. |
 
 What a Windows run leaves out is listed by reason in
-`scripts/platform-seam-list.mjs`: 58 Rust files hold tests for one platform
+`scripts/platform-seam-list.mjs`: 57 Rust files hold tests for one platform
 family, most of them because they start a provider (W2, W3) or need pinned
 workspace access (W4).
 
@@ -527,12 +529,15 @@ Limits found while building:
 
 ## Next step
 
-Compile and test the Windows owned process tree and executable search (W2),
-have them reviewed independently, and run probes P1 and P2 with Claude Code.
-Then the seams W2 still owes (process usage, connection owner, install
-detection, one constructor for helper processes) and W3. Codex is not
-installed on the Windows machine, so its half of P1 to P3 waits for an
-install. `pnpm dev` and a look at the window wait until the machine is free.
+The session paused here at the owner's word, with the tree clean. In order:
+an independent review of the connection owner and process usage on Windows;
+what W2 still owes (sign-in without `/bin/sh`, install and update
+detection, one constructor for helper processes with no console window);
+then W3, a first Turn with Claude Code, which also answers probe P2 and the
+question of a browser the provider opens itself. Codex is not installed on
+the Windows machine, so its half of P1 to P3 waits for an install.
+`pnpm dev`, a look at the window and every native case wait until the
+machine is free, because they open windows.
 
 The owner: decisions 2 and 8 to 11 below (9 decides whether this branch may
 be pushed, 11 covers the two dependencies already added: `windows-sys` in the
