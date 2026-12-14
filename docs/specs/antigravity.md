@@ -88,7 +88,7 @@ different settings reuses the process.
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval and a running command (observed) |
 | Approvals | yes | `session/request_permission` with allow once and deny (observed) |
 | Questions | yes | A form `elicitation/create` request from the `ask_question` tool, sent because the client offers form elicitation (observed with 1.5.20). Without that capability the agent writes the question into the chat and ends the Turn (observed) |
-| Input into a running Turn | the app's own input only | A second `session/prompt` steers the running Turn (agy's documentation; observed with 1.5.25): see [input into a running Turn](#input-into-a-running-turn). The `steering` capability, which offers the user's steer, stays off until the owner asks for it |
+| Input into a running Turn | yes | A second `session/prompt` steers the running Turn (agy's documentation; observed with 1.5.25): see [input into a running Turn](#input-into-a-running-turn). The user's steer from the composer and the app's own input take the same route (D-83); the user's steer has run against the scripted agent only |
 | Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
 | Fork | no | Not offered by the agent |
 | Compaction | yes | The prompt `/compact`; `end_turn` without message text is a completed compaction, a reply is a failed one ([compaction](idle-compaction.md), GEN-73; scripted) |
@@ -166,10 +166,10 @@ replies. The adapter drops every update that arrives before the load reply.
 
 ACP v1 names no message for input during a running prompt, but agy defines
 one: "Sending a prompt while a turn runs steers that turn instead of
-starting a new one." The adapter uses it for input the app composes, a
-delegated task's pushed result
-([session delegation](session-delegation.md#result-delivery), D-79). All of
-it was observed live with agy 1.5.25
+starting a new one." The adapter uses it for the user's steer from the
+composer (D-83) and for input the app composes, a delegated task's pushed
+result ([session delegation](session-delegation.md#result-delivery), D-79).
+The app's own input was observed live with agy 1.5.25
 ([findings](../reference/m2-subagent-flow-findings.md#eighth-round-antigravitys-push-at-its-edges-verified-live)).
 
 - **Ready.** A Turn takes input from its first `session/update` on; a
@@ -293,7 +293,8 @@ signed-out CLI.
   through form elicitation, with several questions, multiple choice and an
   own-words answer, so Sphyrna answers forms.
 - T3 Code at the pin sends Antigravity nothing during a running prompt.
-  Sphyrna sends the app's own input as a second prompt (D-79).
+  Sphyrna sends the user's steer and the app's own input as a second prompt
+  (D-79, D-83).
 
 ## Open questions
 

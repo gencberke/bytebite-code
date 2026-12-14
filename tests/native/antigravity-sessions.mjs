@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { AntigravityApp, LIVE_MODEL } from './antigravity-app.mjs'
 import { alive, exists, until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
+import { enqueue } from './queued-work.mjs'
 import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
 // Scripted cases name the Antigravity peer scenario they run against.
@@ -11,7 +12,8 @@ const scripted = {
   AG1: 'approval',
   AG2: 'question',
   'AG3-skill': 'text',
-  AG3: 'subagents'
+  AG3: 'subagents',
+  'AG4-steer': 'pushed-prompt'
 }
 // Live cases run the installed `agy` with the owner-approved model. The question
 // case is last: whether the model asks through its question tool is its choice.
@@ -97,6 +99,42 @@ async function stop(app) {
 }
 
 const cases = {
+  // D-83: the user's guidance enters the working Turn as a second prompt. The scripted peer runs
+  // a command until it arrives, hands the Turn over to it and ends the Turn with its response.
+  async 'AG4-steer'(app) {
+    await app.send('Run the long command')
+    const composer = app.browser.$('textarea[aria-label="Message"]')
+    // The message box is read-only for a moment while the first Send settles.
+    await until(
+      async () => (await app.state()) === 'working' && !(await composer.getProperty('readOnly')),
+      'Antigravity Turn working and the composer open'
+    )
+    await enqueue(app, 'Queue while Antigravity works', 1)
+    const queue = app.browser.$('[data-slot="queued-messages"]')
+    await until(() => queue.$('button=Steer').isEnabled(), 'Antigravity is ready to steer the working Turn')
+    await queue.$('button[aria-label="Delete queued message"]').click()
+    await until(async () => !(await queue.isExisting()), 'queued Antigravity message removed')
+    const guidance = 'Limit the work to the current file'
+    await composer.setValue(guidance)
+    await app.browser.keys(['Meta', 'Enter'])
+    // The peer ends the Turn as soon as it has read the guidance, and a settled Turn folds its
+    // work: `terminal` opens it again.
+    await app.terminal('completed')
+    await until(async () => {
+      for (const message of await app.browser.$$('[data-slot="turn-work"] [data-steer-status="applied"]'))
+        if ((await message.isDisplayed()) && (await message.getText()).includes(guidance)) return true
+      return false
+    }, 'the guidance shows applied inside the steered Turn')
+    assert.equal(await composer.getValue(), '', 'admitted steering clears the submitted draft')
+    assert.match(app.result.finalText, /Read: Limit the work to the current file/)
+    const prompts = sent(await app.records(), 'session/prompt')
+    assert.equal(prompts.length, 2, 'the first prompt and one steer reached Antigravity')
+    assert.deepEqual(prompts[1].message.params.prompt, [{ type: 'text', text: guidance }])
+    assert.equal(saved(app).turns.length, 1, 'steering never starts a new Turn')
+    assert.equal(saved(app).queue.entries.length, 0)
+    assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
+    return 'With Antigravity at work, Mod+Enter steered the draft into the running Turn: Antigravity received it as a second prompt, the guidance showed applied inside that Turn, and the one Turn completed with the reply that read it'
+  },
   // GEN-75: a conversation opened without a prompt reads Antigravity's list before the first
   // Turn; its project Skill is offered without Antigravity's own `plan`, and is sent as `/name`.
   async 'AG3-skill'(app) {

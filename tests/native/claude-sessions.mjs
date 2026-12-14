@@ -6,6 +6,7 @@ import { ClaudeApp } from './claude-app.mjs'
 import { showModelList, until, alive, showChanges, modelPickerSelector, waitForHistoryContent } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 import { clearRead, gateRead, releaseRead } from './history-read-retry.mjs'
+import { enqueue } from './queued-work.mjs'
 import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
 const exists = (path) =>
@@ -108,7 +109,8 @@ const scripted = {
   'CS11-skill': 'text',
   'CS11-subagents': 'subagents',
   'CS12-hosted': 'result-only',
-  'CS12-hosted-shell': 'result-only'
+  'CS12-hosted-shell': 'result-only',
+  'CS13-steer': 'steer'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -122,7 +124,49 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'CS12-hosted-shell') {
+        if (id === 'CS13-steer') {
+          // D-83: the user's guidance enters the working Turn as a `next` frame. The scripted
+          // peer runs a long command until it arrives, takes it in when the command ends and
+          // then finishes the same Turn.
+          await app.send('Run the long command')
+          const composer = app.browser.$('textarea[aria-label="Message"]')
+          // The message box is read-only for a moment while the first Send settles.
+          await until(
+            async () => (await app.state()) === 'working' && !(await composer.getProperty('readOnly')),
+            'Claude Turn working and the composer open'
+          )
+          await enqueue(app, 'Queue while Claude works', 1)
+          const queue = app.browser.$('[data-slot="queued-messages"]')
+          await until(() => queue.$('button=Steer').isEnabled(), 'Claude is ready to steer the working Turn')
+          await queue.$('button[aria-label="Delete queued message"]').click()
+          await until(async () => !(await queue.isExisting()), 'queued Claude message removed')
+          const guidance = 'Limit the work to the current file'
+          await composer.setValue(guidance)
+          await app.browser.keys(['Meta', 'Enter'])
+          // The peer ends the Turn as soon as it has read the guidance, and a settled Turn folds
+          // its work: `terminal` opens it again.
+          await app.terminal('completed')
+          await until(async () => {
+            for (const message of await app.browser.$$('[data-slot="turn-work"] [data-steer-status="applied"]'))
+              if ((await message.isDisplayed()) && (await message.getText()).includes(guidance)) return true
+            return false
+          }, 'the guidance shows applied inside the steered Turn')
+          assert.equal(await composer.getValue(), '', 'admitted steering clears the submitted draft')
+          await app.capture('steer-applied')
+          // `next` waits for the running tool; `now` would interrupt it.
+          const steers = (await userMessages(app)).filter((r) => r.message.priority === 'next')
+          assert.equal(steers.length, 1, 'one steer reached Claude')
+          const steer = steers[0].message
+          assert.equal(steer.message.content, guidance)
+          assert.equal('isSynthetic' in steer || 'client_composed' in steer, false, "the user's own words")
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.turns.length, 1, 'steering never starts a new Turn')
+          assert.equal(saved.turns[0].status, 'completed')
+          assert.equal(saved.queue.entries.length, 0)
+          app.result.assertions.push(
+            'With Claude at work, Mod+Enter steered the draft into the running Turn: Claude received it as a next-priority user message, the guidance showed applied inside that Turn, and the one Turn completed'
+          )
+        } else if (id === 'CS12-hosted-shell') {
           await app.gate('hosted-tool')
           await app.gate('hosted-tool-variants')
           await app.send('Check the capital and run the check.')
@@ -465,14 +509,13 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             async () => (await app.text()).includes('Hello,') && (await app.state()) === 'working',
             'Turn busy with streamed text'
           )
-          await app.browser.$('textarea[aria-label="Message"]').setValue('Queue while Claude works')
-          await app.browser.keys(['Meta', 'Enter'])
+          await enqueue(app, 'Queue while Claude works', 1)
           const queue = app.browser.$('[data-slot="queued-messages"]')
-          await queue.waitForDisplayed()
-          assert.equal(await queue.$('button=Steer').isExisting(), false)
+          // A working Claude Turn takes guidance (D-83): the queued row offers Steer.
+          await until(() => queue.$('button=Steer').isEnabled(), 'the queued Claude message offers Steer')
           await queue.$('button[aria-label="Delete queued message"]').click()
           await until(async () => !(await queue.isExisting()), 'queued Claude message removed')
-          app.result.assertions.push('Claude queues a draft during active work and shows no Steer action')
+          app.result.assertions.push('Claude queues a draft during active work and offers Steer on it')
           await app.capture('before-stop')
           await app.browser.$('button[aria-label="Stop the agent"]').click()
           await until(

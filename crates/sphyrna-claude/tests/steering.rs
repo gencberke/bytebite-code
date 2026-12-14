@@ -217,6 +217,8 @@ impl Drop for Fixture {
 #[tokio::test]
 async fn a_users_steer_is_written_as_next_and_applied_when_claude_takes_it_in() {
     let f = Fixture::new();
+    // The capability is what offers the user's steer in the composer (D-83).
+    assert!(f.provider.descriptor().capabilities.steering);
     let (end, result, seen, _runtime) = f.steered_turn(false, false).await;
     assert!(matches!(result, SteerResult::Applied), "{result:?}");
     assert!(

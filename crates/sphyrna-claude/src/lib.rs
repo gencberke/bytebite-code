@@ -482,9 +482,10 @@ impl Provider for ClaudeProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
-                // A Turn takes the app's own input (a delegated task's result,
-                // D-79); the capability, which offers the user's steer, stays
-                // off until the owner asks for it (2026-12-08).
+                // The user's steer and the app's own input (a delegated task's
+                // result, D-79) both enter a working Turn as a `next` frame
+                // (D-83).
+                steering: true,
                 ..Default::default()
             },
         }

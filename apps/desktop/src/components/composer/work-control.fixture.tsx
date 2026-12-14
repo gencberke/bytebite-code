@@ -165,7 +165,7 @@ export const queueThumbnails = defineFixture({
     </ChatFrame>
   )
 })
-/** GEN-292: with Steer chosen, a Claude Code Session queues on Enter and the row says why. */
+/** GEN-292: with Steer chosen, a Turn in Plan queues on Enter and the row says why. */
 export const queueInsteadOfSteer = defineFixture({
   render: () => (
     <ChatFrame>

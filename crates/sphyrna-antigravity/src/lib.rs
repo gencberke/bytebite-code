@@ -306,9 +306,10 @@ impl Provider for AntigravityProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
-                // A Turn takes the app's own input (a delegated task's
-                // result, D-79) as a second prompt; the capability, which
-                // offers the user's steer, stays off until the owner asks.
+                // The user's steer and the app's own input (a delegated
+                // task's result, D-79) both enter a working Turn as a
+                // second prompt (D-83).
+                steering: true,
                 ..Default::default()
             },
         }

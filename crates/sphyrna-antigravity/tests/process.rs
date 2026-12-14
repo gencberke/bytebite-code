@@ -1331,6 +1331,8 @@ fn prompts(fixture: &Fixture) -> Vec<String> {
 #[tokio::test]
 async fn a_prompt_pushed_into_a_running_turn_is_taken_without_ending_it() {
     let fixture = Fixture::new("pushed-prompt");
+    // The capability is what offers the user's steer in the composer (D-83).
+    assert!(fixture.provider.descriptor().capabilities.steering);
     let (controls, mut events, task) = fixture.start();
     push(&controls, &mut events, "The child reported: 4 tests pass.").await;
     let (events, result) = finish(events, task).await;

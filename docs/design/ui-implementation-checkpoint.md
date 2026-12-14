@@ -139,6 +139,8 @@ in [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 `queueEditing`, `queueInsteadOfSteer`, `queueSteerNotReady`, `queueThumbnails`,
 `resuming` and `resumeTriedAgain`; the existing `paused`, `queuedAttachment` and
 `composer/held-queued-messages:heldMessage` now draw in the same tray.
+`queueInsteadOfSteer` gives a Turn in Plan as its reason since 2026-12-14,
+when Claude Code began to steer (D-83); only its words changed.
 
 **Sidebar Show more (2026-12-05).** A Project or Recents that lists only its
 newest five Sessions, the ones waiting past them, and its Show more and Show

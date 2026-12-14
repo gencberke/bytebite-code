@@ -445,7 +445,7 @@ Run from the repository root:
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ7, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
 | `pnpm test:native --claude` | Scripted Claude cases CS1–CS11, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
-| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), GEN-287, AG3 (an invoked subagent whose request names it and which ends with its Turn, GEN-68) and AG3-skill (a Skill from the slash menu, GEN-75). `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
+| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), GEN-287, AG3 (an invoked subagent whose request names it and which ends with its Turn, GEN-68), AG3-skill (a Skill from the slash menu, GEN-75) and AG4-steer (Mod+Enter steers a draft into the working Turn as a second prompt, GEN-320). `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -933,8 +933,9 @@ stale catalog rejection at the engine boundary.
 
 The `queue` control case steers draft text and a queued message during a
 scripted Codex Default Turn, checks applied and rejected receipts, and verifies
-that Codex Plan queues without Steer. Scripted Claude case CS5 verifies the same
-omission while Claude works. The Codex admission suite exercises Stop during
+that Codex Plan queues without Steer. Scripted Claude case CS5 queues while
+Claude works and sees Steer offered on the row; CS13-steer and Antigravity's
+AG4-steer steer a draft into the working Turn (D-83). The Codex admission suite exercises Stop during
 an in-flight steer, uncertain delivery and late acknowledgements.
 Use `--built --ui-parity --case steering-receipt-fixtures` for the pending
 applied and rejected work-dock fixture captures. Pair them with the app
@@ -1360,6 +1361,10 @@ use the same setup and run without a live model:
 - CS12-hosted-shell: expand a failed hosted shell among seven calls. Verify
   the literal multiline command including outer whitespace, exit code and
   readable output without the service signature.
+- CS13-steer (GEN-320, D-83): while a command runs, a queued row offers Steer
+  and Mod+Enter steers the draft. Claude receives it as a `next` user message
+  that is not marked synthetic, the guidance shows applied inside the Turn,
+  and that one Turn completes.
 
 `pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
 and existing sign-in. Live calls are never part of default checks; the models

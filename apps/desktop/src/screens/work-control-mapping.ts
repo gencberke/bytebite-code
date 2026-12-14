@@ -48,7 +48,7 @@ export function canSteerTurn(control: SessionWorkControl | undefined, turn?: Pic
 }
 /**
  * Why a queued message cannot steer the working Turn, or nothing when it can or no Turn works.
- * Only Codex takes guidance during a Turn; Claude Code does not (claude-code spec).
+ * Whether a provider takes guidance during a Turn is its `steering` capability, never its name.
  */
 type WorkingTurn = Pick<Turn, 'id' | 'status'> & {
   workModes?: Turn['workModes']

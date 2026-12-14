@@ -1817,12 +1817,13 @@ result, and proposed that an agent know where it runs:
 - **What an agent is told about its role** replaces the fixed line before
   a child's brief: a short text per role, given with the endpoint's
   `initialize` answer and, on Antigravity, with its system prompt. The
-  user's steer on Claude Code and OpenCode stays off.
+  user's steer on Claude Code and OpenCode stayed off until
+  [D-83](#d-83-the-users-steer-is-offered-on-every-provider).
 - **The push is built on all four providers** as of that day, Antigravity
   last: its second prompt is refused while a Request is open, and the
   entry then waits for the delivery Turn. The spec's provider table holds
-  them. The capability that offers the user's steer is off on Antigravity
-  as well, until the owner asks for it.
+  them. The capability that offers the user's steer was off on Antigravity
+  as well, until D-83.
 - **A child's Request is pushed** as decided, with the Request itself in
   the notice so the agent answers in one call. A push does not count as
   read: `task_wait` still returns the Request, since an agent that waits
@@ -1875,3 +1876,20 @@ tasks fold with the work. The [checkpoint](design/ui-implementation-checkpoint.m
 pins these and the related panel, archive, Usage and Activity choices. Settings
 remains open. These decisions supersede the earlier task dock and card age
 rules in those states.
+
+## D-83: The user's steer is offered on every provider
+
+2026-12-14 · Owner, [GEN-320](https://linear.app/gencberke/issue/GEN-320).
+The user's own steer from the composer is supported on Claude Code,
+Antigravity and OpenCode as on Codex. This ends the hold of 2026-12-08
+recorded under [D-79](#d-79-a-childs-events-are-pushed-into-the-parents-working-turn)
+and the scope note of [GEN-292](https://linear.app/gencberke/issue/GEN-292).
+Each adapter already took the app's own input into a working Turn by its
+provider's route (a `next` frame, a second prompt, `_session/steering`); the
+`steering` capability now offers that route to the user as well. A Turn in
+Plan, a compaction, a message with attachments and an OpenCode agent that
+advertises no steering still queue, and the row says why
+([Steer an active Turn](specs/session-continuation.md#steer-an-active-turn)).
+Where a provider or state has no native route, or one steer still waits to
+be read, a steer queue of the app's own is a possible second step with its
+own scope ([GEN-322](https://linear.app/gencberke/issue/GEN-322)).

@@ -1613,6 +1613,8 @@ fn steers(fixture: &Fixture) -> Vec<Value> {
 #[tokio::test]
 async fn a_steer_into_a_running_prompt_is_injected_and_the_prompt_ends_the_turn() {
     let fixture = Fixture::new("steer");
+    // The capability is what offers the user's steer in the composer (D-83).
+    assert!(fixture.provider.descriptor().capabilities.steering);
     let (controls, mut events, task) = fixture.start();
     until(&mut events, |event| {
         matches!(event, ProviderEvent::SteeringReady)

@@ -299,10 +299,11 @@ impl Provider for OpenCodeProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
-                // A Turn takes the app's own input (a delegated task's result,
-                // D-79) when its agent advertised `_session/steering`; the
-                // capability, which offers the user's steer, stays off until
-                // the owner asks for it (2026-12-08).
+                // The user's steer and the app's own input (a delegated task's
+                // result, D-79) both enter a working Turn (D-83). Each Turn
+                // opens steering only when its agent advertised
+                // `_session/steering`.
+                steering: true,
                 ..Default::default()
             },
         }

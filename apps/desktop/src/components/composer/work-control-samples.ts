@@ -54,13 +54,13 @@ export const queuedWithAttachments: QueuedMessageView[] = [
     ]
   }
 ]
-/** GEN-292: Steer is the chosen follow-up, and Claude Code cannot steer, so Enter queued. */
+/** GEN-292: Steer is the chosen follow-up, and a Turn in Plan never steers, so Enter queued. */
 export const queuedInsteadOfSteer: QueuedMessageView[] = [
   {
     id: 'qs',
     text: 'Use the existing token instead of a new colour.',
-    settingsLabel: 'Opus 5.5 · High · Ask',
-    note: "Sends after this turn. Claude Code can't steer a turn in progress."
+    settingsLabel: 'GPT-6 Luna · High · Read only · Plan',
+    note: "Sends after this turn. A turn in Plan can't be steered."
   }
 ]
 /** GEN-292 on Codex: a Turn not ready yet keeps Steer, disabled, with the reason. */
