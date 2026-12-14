@@ -657,6 +657,12 @@ questions: number, };
 
 export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus,
 /**
+ * When the latest Turn started. Running work is listed by it, so a
+ * Session moves when a Turn starts and not with each event of one.
+ * Absent in a summary saved before it was recorded.
+ */
+latestTurnStartedAtMs?: number,
+/**
  * What started the latest Turn when it is a compaction (GEN-73): an
  * automatic one that has not failed is silent outside its conversation.
  */

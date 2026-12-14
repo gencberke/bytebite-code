@@ -179,7 +179,7 @@ async fn only_a_pushed_result_is_marked_as_the_apps_own_text() {
     let receipt = fixture.engine.dispatch(Command::SteerTurn {
         command_id: id(),
         session_id: parent.clone(),
-        expected_turn_id: control.summary.steerable_turn_id.clone().unwrap(),
+        expected_turn_id: control.summary.steerable_turn_id.clone().unwrap().into(),
         expected_provider_instance: control.summary.provider_instance.clone(),
         text: "Also check the tests.".into(),
         skills: None,

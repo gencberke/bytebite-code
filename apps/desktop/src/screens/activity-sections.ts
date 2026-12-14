@@ -40,6 +40,13 @@ const byActivity = (a: SessionSummary, b: SessionSummary) =>
   b.lastActivityAtMs - a.lastActivityAtMs || a.id.localeCompare(b.id)
 
 /**
+ * Newest Turn first. A running Turn's events move its last activity many times a minute, so Working
+ * is ordered by when the Turn started: a card moves when a Turn starts or ends, not while it runs.
+ */
+const turnStart = (session: SessionSummary) => session.latestTurnStartedAtMs ?? session.lastActivityAtMs
+const byTurnStart = (a: SessionSummary, b: SessionSummary) => turnStart(b) - turnStart(a) || a.id.localeCompare(b.id)
+
+/**
  * The Activity view's sections. Every listed Session appears exactly once, pinned and projectless
  * included, and a section without Sessions is left out. Reordering never marks anything read: this
  * only sorts the summaries it is given.
@@ -61,7 +68,7 @@ export function activitySections(
     else if (order === 'attention' && rank !== undefined) needsYou.push({ session, rank })
     else rest.push(session)
   }
-  working.sort(byActivity)
+  working.sort(byTurnStart)
   rest.sort(byActivity)
   const sections: ActivitySection[] = []
   if (order === 'attention' && needsYou.length)

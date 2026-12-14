@@ -3135,6 +3135,7 @@ impl Engine {
                                 created_at_ms: timestamp,
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
+                                latest_turn_started_at_ms: Some(timestamp),
                                 latest_turn_compaction: None,
                                 latest_turn_preview: None,
                                 latest_model_selection: selection,

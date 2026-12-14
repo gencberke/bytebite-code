@@ -23,6 +23,7 @@ The default is Projects with Attention on first entering Activity. One saved sid
 | Activity | Choose Last activity | Show Working separately. Group remaining Sessions by local calendar date, newest group and activity first. |
 | Activity | Choose Attention | Place actionable Sessions in Needs you, running work in Working, and the rest in Recent. Rank errors, unread failures and limits first, then approvals, questions and paused queues. Sort newest first within each rank. |
 | Visible card | State changes | Move once to its new section. On completion leave Working and use the completion time. Use Today, Yesterday and descending older local dates. Refresh date labels across local midnight. |
+| Working card | Its Turn produces a message, a tool call or any other event | Keep its place. Working lists the newest Turn first, so a card moves when a Turn starts or ends, not while one runs (owner, 2026-12-14). |
 | Any view | Open card, or switch back with ⌘1 | Open the same Session through existing navigation or restore Projects ordering. Settings and keyboard changes agree. |
 
 - A Session's state is the sidebar row's state. When the engine reports that a Session cannot continue, it shows Error in place of Done or Idle until the block clears. Needs you holds these errors, a failed latest Turn while the Session is unread (a read failure is in Recent, GEN-290), pending approval Requests or questions, a Limited Session whether read or not ([limit recovery](limit-recovery.md), GEN-72), and, after them, a held queue whose messages wait for Resume (GEN-245); Working holds a working or stopping Turn and running background tasks; Recent holds the rest. Last activity has no Needs you: those Sessions sit in their date group.
@@ -36,7 +37,7 @@ Set sidebar view(view), set Activity order(order), open Session(id). Read sessio
 
 ## Invariants
 
-A nonarchived Session appears once, including a projectless or pinned Session. Empty sections disappear; Activity with no Sessions shows no headings. A layout switch, reorder or background update never marks a Session read. Project order, pin and fold preferences survive round trips: folded Projects stay folded while Activity shows. For equal times use a stable Session ID tie-break. Sections and order read only the Session's summary, so every provider, OpenCode included, is listed the same way; the card names the provider by its mark (GEN-302 slice 8).
+A nonarchived Session appears once, including a projectless or pinned Session. Empty sections disappear; Activity with no Sessions shows no headings. A layout switch, reorder or background update never marks a Session read. Project order, pin and fold preferences survive round trips: folded Projects stay folded while Activity shows. For equal times use a stable Session ID tie-break. Working orders by the summary's latest Turn start, and by last activity for a summary saved before that was recorded; every other section orders by last activity. Sections and order read only the Session's summary, so every provider, OpenCode included, is listed the same way; the card names the provider by its mark (GEN-302 slice 8).
 
 ## Failure modes
 

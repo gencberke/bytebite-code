@@ -310,7 +310,7 @@ impl Engine {
             active_turn: None,
             latest_settled_turn: None,
             open_requests,
-            created_by_session_id: summary.created_by_session_id.clone(),
+            created_by_session_id: summary.created_by_session_id.as_deref().map(Into::into),
             messages: vec![],
             next: None,
         };

@@ -217,6 +217,7 @@ impl Engine {
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_turn_compaction = None;
+        summary.latest_turn_started_at_ms = Some(turn.started_at_ms);
         summary.limit = None;
         summary.latest_model_selection = turn.model_selection.clone();
         summary.last_activity_at_ms = timestamp;

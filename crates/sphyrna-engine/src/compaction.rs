@@ -234,6 +234,7 @@ impl Engine {
         summary.queue.entries.insert(0, entry);
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_turn_compaction = started.turn.compaction;
+        summary.latest_turn_started_at_ms = Some(started.turn.started_at_ms);
         summary.limit = None;
         let turn_id = started.turn.id.clone();
         let session_id = summary.id.clone();

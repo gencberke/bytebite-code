@@ -300,6 +300,26 @@ test('Last activity shows Working, then local dates newest first, and turns its 
   })
 })
 
+test('running work keeps its place while its Turns produce events, and moves when a Turn starts', async () => {
+  await withSidebar(async ({ show, sections }) => {
+    const working = (id: string, startedAgo: number, activeAgo: number) =>
+      session(id, {
+        latestTurnStatus: 'working',
+        latestTurnStartedAtMs: now - startedAgo * minute,
+        lastActivityAtMs: now - activeAgo * minute
+      })
+    for (const order of ['attention', 'last-activity'] as const) {
+      await show({ view: 'activity', order, rows: [working('first', 9, 5), working('second', 4, 3)] })
+      assert.deepEqual(sections(), [['Working', ['second', 'first']]])
+      // A message or tool call in the older Turn is newer activity, not a newer Turn.
+      await show({ rows: [working('first', 9, 0), working('second', 4, 3)] })
+      assert.deepEqual(sections(), [['Working', ['second', 'first']]], order)
+      await show({ rows: [working('first', 1, 0), working('second', 4, 3)] })
+      assert.deepEqual(sections(), [['Working', ['first', 'second']]], 'a new Turn leads')
+    }
+  })
+})
+
 test('a Session whose state changes moves once to its new section and keeps keyboard focus', async () => {
   await withSidebar(async ({ show, sections, card, act, container }) => {
     await show({ view: 'activity', order: 'attention' })

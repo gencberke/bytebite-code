@@ -571,7 +571,7 @@ pub struct SessionSummary {
     pub next_model_selection: Option<ModelSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub steerable_turn_id: Option<String>,
+    pub steerable_turn_id: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub latest_steer: Option<Box<SteerReceipt>>,
@@ -596,6 +596,12 @@ pub struct SessionSummary {
     #[serde(default)]
     pub continuation_unavailable_reason: Option<String>,
     pub latest_turn_status: TurnStatus,
+    /// When the latest Turn started. Running work is listed by it, so a
+    /// Session moves when a Turn starts and not with each event of one.
+    /// Absent in a summary saved before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub latest_turn_started_at_ms: Option<f64>,
     /// What started the latest Turn when it is a compaction (GEN-73): an
     /// automatic one that has not failed is silent outside its conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -627,7 +633,7 @@ pub struct SessionSummary {
     /// user did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub created_by_session_id: Option<String>,
+    pub created_by_session_id: Option<Box<str>>,
     /// The delegated task this Session was started for, and its parent
     /// Session (GEN-69); absent for any other Session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -734,6 +740,7 @@ impl Session {
             archive_wait: None,
             running_delegated_tasks: None,
             latest_turn_status: turn.status,
+            latest_turn_started_at_ms: Some(turn.started_at_ms),
             latest_turn_compaction: turn.compaction,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),

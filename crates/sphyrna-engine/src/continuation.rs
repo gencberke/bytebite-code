@@ -282,6 +282,7 @@ impl Engine {
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_turn_compaction = turn.compaction;
+        summary.latest_turn_started_at_ms = Some(turn.started_at_ms);
         // A newer Turn ends any usage limit and its arm (GEN-72).
         summary.limit = None;
         summary.latest_model_selection = selection.clone();
