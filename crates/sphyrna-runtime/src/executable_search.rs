@@ -37,6 +37,15 @@ impl ExecutableSearch {
     }
     /// The first existing, canonical `executable.binary` in search order.
     pub async fn resolve(&self, executable: &ProviderExecutable) -> Result<PathBuf, String> {
+        self.locate(executable)
+            .await?
+            .canonicalize()
+            .map_err(|e| format!("{} install path is unavailable: {e}", executable.product))
+    }
+
+    /// Maintenance needs the selected link as well as its current release, so
+    /// it can distinguish an updatable installation from a fixed version.
+    pub async fn locate(&self, executable: &ProviderExecutable) -> Result<PathBuf, String> {
         let mut paths = match &self.path {
             Some(paths) => paths.clone(),
             None => crate::provider_path()
@@ -73,8 +82,6 @@ impl ExecutableSearch {
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("{missing} Searched: {searched}.")
-            })?
-            .canonicalize()
-            .map_err(|e| format!("{product} install path is unavailable: {e}"))
+            })
     }
 }

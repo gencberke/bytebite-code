@@ -151,7 +151,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   adapters independently implement form consent and protocol-native declines.
   Permanent grants are outside M1.
 - MCP tool and web search projection in `crates/sphyrna-codex/src/tool_activity.rs` follows the item lifecycle and selection of presented fields in `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` and `packages/shared/src/toolOutput.ts`. The Rust projection is independently written for bounded textual display.
-- Provider update ownership, release caching and post-update verification follow the behavior in `packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts` and `apps/server/src/provider/providerMaintenanceRunner.ts`. Sphyrna implements those rules independently with its owned runtime and queries only the installer that owns the executable.
+- Provider update ownership, release caching and post-update verification follow the behavior in `packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts` and `apps/server/src/provider/providerMaintenanceRunner.ts`. Claude Code update channel precedence follows `apps/server/src/provider/Drivers/ClaudeMaintenance.ts`. Sphyrna independently resolves the local installation and checks its package manager or vendor release metadata.
 - Provider compatibility follows T3 Code's version-range behavior in
   `apps/server/src/provider/providerCompatibility.ts`. Sphyrna defines its own
   compatibility floors and known-broken releases under D-54.

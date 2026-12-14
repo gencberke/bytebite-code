@@ -279,9 +279,9 @@ Usage history, skills in the
 composer, provider-native subagent batches (see
 [provider subagents](provider-subagents.md)) and title generation follow the
 first slice, each under its own spec. So do several Antigravity accounts (the
-first slice has the one installed CLI and its sign-in), provider updates from
-the app, and the terminal commands onboarding suggests for a missing or
-signed-out CLI.
+first slice has the one installed CLI and its sign-in) and the terminal
+commands onboarding suggests for a missing or signed-out CLI. Native CLI
+updates follow [provider updates](provider-checks.md#provider-updates).
 
 ## Differences from the reference
 

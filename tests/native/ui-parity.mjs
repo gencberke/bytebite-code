@@ -224,6 +224,7 @@ const regions = {
   titleSettings: 'section[aria-label="Session titles"]',
   logDialog: '[data-slot="dialog-content"]',
   editorNotice: '[data-slot="editor-attempt"]',
+  providerUpdateAll: '[data-slot="provider-update-all"]',
   claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
   checksSwitch: 'button[aria-label="Check for provider updates"]',
@@ -1040,6 +1041,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const labels = pair.labels ?? [
             (comparison && !providerUpdateComparisons[selection]) ||
             pair.id === 'provider-updates-checks' ||
+            pair.id === 'provider-updates-all' ||
+            pair.id === 'provider-updates-available' ||
             // These post-install states await the owner's visual review.
             pair.id === 'provider-updates-outdated' ||
             pair.id === 'provider-updates-unverified' ||
@@ -1591,6 +1594,7 @@ const updatePairStates = [
   ['updating', 'status-bar/status-bar', 'updating', 'providerUpdatePopup'],
   ['failed', 'status-bar/status-bar', 'updateFailed', 'providerUpdatePopup'],
   ['updated', 'status-bar/status-bar', 'updated', 'providerUpdatePopup'],
+  ['all', 'settings/provider-management', 'updateAll', 'providerUpdateAll'],
   ['manual', 'settings/provider-management', 'manualUpdate', 'claudeUpdateRow'],
   ['settings-failed', 'settings/provider-management', 'updateFailed', 'providerRow'],
   ['checks', 'settings/provider-management', 'updateChecks', 'checksSwitch'],

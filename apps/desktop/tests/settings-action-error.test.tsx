@@ -175,6 +175,47 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
   )
 })
 
+test('Providers names the eligible CLI and sends one Update all request alongside a manual install', async () => {
+  const targets: (string | null)[] = []
+  await withSettings(
+    'providers',
+    (engine) => {
+      const codex = engine.snapshot.providerChecks[0]!
+      engine.snapshot.providerChecks.push({ ...codex, provider: 'Claude', providerInstance: 'claude' })
+      engine.snapshot.providerUpdates = {
+        checksEnabled: true,
+        manualCommands: [],
+        entries: [
+          { providerInstance: 'default', state: 'available', currentVersion: '0.172.0', latestVersion: '0.177.3' },
+          {
+            providerInstance: 'claude',
+            state: 'available',
+            currentVersion: '2.1.311',
+            latestVersion: '2.1.320',
+            manualCommand: 'brew upgrade --cask claude-code'
+          }
+        ]
+      }
+      engine.decide = (command) => {
+        if (command.kind === 'updateProviders') targets.push(command.providerInstance)
+        return undefined
+      }
+    },
+    async ({ container, click, flush }) => {
+      const summary = container.querySelector('[data-slot="provider-update-all"]')
+      assert.match(summary?.textContent ?? '', /Codex/)
+      assert.doesNotMatch(summary?.textContent ?? '', /Claude/)
+      assert.match(container.textContent ?? '', /brew upgrade --cask claude-code/)
+      const update = summary?.querySelector('button')
+      assert.ok(update)
+      assert.equal(update.textContent?.trim(), 'Update all')
+      await click(update)
+      await flush()
+      assert.deepEqual(targets, [null])
+    }
+  )
+})
+
 test('the first subscription reconciles an appearance save made after the startup read', async () => {
   let connect!: () => void
   let persisted = { mode: 'dark' }

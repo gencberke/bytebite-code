@@ -29,6 +29,7 @@ function page(
           instances={instances}
           namedProfiles={accounts || undefined}
           {...managementActions}
+          onUpdateAll={accounts ? () => undefined : undefined}
           onSignIn={accounts ? onSignIn : undefined}
           onRetryCheck={retryFailedCheck ? actions.onCheck : undefined}
           updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
@@ -229,6 +230,24 @@ const claude = providerEntries[1]!
 export const updateAvailable = defineFixture({
   width: 1100,
   render: () => page([{ ...codex, update: { state: 'available', latestVersion: '0.170.0' } }, claude])
+})
+
+/** Pending: the shared action names the CLI it can update and leaves a manual install separate. */
+export const updateAll = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [
+        { ...codex, update: { state: 'available', latestVersion: '0.170.0' } },
+        {
+          ...claude,
+          update: { state: 'available', latestVersion: '2.1.320', manualCommand: 'brew upgrade --cask claude-code' }
+        }
+      ],
+      true,
+      true,
+      true
+    )
 })
 
 /** The installer runs; its latest line is the progress, and Check again waits for it. */

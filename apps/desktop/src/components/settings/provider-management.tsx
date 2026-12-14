@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, DotsHorizontalIcon, ExclamationMarkCircleIcon, PlusIcon, UpgradeIcon, WarningIcon } from '@/components/ui/icons'
+import {
+  ArrowRotateCwIcon,
+  CheckCircleIcon,
+  CircleDashedIcon,
+  DotsHorizontalIcon,
+  ExclamationMarkCircleIcon,
+  PlusIcon,
+  UpgradeIcon,
+  WarningIcon
+} from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -26,10 +35,13 @@ import type {
   ProviderEntryView,
   ProviderSaveResult
 } from './provider-management-view'
-import { outdatedUpdateLabel } from '../status-bar/provider-update-wording'
+import { outdatedUpdateLabel, updateImpact } from '../status-bar/provider-update-wording'
 
 /** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
-const statuses: Record<ProviderEntryView['status'], { icon: typeof CheckCircleIcon; className: string; label: string }> = {
+const statuses: Record<
+  ProviderEntryView['status'],
+  { icon: typeof CheckCircleIcon; className: string; label: string }
+> = {
   unchecked: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not checked' },
   checking: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Checking…' },
   ready: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Ready' },
@@ -81,6 +93,7 @@ type Props = {
   onRetryCheck?(id: string): void
   /** Runs this instance's update, or tries a failed or still-outdated one again (GEN-80, GEN-146). */
   onUpdate?(id: string): void
+  onUpdateAll?(): void
   updateChecks?: { enabled: boolean; onChange(enabled: boolean): void }
 }
 /** Pending J01 instance management; the existing read-only provider fixtures remain intact. */
@@ -92,6 +105,7 @@ export function ProviderManagement({
   onCheck,
   onRetryCheck,
   onUpdate,
+  onUpdateAll,
   updateChecks,
   onSignIn,
   onCancelSignIn
@@ -115,6 +129,7 @@ export function ProviderManagement({
   const checkable = instances.filter((instance) => instance.canCheck !== false)
   const checking = checkable.some((instance) => instance.status === 'checking')
   const updating = instances.some((instance) => instance.update?.state === 'updating')
+  const available = instances.filter(({ update }) => update?.state === 'available' && !update.manualCommand)
   return (
     <>
       <SettingsGroup
@@ -141,6 +156,19 @@ export function ProviderManagement({
           </div>
         }
       >
+        {onUpdateAll && available.length > 0 ? (
+          <div data-slot="provider-update-all">
+            <SettingsRow
+              label="Available CLI updates"
+              description={updateImpact(available.map((instance) => instance.mark.name))}
+            >
+              <Button size="sm" disabled={instances.some((instance) => instance.update?.pending)} onClick={onUpdateAll}>
+                <UpgradeIcon />
+                Update all
+              </Button>
+            </SettingsRow>
+          </div>
+        ) : null}
         {instances.length ? (
           instances.map((instance) => {
             const status = statuses[instance.status]
@@ -262,7 +290,7 @@ export function ProviderManagement({
         {updateChecks ? (
           <SettingsRow
             label="Check for provider updates"
-            description="Look for new versions of installed providers. You choose when to install them."
+            description="Look for new CLI versions automatically. Install available updates here or from the status bar."
           >
             <Switch
               aria-label="Check for provider updates"

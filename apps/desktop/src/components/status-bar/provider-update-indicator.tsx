@@ -6,12 +6,12 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { StatusBarIcon } from './status-bar'
-import { outdatedUpdateLabel } from './provider-update-wording'
+import { outdatedUpdateLabel, updateImpact } from './provider-update-wording'
 import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView } from './status-bar-view'
 
 type ProviderUpdateIndicatorProps = {
   updates: ProviderUpdatesView
-  /** Runs every update ByteBite Code can run itself; the button names them, so it asks nothing more. */
+  /** Runs every available update ByteBite Code can run itself. The note names the targets. */
   onUpdate: () => void
   /** Tries the failed and still-outdated updates again whose installer ByteBite Code runs. */
   onRetry?: () => void
@@ -94,7 +94,7 @@ export function ProviderUpdateIndicator({
       <PopoverContent
         side="top"
         align="start"
-        className="flex w-80 flex-col gap-3 p-0 pb-3 text-xs"
+        className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col gap-3 overflow-y-auto p-0 pb-3 text-xs"
         aria-label="Provider updates"
         ref={content}
         tabIndex={-1}
@@ -321,27 +321,23 @@ function Footer({
   /** Whether a still-outdated provider shows a command to run. */
   hasCommand: boolean
 }) {
-  if (state === 'updating' && !runnable.length)
-    return (
-      <p className="px-3 text-muted-foreground">
-        Running turns finish on the current version. {sendingWaits(updating)}
-      </p>
-    )
   const update = runnable.length ? (
     <div className="flex flex-col gap-2">
       <Button size="sm" className="w-full" disabled={updatePending} onClick={onUpdate}>
-        Update {names(runnable)}
+        Update all
       </Button>
-      {state !== 'updating' ? (
-        <p className="text-muted-foreground">Running turns finish on the current version. {sendingWaits(runnable)}</p>
-      ) : null}
+      <p className="wrap-anywhere text-muted-foreground">
+        {updateImpact(runnable.map((entry) => entry.provider.name))}
+      </p>
     </div>
   ) : null
   const settled = state === 'failed' || state === 'outdated'
   return (
     <div className="flex flex-col gap-3 px-3">
-      {state === 'updating' ? (
-        <p className="text-muted-foreground">Running turns finish on the current version. {sendingWaits(updating)}</p>
+      {state === 'updating' && !runnable.length ? (
+        <p className="wrap-anywhere text-muted-foreground">
+          {updateImpact(updating.map((entry) => entry.provider.name))}
+        </p>
       ) : null}
       {state === 'updated' ? <p className="text-muted-foreground">New messages use the updated version.</p> : null}
       {settled ? (
@@ -370,15 +366,6 @@ function Footer({
       {update}
     </div>
   )
-}
-
-/** One wording wherever sending meets an update (the composer says the same). */
-const sendingWaits = (entries: ProviderUpdateEntryView[]) =>
-  `New messages to ${names(entries)} can be sent once ${entries.length > 1 ? 'their updates finish' : 'its update finishes'}.`
-
-const names = (entries: ProviderUpdateEntryView[]) => {
-  const list = entries.map((entry) => entry.provider.name)
-  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
 }
 
 const stayOpen = (event: Event) => event.preventDefault()

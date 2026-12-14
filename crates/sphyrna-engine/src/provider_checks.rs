@@ -443,6 +443,7 @@ impl Engine {
         *generation += 1;
         let generation = *generation;
         state.provider_observed_versions.remove(instance);
+        state.maintenance.signed_out_versions.remove(instance);
         let mut check = state.provider_checks.get(instance).cloned()?;
         check.checking = true;
         check.availability = None;
@@ -497,14 +498,26 @@ impl Engine {
             } else {
                 None
             };
+            let mut installed = None;
             let mut result = match (neutral.as_ref(), workspace) {
                 (Some(Err(error)), _) => Err(error.clone()),
                 (Some(Ok(directory)), _) => {
-                    provider.inspect(directory.0.clone(), Some(registry)).await
+                    provider
+                        .inspect_with_version(directory.0.clone(), Some(registry), &mut installed)
+                        .await
                 }
-                (None, Some(workspace)) => provider.inspect(workspace, Some(registry)).await,
+                (None, Some(workspace)) => {
+                    provider
+                        .inspect_with_version(workspace, Some(registry), &mut installed)
+                        .await
+                }
                 (None, None) => Err("Provider check has no directory".into()),
             };
+            let signed_out_version = installed.filter(|_| {
+                result
+                    .as_ref()
+                    .is_err_and(|error| sphyrna_provider::sign_in::reports_signed_out(error))
+            });
             // The directory is dropped only after inspect has returned and released its runtime.
             drop(neutral);
             let Some(inner) = weak.upgrade() else {
@@ -583,12 +596,19 @@ impl Engine {
                     }
                 }
                 engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
-                if let Ok(availability) = &result {
-                    engine.reconcile_update_notice(
-                        &mut state,
-                        &job_instance,
-                        &availability.version,
-                    );
+                if let Some(version) = signed_out_version.as_ref() {
+                    state
+                        .maintenance
+                        .signed_out_versions
+                        .insert(job_instance.clone(), version.clone());
+                }
+                if let Some(version) = result
+                    .as_ref()
+                    .ok()
+                    .map(|value| &value.version)
+                    .or(signed_out_version.as_ref())
+                {
+                    engine.reconcile_update_notice(&mut state, &job_instance, version);
                 }
                 engine.probe_installation(&mut state, &job_instance);
                 if result.is_ok() {

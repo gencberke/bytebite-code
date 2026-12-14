@@ -338,7 +338,7 @@ impl Provider for CodexProvider {
     ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
         use sphyrna_runtime::provider_installation::{self, Cli};
         let executable = match &self.search {
-            Some(search) => search.resolve(&CODEX_EXECUTABLE).await.ok()?,
+            Some(search) => search.locate(&CODEX_EXECUTABLE).await.ok()?,
             None => self.resolve_executable().await.ok()?,
         };
         provider_installation::resolve(Cli::Codex, &executable, registry).await
@@ -509,6 +509,16 @@ impl Provider for CodexProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        self.inspect_with_version(workspace, registry, &mut None)
+            .await
+    }
+
+    async fn inspect_with_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        installed: &mut Option<String>,
+    ) -> Result<ProviderAvailability, String> {
         let (generation, executable) = {
             let mut selected = self.executable.lock().unwrap();
             selected.generation = selected
@@ -532,6 +542,7 @@ impl Provider for CodexProvider {
             self.home_environment(),
         )
         .await?;
+        *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
         if compatibility.refusal().is_some() {
             return Ok(ProviderAvailability {

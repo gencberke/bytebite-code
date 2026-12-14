@@ -131,7 +131,7 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
   )
 }
 
-/** Both providers have a newer version; the button names what it will update. */
+/** Both providers have a newer version. Update all names its targets in the note. */
 export const updateAvailable = defineFixture({ width: 800, render: () => <Updates updates={updatesAvailable} /> })
 
 /** Claude Code's install is not one ByteBite Code can update, so it offers the command to copy. */

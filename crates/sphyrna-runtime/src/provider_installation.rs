@@ -22,13 +22,17 @@ const OUTPUT_LIMIT: usize = 4 * 1024;
 pub enum Cli {
     Codex,
     Claude,
+    Antigravity,
+    OpenCode,
 }
 
 impl Cli {
-    fn package(self) -> &'static str {
+    fn package(self) -> Option<&'static str> {
         match self {
-            Self::Codex => "@openai/codex",
-            Self::Claude => "@anthropic-ai/claude-code",
+            Self::Codex => Some("@openai/codex"),
+            Self::Claude => Some("@anthropic-ai/claude-code"),
+            Self::OpenCode => Some("@opencode/cli"),
+            Self::Antigravity => None,
         }
     }
 
@@ -36,6 +40,8 @@ impl Cli {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude",
+            Self::Antigravity => "agy",
+            Self::OpenCode => "opencode",
         }
     }
 
@@ -43,6 +49,8 @@ impl Cli {
         match self {
             Self::Codex => "codex",
             Self::Claude => "claude-code",
+            Self::Antigravity => "antigravity-cli",
+            Self::OpenCode => "opencode",
         }
     }
 }
@@ -50,18 +58,23 @@ impl Cli {
 struct Command {
     executable: PathBuf,
     arguments: Vec<String>,
+    codex_install: Option<(PathBuf, PathBuf)>,
 }
 
 impl Command {
     fn new(executable: PathBuf, arguments: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             executable,
+            codex_install: None,
             arguments: arguments.into_iter().map(Into::into).collect(),
         }
     }
 
     fn identity(&self) -> String {
-        format!("{:?}:{:?}", self.executable, self.arguments)
+        format!(
+            "{:?}:{:?}:{:?}",
+            self.executable, self.arguments, self.codex_install
+        )
     }
 }
 
@@ -73,12 +86,16 @@ enum Latest {
     },
     Package(Command),
     Mise(Command),
+    Native(Command, Cli),
 }
 
 impl Latest {
     fn command(&self) -> &Command {
         match self {
-            Self::Brew { command, .. } | Self::Package(command) | Self::Mise(command) => command,
+            Self::Brew { command, .. }
+            | Self::Package(command)
+            | Self::Mise(command)
+            | Self::Native(command, _) => command,
         }
     }
 
@@ -92,7 +109,13 @@ impl Latest {
                     .iter()
                     .find(|entry| {
                         entry
-                            .get(if *cask { "token" } else { "name" })
+                            .get(if *cask {
+                                "token"
+                            } else if name.contains('/') {
+                                "full_name"
+                            } else {
+                                "name"
+                            })
                             .and_then(|v| v.as_str())
                             == Some(name.as_str())
                     })?;
@@ -105,7 +128,22 @@ impl Latest {
                 .to_owned()
             }
             Self::Package(_) => serde_json::from_slice::<String>(output).ok()?,
-            Self::Mise(_) => String::from_utf8(output.to_vec()).ok()?,
+            Self::Mise(_) | Self::Native(_, Cli::Claude) => {
+                String::from_utf8(output.to_vec()).ok()?
+            }
+            Self::Native(_, cli) => {
+                let manifest: serde_json::Value = serde_json::from_slice(output).ok()?;
+                match cli {
+                    Cli::Codex => manifest["tag_name"].as_str()?.strip_prefix("rust-v")?,
+                    Cli::OpenCode
+                        if manifest["channel"] != "latest" || manifest["active"] != true =>
+                    {
+                        return None;
+                    }
+                    _ => manifest["version"].as_str()?,
+                }
+                .to_owned()
+            }
         };
         let value = value.trim().strip_prefix('v').unwrap_or(value.trim());
         stable_release(value)?;
@@ -194,9 +232,29 @@ impl ProviderInstallation for Installation {
             return Err("The installer is no longer executable.".into());
         }
         let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
-        let (mut job, input, mut output) =
-            Job::spawn_installer(&command.executable, &std::env::temp_dir(), &args, registry)
-                .await?;
+        let mut values = Vec::new();
+        let mut home_environment = None;
+        if let Some((home, link)) = &command.codex_install {
+            if link.canonicalize().ok().as_ref() != Some(&command.executable) {
+                return Err("The active Codex installation changed. Check again and retry.".into());
+            }
+            home_environment = Some(("CODEX_HOME", home.as_path()));
+            let bin = link
+                .parent()
+                .and_then(Path::to_str)
+                .ok_or("Invalid Codex install folder.")?;
+            values.push(("CODEX_INSTALL_DIR", bin));
+            values.push(("CODEX_RELEASE", "latest"));
+        }
+        let (mut job, input, mut output) = Job::spawn_installer(
+            &command.executable,
+            &std::env::temp_dir(),
+            &args,
+            registry,
+            home_environment,
+            &values,
+        )
+        .await?;
         drop(input);
         let mut tail = VecDeque::with_capacity(OUTPUT_LIMIT);
         let mut line = Vec::new();
@@ -339,10 +397,10 @@ pub async fn resolve(
         install = package(cli, &real, &bins, registry.clone()).await;
     }
     if install.is_none() {
-        install = brew(cli, &real, registry).await;
+        install = brew(cli, executable, &real, registry).await;
     }
     install
-        .or_else(|| native(cli, &real))
+        .or_else(|| native(cli, executable, &real, &std::env::home_dir()?))
         .map(|entry| Arc::new(entry) as Arc<dyn ProviderInstallation>)
 }
 
@@ -383,7 +441,12 @@ fn writable(path: &Path) -> bool {
     }
 }
 
-async fn brew(cli: Cli, real: &Path, registry: Arc<dyn RuntimeRegistry>) -> Option<Installation> {
+async fn brew(
+    cli: Cli,
+    selected: &Path,
+    real: &Path,
+    registry: Arc<dyn RuntimeRegistry>,
+) -> Option<Installation> {
     let (root, cask) = real.ancestors().find_map(|path| {
         let name = path.file_name()?.to_str()?;
         let cask = match name {
@@ -393,7 +456,11 @@ async fn brew(cli: Cli, real: &Path, registry: Arc<dyn RuntimeRegistry>) -> Opti
         };
         Some((path, cask))
     })?;
-    let name = cli.brew_name();
+    let name = match cli {
+        Cli::Claude if real.starts_with(root.join("claude-code@latest")) => "claude-code@latest",
+        Cli::OpenCode if !cask && real.starts_with(root.join("opencode-v2")) => "opencode-v2",
+        _ => cli.brew_name(),
+    };
     let package = root.join(name);
     if !real.starts_with(&package) {
         return None;
@@ -408,6 +475,11 @@ async fn brew(cli: Cli, real: &Path, registry: Arc<dyn RuntimeRegistry>) -> Opti
     if Path::new(reported).canonicalize().ok()?.as_path() != prefix {
         return None;
     }
+    let name = if name == "opencode-v2" {
+        "anomalyco/tap/opencode-v2"
+    } else {
+        name
+    };
     let flag = if cask { "--cask" } else { "--formula" };
     let latest = Latest::Brew {
         command: Command::new(executable.clone(), ["info", "--json=v2", flag, name]),
@@ -418,7 +490,7 @@ async fn brew(cli: Cli, real: &Path, registry: Arc<dyn RuntimeRegistry>) -> Opti
         brew_command(name, cask),
         latest,
         Command::new(executable, ["upgrade", flag, name]),
-        writable(&package) && writable(&prefix.join("bin")),
+        !selected.starts_with(&package) && writable(&package) && writable(&prefix.join("bin")),
     ))
 }
 
@@ -546,7 +618,7 @@ async fn package(
     bins: &[PathBuf],
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Installation> {
-    let package = cli.package();
+    let package = cli.package()?;
     let modules = real.ancestors().find(|path| {
         path.file_name().is_some_and(|name| name == "node_modules")
             && real.starts_with(path.join(package))
@@ -648,21 +720,147 @@ async fn package(
     ))
 }
 
-fn native(cli: Cli, real: &Path) -> Option<Installation> {
-    match cli {
-        Cli::Codex => {
-            let (home, _) = real.to_str()?.split_once("/packages/standalone/")?;
-            let home = if home.is_empty() { "/" } else { home };
-            Some(Installation::manual(format!(
-                "CODEX_HOME={} codex update",
-                quote(home)
-            )))
-        }
-        Cli::Claude if real.to_str()?.contains("/.local/share/claude/") => {
-            Some(Installation::manual("claude update".into()))
-        }
-        Cli::Claude => None,
+// Native installers own the download and installation. Only a stable
+// version is read from the vendor's metadata. No URL or command in the
+// response ever reaches the installer.
+fn release_probe(cli: Cli, url: &str) -> Latest {
+    Latest::Native(
+        Command::new(
+            "/usr/bin/curl".into(),
+            [
+                "-q",
+                "--fail",
+                "--silent",
+                "--location",
+                "--proto",
+                "=https",
+                "--max-time",
+                "8",
+                "--max-filesize",
+                "262144",
+                url,
+            ],
+        ),
+        cli,
+    )
+}
+
+fn claude_channel(home: &Path, managed: &Path) -> &'static str {
+    let mut files = vec![
+        home.join("settings.json"),
+        managed.join("managed-settings.json"),
+    ];
+    let start = files.len();
+    if let Ok(entries) = managed.join("managed-settings.d").read_dir() {
+        files.extend(entries.flatten().map(|entry| entry.path()).filter(|path| {
+            path.extension().is_some_and(|ext| ext == "json")
+                && !path.file_name().unwrap().to_string_lossy().starts_with('.')
+        }));
+        files[start..].sort();
     }
+    files
+        .into_iter()
+        .rev()
+        .find_map(|path| {
+            if !path.is_file() || path.metadata().ok()?.len() > 1024 * 1024 {
+                return None;
+            }
+            let settings: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+            match settings["autoUpdatesChannel"].as_str()? {
+                "stable" => Some("stable"),
+                "latest" => Some("latest"),
+                _ => None,
+            }
+        })
+        .unwrap_or("latest")
+}
+
+fn native(cli: Cli, executable: &Path, real: &Path, home: &Path) -> Option<Installation> {
+    let bin = home.join(".local/bin");
+    let (url, args, writable_target) = match cli {
+        Cli::Codex => {
+            let root = real
+                .ancestors()
+                .find(|p| p.ends_with("packages/standalone"))?;
+            let install_home = root.parent()?.parent()?;
+            let display = format!("CODEX_HOME={} codex update", quote(install_home.to_str()?));
+            let current = root.join("current/bin/codex");
+            // A fixed path would keep launching the old version after an update.
+            if !real.starts_with(root.join("releases"))
+                || current.canonicalize().ok().as_deref() != Some(real)
+                || executable.file_name()? != "codex"
+                || !executable.is_absolute()
+                || std::fs::read_link(executable).ok().as_deref() != Some(current.as_path())
+            {
+                return Some(Installation::manual(display));
+            }
+            let display = format!(
+                "CODEX_HOME={} CODEX_INSTALL_DIR={} CODEX_RELEASE=latest {} update",
+                quote(install_home.to_str()?),
+                quote(executable.parent()?.to_str()?),
+                quote(executable.to_str()?)
+            );
+            let mut update = Command::new(real.to_owned(), ["update"]);
+            update.codex_install = Some((install_home.to_owned(), executable.to_owned()));
+            return Some(Installation::managed(
+                display,
+                release_probe(cli, "https://releases.openai.com/codex/channels/latest"),
+                update,
+                writable(root)
+                    && writable(&root.join("releases"))
+                    && writable(executable.parent()?),
+            ));
+        }
+        Cli::Claude => {
+            let versions = home.join(".local/share/claude/versions");
+            if !real.starts_with(&versions) {
+                return None;
+            }
+            if executable != bin.join("claude") {
+                return Some(Installation::manual("claude update".into()));
+            }
+            let config = std::env::var_os("CLAUDE_CONFIG_DIR")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".claude"));
+            let channel = claude_channel(
+                &config,
+                Path::new("/Library/Application Support/ClaudeCode"),
+            );
+            (
+                format!("https://downloads.claude.ai/claude-code-releases/{channel}"),
+                vec!["update"],
+                writable(&versions) && writable(&bin),
+            )
+        }
+        Cli::Antigravity if real == bin.join("agy") => {
+            let arch = match std::env::consts::ARCH {
+                "aarch64" => "arm64",
+                "x86_64" => "amd64",
+                _ => return None,
+            };
+            (
+                format!(
+                    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_{arch}.json"
+                ),
+                vec!["update"],
+                writable(&bin),
+            )
+        }
+        Cli::OpenCode if real == home.join(".opencode/bin/opencode") => (
+            "https://opencode.ai/update/api/latest/cli/npm".to_owned(),
+            vec!["upgrade", "--method", "curl"],
+            writable(real.parent()?),
+        ),
+        _ => return None,
+    };
+    Some(Installation::managed(
+        format!("{} {}", cli.command(), args.join(" ")),
+        release_probe(cli, &url),
+        Command::new(real.to_owned(), args),
+        writable_target,
+    ))
 }
 
 fn quote(value: &str) -> String {
@@ -796,6 +994,109 @@ mod tests {
             registry: Arc<Registry>,
         ) -> Result<Option<String>, String> {
             installation.update(registry, &mut |_| {}).await
+        }
+
+        #[tokio::test]
+        async fn homebrew_only_upgrades_through_a_moving_link() {
+            let folder = tempfile::tempdir().unwrap();
+            let prefix = folder.path().canonicalize().unwrap();
+            let binary = prefix.join("Caskroom/claude-code@latest/2.1.330/claude");
+            script(&binary, "exit 0");
+            script(
+                &prefix.join("bin/brew"),
+                &format!(
+                    r#"case "$1" in
+                --prefix) echo '{}' ;;
+                info) echo '{{"casks":[{{"token":"claude-code@latest","version":"2.1.332"}}]}}' ;;
+                *) exit 2 ;;
+            esac"#,
+                    prefix.display()
+                ),
+            );
+            let link = prefix.join("bin/claude");
+            std::os::unix::fs::symlink(&binary, &link).unwrap();
+            let active = resolve(Cli::Claude, &link, registry(false)).await.unwrap();
+            assert!(active.can_update());
+            assert_eq!(
+                active.latest(true, registry(false)).await.as_deref(),
+                Some("2.1.332")
+            );
+            let pinned = resolve(Cli::Claude, &binary, registry(false))
+                .await
+                .unwrap();
+            assert!(!pinned.can_update());
+        }
+
+        #[tokio::test]
+        async fn standalone_codex_updates_only_the_current_link_with_its_own_home() {
+            let folder = tempfile::tempdir().unwrap();
+            let home = folder.path().canonicalize().unwrap();
+            let install = home.join("custom codex");
+            let root = install.join("packages/standalone");
+            let version = root.join("releases/0.172.0-aarch64-apple-darwin");
+            let binary = version.join("bin/codex");
+            script(
+                &binary,
+                r#"echo "$@" > "$CODEX_HOME/received"; echo "$CODEX_INSTALL_DIR" > "$CODEX_HOME/dir""#,
+            );
+            let link = home.join(".local/bin/codex");
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&version, root.join("current")).unwrap();
+            std::os::unix::fs::symlink(root.join("current/bin/codex"), &link).unwrap();
+            let active = resolve(Cli::Codex, &link, registry(false)).await.unwrap();
+            assert!(active.can_update());
+            active.update(registry(false), &mut |_| {}).await.unwrap();
+            assert_eq!(
+                fs::read_to_string(install.join("received")).unwrap(),
+                "update\n"
+            );
+            assert_eq!(
+                fs::read_to_string(install.join("dir")).unwrap().trim(),
+                link.parent().unwrap().to_str().unwrap()
+            );
+            fs::remove_file(&link).unwrap();
+            assert!(active.update(registry(false), &mut |_| {}).await.is_err());
+            let pinned = resolve(Cli::Codex, &binary, registry(false)).await.unwrap();
+            assert!(!pinned.can_update());
+        }
+
+        #[tokio::test]
+        async fn native_installers_use_their_own_executable_and_ignore_unrelated_paths() {
+            let folder = tempfile::tempdir().unwrap();
+            let home = folder.path().canonicalize().unwrap();
+            for (cli, path, expected) in [
+                (Cli::Antigravity, ".local/bin/agy", "update"),
+                (
+                    Cli::OpenCode,
+                    ".opencode/bin/opencode",
+                    "upgrade --method curl",
+                ),
+                (
+                    Cli::Claude,
+                    ".local/share/claude/versions/2.1.330",
+                    "update",
+                ),
+            ] {
+                let binary = home.join(path);
+                let log = home.join("args");
+                script(&binary, &format!("echo \"$@\" > '{}'", log.display()));
+                let link = home.join(".local/bin").join(cli.command());
+                if matches!(cli, Cli::Claude) {
+                    std::os::unix::fs::symlink(&binary, &link).unwrap();
+                }
+                let target = native(cli, &link, &binary, &home).unwrap();
+                run(&target, registry(false)).await.unwrap();
+                assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
+                assert!(
+                    native(
+                        cli,
+                        &link,
+                        &home.join("workspace/bin").join(cli.command()),
+                        &home
+                    )
+                    .is_none()
+                );
+            }
         }
 
         #[tokio::test]
@@ -933,22 +1234,33 @@ mod tests {
     }
 
     #[test]
-    fn native_command_uses_the_installing_home_and_contains_no_unproven_release() {
-        let codex = native(
-            Cli::Codex,
-            Path::new("/tmp/codex home/packages/standalone/0.167.0/codex"),
-        )
-        .unwrap();
-        assert_eq!(codex.command(), "CODEX_HOME='/tmp/codex home' codex update");
-        assert!(!codex.can_update());
-        assert!(codex.latest.is_none());
-        let claude = native(
-            Cli::Claude,
-            Path::new("/Users/test/.local/share/claude/versions/2.1.311"),
-        )
-        .unwrap();
-        assert_eq!(claude.command(), "claude update");
-        assert!(!claude.can_update());
-        assert!(native(Cli::Codex, Path::new("/workspace/codex")).is_none());
+    fn vendor_metadata_only_accepts_stable_releases_from_the_expected_channel() {
+        let read = |cli, bytes: &[u8]| release_probe(cli, "https://example.invalid").version(bytes);
+        assert_eq!(
+            read(Cli::Codex, br#"{"tag_name":"rust-v0.177.4"}"#).as_deref(),
+            Some("0.177.4")
+        );
+        assert!(read(Cli::Codex, br#"{"tag_name":"rust-v0.178.0-alpha.1"}"#).is_none());
+        assert_eq!(
+            read(Cli::Antigravity, br#"{"version":"1.5.30"}"#).as_deref(),
+            Some("1.5.30")
+        );
+        assert_eq!(
+            read(
+                Cli::OpenCode,
+                br#"{"channel":"latest","active":true,"version":"2.5.1"}"#
+            )
+            .as_deref(),
+            Some("2.5.1")
+        );
+        assert!(
+            read(
+                Cli::OpenCode,
+                br#"{"channel":"beta","active":true,"version":"2.5.1"}"#
+            )
+            .is_none()
+        );
+        assert_eq!(read(Cli::Claude, b"2.1.332\n").as_deref(), Some("2.1.332"));
+        assert!(read(Cli::Claude, b"<html>").is_none());
     }
 }

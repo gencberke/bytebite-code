@@ -225,6 +225,16 @@ pub trait Provider: Send + Sync + 'static {
     ) -> Result<ProviderAvailability, String> {
         Err("Provider does not require setup".into())
     }
+    /// Keep the CLI version from this check when a later sign-in check prevents
+    /// catalog discovery. The output belongs to this invocation only.
+    async fn inspect_with_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        _installed: &mut Option<String>,
+    ) -> Result<ProviderAvailability, String> {
+        self.inspect(workspace, registry).await
+    }
     /// Resolve the installation behind the selected executable without mutating it.
     async fn installation(
         &self,

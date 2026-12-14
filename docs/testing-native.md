@@ -241,8 +241,9 @@ previous detail preference before a fresh save changes the view. General and Ses
 connected capability set to the Application Settings fixture in both themes.
 
 `pnpm test:native --ui-parity --case provider-updates` uses a disposable
-Homebrew cask layout and scripted provider peers. It exercises the real
-installer discovery, Update, manual command, Retry, per-provider sending,
+Homebrew layout and scripted provider peers. One click in Providers upgrades
+two eligible casks once each. The suite exercises the real installer
+discovery, status bar action, manual command, Retry, per-provider sending,
 old and new process versions, a verified old version, a failed post-install
 version check in both update views, a manual version recheck with automatic
 updates disabled, Quit waiting,

@@ -204,6 +204,7 @@ function SettingsProviders({
       onCheck={onCheck}
       onRetryCheck={source.namedProfiles ? onCheck : undefined}
       onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
+      onUpdateAll={updates ? () => void updateRequests.update(null) : undefined}
       updateChecks={
         updates
           ? {

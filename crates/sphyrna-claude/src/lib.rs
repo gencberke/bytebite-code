@@ -355,7 +355,7 @@ impl Provider for ClaudeProvider {
     ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
         use sphyrna_runtime::provider_installation::{self, Cli};
         let executable = match &self.search {
-            Some(search) => search.resolve(&CLAUDE_EXECUTABLE).await.ok()?,
+            Some(search) => search.locate(&CLAUDE_EXECUTABLE).await.ok()?,
             None => self.resolve_executable().await.ok()?,
         };
         provider_installation::resolve(Cli::Claude, &executable, registry).await
@@ -537,6 +537,16 @@ impl Provider for ClaudeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        self.inspect_with_version(workspace, registry, &mut None)
+            .await
+    }
+
+    async fn inspect_with_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        installed: &mut Option<String>,
+    ) -> Result<ProviderAvailability, String> {
         let (generation, path) = {
             let mut selected = self.selected.lock().unwrap();
             selected.generation = selected
@@ -557,6 +567,7 @@ impl Provider for ClaudeProvider {
             },
         };
         let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
+        *installed = Some(v.clone());
         let compatibility = compatibility::classify(&v);
         if compatibility.refusal().is_some() {
             return Ok(ProviderAvailability {

@@ -20,14 +20,14 @@ if (task === '--prefix' && !flags.length) {
   } else {
     process.stdout.write(`${JSON.stringify({ casks: [{ token: cask, version: config[cask].latest }] })}\n`)
   }
-} else if (task === 'upgrade' && flags.includes('--cask') && cask === 'codex') {
+} else if (task === 'upgrade' && flags.includes('--cask') && config[cask]) {
   const { installed, latest, executable } = config[cask]
   process.stdout.write(`==> Upgrading ${cask} ${installed} -> ${latest}\n`)
   const phase = await readFile(join(control, 'mode'), 'utf8')
   if (phase === 'fail') {
     process.stderr.write('Error: codex: Failed to download resource "codex"\n')
     process.exitCode = 12
-  } else if (phase === 'hold') {
+  } else if (phase === 'hold' || phase === 'complete') {
     const gate = join(control, 'mode')
     const expires = Date.now() + 60_000
     while ((await readFile(gate, 'utf8')) === 'hold' && Date.now() < expires) await setTimeout(50)
@@ -36,7 +36,7 @@ if (task === '--prefix' && !flags.length) {
       const next = join(dirname(link), `${executable}.next`)
       await symlink(join(prefix, 'Caskroom', cask, latest, executable), next)
       await rename(next, link)
-      await writeFile(join(control, 'swapped'), latest)
+      await writeFile(join(control, cask === 'codex' ? 'swapped' : 'swapped-claude'), latest)
     } else {
       process.stderr.write('Scripted update was not released.\n')
       process.exitCode = 13

@@ -321,8 +321,9 @@ these connected states remains open.
   report, the provider update icon (D-54). It shows an arrow for a newer
   version, a still clock for a running installer, a green check for success, a red
   mark for failure or amber when the version is still old or unverified. The popover lists
-  the providers and versions, offers one update action for eligible installs
-  and shows the command for installs requiring a manual update. Running Turns
+  the providers and versions and shows the command for manual installs.
+  Both the popover and Settings → Providers offer Update all for one or more
+  eligible CLI installs ([GEN-323](https://linear.app/gencberke/issue/GEN-323)). Running Turns
   settle on their current version. During that provider's update a new send
   keeps its text in the draft. The [approved states](https://linear.app/gencberke/issue/GEN-137)
   supply the visual reference. Resource usage (X16) and Keep computer awake

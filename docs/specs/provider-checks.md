@@ -183,17 +183,21 @@ records the initial native flow and independent reviews.
 
 The ordinary check discovers the installed executable and its version. An
 independent update check then resolves ownership from that executable and
-asks its installer for its newest stable release. Checks default to on and
+checks its package manager or vendor release channel. When account inspection
+reports a signed-out CLI, the version already read during that check lets
+the update scan proceed without a model catalog or another CLI launch. Checks default to on and
 can be disabled in Providers. Successful release lookups and unchanged
 installer ownership are reused for an hour. Unavailable lookups retry
 on the short polling interval, after one minute. Offline or malformed answers
 produce no update availability. The engine has no network client for this
 feature.
 
-- Homebrew requires a matching Codex or Claude Code keg or cask and a brew
+- Homebrew requires a matching keg or cask (including `claude-code@latest`
+  and `anomalyco/tap/opencode-v2`) and a brew
   executable which reports that prefix as its own. It checks `brew info
   --json=v2` for the owning formula or cask. The action uses `brew upgrade`
-  with the matching type. A read-only package is manual-only.
+  with the matching type. A read-only package or an executable
+  selected inside a version directory is manual-only.
 - npm requires the provider's global package directory and a matching
   `npm root -g` for the prefix. It uses `npm view` for the latest version and
   `npm install -g` for that same prefix. An executable under mise's installs
@@ -205,16 +209,22 @@ feature.
   A verifiable pnpm global root uses
   `pnpm view` and `pnpm add -g`; current releases support the package's
   build permission flag.
-- A recognized standalone Codex or native Claude Code install has its own
-  manual update command. The pinned Claude Code reference uses a direct HTTP
-  release channel. Sphyrna shows the command without claiming a newer release
-  when the owning tool has no proven read-only check. The same applies to
-  identifiable Bun, Yarn and Volta global locations with a manual command.
+- For native installs the runtime reads bounded HTTPS release metadata
+  with the system curl. The response supplies a version only. Standalone
+  Codex uses the latest channel and `codex update` with the installation's
+  own home and bin directory. Only the launcher linked through `current`
+  is eligible. Native Claude Code uses its configured stable or latest
+  channel (managed settings take precedence) and `claude update`.
+  Antigravity uses the matching Mac architecture manifest and `agy update`.
+  OpenCode checks the CLI release and uses `opencode upgrade --method curl`
+  for its native install. Each command uses the verified local executable.
+- Identifiable Bun, Yarn and Volta locations keep a manual command.
   An unrecognized installation supplies neither a version claim nor a guessed
   command.
 
 When an installer reports a newer release, the status bar and Providers
-show it. Update all includes only the provider kinds whose instances share
+show it. Both offer **Update all** even for one eligible CLI. It includes
+only the provider kinds whose instances share
 one proven runnable install. Instances with manual or different install
 targets show their respective commands. No update runs automatically. The
 named action proceeds on one click. Before it runs, the app checks ownership

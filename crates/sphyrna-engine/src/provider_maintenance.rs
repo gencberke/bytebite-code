@@ -66,6 +66,8 @@ impl ProbeStamp {
 #[derive(Default)]
 pub(super) struct Maintenance {
     installations: BTreeMap<String, Installation>,
+    // The CLI can still update when account inspection failed at sign-in.
+    pub(super) signed_out_versions: HashMap<String, String>,
     notices: BTreeMap<String, ProviderUpdate>,
     probing: HashMap<String, JoinHandle<()>>,
     probes: HashMap<String, ProbeStamp>,
@@ -96,6 +98,25 @@ impl Drop for Completion {
 }
 
 impl State {
+    fn installed_version(&self, instance: &str) -> Option<&str> {
+        let check = self.provider_checks.get(instance)?;
+        if let Some(available) = &check.availability {
+            return Some(&available.version);
+        }
+        if check
+            .error
+            .as_deref()
+            .is_some_and(sphyrna_provider::sign_in::reports_signed_out)
+        {
+            return self
+                .maintenance
+                .signed_out_versions
+                .get(instance)
+                .map(String::as_str);
+        }
+        None
+    }
+
     pub(super) fn update_checks_enabled(&self) -> bool {
         self.settings
             .get(CHECKS_SETTING)
@@ -150,9 +171,7 @@ impl State {
             if let Some(other) = self.maintenance.installations.get(instance) {
                 other.target.can_update() && other.target.identity() == identity
             } else {
-                self.provider_checks
-                    .get(instance)
-                    .is_none_or(|check| check.availability.is_none())
+                self.installed_version(instance).is_none()
             }
         })
     }
@@ -337,7 +356,7 @@ impl Engine {
         let installed: Vec<_> = state
             .provider_checks
             .values()
-            .filter(|check| check.availability.is_some())
+            .filter(|check| state.installed_version(&check.provider_instance).is_some())
             .map(|check| check.provider_instance.clone())
             .collect();
         for instance in installed {
@@ -392,11 +411,7 @@ impl Engine {
         {
             return;
         }
-        let Some(checked) = state
-            .provider_checks
-            .get(instance)
-            .and_then(|check| check.availability.as_ref())
-        else {
+        let Some(version) = state.installed_version(instance).map(str::to_owned) else {
             if !state.maintenance.notices.contains_key(instance) {
                 self.forget_installation(state, instance);
             }
@@ -405,9 +420,12 @@ impl Engine {
         let Some(provider) = state.providers.adapter(instance) else {
             return;
         };
-        let version = checked.version.clone();
         let generation = state.provider_check_generations.get(instance).copied();
-        let executable = checked.executable.clone();
+        let executable = state.provider_checks[instance]
+            .availability
+            .as_ref()
+            .map(|checked| checked.executable.clone())
+            .unwrap_or_default();
         let previous = state.maintenance.probes.get(instance).cloned();
         let instance = instance.to_owned();
         let key = instance.clone();
@@ -450,11 +468,7 @@ impl Engine {
                 || !state.update_checks_enabled()
                 || state.provider_is_updating(&key)
                 || state.provider_check_generations.get(&key).copied() != checked.generation
-                || state
-                    .provider_checks
-                    .get(&key)
-                    .and_then(|check| check.availability.as_ref())
-                    .is_none_or(|checked| checked.version != version)
+                || state.installed_version(&key) != Some(version.as_str())
             {
                 return;
             }
@@ -497,6 +511,7 @@ impl Engine {
             state.maintenance.finishing_probes.push(probe);
         }
         state.maintenance.probes.remove(instance);
+        state.maintenance.signed_out_versions.remove(instance);
         let installation_removed = state.maintenance.installations.remove(instance).is_some();
         let notice_removed = state.maintenance.notices.remove(instance).is_some();
         if installation_removed || notice_removed {
@@ -814,16 +829,15 @@ impl Engine {
         state.maintenance.verifying.remove(&target.kind);
         state.maintenance.active.remove(&target.kind);
         for instance in target.instances {
-            let Some(check) = state.provider_checks.get(&instance) else {
+            if !state.provider_checks.contains_key(&instance) {
                 continue;
-            };
-            let current = check
-                .availability
-                .as_ref()
-                .filter(|value| {
-                    verification_instances.contains(&instance) && release(&value.version).is_some()
+            }
+            let current = state
+                .installed_version(&instance)
+                .filter(|version| {
+                    verification_instances.contains(&instance) && release(version).is_some()
                 })
-                .map(|value| value.version.clone());
+                .map(str::to_owned);
             let fallback = target.installed.target.command();
             let outcome = match (&run, current.as_deref()) {
                 (Err(_), _) => ProviderUpdateState::Failed,

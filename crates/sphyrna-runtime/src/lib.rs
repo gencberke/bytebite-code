@@ -572,14 +572,16 @@ mod mac {
             directory: &Path,
             arguments: &[&str],
             registry: Arc<dyn RuntimeRegistry>,
+            home_environment: Option<(&str, &Path)>,
+            values: &[(&str, &str)],
         ) -> Result<(Self, Input, Output), String> {
             Self::spawn_mode(
                 executable,
                 directory,
                 arguments,
                 Some(registry),
-                None,
-                &[],
+                home_environment,
+                values,
                 JobMode::Installer,
                 ProcessPolicy::default(),
             )
@@ -1295,6 +1297,8 @@ mod mac {
                 workspace.path(),
                 &args,
                 refused_registry.clone(),
+                None,
+                &[],
             )
             .await;
             match refusal {
@@ -1316,10 +1320,16 @@ mod mac {
             assert!(refused_registry.owned.lock().unwrap().is_empty());
 
             let registry = Arc::new(LaunchRegistry::default());
-            let (mut job, input, mut output) =
-                Job::spawn_installer(executable, workspace.path(), &args, registry.clone())
-                    .await
-                    .unwrap();
+            let (mut job, input, mut output) = Job::spawn_installer(
+                executable,
+                workspace.path(),
+                &args,
+                registry.clone(),
+                None,
+                &[],
+            )
+            .await
+            .unwrap();
             drop(input);
             time::timeout(Duration::from_secs(5), output.read_to_end(&mut Vec::new()))
                 .await
@@ -1849,6 +1859,8 @@ mod unsupported {
             _: &Path,
             _: &[&str],
             _: Arc<dyn RuntimeRegistry>,
+            _: Option<(&str, &Path)>,
+            _: &[(&str, &str)],
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }

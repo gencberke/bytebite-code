@@ -264,6 +264,18 @@ impl Provider for OpenCodeProvider {
         command_catalog::read(&path, &workspace, registry, cancel).await
     }
 
+    async fn installation(
+        &self,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
+        use sphyrna_runtime::provider_installation::{self, Cli};
+        let executable = match &self.search {
+            Some(search) => search.locate(&EXECUTABLE).await.ok()?,
+            None => self.resolve_executable().await.ok()?,
+        };
+        provider_installation::resolve(Cli::OpenCode, &executable, registry).await
+    }
+
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
         compatibility::classify(version)
     }

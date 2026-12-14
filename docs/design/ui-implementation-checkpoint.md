@@ -8,6 +8,10 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**
+The Update all actions in `settings/provider-management:updateAll` and
+`status-bar/status-bar:updateAvailable` await owner review.
+
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an
 icon-free working time on December 13. The new references are

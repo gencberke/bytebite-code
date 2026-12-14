@@ -30,6 +30,7 @@ struct Installed {
     unowned: AtomicBool,
     offline: AtomicU32,
     failing_checks: AtomicU32,
+    signed_out: AtomicBool,
     held_checks: AtomicU32,
     check_gate: Notify,
     held_latest: AtomicU32,
@@ -189,11 +190,24 @@ impl Provider for Peer {
         (!self.installed.unowned.load(SeqCst)).then(|| Arc::new(self.clone()) as _)
     }
 
+    async fn inspect_with_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        installed: &mut Option<String>,
+    ) -> Result<ProviderAvailability, String> {
+        *installed = Some(format!("1.0.{}", self.version()));
+        self.inspect(workspace, registry).await
+    }
+
     async fn inspect(
         &self,
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        if self.installed.signed_out.load(SeqCst) {
+            return Err("Codex is not signed in.".into());
+        }
         if take_one(&self.installed.failing_checks) {
             return Err("The provider check failed once".into());
         }
@@ -320,6 +334,25 @@ async fn wait<T>(mut read: impl FnMut() -> Option<T>) -> T {
 
 async fn state(engine: &Engine, id: &str, desired: ProviderUpdateState) -> ProviderUpdate {
     wait(|| entry(engine, id).filter(|entry| entry.state == desired)).await
+}
+
+#[tokio::test]
+async fn a_signed_out_cli_can_update_without_becoming_ready_for_work() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.signed_out.store(true, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "upgrade", None).accepted);
+    codex.installed.hold.notify_one();
+    let result = state(&engine, "codex", ProviderUpdateState::Updated).await;
+    assert_eq!(result.current_version.as_deref(), Some("1.0.2"));
+    let status = check(&engine, "codex");
+    assert!(status.availability.is_none());
+    assert_eq!(status.error.as_deref(), Some("Codex is not signed in."));
+    assert_eq!(codex.installed.calls.load(SeqCst), 1);
+    engine.shutdown().await;
 }
 
 #[tokio::test]
