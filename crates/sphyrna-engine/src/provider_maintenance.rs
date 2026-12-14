@@ -75,6 +75,7 @@ pub(super) struct Maintenance {
     pub(super) poll: Option<JoinHandle<()>>,
     active: HashSet<String>,
     verifying: HashSet<String>,
+    cancel_verification: watch::Sender<()>,
     revisions: HashMap<String, u64>,
     pub(super) jobs: Vec<watch::Receiver<bool>>,
     /// One installer runs at a time; an update waits here before its Quit check.
@@ -88,6 +89,44 @@ pub(super) struct UpdateTarget {
     installed: Installation,
     latest: String,
     instances: Vec<String>,
+}
+
+impl UpdateTarget {
+    /// The scan can be stale for any profile sharing this installer.
+    async fn verify_installations(
+        &self,
+        weak: &Weak<Inner>,
+    ) -> Result<Arc<dyn ProviderInstallation>, String> {
+        const CHANGED: &str = "The provider installation changed. Check again and retry.";
+        let identity = self.installed.target.identity();
+        let mut selected = None;
+        for instance in &self.instances {
+            let (folder, adapter) = {
+                let inner = weak.upgrade().ok_or(CLOSING_MESSAGE)?;
+                let state = inner.lock_state()?;
+                (
+                    state.providers.profile_folder(instance),
+                    state.providers.adapter(instance).ok_or(CHANGED)?,
+                )
+            };
+            if !folder.unchanged().await {
+                return Err(CHANGED.into());
+            }
+            update_may_start(weak)?;
+            let registry = Arc::new(StoreRuntimeRegistry::for_update(
+                weak.clone(),
+                instance.clone(),
+            ));
+            let current = adapter.installation(registry).await.ok_or(CHANGED)?;
+            if !current.can_update() || current.identity() != identity {
+                return Err(CHANGED.into());
+            }
+            if *instance == self.instance {
+                selected = Some(current);
+            }
+        }
+        selected.ok_or_else(|| CHANGED.into())
+    }
 }
 
 struct Completion(watch::Sender<bool>);
@@ -168,11 +207,12 @@ impl State {
         }
         let identity = target.identity();
         self.same_provider_instances(kind).all(|instance| {
-            if let Some(other) = self.maintenance.installations.get(instance) {
-                other.target.can_update() && other.target.identity() == identity
-            } else {
-                self.installed_version(instance).is_none()
-            }
+            self.maintenance
+                .installations
+                .get(instance)
+                .is_some_and(|other| {
+                    other.target.can_update() && other.target.identity() == identity
+                })
         })
     }
 
@@ -736,14 +776,8 @@ impl Engine {
         let run = async {
             update_may_start(&weak)?;
             report("Checking the latest version…".to_owned());
-            let current = provider.installation(registry.clone()).await;
+            let current = target.verify_installations(&weak).await?;
             update_may_start(&weak)?;
-            let current = current.ok_or(
-                "The provider installation changed. Check again and retry."
-            )?;
-            if !current.can_update() || current.identity() != target.installed.target.identity() {
-                return Err("The provider installation changed. Check again and retry.".into());
-            }
             let fresh = current.latest(true, registry.clone()).await;
             update_may_start(&weak)?;
             let fresh = fresh
@@ -767,6 +801,10 @@ impl Engine {
             let _install = installs.lock().await;
             // Quit after acceptance stops an install that has not started (GEN-149).
             update_may_start(&weak)?;
+            // A slow release probe, an active Turn or another installer may have
+            // kept us waiting while a profile changed outside the application.
+            let current = target.verify_installations(&weak).await?;
+            update_may_start(&weak)?;
             report(format!("Running {}…", current.command()));
             current.update(registry, &mut report).await
         }.await;
@@ -774,7 +812,7 @@ impl Engine {
         let Some(inner) = weak.upgrade() else { return };
         let engine = Engine(inner);
         let mut events = engine.0.updates.subscribe();
-        let verification_instances = {
+        let (verification_instances, mut cancelled) = {
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
             };
@@ -792,7 +830,7 @@ impl Engine {
                     instances.push(instance);
                 }
             }
-            instances
+            (instances, state.maintenance.cancel_verification.subscribe())
         };
 
         let _ = tokio::time::timeout(VERIFY_TIMEOUT, async {
@@ -813,11 +851,13 @@ impl Engine {
                         break;
                     }
                 }
-                if matches!(
-                    events.recv().await,
-                    Err(broadcast::error::RecvError::Closed)
-                ) {
-                    break;
+                tokio::select! {
+                    _ = cancelled.changed() => break,
+                    event = events.recv() => {
+                        if matches!(event, Err(broadcast::error::RecvError::Closed)) {
+                            break;
+                        }
+                    }
                 }
             }
         })
@@ -944,6 +984,9 @@ impl Engine {
     }
 
     pub(super) fn cancel_update_probes(&self, state: &mut State) -> Vec<JoinHandle<()>> {
+        // Quit aborts provider checks without publishing a completion event.
+        // Wake verification only. A running installer still owns its job.
+        state.maintenance.cancel_verification.send_replace(());
         let mut jobs = std::mem::take(&mut state.maintenance.finishing_probes);
         jobs.extend(state.maintenance.probing.drain().map(|(_, job)| job));
         jobs.extend(state.maintenance.poll.take());

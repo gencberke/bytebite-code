@@ -58,6 +58,7 @@ impl Cli {
 struct Command {
     executable: PathBuf,
     arguments: Vec<String>,
+    claude_config: Option<PathBuf>,
     codex_install: Option<(PathBuf, PathBuf)>,
 }
 
@@ -66,6 +67,7 @@ impl Command {
         Self {
             executable,
             codex_install: None,
+            claude_config: None,
             arguments: arguments.into_iter().map(Into::into).collect(),
         }
     }
@@ -233,7 +235,10 @@ impl ProviderInstallation for Installation {
         }
         let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
         let mut values = Vec::new();
-        let mut home_environment = None;
+        let mut home_environment = command
+            .claude_config
+            .as_deref()
+            .map(|dir| ("CLAUDE_CONFIG_DIR", dir));
         if let Some((home, link)) = &command.codex_install {
             if link.canonicalize().ok().as_ref() != Some(&command.executable) {
                 return Err("The active Codex installation changed. Check again and retry.".into());
@@ -383,6 +388,15 @@ pub async fn resolve(
     executable: &Path,
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Arc<dyn ProviderInstallation>> {
+    resolve_with_profile(cli, executable, None, registry).await
+}
+
+pub async fn resolve_with_profile(
+    cli: Cli,
+    executable: &Path,
+    profile: Option<&Path>,
+    registry: Arc<dyn RuntimeRegistry>,
+) -> Option<Arc<dyn ProviderInstallation>> {
     let real = executable.canonicalize().ok()?;
     let path = provider_path().await;
     let bins: Vec<_> = path
@@ -400,7 +414,7 @@ pub async fn resolve(
         install = brew(cli, executable, &real, registry).await;
     }
     install
-        .or_else(|| native(cli, executable, &real, &std::env::home_dir()?))
+        .or_else(|| native(cli, executable, &real, &std::env::home_dir()?, profile))
         .map(|entry| Arc::new(entry) as Arc<dyn ProviderInstallation>)
 }
 
@@ -490,7 +504,10 @@ async fn brew(
         brew_command(name, cask),
         latest,
         Command::new(executable, ["upgrade", flag, name]),
-        !selected.starts_with(&package) && writable(&package) && writable(&prefix.join("bin")),
+        // A custom alias can point straight into a version Brew will remove.
+        selected == prefix.join("bin").join(cli.command())
+            && writable(&package)
+            && writable(&prefix.join("bin")),
     ))
 }
 
@@ -776,7 +793,13 @@ fn claude_channel(home: &Path, managed: &Path) -> &'static str {
         .unwrap_or("latest")
 }
 
-fn native(cli: Cli, executable: &Path, real: &Path, home: &Path) -> Option<Installation> {
+fn native(
+    cli: Cli,
+    executable: &Path,
+    real: &Path,
+    home: &Path,
+    profile: Option<&Path>,
+) -> Option<Installation> {
     let bin = home.join(".local/bin");
     let (url, args, writable_target) = match cli {
         Cli::Codex => {
@@ -820,19 +843,32 @@ fn native(cli: Cli, executable: &Path, real: &Path, home: &Path) -> Option<Insta
             if executable != bin.join("claude") {
                 return Some(Installation::manual("claude update".into()));
             }
-            let config = std::env::var_os("CLAUDE_CONFIG_DIR")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".claude"));
+            let config = crate::configuration_directory(
+                profile,
+                "CLAUDE_CONFIG_DIR",
+                ".claude",
+                &std::env::temp_dir(),
+            )?;
             let channel = claude_channel(
                 &config,
                 Path::new("/Library/Application Support/ClaudeCode"),
             );
-            (
-                format!("https://downloads.claude.ai/claude-code-releases/{channel}"),
-                vec!["update"],
+            let url = format!("https://downloads.claude.ai/claude-code-releases/{channel}");
+            let mut update = Command::new(real.to_owned(), ["update"]);
+            let display = format!(
+                "CLAUDE_CONFIG_DIR={} claude update",
+                quote(config.to_str()?)
+            );
+            update.claude_config = Some(config);
+            let mut install = Installation::managed(
+                display,
+                release_probe(cli, &url),
+                update,
                 writable(&versions) && writable(&bin),
-            )
+            );
+            // Profiles can share one binary update only on the same release channel.
+            install.identity.push_str(&format!(":{channel}"));
+            return Some(install);
         }
         Cli::Antigravity if real == bin.join("agy") => {
             let arch = match std::env::consts::ARCH {
@@ -1021,10 +1057,63 @@ mod tests {
                 active.latest(true, registry(false)).await.as_deref(),
                 Some("2.1.332")
             );
+            let alias = prefix.join("personal-claude");
+            std::os::unix::fs::symlink(&binary, &alias).unwrap();
+            assert!(
+                !resolve(Cli::Claude, &alias, registry(false))
+                    .await
+                    .unwrap()
+                    .can_update()
+            );
             let pinned = resolve(Cli::Claude, &binary, registry(false))
                 .await
                 .unwrap();
             assert!(!pinned.can_update());
+        }
+
+        #[tokio::test]
+        async fn claude_update_follows_the_profile_channel_and_environment() {
+            let folder = tempfile::tempdir().unwrap();
+            let home = folder.path().canonicalize().unwrap();
+            let binary = home.join(".local/share/claude/versions/2.1.330");
+            let link = home.join(".local/bin/claude");
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&binary, &link).unwrap();
+            let log = home.join("received");
+            script(
+                &binary,
+                &format!(r#"echo "$CLAUDE_CONFIG_DIR" > '{}'"#, log.display()),
+            );
+            let install = |name: &str, channel: &str| {
+                let config = home.join(name);
+                fs::create_dir_all(&config).unwrap();
+                fs::write(
+                    config.join("settings.json"),
+                    format!(r#"{{"autoUpdatesChannel":"{channel}"}}"#),
+                )
+                .unwrap();
+                native(Cli::Claude, &link, &binary, &home, Some(&config)).unwrap()
+            };
+            let stable = install("custom profile", "stable");
+            let latest = install("second", "latest");
+            run(&stable, registry(false)).await.unwrap();
+            assert_eq!(
+                fs::read_to_string(log).unwrap().trim(),
+                home.join("custom profile").to_str().unwrap()
+            );
+            assert_ne!(stable.identity(), latest.identity());
+            assert_eq!(stable.identity(), install("third", "stable").identity());
+            for (target, channel) in [(stable, "stable"), (latest, "latest")] {
+                assert!(
+                    target
+                        .latest
+                        .unwrap()
+                        .command()
+                        .arguments
+                        .iter()
+                        .any(|arg| arg.ends_with(&format!("/{channel}")))
+                );
+            }
         }
 
         #[tokio::test]
@@ -1084,7 +1173,7 @@ mod tests {
                 if matches!(cli, Cli::Claude) {
                     std::os::unix::fs::symlink(&binary, &link).unwrap();
                 }
-                let target = native(cli, &link, &binary, &home).unwrap();
+                let target = native(cli, &link, &binary, &home, None).unwrap();
                 run(&target, registry(false)).await.unwrap();
                 assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
                 assert!(
@@ -1092,7 +1181,8 @@ mod tests {
                         cli,
                         &link,
                         &home.join("workspace/bin").join(cli.command()),
-                        &home
+                        &home,
+                        None
                     )
                     .is_none()
                 );

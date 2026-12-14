@@ -196,8 +196,9 @@ feature.
   and `anomalyco/tap/opencode-v2`) and a brew
   executable which reports that prefix as its own. It checks `brew info
   --json=v2` for the owning formula or cask. The action uses `brew upgrade`
-  with the matching type. A read-only package or an executable
-  selected inside a version directory is manual-only.
+  with the matching type. Only the provider launcher in the prefix’s `bin`
+  directory is eligible. Read-only installs, fixed paths and unverified
+  aliases are manual-only.
 - npm requires the provider's global package directory and a matching
   `npm root -g` for the prefix. It uses `npm view` for the latest version and
   `npm install -g` for that same prefix. An executable under mise's installs
@@ -214,7 +215,9 @@ feature.
   Codex uses the latest channel and `codex update` with the installation's
   own home and bin directory. Only the launcher linked through `current`
   is eligible. Native Claude Code uses its configured stable or latest
-  channel (managed settings take precedence) and `claude update`.
+  channel (managed settings take precedence) and `claude update`. Both use
+  the profile’s `CLAUDE_CONFIG_DIR`. Profiles on different channels cannot
+  share an update even when they use the same binary.
   Antigravity uses the matching Mac architecture manifest and `agy update`.
   OpenCode checks the CLI release and uses `opencode upgrade --method curl`
   for its native install. Each command uses the verified local executable.
@@ -228,8 +231,10 @@ only the provider kinds whose instances share
 one proven runnable install. Instances with manual or different install
 targets show their respective commands. No update runs automatically. The
 named action proceeds on one click. Before it runs, the app checks ownership
-and the latest release again and refuses a known broken or unsupported
-target. Installer arguments come from the host. The installer is an owned
+for every profile, verifies that the folders and targets still match, checks
+the latest release again and refuses a known broken or unsupported
+target. After waiting for the installer lock it verifies each profile again.
+Installer arguments come from the host. The installer is an owned
 noninteractive job with bounded progress and failure output.
 
 An updating provider refuses new messages and retains the draft. That
@@ -245,7 +250,9 @@ not started does not start after Quit and is reported as Failed because the
 app was closing. The desktop closes admission when it handles Quit, before scheduling cleanup. The same ordering covers each new process used to discover
 and verify the installation. The private launcher waits for the engine's grant
 before executing a child. A storage fault or Quit prevents any later grant,
-and a granted installer remains owned through its exit and cleanup. An update that stops unexpectedly is reported as Failed
+and a granted installer remains owned through its exit and cleanup. Quit
+cancels the verification check after exit and releases its waiter immediately.
+An update that stops unexpectedly is reported as Failed
 and the provider accepts work again.
 Afterwards all instances of that provider are rediscovered and checked again, including if
 the executable moved. A successful installer exit is reported as Updated

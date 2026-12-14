@@ -475,15 +475,15 @@ async fn installer_failures_and_unchanged_versions_remain_retryable_and_quit_wai
     assert!(failed.manual_command.is_none());
     assert!(failed.fallback_command.is_some());
 
+    let before_recheck = codex.installed.discoveries.load(SeqCst);
     codex.installed.offline.store(1, SeqCst);
     let recheck = engine.dispatch(Command::RecheckProvider {
         command_id: "offline-recheck".into(),
         provider_instance: "codex".into(),
     });
     assert!(recheck.accepted, "{:?}", recheck.error);
-    // Initial discovery, action revalidation, and an explicit check that keeps
-    // ownership but cannot get a latest version.
-    wait(|| (codex.installed.discoveries.load(SeqCst) == 3).then_some(())).await;
+    // The explicit check keeps ownership but cannot get a latest version.
+    wait(|| (codex.installed.discoveries.load(SeqCst) > before_recheck).then_some(())).await;
     assert!(update(&engine, "retry-offline", Some("codex")).accepted);
     let offline = wait(|| {
         entry(&engine, "codex").filter(|entry| {
@@ -550,6 +550,65 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     tokio::time::advance(Duration::from_secs(60 * 2)).await;
     state(&engine, "codex", ProviderUpdateState::Available).await;
     assert_eq!(discoveries.load(SeqCst), 3);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shared_update_requires_every_profile_to_still_match() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let default = Peer::new("Codex", false);
+    let named = Peer::new("Codex", false);
+    named.installed.held_checks.store(1, SeqCst);
+    let registry = ProviderRegistry::new("codex", Arc::new(default.clone()))
+        .unwrap()
+        .with_named_provider_factory({
+            let named = named.clone();
+            move |_| Arc::new(named.clone())
+        });
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(
+        engine
+            .dispatch(Command::AddProviderProfile {
+                command_id: "add".into(),
+                config: ProviderProfileConfig {
+                    driver: ProviderDriver::Codex,
+                    display_name: "Second".into(),
+                    config_home: home.path().to_string_lossy().into_owned(),
+                    executable_path: None,
+                },
+            })
+            .accepted
+    );
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    wait(|| (named.installed.held_checks.load(SeqCst) == 0).then_some(())).await;
+    assert!(!update(&engine, "pending", None).accepted);
+    named.installed.check_gate.notify_one();
+    state(
+        &engine,
+        &profile.provider_instance,
+        ProviderUpdateState::Available,
+    )
+    .await;
+    default.installed.held_latest.store(1, SeqCst);
+    assert!(update(&engine, "changed", Some("codex")).accepted);
+    wait(|| (default.installed.held_latest.load(SeqCst) == 0).then_some(())).await;
+    named.installed.unowned.store(true, SeqCst);
+    default.installed.latest_gate.notify_one();
+    wait(|| {
+        entry(&engine, "codex").filter(|entry| {
+            entry.state == ProviderUpdateState::Failed || default.installed.calls.load(SeqCst) != 0
+        })
+    })
+    .await;
+    assert_eq!(default.installed.calls.load(SeqCst), 0);
     engine.shutdown().await;
 }
 
@@ -974,6 +1033,25 @@ async fn starting_an_update_clears_the_check_it_cancels() {
 }
 
 const CLOSING: &str = "The app is closing, so the update did not start.";
+
+#[tokio::test]
+async fn quit_does_not_wait_for_the_cancelled_post_install_check() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "upgrade", None).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    codex.installed.held_checks.store(1, SeqCst);
+    codex.installed.hold.notify_one();
+    wait(|| (codex.installed.held_checks.load(SeqCst) == 0).then_some(())).await;
+    assert!(check(&engine, "codex").checking);
+    timeout(Duration::from_secs(2), engine.shutdown())
+        .await
+        .expect("Quit cancels verification after installer exit");
+    assert!(!engine.installer_running());
+}
 
 #[tokio::test]
 async fn quit_after_acceptance_starts_no_installer_that_has_not_started() {

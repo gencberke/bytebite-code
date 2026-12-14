@@ -518,30 +518,34 @@ impl sphyrna_provider::maintenance::ProviderInstallation for UpdatablePeer {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_update_stops_a_startup_check_still_reading_its_draft_folder() {
+async fn an_update_stops_a_check_still_reading_its_draft_folder() {
     let store = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let peer = UpdatablePeer::default();
     let mut registry = ProviderRegistry::new("default", Arc::new(peer.clone())).unwrap();
     registry.register("second", Arc::new(peer.clone())).unwrap();
     let engine = Engine::open_with_registry(canonical(&workspace), registry, store.path().into());
-    let (release, reading) = stall(&canonical(&workspace));
     engine.start_provider_checks();
-    reading
-        .recv_timeout(Duration::from_secs(5))
-        .expect("the startup check reads the stalled draft folder");
-    eventually("the second instance offers its update", || {
+    // A shared install is eligible only after both instances are known.
+    eventually("both instances share an eligible installer", || {
         engine
             .subscribe()
             .snapshot
             .provider_updates
             .entries
             .iter()
-            .any(|entry| {
-                entry.provider_instance == "second" && entry.state == ProviderUpdateState::Available
+            .filter(|entry| {
+                entry.state == ProviderUpdateState::Available && entry.manual_command.is_none()
             })
+            .count()
+            == 2
     })
     .await;
+    let (release, reading) = stall(&canonical(&workspace));
+    engine.start_unchecked_instance(&mut engine.0.lock_state().unwrap(), "default".into());
+    reading
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the next check reads the stalled draft folder");
     let update = engine.dispatch(Command::UpdateProviders {
         command_id: "update".into(),
         provider_instance: Some("second".into()),
@@ -559,7 +563,7 @@ async fn an_update_stops_a_startup_check_still_reading_its_draft_folder() {
     engine.shutdown().await;
     assert!(check_stopped, "the update left the draft's check running");
     assert!(draft_stopped, "the update left the draft waiting");
-    assert_eq!(inspections, 1, "a check inspected the provider mid-update");
+    assert_eq!(inspections, 2, "a check inspected the provider mid-update");
 }
 
 /// A setup provider whose checks each wait for a permit from the test.

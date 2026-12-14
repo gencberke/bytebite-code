@@ -358,7 +358,13 @@ impl Provider for ClaudeProvider {
             Some(search) => search.locate(&CLAUDE_EXECUTABLE).await.ok()?,
             None => self.resolve_executable().await.ok()?,
         };
-        provider_installation::resolve(Cli::Claude, &executable, registry).await
+        provider_installation::resolve_with_profile(
+            Cli::Claude,
+            &executable,
+            self.home.as_deref(),
+            registry,
+        )
+        .await
     }
 
     fn classify_update_target(&self, version: &str) -> sphyrna_contracts::ProviderCompatibility {
