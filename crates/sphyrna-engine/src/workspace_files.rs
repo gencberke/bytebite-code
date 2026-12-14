@@ -1,3 +1,7 @@
+// Off Unix the Files browser answers that it is unavailable (pinned workspace
+// access, docs/plans/windows-phase.md seam 8), so its read path goes unused.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 use super::Engine;
 use sphyrna_contracts::*;
 use std::{

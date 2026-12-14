@@ -10,6 +10,13 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Reports a clicked notification's Session to the window.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "only the macOS notification delegate reports clicks so far"
+    )
+)]
 const CLICKED_EVENT: &str = "notification-clicked";
 /// Reports that the app came to the foreground, so the window reads the permission again.
 const FOREGROUND_EVENT: &str = "app-foreground";
@@ -242,6 +249,13 @@ impl Notifications {
     }
 
     /// A clicked notification's Session waits here until the window takes it.
+    #[cfg_attr(
+        not(target_os = "macos"),
+        allow(
+            dead_code,
+            reason = "only the macOS notification delegate reports clicks so far"
+        )
+    )]
     fn clicked(&self, session_id: String) {
         if let Ok(mut clicked) = self.clicked.lock() {
             *clicked = Some(session_id);
@@ -300,6 +314,13 @@ pub(crate) fn came_forward(app: &AppHandle) {
 /// A notification was clicked: show and focus the window, reopening it if it was closed under the
 /// continue policy, and open its Session. Clicking never answers anything. The Session waits until
 /// the window takes it, which it does on the event and once it starts listening.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(
+        dead_code,
+        reason = "only the macOS notification delegate reports clicks so far"
+    )
+)]
 pub(crate) fn clicked(app: &AppHandle, session_id: String) {
     if let Some(notifications) = state(app) {
         notifications.clicked(session_id);

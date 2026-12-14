@@ -1789,7 +1789,9 @@ pub use mac::{Input, Job, Output};
 #[cfg(not(target_os = "macos"))]
 mod unsupported {
     use super::*;
-    pub type Input = tokio::io::Sink;
+    // Never constructed. Callers close a runtime's input by dropping it, so the
+    // stand-in is a writer that also has a destructor.
+    pub type Input = tokio::io::DuplexStream;
     pub type Output = tokio::io::Empty;
     pub struct Job {
         pub root: Identity,

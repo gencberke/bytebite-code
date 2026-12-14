@@ -137,7 +137,7 @@ fn main() {
             let reply = sphyrna_provider_test_support::agent_endpoint::capabilities(&url, &header);
             println!(
                 "{}",
-                json!({"pid": std::process::id(), "parent": std::os::unix::process::parent_id(),
+                json!({"pid": std::process::id(), "parent": parent_process(),
                        "reply": reply})
             );
         }
@@ -179,6 +179,15 @@ fn main() {
             exit(2);
         }
     }
+}
+
+/// The process that started this peer, for a test to tell callers apart. Only
+/// Unix names it without a system call of its own; elsewhere it is unreported.
+fn parent_process() -> Option<u32> {
+    #[cfg(unix)]
+    return Some(std::os::unix::process::parent_id());
+    #[cfg(not(unix))]
+    None
 }
 
 /// Append one row to a journal in the control directory, if there is one.
@@ -503,7 +512,7 @@ impl Peer {
         journal(
             "agent-calls.jsonl",
             &json!({"by": by, "pid": std::process::id(),
-                    "parent": std::os::unix::process::parent_id(), "reply": reply}),
+                    "parent": parent_process(), "reply": reply}),
         );
     }
 

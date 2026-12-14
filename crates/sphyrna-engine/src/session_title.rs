@@ -19,6 +19,7 @@ impl TitleWorkspace {
             .canonicalize()
             .map_err(|error| error.to_string())?;
         let path = temporary_root.join(format!("bytebite-code-title-{}", id()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut directory = fs::DirBuilder::new();
         #[cfg(unix)]
         {

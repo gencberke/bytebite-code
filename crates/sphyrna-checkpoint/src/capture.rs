@@ -1,7 +1,6 @@
-use crate::{
-    Checkpoint, CheckpointError, GitRepository, IgnoredFiles, Result, git_process, object_store,
-    path_spelling::PathSpellings, workspace, workspace_scan,
-};
+use crate::{Checkpoint, CheckpointError, GitRepository, IgnoredFiles, Result, git_process};
+#[cfg(unix)]
+use crate::{object_store, path_spelling::PathSpellings, workspace, workspace_scan};
 use std::{collections::BTreeSet, path::Path};
 use uuid::Uuid;
 

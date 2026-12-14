@@ -1,4 +1,8 @@
 //! Provisional Git snapshot mechanics. This crate is not connected to Turns.
+// Off Unix the pinned workspace access this crate is built on does not exist
+// yet (docs/plans/windows-phase.md, seam 8), so its capabilities answer
+// `Unsupported` or `Unavailable` and the Unix helpers behind them go unused.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
 mod branches;
 mod capture;
 mod checkout;
@@ -25,6 +29,13 @@ pub use turn_budget::TurnCheckpointBudget;
 pub use turn_checkpoint::{
     TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointStore,
     compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
+};
+#[cfg(not(unix))]
+mod unavailable;
+#[cfg(not(unix))]
+pub use unavailable::{
+    TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointBudget, TurnCheckpointStore,
+    compare_turn_checkpoints, compare_turn_checkpoints_with_budget, worktrees,
 };
 mod working_changes;
 #[cfg(unix)]

@@ -953,6 +953,12 @@ pub enum EntityUpdate {
 }
 
 /// Sequenced public projections. EntityUpdate remains the engine's write input.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Variant sizes depend on the target: on Windows the gap between the two \
+              largest crosses Clippy's threshold, on macOS it does not. An update is \
+              built, published once and dropped, so boxing would only add allocations."
+)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",
