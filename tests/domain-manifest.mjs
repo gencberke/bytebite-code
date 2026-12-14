@@ -878,6 +878,7 @@ export const DOMAINS = [
       'tests/tooling/native-fixture-pair.test.mjs',
       'tests/tooling/native-measure.test.mjs',
       'tests/tooling/documentation-check.test.mjs',
+      'tests/tooling/platform-seams.test.mjs',
       'tests/tooling/rust-boundaries.test.mjs',
       'tests/tooling/test-suite.test.mjs'
     ],

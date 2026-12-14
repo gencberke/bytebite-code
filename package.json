@@ -18,6 +18,7 @@
     "contracts:check": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts -- --check",
     "lint": "eslint apps/desktop/src scripts tests eslint.config.mjs",
     "check:rust-boundaries": "node scripts/rust-boundaries.mjs",
+    "check:platform-seams": "node scripts/platform-seams.mjs",
     "test:tooling": "node --import ./tests/runaway-guard.mjs --test --test-concurrency=1 tests/tooling/*.test.mjs",
     "check:ui": "node scripts/ui-system-check.mjs",
     "format:check": "node scripts/format.mjs",
