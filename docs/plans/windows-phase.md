@@ -473,7 +473,9 @@ shared code is unverified there, and the branch must pass
 | W1 | Store lock | Done. The development app opened its store with it, and its test passes on Windows: one owner, a refused second owner and hard-link alias, reopen after close. |
 | W1 | Single instance | Written with `tauri-plugin-single-instance`. A second process ended and one remained; whether the first window came to the front was not checked. |
 | W1 | Private files | No change: app data lies under the user's profile. |
-| W2 | Owned provider processes, provider executable search | Written in `sphyrna-runtime` (seams 1 and 4), being compiled and tested; uncommitted. |
+| W2 | Owned provider processes (seam 1) | Done in `sphyrna-runtime/src/windows.rs` with 19 tests of real processes; reviewed independently and the findings fixed. Probe P1 with Claude Code: `claude.exe --version` and `--help` ran as job children with no breakaway; the only other member was the hidden console host. |
+| W2 | Provider executable search (seam 4) | Written: `.exe` before a `.cmd` shim, an npm shim resolved to its real executable, no `\\?\` prefix in the result. Found the real Claude Code on the Windows machine. |
+| W2 | Process usage, connection owner, install detection, one constructor for helper processes (seams 2, 3, 5, 6) | Not started. |
 
 What a Windows run leaves out is listed by reason in
 `scripts/platform-seam-list.mjs`: 58 Rust files hold tests for one platform
@@ -486,6 +488,18 @@ owner was using the machine. One test,
 that load and passed on every later run: its scripted runtime ends without
 a Turn end, and the engine's late "failed" commit can land between the two
 readings the test compares. It is unchanged.
+
+Open questions from the review of the owned process tree:
+
+- A browser or editor a provider opens itself is started from the
+  provider's process on Windows, so it would join the job and be ended with
+  it: a sign-in would close the user's browser when it finishes. Not run,
+  because the probe opens a browser. Proposed: the app opens the sign-in
+  address itself and the provider is told not to (W3). This extends probe
+  P1 and risk 1.
+- Any process of the same user, the provider included, can open the named
+  job and change its limits. The job is not a boundary against the
+  provider, as the coalition is not on macOS.
 
 Windows differences found by the tests and not fixed:
 
@@ -549,6 +563,21 @@ the branch on the Mac.
   - Single instance: sound. The second process ends while plugins load,
     before the store opens; the development and the installed app have
     separate identities.
+  A second review on the same day, by another strict-review subagent of the
+  same session, read the Windows owned process tree and the executable
+  search (`sphyrna-runtime`, dirty tree on `ace47f42`) against the seven
+  guarantees of slice W2, with the tokio, mio and `windows-sys` sources; it
+  ran nothing. It found ownership, the launch gate, identity, reap, the
+  pipes, the command line and the environment sound, and the macOS paths of
+  the shared files unchanged. Fixed afterwards, each with a test that fails
+  without its fix unless noted: verbatim `\\?\` paths reached the provider
+  as its working folder and directory variable; cleanup could be confirmed
+  before every member had ended (the retry itself has no failing-first
+  test); a batch file named with a trailing dot or space passed the
+  refusal; an empty PATH entry searched the app's working folder; withheld
+  variables compared with case; the launch-gate test could pass without
+  proving anything; a wait blocked an async worker (no test); the job's id
+  was not unique. The fixes are not reviewed.
 - **Open findings:** none filed, because Linear was unreachable. Recorded
   here instead: (1) a release build has no console, and no code passes
   `CREATE_NO_WINDOW` yet, so each Git or provider start would flash a console
