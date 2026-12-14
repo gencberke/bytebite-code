@@ -16,12 +16,13 @@ command = "echo 'Sphyrna: If behavior changed, check the owning doc and relevant
 
 # Refuses stash, hard reset and branch changes in the shared main checkout, and
 # edits to ../t3code and ../orca (scripts/agent-guard.mjs). Review it once in /hooks.
+# The line is one Node call, so sh, PowerShell and cmd.exe run it alike.
 [[hooks.PreToolUse]]
 matcher = "^(Bash|apply_patch)$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = 'f="$(git rev-parse --show-toplevel 2>/dev/null)/scripts/agent-guard.mjs"; test -f "$f" || exit 0; node "$f"'
+command = "node -e \"const {spawnSync}=require('child_process'),{existsSync}=require('fs'),{join}=require('path');const top=spawnSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'});const guard=top.status===0&&join(top.stdout.trim(),'scripts','agent-guard.mjs');if(guard&&existsSync(guard))spawnSync(process.execPath,[guard],{stdio:'inherit'})\""
 timeout = 10
 
 [mcp_servers.linear.tools.get_issue]
