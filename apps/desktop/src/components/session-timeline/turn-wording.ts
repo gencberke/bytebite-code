@@ -19,11 +19,11 @@ export function turnUsageLabel(usage: TurnUsageCounts | undefined) {
   if (!usage) return 'Usage not reported'
   const { inputTokens, outputTokens } = usage
   if (inputTokens !== null && outputTokens !== null) {
-    const label = `${(inputTokens + outputTokens).toLocaleString()} tokens`
+    const label = `${(inputTokens + outputTokens).toLocaleString('en-US')} tokens`
     return usage.complete ? label : `${label} reported (partial)`
   }
-  if (inputTokens !== null) return `${inputTokens.toLocaleString()} input tokens (partial)`
-  if (outputTokens !== null) return `${outputTokens.toLocaleString()} output tokens (partial)`
+  if (inputTokens !== null) return `${inputTokens.toLocaleString('en-US')} input tokens (partial)`
+  if (outputTokens !== null) return `${outputTokens.toLocaleString('en-US')} output tokens (partial)`
   return 'Usage not reported'
 }
 

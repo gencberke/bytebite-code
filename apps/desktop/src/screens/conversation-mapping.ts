@@ -43,8 +43,8 @@ export function turnTokensLabel(usage: TurnUsage | null | undefined): string {
 export function contextUsageView(context: TurnContextUsage | null | undefined): ContextUsageView | undefined {
   if (!context) return
   const windowTokens = context.maxTokens
-  const usedLabel = context.usedTokens.toLocaleString()
+  const usedLabel = context.usedTokens.toLocaleString('en-US')
   return windowTokens
-    ? { usedLabel, windowLabel: windowTokens.toLocaleString(), fraction: context.usedTokens / windowTokens }
+    ? { usedLabel, windowLabel: windowTokens.toLocaleString('en-US'), fraction: context.usedTokens / windowTokens }
     : { usedLabel }
 }

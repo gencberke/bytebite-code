@@ -251,7 +251,7 @@ export function BranchList({
         ))}
         {more > 0 ? (
           <CommandStatus className="py-2">
-            {more.toLocaleString()} more {more === 1 ? 'branch' : 'branches'}; search to find them
+            {more.toLocaleString('en-US')} more {more === 1 ? 'branch' : 'branches'}; search to find them
           </CommandStatus>
         ) : null}
         {canCreate ? (
