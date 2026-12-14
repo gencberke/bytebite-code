@@ -15,6 +15,7 @@
 //! `stop-ignored` (a cancel never answered), `redundant-update`,
 //! `exit-without-result`, `malformed`, `oversized`, `prompt-error`, `silent` or
 //! `quota` (the first prompt ends with `refusal`, as a used-up quota does).
+//! `steps` reports a checklist through `update_steps` and waits for `advance-progress`.
 //! `pushed-prompt` runs a command until a second prompt arrives and hands the
 //! Turn over to it (D-79); the control file `refuse-pushed-prompt` makes it
 //! refuse that prompt instead, and `hold-pushed-prompt` keeps the Turn open
@@ -519,6 +520,28 @@ impl Peer {
                 );
                 out.write_all(rest.as_bytes()).unwrap();
                 out.flush().unwrap();
+            }
+            "steps" => {
+                // agy 1.5.25 reports steps as a tool call, not an ACP plan.
+                notify(json!({"sessionUpdate":"tool_call","toolCallId":"steps-1",
+                              "name":"update_steps","status":"in_progress","kind":"other",
+                              "title":"Run update_steps","rawInput":{"steps":[
+                                  {"status":"done","title":"Read the notes"},
+                                  {"status":"in_progress","title":"Write the file"},
+                                  {"status":"pending","title":"Check the output"}]}}));
+                while !self.controlled("advance-progress") {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                // A partial update without a name advances the saved checklist.
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":"steps-1",
+                              "status":"completed","rawInput":{"steps":[
+                                  {"status":"done","title":"Read the notes"},
+                                  {"status":"done","title":"Write the file"},
+                                  {"status":"in_progress","title":"Check the output"}]}}),
+                );
+                notify(text("agent_message_chunk", "File written."));
+                self.end(id, "end_turn");
             }
             "progress" => {
                 notify(json!({"sessionUpdate":"usage_update","used":1200,"size":1048576}));

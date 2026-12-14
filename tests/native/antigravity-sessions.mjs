@@ -13,7 +13,8 @@ const scripted = {
   AG2: 'question',
   'AG3-skill': 'text',
   AG3: 'subagents',
-  'AG4-steer': 'pushed-prompt'
+  'AG4-steer': 'pushed-prompt',
+  'AG5-steps': 'steps'
 }
 // Live cases run the installed `agy` with the owner-approved model. The question
 // case is last: whether the model asks through its question tool is its choice.
@@ -99,6 +100,38 @@ async function stop(app) {
 }
 
 const cases = {
+  async 'AG5-steps'(app) {
+    await app.send('Track the work in a checklist.')
+    const live = app.browser.$('[data-slot="live-task-list"]')
+    await live.waitForDisplayed({ timeout: 15000 })
+    assert.equal(await live.getAttribute('aria-label'), 'Tasks 1/3')
+    assert.match(await live.getText(), /Write the file/)
+    assert.equal(await live.$('li:nth-child(2) [aria-label="In progress"]').isExisting(), true)
+    assert.equal(await live.$('li:last-child [aria-label="To do"]').isExisting(), true)
+    await app.capture('steps-active')
+    await app.gate('advance-progress')
+    await app.terminal('completed')
+    assert.equal(await live.isExisting(), false)
+    const checkHistory = async () => {
+      const tasks = app.browser.$('[data-slot="task-list"]')
+      await tasks.waitForDisplayed()
+      assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 2/3')
+      assert.equal((await tasks.$$('li')).length, 3)
+      assert.match(await tasks.getText(), /Check the output/)
+      assert.equal(await tasks.$('li:last-child [aria-label="In progress"]').isExisting(), true)
+      assert.doesNotMatch(await app.browser.$('body').getText(), /update_steps/)
+      assert.equal(await app.browser.$('[data-slot="tool-line"]').isExisting(), false)
+    }
+    await checkHistory()
+    const session = saved(app).id
+    await app.close()
+    await app.open()
+    await app.selectSession(session)
+    await checkHistory()
+    assert.equal(sent(await app.records(), 'session/prompt').length, 1, 'reopening sends no second prompt')
+    await app.capture('steps-reopened')
+    return 'Antigravity steps updated the live checklist and survived restart as tasks in the completed Turn'
+  },
   // D-83: the user's guidance enters the working Turn as a second prompt. The scripted peer runs
   // a command until it arrives, hands the Turn over to it and ends the Turn with its response.
   async 'AG4-steer'(app) {

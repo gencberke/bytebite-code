@@ -533,7 +533,11 @@ windows: run only the named ones, after saying so.
      (only a request without that option would be shown, which the peer
      does not script). Stop with a question pending is covered only by the engine
      case `stop_during_a_question_cancels_its_request_without_an_answer`.
-   No native case was added in this pass; the gap stays open here.
+   On December 14 the scripted `opencode` case switched to
+   `subagent-stop-question`. It opens the working child's command (OC5)
+   and answers a question on one card after the stopped Session loads in
+   another process (OC2). It checks both the answer frame and saved receipt.
+   OC1, OC3 and OC4 still assume a permission mode excluded by D-76.
 
 ### Scripted peer cases (`sphyrna-scripted-opencode`)
 
@@ -903,8 +907,8 @@ OpenCode's subagents. The owner's D-76 (Full access only, Stop ending
 children, background children holding the runtime, a dimmer mark) followed
 the same day. Slice 6, the slash menu's list, and slice 7, the agent
 endpoint, followed. Slice 8's capability answers were completed on
-2026-12-09. Next: slice 9's missing native cases (see its state), then
-review.
+2026-12-09. See slice 9 for the December 14 scripted coverage and the
+remaining live and visual review.
 Questions A and B are decided (see
 [Owner answers and decisions](#owner-answers-and-decisions)).
 

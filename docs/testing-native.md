@@ -454,7 +454,7 @@ Run from the repository root:
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ7, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
 | `pnpm test:native --claude` | Scripted Claude cases CS1–CS11, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
-| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), GEN-287, AG3 (an invoked subagent whose request names it and which ends with its Turn, GEN-68), AG3-skill (a Skill from the slash menu, GEN-75) and AG4-steer (Mod+Enter steers a draft into the working Turn as a second prompt, GEN-320). `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
+| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), GEN-287, AG3 (an invoked subagent whose request names it and which ends with its Turn, GEN-68), AG3-skill (a Skill from the slash menu, GEN-75) and AG4-steer (Mod+Enter steers a draft into the working Turn as a second prompt, GEN-320) and AG5-steps (live task tray and saved steps after restart, GEN-306). `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -1502,10 +1502,10 @@ bubble, and that no delivery Turn follows when the Turn ends.
 
 `--case opencode` (`tests/native/opencode-app.mjs`,
 [GEN-302](specs/opencode.md)) chooses OpenCode with the scripted OpenCode
-peer's `subagent-stop` scenario: Full access as the one mode, described in a
-popover rather than a menu, with no Plan control, a Turn whose subagent works, Stop closing the process
+peer's `subagent-stop-question` scenario: Full access as the one mode, described in a
+popover rather than a menu, with no Plan control, a Turn whose working subagent opens in the detail panel, Stop closing the process
 without `session/cancel`, a follow-up that loads the conversation in a new
-process, and the Providers row. Each case writes pending fixture pairs in
+process and answers a question on one card, and the Providers row. Each case writes pending fixture pairs in
 light and dark.
 
 ## Compaction, Keep awake and resources

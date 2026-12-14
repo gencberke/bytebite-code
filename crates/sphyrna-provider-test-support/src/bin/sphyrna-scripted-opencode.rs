@@ -28,7 +28,8 @@
 //! update that confirms it), `subagent-reply` (a delegation between two
 //! pieces of one reply), `subagent-stop` (a cancel would leave the child
 //! running, as OpenCode 2.4.5 did; a reopened conversation answers like
-//! `text`), `subagent-linger` (a prompt starting `linger` leaves a child
+//! `text`), `subagent-stop-question` (same Stop, then a form on reload),
+//! `subagent-linger` (a prompt starting `linger` leaves a child
 //! working until the process ends; one starting `wait` runs a command until
 //! the app stops it or closes the process; other prompts answer like
 //! `text`), `subagent-grandchild` (the first prompt leaves a child working,
@@ -966,7 +967,8 @@ impl Peer {
                 self.end(id, "end_turn");
                 self.working_child = true;
             }
-            "subagent-stop" if !self.loaded => {
+            "subagent-stop-question" if self.loaded => self.question(id),
+            "subagent-stop" | "subagent-stop-question" if !self.loaded => {
                 self.launch_child(LAUNCH, "Run sleep 30.");
                 self.child_work("tool_call", "call_c1", "sleep 30", "in_progress", None);
                 loop {
