@@ -39,7 +39,7 @@ export const childWork = {
     elapsedLabel: '1m 12s',
     result:
       'Two of the sixteen queue tests fail. `pause_holds_head` expects Held and finds Running; `resume_after_restart` finds the queue empty.',
-    usageLabel: 'GPT-6 Luna'
+    model: 'GPT-6 Luna'
   },
   pingFailed: {
     ...ping,
@@ -100,7 +100,8 @@ export const childWork = {
     elapsedLabel: '4m 2s',
     result:
       'src/pty/reader.ts:88 logs the error and returns from the loop; nothing restarts it. resume() exists at line 131 but no caller uses it after an error.',
-    usageLabel: 'Haiku 5.5 · 18k tokens'
+    model: 'Haiku 5.5',
+    tokensLabel: '18k tokens'
   },
   researcherRunning: {
     ...researcher,
@@ -128,7 +129,8 @@ export const childWork = {
     elapsedLabel: '2m 15s',
     progress: 'Reading crates/sphyrna-queue/src/pause.rs',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
-    usageLabel: 'claude-opus-5-5 · High'
+    model: 'claude-opus-5-5',
+    effortLabel: 'High'
   },
   delegatedLongNarrow: {
     id: 'review-long',
@@ -379,7 +381,8 @@ export const deliveredTasks: (ChildWorkView & { provider: 'claude' | 'codex' })[
     state: 'completed',
     elapsedLabel: '4m 2s',
     result: 'Two restart cases are missed: a held head after a restart, and a resume while the queue is empty.',
-    usageLabel: 'claude-opus-5-5 · High'
+    model: 'claude-opus-5-5',
+    effortLabel: 'High'
   },
   {
     id: 'engine-tests',
@@ -389,7 +392,8 @@ export const deliveredTasks: (ChildWorkView & { provider: 'claude' | 'codex' })[
     state: 'completed',
     elapsedLabel: '6m 18s',
     result: 'All 281 engine tests pass on the branch.',
-    usageLabel: 'gpt-6-luna · Medium'
+    model: 'gpt-6-luna',
+    effortLabel: 'Medium'
   },
   {
     id: 'review-runtime',
@@ -399,7 +403,8 @@ export const deliveredTasks: (ChildWorkView & { provider: 'claude' | 'codex' })[
     state: 'failed',
     elapsedLabel: '9s',
     failure: 'You have hit your usage limit. Try again at 7:20 PM.',
-    usageLabel: 'claude-opus-5-5 · High'
+    model: 'claude-opus-5-5',
+    effortLabel: 'High'
   }
 ]
 
@@ -465,8 +470,10 @@ const eventsChild = {
   id: 'review-events',
   delegated: true,
   title: 'Review the queue change',
-  brief: 'Review the pause and resume change on this branch for missed restart cases. Write the findings to docs/review.md.',
-  usageLabel: 'claude-opus-5-5 · High'
+  brief:
+    'Review the pause and resume change on this branch for missed restart cases. Write the findings to docs/review.md.',
+  model: 'claude-opus-5-5',
+  effortLabel: 'High'
 } satisfies Partial<ChildWorkView>
 
 export const childEvents = {

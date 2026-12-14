@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
-import { ChildWorkDetails, ChildWorkMark, ChildWorkMeta } from './child-work-row'
+import { ChildWorkDetails, ChildWorkMark, ChildWorkMeta, ChildWorkSummary } from './child-work-row'
 import type { ChildWorkView } from './child-work-view'
 import { childWorkBadge, childWorkSettled, childWorkWording } from './child-work-wording'
 
@@ -18,32 +18,27 @@ export type SubagentListEntry = {
   onOpenSession?: () => void
 }
 
-/** A list row in the shape of the Changes and Files rows beside it. */
+/** The title and clock share the first line. The second identifies the state and latest work. */
 function SubagentListRow({ entry, onOpen }: { entry: SubagentListEntry; onOpen: () => void }) {
   const { child } = entry
   return (
-    <RowButton
-      data-child-id={child.id}
-      onClick={onOpen}
-      className="h-control-md w-full gap-2 rounded-none px-3 text-xs"
-    >
+    <RowButton data-child-id={child.id} onClick={onOpen} className="items-start gap-2 px-2 py-2 text-muted-foreground">
       <ChildWorkMark
         state={childWorkBadge(child)}
         providerMark={entry.providerMark}
-        className="text-muted-foreground"
+        className="mt-0.5 text-muted-foreground"
       />
-      <span className="min-w-0 flex-1 truncate text-foreground">{child.title}</span>
-      <ChildWorkMeta child={child} elapsed={entry.elapsed} className="text-muted-foreground" />
+      <ChildWorkSummary child={child} elapsed={entry.elapsed} />
     </RowButton>
   )
 }
 
-/** A list heading in the shape of the Changes tab's layer headings. */
-function SubagentListHeading({ children }: { children: ReactNode }) {
+function SubagentListSection({ heading, children }: { heading: string; children: ReactNode }) {
   return (
-    <h3 className="flex h-control-xs items-center px-3 pt-2 text-xs font-medium text-muted-foreground tabular-nums">
-      {children}
-    </h3>
+    <section className="flex flex-col gap-1">
+      <h3 className="px-2 text-label text-muted-foreground tabular-nums">{heading}</h3>
+      <div className="surface-inset flex flex-col">{children}</div>
+    </section>
   )
 }
 
@@ -160,27 +155,25 @@ export function SubagentsPanel({
       ref={list}
       data-slot="subagents-panel"
       onClickCapture={rememberRetry}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2"
+      className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2"
     >
-      <section className="flex flex-col">
-        <SubagentListHeading>{childWorkWording.activeHeading(active.length)}</SubagentListHeading>
+      <SubagentListSection heading={childWorkWording.activeHeading(active.length)}>
         {active.length ? (
           active.map((entry) => (
             <SubagentListRow key={entry.child.id} entry={entry} onOpen={() => open(entry.child.id)} />
           ))
         ) : (
-          <p className="flex h-control-md items-center px-3 text-xs text-muted-foreground">
+          <p className="flex h-control-md items-center px-2 text-xs text-muted-foreground">
             {childWorkWording.noActive}
           </p>
         )}
-      </section>
+      </SubagentListSection>
       {done.length ? (
-        <section className="flex flex-col">
-          <SubagentListHeading>{childWorkWording.doneHeading(done.length)}</SubagentListHeading>
+        <SubagentListSection heading={childWorkWording.doneHeading(done.length)}>
           {done.map((entry) => (
             <SubagentListRow key={entry.child.id} entry={entry} onOpen={() => open(entry.child.id)} />
           ))}
-        </section>
+        </SubagentListSection>
       ) : null}
       {feedback}
     </div>
@@ -232,8 +225,8 @@ export function ChildWorkPanel({
       className="flex min-h-0 flex-1 flex-col"
       onClickCapture={retryDetail}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-2 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="flex shrink-0 flex-col gap-2 border-b border-border px-2 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
           {onBack ? (
             <IconButton
               ref={back}
@@ -253,19 +246,38 @@ export function ChildWorkPanel({
                 providerMark={providerMark}
                 className="text-muted-foreground"
               />
-              <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{child.title}</h3>
+              <h3
+                className="line-clamp-3 min-w-0 text-sm font-medium wrap-anywhere text-foreground"
+                title={child.title}
+              >
+                {child.title}
+              </h3>
             </>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {child ? <ChildWorkMeta child={child} elapsed={elapsed} className="text-muted-foreground" /> : null}
-          {onOpenSession ? (
-            <Button variant="outline" size="xs" onClick={onOpenSession}>
-              <ArrowCurvedRightIcon aria-hidden="true" />
-              {childWorkWording.openSessionLabel}
-            </Button>
-          ) : null}
-        </div>
+        {child ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <ChildWorkMeta child={child} elapsed={elapsed} className="text-muted-foreground" />
+            {onOpenSession ? (
+              <Button variant="outline" size="xs" onClick={onOpenSession}>
+                <ArrowCurvedRightIcon aria-hidden="true" />
+                {childWorkWording.openSessionLabel}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {child ? (
+          <dl className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-xs">
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <dt className="text-muted-foreground">Model</dt>
+              <dd className="min-w-0 wrap-anywhere">{child.model ?? childWorkWording.notReported}</dd>
+            </div>
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <dt className="text-muted-foreground">Effort</dt>
+              <dd className="min-w-0 wrap-anywhere">{child.effortLabel ?? childWorkWording.notReported}</dd>
+            </div>
+          </dl>
+        ) : null}
       </div>
       {/* The child's own work reads page by page as the reader scrolls, as a Turn's does. */}
       <div data-slot="child-work-scroll" data-history-scroll className="min-h-0 flex-1 overflow-y-auto px-3 py-3">

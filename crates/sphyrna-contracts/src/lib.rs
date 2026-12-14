@@ -424,7 +424,7 @@ pub struct Subagent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
-    /// The reasoning effort a delegated child runs with, when its model has one.
+    /// The reasoning effort reported for this child or requested at its launch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub effort: Option<String>,

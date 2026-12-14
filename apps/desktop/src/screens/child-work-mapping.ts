@@ -139,12 +139,6 @@ export function childWorkView(
   const state = waiting ? 'waiting' : child.state
   const taskState = context.task?.state
   const delegated = child.origin === 'delegated'
-  // A delegated child's model id with its effort, as the owner chose (2026-12-07).
-  const usage = [
-    child.model,
-    child.effort === undefined ? undefined : effortLabel(child.effort),
-    child.totalTokens === undefined ? undefined : tokens(child.totalTokens)
-  ].filter(Boolean)
   return {
     id: item.id,
     title: child.title,
@@ -163,7 +157,9 @@ export function childWorkView(
     brief: child.brief,
     result: child.result,
     failure: child.failure,
-    usageLabel: usage.length ? usage.join(' · ') : undefined,
+    model: child.model,
+    effortLabel: child.effort ? effortLabel(child.effort) : undefined,
+    tokensLabel: child.totalTokens === undefined ? undefined : tokens(child.totalTokens),
     unreported: child.unreported.length ? { providerName: context.providerName, facts: child.unreported } : undefined
   }
 }

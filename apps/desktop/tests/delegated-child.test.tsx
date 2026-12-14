@@ -247,9 +247,10 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.equal(sidebarRow(child.id), null, 'its delegated child is not')
 
   // One line in the parent's Turn: the task's title alone, with the child's own provider's mark.
-  assert.match(line().textContent!, new RegExp(`^Claude${title}running`), "the mark's name, then the title")
+  assert.match(line().textContent!, new RegExp(`^Claude${title}`), "the mark's name, then the title")
   assert.doesNotMatch(line().textContent!, /\bTask\b|\breview\b/, 'no kind or role before the title')
   assert.match(line().textContent!, /running/)
+  assert.match(line().textContent!, /Brief · Review the pause/)
   assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
 
@@ -322,7 +323,18 @@ test('a delegated child is followed, answered and opened from its parent, never 
     'never as a provider child of the parent'
   )
   assert.match(panel().textContent!, /Activity\s*Used 1 tool/, "the child's own work shows as its activity")
-  assert.match(panel().textContent!, /claude-haiku-5-5 · High/, 'its model id with its effort')
+  const metadata = panel().querySelector('dl')!
+  assert.deepEqual(
+    [...metadata.querySelectorAll('div')].map((field) => [
+      field.querySelector('dt')?.textContent,
+      field.querySelector('dd')?.textContent
+    ]),
+    [
+      ['Model', 'claude-haiku-5-5'],
+      ['Effort', 'High']
+    ]
+  )
+  assert.ok(!metadata.closest('[data-history-scroll]'), 'the child configuration stays visible when activity scrolls')
   assert.ok(panel().querySelector('[data-slot="provider-mark"][title="Claude"]'))
 
   // The parent's Turn ends while the child runs: it stays in view and lights Session details, and

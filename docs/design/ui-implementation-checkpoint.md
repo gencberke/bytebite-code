@@ -12,6 +12,11 @@ says when a feature may close. Open work is in Linear.
 The Update all actions in `settings/provider-management:updateAll` and
 `status-bar/status-bar:updateAvailable` await owner review.
 
+**Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
+The two-line rows in `session-timeline/child-work:narrowColumn`,
+`severalChildren`, `subagentsTabList` and `subagentsTabAllDone`, and the detail header in
+`delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
+
 **Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
 The owner selected grouped Thinking and tools, task-style rings and an
 icon-free working time on December 13. The new references are

@@ -684,7 +684,11 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           const list = app.browser.$('[data-slot="subagents-panel"]')
           await list.waitForDisplayed()
           assert.match(await list.getText(), /Done · 2/)
-          await list.$('button*=Ping').click()
+          const pingRow = list.$('button*=Ping')
+          assert.match(await pingRow.getText(), /The reader stops at line 88\./)
+          assert.match(await list.$('button*=Pong').getText(), /Two pause tests are flaky\./)
+          await app.appearance('subagents-reported-results')
+          await pingRow.click()
           const detail = app.browser.$('[data-slot="child-work-panel"]')
           await detail.waitForDisplayed()
           await until(
@@ -704,6 +708,9 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             if (await collapsed.isExisting()) await collapsed.click()
             const ping = restoredGroup.$('button*=Ping')
             await ping.waitForDisplayed()
+            assert.match(await ping.getText(), /The reader stops at line 88\./)
+            assert.match(await restoredGroup.$('button*=Pong').getText(), /Two pause tests are flaky\./)
+            await app.appearance('subagents-chat-results')
             await ping.click()
             const panel = app.browser.$('[data-slot="child-work-panel"]')
             const back = app.browser.$('[data-slot="child-work-panel"] button[aria-label="Back to subagents"]')
@@ -730,7 +737,13 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'settled children restore settled'
           )
           await app.capture('children-restored')
-          await captureFixtures(app, [['session-timeline/child-work', 'splitPanelLoading', 'fixture-child-loading']])
+          await captureFixtures(app, [
+            ['session-timeline/child-work', 'splitPanelLoading', 'fixture-child-loading'],
+            ['session-timeline/child-work', 'subagentsTabReportedResults', 'fixture-subagents-reported-results']
+          ])
+          app.result.assertions.push(
+            'Each settled subagent showed its own result in the list before its detail opened.'
+          )
           app.result.assertions.push(
             "Claude's own subagents showed as one group in the parent Turn; the child's request named it and was answered on its own id; the backgrounded child stayed a line below the settled Turn, never a background task, lit the popover trigger and finished during the next Turn; the popover opened their list and a detail in the Subagents tab; both restored settled"
           )

@@ -105,15 +105,21 @@ the task disclosure. If the Turn is missing, the inspector reports it and
 preserves the current reading position.
 
 
-A provider's own subagent is one compact line in the parent's Turn where it was
+A provider's own subagent is one row in the parent's Turn where it was
 launched, as delivered under [GEN-68](https://linear.app/gencberke/issue/GEN-68)
 and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
 ([spec](../specs/provider-subagents.md)): its provider's mark with a state
-badge, its kind and title, then its state and time. It never opens in place:
+badge, its kind, title and time above its state and latest work. It never opens in place:
 it opens the side panel's single Subagents tab on its detail (brief, work,
 result, what its provider does not report; no Stop of its own, as in the
 providers' apps), with Back to the
-`Active · N` / `Done · N` list. Children launched together share one header
+`Active · N` / `Done · N` list. The two-line list design under
+[GEN-319](https://linear.app/gencberke/issue/GEN-319) gives each group its
+own inset. Each row in chat and in the list pairs the agent title with elapsed time, then its state
+with a single-line excerpt from its work. The detail title wraps above the
+state, time and optional Open Session button. Model and Effort
+stay visible above the scrolling activity. An unavailable value reads "Not reported".
+Children launched together share one header
 with their counts and a stack of their marks, up to five; subagent lines
 stand a step taller than transcript lines; a child that outlives its Turn stays in view under the
 folded Turn as a subagent line, never as a background task. The Session

@@ -1243,6 +1243,9 @@ impl RunState {
             _ => {}
         }
         while let Ok(event) = reported.try_recv() {
+            if let Some(progress) = self.subagents.progress(child, &event) {
+                let _ = events.send(progress);
+            }
             let _ = events.send(ProviderEvent::Child {
                 child: child.into(),
                 event: Box::new(event),

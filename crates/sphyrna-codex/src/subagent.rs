@@ -7,10 +7,15 @@ use sphyrna_contracts::{ItemKind, SubagentState, WorkItem, WorkStatus};
 use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
 use std::collections::HashMap;
 
+#[derive(Default)]
 struct Child {
     /// The child's own Turn, once one of its messages named it, for Stop.
     turn: Option<String>,
     terminal: bool,
+    // Creation activity can precede the spawn's completion. Its resolved settings take
+    // precedence over any requested values on the spawn.
+    resolved_model: bool,
+    resolved_effort: bool,
 }
 
 /// Children linked to one parent Turn, keyed by their thread id. Bounded by the children the
@@ -81,27 +86,54 @@ impl Subagents {
             .collect()
     }
 
-    fn record(&mut self, thread: &str, event: &mut SubagentEvent) {
-        let child = self.children.entry(thread.into()).or_insert(Child {
-            turn: None,
-            terminal: false,
-        });
+    fn report(
+        &mut self,
+        thread: &str,
+        change: impl FnOnce(&mut SubagentEvent, &mut Child),
+    ) -> ProviderEvent {
+        let child = self.children.entry(thread.into()).or_default();
+        let mut event = SubagentEvent {
+            reference: thread.into(),
+            ..SubagentEvent::default()
+        };
+        change(&mut event, child);
         if let Some(state) = event.state {
             if child.terminal && !state.is_terminal() {
                 event.reopen = true;
             }
             child.terminal = state.is_terminal();
         }
+        ProviderEvent::Subagent { event }
     }
 
-    fn report(&mut self, thread: &str, change: impl FnOnce(&mut SubagentEvent)) -> ProviderEvent {
-        let mut event = SubagentEvent {
-            reference: thread.into(),
-            ..SubagentEvent::default()
-        };
-        change(&mut event);
-        self.record(thread, &mut event);
-        ProviderEvent::Subagent { event }
+    /// Preview only a tool's title at start or a complete public message. Streaming
+    /// output and reasoning stay in the child's own activity.
+    pub fn progress(&self, thread: &str, item: &ProviderEvent) -> Option<ProviderEvent> {
+        if self.children.get(thread)?.terminal {
+            return None;
+        }
+        let preview = match item {
+            ProviderEvent::ItemUpdated {
+                completed: false,
+                work: Some(work),
+                ..
+            } => &work.title,
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+                ..
+            } => text,
+            _ => return None,
+        }
+        .trim();
+        (!preview.is_empty()).then(|| ProviderEvent::Subagent {
+            event: SubagentEvent {
+                reference: thread.into(),
+                progress: Some(preview.chars().take(300).collect()),
+                ..SubagentEvent::default()
+            },
+        })
     }
 
     /// A collaboration Item: `subAgentActivity` or `collabAgentToolCall`. `None` for any other
@@ -128,9 +160,15 @@ impl Subagents {
                     Some("interrupted") => Some(SubagentState::Stopped),
                     _ => return Some(vec![]),
                 };
-                Some(vec![self.report(&thread, |event| {
+                Some(vec![self.report(&thread, |event, child| {
                     event.parent = carrier.map(str::to_owned);
                     event.title = native["agentPath"].as_str().and_then(title);
+                    if native["kind"] == "started" {
+                        event.model = text(&native["model"]);
+                        event.effort = text(&native["reasoningEffort"]);
+                        child.resolved_model |= event.model.is_some();
+                        child.resolved_effort |= event.effort.is_some();
+                    }
                     event.state = state;
                 })])
             }
@@ -143,10 +181,15 @@ impl Subagents {
                             continue;
                         };
                         let known = self.owns(thread);
-                        events.push(self.report(thread, |event| {
+                        events.push(self.report(thread, |event, child| {
                             event.parent = carrier.map(str::to_owned);
                             event.brief = text(&native["prompt"]);
-                            event.model = text(&native["model"]);
+                            if !child.resolved_model {
+                                event.model = text(&native["model"]);
+                            }
+                            if !child.resolved_effort {
+                                event.effort = text(&native["reasoningEffort"]);
+                            }
                             if !known {
                                 event.state = Some(SubagentState::Running);
                             }
@@ -164,7 +207,7 @@ impl Subagents {
                         continue;
                     }
                     let message = text(&reported["message"]);
-                    events.push(self.report(thread, |event| {
+                    events.push(self.report(thread, |event, _| {
                         event.state = Some(state);
                         if state == SubagentState::Failed {
                             event.failure = message;
@@ -208,7 +251,9 @@ impl Subagents {
         if !child.terminal || child.turn.as_deref() == Some(turn) {
             return None;
         }
-        Some(self.report(thread, |event| event.state = Some(SubagentState::Running)))
+        Some(self.report(thread, |event, _| {
+            event.state = Some(SubagentState::Running)
+        }))
     }
 
     /// The child's own Turn ended. A state `agentsStates` already reported stands.
@@ -222,7 +267,7 @@ impl Subagents {
             "failed" => SubagentState::Failed,
             _ => return None,
         };
-        Some(self.report(thread, |event| event.state = Some(state)))
+        Some(self.report(thread, |event, _| event.state = Some(state)))
     }
 }
 

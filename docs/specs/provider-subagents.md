@@ -95,8 +95,9 @@ running, `completed` is completed, `errored` and `notFound` are failed,
 `interrupted` and `shutdown` are stopped; a state's `message` becomes the
 result. A child whose own Turn completed with no state reported is completed.
 Title: the last segment of `agentPath` in title case (`/root/ping` is "Ping"),
-else "Subagent". Brief and model from `spawnAgent` when it arrives, else
-unavailable. A `wait`, `sendInput`, `closeAgent` or other collaboration call
+else "Subagent". The brief comes from `spawnAgent`. A started
+`subAgentActivity` can report the child's resolved model and reasoning effort.
+For each missing field, use the value requested on that child's spawn if available. A `wait`, `sendInput`, `closeAgent` or other collaboration call
 updates the children it names and is an ordinary activity of the parent.
 A child's `item/commandExecution/requestApproval` (or any request carrying the
 child's thread id) is a child Request; the answer goes back on its request id.
@@ -179,8 +180,8 @@ its detail; the app never derives it from a title, a guess or a private file.
   provider interface; the engine owns ids, order and persistence and depends
   on no adapter, host or UI type.
 
-**What the user sees** ([design](#presentation)): each child is one compact
-line in the parent's Turn where it was launched, with its title and its state;
+**What the user sees** ([design](#presentation)): each child is one row
+in the parent's Turn where it was launched, with its title, time, state and latest work;
 it opens in the side panel's Subagents tab to the brief, its activity, its
 result and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
@@ -302,7 +303,15 @@ governs appearance; the owner settled the flow on 2026-12-06:
   `Done · N` list; clicking any row in the chat Turn or in that list drills
   into that subagent's detail view with a `←` back button to return to the
   list. The Session popover also shows a `Subagents` entry with live counts
-  that opens the `Subagents` tab.
+  that opens the `Subagents` tab. Both chat and list rows pair the title and
+  duration above the state and a preview. They show each task's latest reported
+  progress while active and its failure, result or known outcome once settled.
+  A live child with no progress may show its explicitly labeled brief. Codex
+  previews a linked child's started tool title or completed assistant message.
+  Reasoning, output and streaming deltas stay out of the preview. These excerpts come
+  from the listed child entry, including when a delegated Session has worked
+  on more than one task. The detail header names the child's model and reasoning
+  effort independently, showing "Not reported" for an unavailable field.
 - **Wiring (GEN-308):** `screens/subagent-lines.tsx` maps a Turn's children to
   lines and keeps a settled Turn's running children below its folded work;
   `screens/subagents-pane.tsx` maps the Session's children (read once for the
@@ -342,7 +351,7 @@ governs appearance; the owner settled the flow on 2026-12-06:
   badge at the bottom-right corner, cut out of the mark (`badge-cutout`) so it
   reads on translucent surfaces. Use the Session rings for running, background,
   approval, answer, completed and failed states. A neutral empty ring identifies
-  a child that stopped, ended unreported or was lost (its label stays `done`). The trailing side shows the 4-state label (`running`,
+  a child that stopped, ended unreported or was lost (its label stays `done`). In the chat, the trailing side shows the 4-state label (`running`,
   `awaiting approval` / `awaiting answer`, `done`, `failed`) beside the
   elapsed duration.
 
@@ -354,7 +363,7 @@ governs appearance; the owner settled the flow on 2026-12-06:
   not the robot glyph. Since 2026-12-09 (owner) it stacks one mark per child,
   up to five: the first child's in front with the group's state badge, each
   next one behind it with only its left edge showing (`stack-cutout`).
-- **Line height** (owner, 2026-12-09): a subagent's line, a group's header and
+- **Line height** (owner, 2026-12-09): a subagent row has two lines. A group's header and
   a child's end line are one step taller than a transcript line
   (`control-md`), so a child reads apart from the tool calls around it.
 - **No separate Stop:** the owner asked to remove the separate Stop and make it

@@ -718,6 +718,19 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
     };
     let ping = child("Ping");
     assert_eq!(
+        child("Pong Check").subagent.unwrap().progress.as_deref(),
+        Some("B is reading.")
+    );
+    assert!(
+        ping.subagent
+            .as_ref()
+            .unwrap()
+            .progress
+            .as_deref()
+            .unwrap()
+            .contains("read-fixture.sh")
+    );
+    assert_eq!(
         child("Pong Check").subagent.unwrap().brief.as_deref(),
         Some("Find where the reader stops.")
     );
@@ -745,7 +758,6 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
         .find(|(item, _)| item.id == ping.id)
         .unwrap();
     assert_eq!(ping_child.state, SubagentState::Completed);
-    assert_eq!(ping_child.model.as_deref(), Some("gpt-6-luna"));
     assert_eq!(
         ping_child.result.as_deref(),
         Some("The reader stops at line 88."),
@@ -757,6 +769,31 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
         .unwrap();
     assert_eq!(pong_child.state, SubagentState::Failed);
     assert_eq!(pong_child.failure.as_deref(), Some("Pong crashed."));
+    // Settled details read their stored headers. A duplicate spawn cannot replace Ping's
+    // resolved settings, and Pong's older activity frames leave its requested settings intact.
+    let stored = h
+        .engine
+        .read_session_subagents(&session.id, sphyrna_contracts::HistoryWindow::Latest)
+        .unwrap();
+    let settings: Vec<_> = stored
+        .entries
+        .iter()
+        .filter_map(|item| item.subagent.as_ref())
+        .map(|child| {
+            (
+                child.title.as_str(),
+                child.model.as_deref(),
+                child.effort.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            ("Ping", Some("gpt-6-sol"), Some("high")),
+            ("Pong Check", Some("gpt-6-luna"), Some("medium")),
+        ]
+    );
     let replies = |owner: Option<&str>| {
         session
             .items

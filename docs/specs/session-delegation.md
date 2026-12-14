@@ -162,8 +162,8 @@ The agent:
 
 The user:
 
-- Sees each delegated child as one line in the parent's Turn, with the child's
-  provider mark, title and state, and opens its detail in the side panel's
+- Sees each delegated child as one row in the parent's Turn, with the child's
+  provider mark, title, time, state and latest work, and opens its detail in the side panel's
   Subagents tab, with Open Session to go to the child Session itself. The
   line stands for the `delegate` call that started the child, which leaves no
   row of its own, so children delegated one after another share one "N
@@ -1099,11 +1099,12 @@ open:
   with no kind and no role before it (owner, 2026-12-07: "No need to write
   Task"); so has the end line that opens a delivery Turn, which truncates a
   long title and keeps how the child ended in sight. A provider's own
-  subagent keeps its kind.
-- **Usage.** The detail's usage line is the child's model id and, when it
-  runs with one, its effort: "claude-opus-5-5 · High" (owner, 2026-12-07:
-  the raw model id is fine, with the effort). The child entry carries the
-  effort its Session started with.
+  subagent keeps its kind. Chat and list rows share a second line with
+  the state and latest reported progress or outcome. Open Session sits
+  below the detail title so it can wrap at narrow panel widths.
+- **Model and effort.** The detail header shows the child's model id and the
+  effort its Session started with. Both fields stay visible while the reader
+  scrolls the child's work. An unavailable value reads "Not reported".
 - **After the parent's Turn** a running child stays below the folded Turn
   and counts in the Session popover's trigger. The parent's summary counts
   the tasks it delegated that still run (`running_delegated_tasks`, live

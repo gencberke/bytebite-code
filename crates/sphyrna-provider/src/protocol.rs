@@ -167,6 +167,8 @@ pub struct SubagentEvent {
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
     pub progress: Option<String>,
     #[serde(default)]
     pub result: Option<String>,

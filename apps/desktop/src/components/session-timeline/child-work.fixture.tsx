@@ -10,6 +10,7 @@ import { PanelTabs } from '@/components/side-panel/panel-tabs'
 import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { PanelFrame } from '@/fixtures/panel-frame'
 import { AssistantMessage } from './assistant-message'
 import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-work-panel'
 import { HistoryContent } from './history-content'
@@ -330,6 +331,40 @@ export const subagentsTabAllDone = defineFixture({
   )
 })
 
+/** CS11: the foreground and background children have both returned their own results. */
+export const subagentsTabReportedResults = defineFixture({
+  render: () => (
+    <PanelFrame width={480}>
+      <SubagentsPanel
+        entries={[
+          {
+            child: {
+              id: 'ping',
+              title: 'Ping',
+              state: 'completed',
+              elapsedLabel: '1s',
+              result: 'The reader stops at line 88.'
+            },
+            providerMark: claudeMark
+          },
+          {
+            child: {
+              id: 'pong',
+              title: 'Pong',
+              state: 'completed',
+              elapsedLabel: '2s',
+              result: 'Two pause tests are flaky.'
+            },
+            providerMark: claudeMark
+          }
+        ]}
+        onSelect={noop}
+        onBack={noop}
+      />
+    </PanelFrame>
+  )
+})
+
 /** Drilled into a subagent from the group: `←` returns to the `Active` / `Done` list. */
 export const severalChildren = defineFixture({
   render: () => <InteractiveGroupSplit initialSelectedId={severalLive[0]!.id} />
@@ -422,6 +457,7 @@ export const delegatedChild = defineFixture({
           child={childWork.delegatedReview}
           providerMark={delegatedMark}
           activity={<ToolRun run={reviewActivity} defaultExpanded />}
+          onBack={noop}
           onOpenSession={noop}
         />
       }
@@ -429,7 +465,7 @@ export const delegatedChild = defineFixture({
   )
 })
 
-/** Narrow column: a real narrow chat column, where the title keeps its room and progress drops. */
+/** Narrow column: a real narrow chat column, where status and progress stay below the title. */
 export const narrowColumn = defineFixture({
   render: () => (
     <div className="w-90 bg-chat-canvas px-4 py-6 text-chat-foreground">

@@ -1501,15 +1501,19 @@ async fn main() {
                         let parent_item=|value: Value| json!({"threadId":thread,"turnId":turn,"item":value});
                         if !thread_state.foreign_sent {
                             let spawn=json!({"id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":thread,
-                                "receiverThreadIds":["child-a","child-b"],"prompt":"Find where the reader stops.","model":"gpt-6-luna","reasoningEffort":null,
+                                "receiverThreadIds":["child-a","child-b"],"prompt":"Find where the reader stops.","model":"gpt-6-luna","reasoningEffort":"medium",
                                 "agentsStates":{"child-a":{"status":"pendingInit","message":null},"child-b":{"status":"pendingInit","message":null}}});
                             notify("item/started",parent_item(spawn.clone())).await;
-                            notify("item/completed",parent_item(spawn)).await;
                             for (child, path) in [("child-a","/root/ping"),("child-b","/root/pong_check")] {
-                                let activity=json!({"id":format!("started-{child}"),"type":"subAgentActivity","kind":"started","agentThreadId":child,"agentPath":path});
+                                let mut activity=json!({"id":format!("started-{child}"),"type":"subAgentActivity","kind":"started","agentThreadId":child,"agentPath":path});
+                                if child == "child-a" {
+                                    activity["model"] = json!("gpt-6-sol");
+                                    activity["reasoningEffort"] = json!("high");
+                                }
                                 notify("item/started",parent_item(activity.clone())).await;
                                 notify("item/completed",parent_item(activity)).await;
                             }
+                            notify("item/completed",parent_item(spawn)).await;
                             for (child, words) in [("child-a","A is reading."),("child-b","B is reading.")] {
                                 let child_turn=format!("turn-{child}");
                                 notify("turn/started",json!({"threadId":child,"turn":{"id":child_turn,"status":"inProgress","items":[]}})).await;

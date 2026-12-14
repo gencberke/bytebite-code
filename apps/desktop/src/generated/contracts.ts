@@ -504,7 +504,7 @@ childSessionId?: string,
  */
 providerInstance?: string, provider?: string, state: SubagentState, title: string, role?: string, brief?: string, model?: string,
 /**
- * The reasoning effort a delegated child runs with, when its model has one.
+ * The reasoning effort reported for this child or requested at its launch.
  */
 effort?: string, progress?: string, result?: string, failure?: string, totalTokens?: number,
 /**

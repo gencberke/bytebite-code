@@ -27,7 +27,14 @@ export class DelegationApp extends ClaudeApp {
     await writeFile(
       join(this.control, 'delegate.json'),
       // Manual, narrower than the parent's Accept edits: the scripted Write asks only there.
-      JSON.stringify({ brief, title, provider_instance: 'claude', model: 'haiku', permission_level: 'manual' })
+      JSON.stringify({
+        brief,
+        title,
+        provider_instance: 'claude',
+        model: 'haiku',
+        effort: this.id === 'delegation' ? 'high' : undefined,
+        permission_level: 'manual'
+      })
     )
     // The scripted Claude answers an interrupt at once, as the real CLI ends its Turn.
     await writeFile(join(this.control, 'terminal'), 'release\n')
@@ -244,6 +251,11 @@ export async function delegationStates(app, { shot }) {
   // Re-queried each time: the detail re-mounts when the child settles.
   const panel = () => browser.$('[data-slot="child-work-panel"]')
   await panel().waitForDisplayed()
+  const metadata = panel().$('dl')
+  await metadata.waitForDisplayed()
+  observed.childModelAndEffort = []
+  for (const field of await metadata.$$('dt, dd')) observed.childModelAndEffort.push(await field.getText())
+  assert.deepEqual(observed.childModelAndEffort, ['Model', 'haiku', 'Effort', 'High'])
   observed.scrollAfterLine = await historyScroll(app)
   await shot(app, 'delegation-child-approval', { extraRegions })
 
@@ -531,5 +543,11 @@ const pushPairs = ['reported', 'working', 'folded', 'opened'].map((state) => ({
   labels: pending
 }))
 export const delegationComparison = comparison(delegationPairs)
+delegationComparison.pairs.push({
+  id: 'delegation-model-effort',
+  design: [shotName(childWork, 'delegatedChild'), 'childDetailHeader'],
+  app: ['delegation-child-approval', 'childDetailHeader'],
+  labels: pending
+})
 export const delegationPushComparison = { fixtures: [[childWork, 'eventLinesReceivedC']], pairs: pushPairs }
 export const delegationArchiveComparison = comparison(archivePairs)

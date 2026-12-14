@@ -23,6 +23,7 @@ const SETTLED_CHILDREN: usize = 256;
 const TITLE_BYTES: usize = 200;
 const ROLE_BYTES: usize = 80;
 const MODEL_BYTES: usize = 120;
+const EFFORT_BYTES: usize = 80;
 const PROGRESS_BYTES: usize = 300;
 pub(super) const BRIEF_BYTES: usize = 8 * 1024;
 const RESULT_BYTES: usize = 16 * 1024;
@@ -285,6 +286,9 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
     }
     if let Some(model) = line(event.model, MODEL_BYTES) {
         subagent.model = Some(model);
+    }
+    if let Some(effort) = line(event.effort, EFFORT_BYTES) {
+        subagent.effort = Some(effort);
     }
     if let Some(progress) = line(event.progress, PROGRESS_BYTES) {
         subagent.progress = Some(progress);
