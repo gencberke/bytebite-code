@@ -47,10 +47,15 @@ for the next batch.
   reading position, long child lists, tool output and usage limits.
 - [Delivery recovery](plans/delivery-recovery.md) covers interrupted results,
   replay and confirmation.
-- Handoff note, 2026-12-13, from a session on a Windows machine: the
-  [Windows phase](plans/windows-phase.md) is drafted and not started (D-83).
-  Linear was unreachable there, so no milestone or package issue exists and
-  GEN-37 carries no note. Move this into Linear once access returns.
+- Handoff note, 2026-12-14, from a session on a Windows machine: the
+  [Windows phase](plans/windows-phase.md) is active (D-83) on the unpushed
+  branch `windows-phase-w0`, in the worktree `../sphyrna-w0` of that
+  machine. Its [progress](plans/windows-phase.md#progress) table is the
+  state; nothing on the branch has run on macOS. `main` holds none of it.
+  The main checkout on that machine still has CRLF files, because it was
+  checked out before `.gitattributes` existed. Linear was unreachable there,
+  so no milestone or package issue exists and GEN-37 carries no note. Move
+  this into Linear once access returns.
 
 Recheck `git worktree list`, `git status -sb` in each relevant checkout and
 branch ancestry. Match [checks](testing.md#command-routes) and

@@ -1,11 +1,16 @@
 # Windows phase
 
-Status: draft. Not started and not scheduled: the owner sets when it starts
-([D-83](../decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase)).
-Written 2026-12-13 from `main` `9d7bbbbb` on a Windows 11 machine. Everything
-under "proposed" is a recommendation, not a decision. No Linear milestone
-exists yet; [GEN-37](https://linear.app/gencberke/issue/GEN-37) covers only the
-runtime part.
+Status: active. The owner started the phase on 2026-12-14
+([D-83](../decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase))
+as unattended work on a Windows 11 machine, with leave to install the compiler
+and what the build needs. Work is on the branch `windows-phase-w0`, cut from
+`main` `4d74d7f9` and not pushed; [progress](#progress) says what it holds.
+Written 2026-12-13 from `main` `9d7bbbbb`. Everything under "proposed" is
+still a recommendation: starting the work accepted none of the
+[owner decisions](#owner-decisions) but the first. Linear was unreachable
+from that machine, so no milestone or package issue exists;
+[GEN-37](https://linear.app/gencberke/issue/GEN-37) covers only the runtime
+part. Completion owner: the lead session of the Windows phase.
 
 This is a phase plan, larger than a package plan: it holds the rules for
 maintaining several platforms, the slices, the probes and the owner decisions.
@@ -382,7 +387,7 @@ Cheap experiments that can change the plan. Run P1 to P4 before W2 is sized.
 | P2 | Does closing input end each provider cleanly, and what is lost when the job is terminated? | W2 stop mapping |
 | P3 | Is `codex app-server --stdio` the same protocol on Windows, and what do its sandbox modes ask for? | W3 |
 | P4 | Claude Code's `stream-json` on Windows: path forms in events, JSON arguments passed without `cmd.exe` | W3, seam 10 |
-| P5 | Can the Mac compile the engine crates for a Windows target? | The pre-commit check |
+| P5 | Can the Mac compile the engine crates for a Windows target? Measured the other way: a Windows machine type-checks the macOS target for crates without a C build (contracts, queue, provider, runtime, checkpoint, ACP, agent endpoint) and cannot for the engine, the adapters' tests or the host, which build SQLite. | The pre-commit check |
 | P6 | Hardened Git reads show phantom modifications in a CRLF checkout (measured). Which line-ending settings must they carry over, and do the engine's own reads agree? | W4, seam 9 |
 | P7 | One native case end to end through the embedded driver in WebView2 | W3 |
 | P8 | The window frame options, as pictures | Decision 3 |
@@ -446,15 +451,110 @@ On acceptance of the rules, and again at closeout:
 | New terms | [Glossary](../glossary.md) |
 | The milestone and one package issue per slice | Linear |
 
+## Progress
+
+State of the branch `windows-phase-w0` on 2026-12-14: W0 and W1 are committed
+(`ff0c4064` to `c8078d65`, ten commits, not pushed) and W2 is uncommitted in
+the worktree `../sphyrna-w0`. Nothing here was run on macOS: every change to
+shared code is unverified there, and the branch must pass
+`pnpm check --quick --all` on the Mac before it merges.
+
+| Slice | Item | State |
+| --- | --- | --- |
+| W0 | Prerequisites | Installed on the Windows machine and written in [platforms](../platforms.md#building-on-windows). |
+| W0 | Line endings | Done. A fresh checkout is LF; the format and documentation checks pass on it. A checkout made earlier keeps CRLF until it is checked out again. |
+| W0 | Scripts and the agent guard | Done. The guard runs under Git sh, PowerShell and `cmd`, and reads PowerShell commands. |
+| W0 | Icon and `windows_subsystem` | Done. |
+| W0 | The workspace compiles | Done: `cargo clippy --workspace --all-targets --all-features` passes on Windows. |
+| W0 | Seam check and platform table | Done: `pnpm check:platform-seams` and [platforms](../platforms.md). The check is not part of `pnpm check` until decision 10 is made. |
+| W0 | Windows runner job | Not started: it costs runner minutes (decision 8). |
+| W0 | Acceptance | Met in part. `pnpm check --quick --all` passes all 15 steps on Windows, with what it leaves out named below. The development app opened through `tauri dev`; `pnpm dev` and what the window states as unavailable were not looked at. macOS: not run. |
+| W1 | Local error log | Fixed: its lock failed on Windows, so no error was ever written there. |
+| W1 | Store lock | Done. The development app opened its store with it, and its test passes on Windows: one owner, a refused second owner and hard-link alias, reopen after close. |
+| W1 | Single instance | Written with `tauri-plugin-single-instance`. A second process ended and one remained; whether the first window came to the front was not checked. |
+| W1 | Private files | No change: app data lies under the user's profile. |
+| W2 | Owned provider processes, provider executable search | Written in `sphyrna-runtime` (seams 1 and 4), being compiled and tested; uncommitted. |
+
+What a Windows run leaves out is listed by reason in
+`scripts/platform-seam-list.mjs`: 58 Rust files hold tests for one platform
+family, most of them because they start a provider (W2, W3) or need pinned
+workspace access (W4).
+
+Compiling and tests ran at the lowest priority on one core, because the
+owner was using the machine. One test,
+`measured_send_and_stop_record_locks_commits_and_events`, failed once under
+that load and passed on every later run: its scripted runtime ends without
+a Turn end, and the engine's late "failed" commit can land between the two
+readings the test compares. It is unchanged.
+
+Windows differences found by the tests and not fixed:
+
+- The agent endpoint answers a refused request and closes while a large
+  body is still unread. Windows then resets the connection and the client
+  loses the 401. The fix is a bounded graceful close in the listener; its
+  test is gated on Windows with that reason (W3).
+- A running provider keeps its workspace folder open, so deleting the
+  folder fails on Windows (probe P10 answered for a plain child process;
+  W4, Session deletion).
+- Every Turn on Windows shows Turn Changes as "capture failed", because the
+  engine drops the reason the checkpoint store gives for not opening. It
+  should answer that the workspace is unsupported (W4).
+- Codex file links display workspace-relative paths with `\` on Windows
+  (`command_action.rs`); seam 10 wants `/`. Read from source, not run.
+
+Limits found while building:
+
+- Windows has no request to end a windowless process short of ending it. On
+  Windows "asked before ended" is therefore closed input and the bounded wait,
+  then the job ends; there is no second, gentler step as on macOS.
+- Linux: `cargo clippy --target x86_64-unknown-linux-gnu -p sphyrna-checkpoint`
+  fails on an unnecessary cast in `repository_identity.rs`. It predates this
+  branch and is untouched.
+
 ## Next step
 
-The owner answers decisions 1 and 2. Then the milestone and package issues are
-filed from the slices, and probes P1 to P4 run on the Windows machine.
+Compile and test the Windows owned process tree and executable search (W2),
+have them reviewed independently, and run probes P1 and P2 with Claude Code.
+Then the seams W2 still owes (process usage, connection owner, install
+detection, one constructor for helper processes) and W3. Codex is not
+installed on the Windows machine, so its half of P1 to P3 waits for an
+install. `pnpm dev` and a look at the window wait until the machine is free.
+
+The owner: decisions 2 and 8 to 11 below (9 decides whether this branch may
+be pushed, 11 covers the two dependencies already added: `windows-sys` in the
+engine and `tauri-plugin-single-instance` in the desktop host), and a run of
+the branch on the Mac.
 
 ## Implementation review
 
-- **State:** not applicable; nothing is implemented.
-- **Last review:** none. The findings come from one session's source reading,
-  two delegated read-only audits and the measurements above; no independent
-  review of this plan has run.
-- **Open findings:** not assessed.
+- **State:** review required for the guard fixes and for everything outside
+  the three reviewed parts; no blocking findings in the store lock and the
+  single-instance guard.
+- **Last review:** 2026-12-14, an independent strict-review subagent of the
+  Windows phase's lead session (Claude Code, Opus 5.5 at high effort),
+  read-only, against the dirty tree of `windows-phase-w0` on `ff0c4064`.
+  Scope: the agent guard on Windows, the store ownership lock, the
+  single-instance guard. It ran the guard's tests and about 75 hand-written
+  inputs through the real guard, and read the Tauri, single-instance plugin
+  and SQLite sources; it ran no Rust and nothing on macOS.
+  - Guard: four confirmed defects, all fixed afterwards with a test each that
+    fails without its fix: a Bash call on Windows passed unread when
+    `shell-quote` was not installed; `$out = git stash` hid the command;
+    `Pop-Location` was not followed; text written and a link's target were
+    taken for written paths. No regression of the macOS behavior was found.
+    The fixes are not reviewed.
+  - Store lock: sound. The locked byte lies beyond every byte SQLite locks
+    or stores, the handle is not inherited, and the lock covers the file, so
+    a hard-link alias conflicts.
+  - Single instance: sound. The second process ends while plugins load,
+    before the store opens; the development and the installed app have
+    separate identities.
+- **Open findings:** none filed, because Linear was unreachable. Recorded
+  here instead: (1) a release build has no console, and no code passes
+  `CREATE_NO_WINDOW` yet, so each Git or provider start would flash a console
+  window; seam 6 must land before a Windows release build is judged (W3
+  before the throwaway installer). (2) A second launch during the first
+  one's shutdown ends silently and shows nothing; accepted. (3) An elevated
+  and a normal copy do not see each other; the store lock still refuses the
+  second. (4) Outside the plan's rules a determined agent can evade the
+  guard, as on macOS; it is a seat belt.

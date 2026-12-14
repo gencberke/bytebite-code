@@ -24,7 +24,7 @@ link for who is working, what is next and what waits for acceptance.
 | [Delegated tasks and messages between Sessions](session-delegation.md) | Code map, slices, probes, design surfaces and the owner's answers for delegation and messages ([GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-301](https://linear.app/gencberke/issue/GEN-301)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 | [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
-| [Windows phase](windows-phase.md) | Draft, not started: Windows from the same codebase, the proposed rules for maintaining several platforms, slices W0 to W7, probes and owner decisions (D-83; [GEN-37](https://linear.app/gencberke/issue/GEN-37) covers the runtime part, no milestone filed yet). |
+| [Windows phase](windows-phase.md) | Active on the unpushed branch `windows-phase-w0`: Windows from the same codebase, the proposed rules for maintaining several platforms, slices W0 to W7 with their progress, probes and owner decisions (D-83; [GEN-37](https://linear.app/gencberke/issue/GEN-37) covers the runtime part, no milestone filed yet). |
 
 A plan may exist only on the implementing branch. Use the issue's checkout
 and check its source before treating a missing file as missing work. An

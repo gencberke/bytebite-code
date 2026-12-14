@@ -33,6 +33,7 @@ file, not every document in a category.
 | Each surface's pinned design revision and acceptance state | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
+| What works on which operating system; building on Windows | [Platforms](platforms.md) |
 | Technical plan for substantial work | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
 | Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
 | Findings from other projects | [References](reference/README.md) |
@@ -54,10 +55,11 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm check --quick` | Run the aggregate's 15 non-window checks, including the normal host compile. Omits the native app build and run, and the steps the uncommitted paths cannot affect; `pnpm check --quick --all` runs all 15. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
+| `pnpm check:platform-seams` | Reject Rust code that names an operating system outside the listed [platform seams](plans/windows-phase.md#platform-seams); `node scripts/platform-seams.mjs --list` prints every file that names one. Not part of `pnpm check` until the owner accepts the seam rule. |
 | `pnpm test:tooling` | Test spec structure, Rust boundary checks, engine test selection, aggregate outcomes, and native runner argument, fixture-pair and measurement tooling. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
-| `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. |
+| `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. On Windows see [platforms](platforms.md#building-on-windows) for the prerequisites and what the app cannot do yet. |
 | `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher and notices, and check it against the [original package contract](archive/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
