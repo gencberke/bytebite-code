@@ -25,6 +25,21 @@ assembled app. Measure long-history navigation separately from the large
 output return window. Continue to track newly authorized agent chains,
 future resets and large-output RSS independently.
 
+## Implementation review
+
+- **State:** no blocking findings in the December 14 provider update review.
+- **Last review:** independent Codex QA agent `limits`, December 14, on
+  `3aee1027` plus working tree
+  `44ec2fbc38fb7e24bd8003aa2742393b0e319faaab4dd7acc92c2b32d4451098`.
+  The review found incomplete checks across profiles and a stale target
+  while waiting for an installer. Follow-up covered the checks after the
+  lock, profile folder validation and cancellation of post-install
+  verification on Quit. The reviewer also inspected the earlier scripted
+  Stop and delegation evidence. Its own Usage changes were outside this
+  independent review.
+- **Open findings:** GEN-35 and GEN-225 still need repeatable performance
+  evidence. GEN-70 retains the owner decisions below. No release approval.
+
 ## Earlier review record
 
 - **State:** no blocking findings in the reviewed changes.
