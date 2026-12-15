@@ -8,6 +8,11 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Turn navigator ([GEN-327](https://linear.app/gencberke/issue/GEN-327)).**
+The owner approved `session-view/turn-navigator:interactive` at `abbd669d`
+on 2026-12-15. Use the compact hover and selected captures on the issue.
+This approval covers the fixture only.
+
 **Product name ([GEN-325](https://linear.app/gencberke/issue/GEN-325)).**
 The idle composer and its demo say “Message ByteBite Code”. Review the
 `app-shell/app-shell:settledSession` sample alongside a completed native Turn.

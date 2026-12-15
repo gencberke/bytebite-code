@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { motionReduced } from '@/lib/motion-preference'
 import { HistoryContent } from '@/components/session-timeline/history-content'
+import { TurnNavigator, type TurnNavigatorView } from './turn-navigator'
 import { JumpToLatest } from './jump-to-latest'
 import { HistoryEdge, type HistoryEdgeView } from './history-edge'
 import { HistoryLayout, historyEntryBounds, traceHistoryLayout } from './history-layout'
@@ -24,9 +25,15 @@ export type TaskNavigation = {
   itemId: string
   finish(disclosure?: HTMLButtonElement): void
 }
+export type TurnDestination = {
+  position: number
+  turnId?: string
+  finish(row?: HTMLElement): void
+}
 type HistoryNavigation = HistoryEdgeView & {
-  task?: TaskNavigation
-  taskReady?: boolean
+  task?: TaskNavigation | TurnDestination
+  readyTurnId?: string
+  navigator?: TurnNavigatorView & { cancel(): void; failed: boolean }
   hasNewer?: boolean
   newerLoading?: boolean
   newerError?: string
@@ -81,6 +88,11 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const lastViewport = useRef<HistoryViewport | undefined>(undefined)
   const latestHistory = useRef(history)
   latestHistory.current = history
+  // Several short Turns can share one clamped scroll position. Keep the chosen
+  // mark until the reader moves or its Turn leaves the viewport.
+  const chosen = useRef<string | undefined>(undefined)
+  const [reading, setReading] = useState<string>()
+  const navigator = history?.navigator
   const [awayFromEnd, setAwayFromEnd] = useState(false)
   const [dockClearsFade, setDockClearsFade] = useState(false)
   // Nested collections look at their own edges again whenever the layout settles.
@@ -193,16 +205,23 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     const viewport = element.getBoundingClientRect()
     const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]')
     const visibleIds: string[] = []
+    let readingId: string | undefined
     // Turns are stacked in document order. When following the end, the upper edge
     // is often inside the newest Turn; no earlier Turn can then be visible.
     for (let index = turns.length - 1; index >= 0; index--) {
       const row = turns[index]!
       const box = row.getBoundingClientRect()
-      if (box.bottom > viewport.top && box.top < viewport.bottom) visibleIds.push(row.dataset.turnId!)
+      if (box.bottom > viewport.top && box.top < viewport.bottom) {
+        visibleIds.push(row.dataset.turnId!)
+        if (!readingId && box.top <= viewport.top + viewport.height / 4) readingId = row.dataset.turnId
+      }
       if (box.height > 0 && box.top <= viewport.top) break
     }
     visibleIds.reverse()
     const follows = following.current || !!jump.current
+    if (follows || (chosen.current && !visibleIds.includes(chosen.current))) chosen.current = undefined
+    if (latestHistory.current?.navigator)
+      setReading(follows ? undefined : (chosen.current ?? readingId ?? visibleIds[0]))
     const saved = !follows && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
     const next: HistoryViewport = {
       visibleIds,
@@ -270,6 +289,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       })
       // Anchor restoration already records its offset, independently of follow.
       if (!upward && !downward) return
+      chosen.current = undefined
       const held = insertion.current
       if (held) {
         held.offset += previousTop.current - top
@@ -317,10 +337,12 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   )
   /** Jump to latest: read the latest Turns when they are not loaded, then follow the end. */
   const jumpToLatest = useCallback(() => {
+    latestHistory.current?.navigator?.cancel()
     insertion.current = undefined
     const follow = (smooth: boolean) => {
       following.current = true
       anchor.current = undefined
+      setReading(undefined)
       setAwayFromEnd(false)
       const element = scroller.current
       if (element) scrollToEnd(element, scrollGeometry(element), smooth)
@@ -344,6 +366,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   useEffect(() => {
     if (latestRequest === handledRequest.current) return
     handledRequest.current = latestRequest
+    if (latestHistory.current?.task && 'position' in latestHistory.current.task)
+      latestHistory.current.navigator?.cancel()
     if (!following.current || awayFromEnd || latestHistory.current?.hasNewer) jumpToLatest()
   }, [latestRequest, awayFromEnd, jumpToLatest])
   const settleLayout = useCallback(() => {
@@ -408,19 +432,33 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     const task = history?.task
     if (!element || !task) return
     insertion.current = undefined
-    if (!history.taskReady) return
-    const row = element.querySelector<HTMLElement>(`[data-background-task-id="${CSS.escape(task.id)}"]`)
+    if (!history.readyTurnId) return
+    const row =
+      'itemId' in task
+        ? element.querySelector<HTMLElement>(`[data-background-task-id="${CSS.escape(task.id)}"]`)
+        : element.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(history.readyTurnId)}"]`)
     const disclosure = row?.querySelector<HTMLButtonElement>('button[aria-expanded]')
-    if (row && disclosure) {
+    if (row && (!('itemId' in task) || disclosure)) {
       // One instant move gives the target ownership of the viewport before another streamed row arrives.
       following.current = false
-      row.scrollIntoView({ block: 'center', behavior: 'instant' })
+      chosen.current = 'position' in task ? history.readyTurnId : undefined
+      jump.current = undefined
+      if ('itemId' in task) row.scrollIntoView({ block: 'center', behavior: 'instant' })
+      else {
+        const inset = parseFloat(getComputedStyle(element).paddingTop) || 0
+        element.scrollTop += row.getBoundingClientRect().top - element.getBoundingClientRect().top - inset
+      }
       previousTop.current = automaticTop.current = element.scrollTop
-      rememberAnchor()
-      setAwayFromEnd(scrollGeometry(element).maximum - element.scrollTop > FOLLOW_THRESHOLD)
+      const distance = scrollGeometry(element).maximum - element.scrollTop
+      if ('position' in task && task.position === history.navigator?.last && distance <= 1) {
+        following.current = true
+        anchor.current = undefined
+      } else rememberAnchor()
+      setAwayFromEnd(distance > FOLLOW_THRESHOLD)
     }
-    task.finish(disclosure ?? undefined)
-  }, [history?.task, history?.taskReady, rememberAnchor])
+    if ('itemId' in task) task.finish(disclosure ?? undefined)
+    else task.finish(row ?? undefined)
+  }, [history?.task, history?.readyTurnId, rememberAnchor])
   useLayoutEffect(() => {
     settleLayout()
     reportViewport()
@@ -463,12 +501,24 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   }, [settleLayout, reportViewport, loadOlderInView])
   return (
     <HistoryLayout.Provider value={layout}>
-      <div data-slot="session-view" className="relative flex min-h-0 flex-1 flex-col text-chat-foreground">
+      <div data-slot="session-view" className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground">
+        {navigator && (
+          <TurnNavigator
+            view={navigator}
+            current={navigator.entries.find((turn) => turn.id === reading)?.position ?? navigator.last}
+          />
+        )}
+        {navigator?.failed && (
+          <div role="alert" className="absolute left-14 top-1/2 z-10 surface-floating p-3 text-row">
+            Could not open this turn. Select it to retry.
+          </div>
+        )}
         <div
           ref={scroller}
           data-slot="history-scroll"
           onScroll={onScroll}
           onWheel={(event) => {
+            if (history?.task && 'position' in history.task) navigator?.cancel()
             if (jump.current) {
               jump.current = undefined
               reportViewport()
@@ -490,7 +540,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
             )
               history?.onLoadNewer?.()
           }}
-          className={`scrollbar-stable${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
+          className={`${navigator ? '@max-[54rem]:pl-14' : ''} scrollbar-stable${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}

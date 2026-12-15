@@ -2,8 +2,23 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import { historyEdges, historyWindowIds } from '@/app/history-window'
-import type { HistoryWindow } from '@/generated/contracts'
-import type { HistoryViewport, TaskNavigation } from '@/components/session-view/session-view'
+import type { HistoryWindow, TurnOverview } from '@/generated/contracts'
+import type { HistoryViewport, TaskNavigation, TurnDestination } from '@/components/session-view/session-view'
+import type { TurnPreview } from '@/components/session-view/turn-navigator'
+import { turnPreviewText } from '@/components/session-view/turn-navigator-wording'
+
+function previewOf(turn: TurnOverview): TurnPreview {
+  return {
+    id: turn.id,
+    position: turn.position,
+    ...turnPreviewText(
+      turn.userMessage?.childRequest?.taskTitle || turn.userMessage?.text.preview || turn.openingNotice?.text.preview,
+      turn.finalAssistantMessage?.text.preview || turn.error?.preview,
+      turn.status,
+      !!turn.userMessage?.attachments?.length
+    )
+  }
+}
 
 const noSubscribe = () => () => {}
 const zero = () => 0
@@ -11,10 +26,45 @@ const zero = () => 0
 export function useSessionPaging(
   history: SessionHistoryState | undefined,
   controller: Pick<SessionController, 'setHistoryAnchor'>,
-  task?: TaskNavigation
+  inspector?: TaskNavigation
 ) {
   const revision = useSyncExternalStore(history?.turns.subscribe ?? noSubscribe, history?.turns.version ?? zero)
-  const [ready, setReady] = useState<TaskNavigation>()
+  const [destination, setDestination] = useState<TurnDestination & { owner: SessionHistoryState }>()
+  const task = inspector ?? (destination?.owner === history ? destination : undefined)
+  const [ready, setReady] = useState<{ target: TaskNavigation | TurnDestination; turnId: string }>()
+  const [navigationFailed, setNavigationFailed] = useState(false)
+  const read = useCallback(
+    async (position: number, signal: AbortSignal) => {
+      const turn = await history?.turnAt(position, signal)
+      return turn && previewOf(turn)
+    },
+    [history]
+  )
+  const cancel = useCallback(() => {
+    setNavigationFailed(false)
+    setDestination(undefined)
+  }, [])
+  const jump = useCallback(
+    (position: number, turnId?: string) => {
+      if (!history || inspector) return
+      setNavigationFailed(false)
+      setDestination({
+        owner: history,
+        position,
+        turnId,
+        finish(row) {
+          setNavigationFailed(!row)
+          setDestination(undefined)
+        }
+      })
+    },
+    [history, inspector]
+  )
+  useEffect(() => {
+    cancel()
+    setReady(undefined)
+  }, [history, inspector, cancel])
+  const latest = history?.control.read()?.latestTurn
   const current = useRef(history)
   current.current = history
   const running = useRef<{ view: SessionHistoryState; window: HistoryWindow; settled: Promise<void> } | undefined>(
@@ -33,7 +83,13 @@ export function useSessionPaging(
   const [failure, setFailure] = useState<{ kind: 'before' | 'after' | 'latest'; message: string }>()
   const load = useCallback(
     async (window: HistoryWindow, replace = false) => {
-      if (task || !history || history.refreshing() || running.current?.view === history) return
+      if (
+        (task && (!replace || 'itemId' in task)) ||
+        !history ||
+        history.refreshing() ||
+        running.current?.view === history
+      )
+        return
       if (latestIntent.current?.view === history && !replace) return
       const kind = window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'latest'
       let finish!: () => void
@@ -116,18 +172,22 @@ export function useSessionPaging(
       // A latest read may replace resident pages. Let it finish before fetching this window.
       await (latestIntent.current?.done ?? running.current?.settled)
       if (navigation.signal.aborted) return
-      if (!history.turns.entry(task.turnId)) {
-        const installed = await history.turns.replaceAround(task.turnId, navigation.signal)
+      const turnId =
+        task.turnId ?? ('position' in task ? (await history.turnAt(task.position, navigation.signal))?.id : undefined)
+      if (navigation.signal.aborted) return
+      if (!turnId) return task.finish()
+      if (!history.turns.entry(turnId)) {
+        const installed = await history.turns.replaceAround(turnId, navigation.signal)
         if (installed) history.retainTurns(history.turns.entries().map((turn) => turn.id))
       }
       if (navigation.signal.aborted) return
-      const turn = history.turns.entry(task.turnId)
+      const turn = history.turns.entry(turnId)
       if (!turn) return task.finish()
-      if (turn.status === 'working' || turn.status === 'stopping') {
+      if ('itemId' in task && (turn.status === 'working' || turn.status === 'stopping')) {
         const items = history.items(turn.id, 'all')
         if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, navigation.signal)
       }
-      if (!navigation.signal.aborted) setReady(task)
+      if (!navigation.signal.aborted) setReady({ target: task, turnId })
     }
     void locate().catch(() => {
       if (!navigation.signal.aborted) task.finish()
@@ -177,7 +237,18 @@ export function useSessionPaging(
   return history
     ? {
         task,
-        taskReady: !!task && ready === task,
+        readyTurnId: task && ready?.target === task ? ready.turnId : undefined,
+        navigator:
+          latest && history.turns.entries().length
+            ? {
+                last: latest.position,
+                entries: history.turns.entries().map(previewOf),
+                read,
+                jump,
+                cancel,
+                failed: navigationFailed
+              }
+            : undefined,
         firstVisiblePosition: history.turns.entries()[0]?.position ?? 0,
         hasOlder: !!first?.hasOlder,
         hasNewer: !!hasNewer,

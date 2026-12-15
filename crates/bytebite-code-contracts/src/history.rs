@@ -17,6 +17,7 @@ pub enum HistoryWindow {
     Before { cursor: String },
     After { cursor: String },
     Around { anchor_id: String },
+    AtTurn { position: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

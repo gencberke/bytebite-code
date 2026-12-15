@@ -38,6 +38,19 @@ The [paged-history contract](paged-history-contract.md) defines the wire and
 ownership boundaries. The [historical paging brief](../archive/paged-history-brief.md)
 records the original implementation plan.
 
+## Turn navigation
+
+The [Turn navigator](../design/surfaces.md#conversation-and-requests) shows up
+to nine consecutive Turns around the reading position. Every Turn has a mark,
+including provider-started work. Use the latest Turn's zero-based position to
+size the range. Preview only the requested Turn when it is outside the loaded
+window. A preview must leave the timeline and reading position untouched.
+
+Selecting a mark reads around its Turn ID if necessary, stops following and
+brings the opening message into view. A newer selection supersedes a pending
+jump. A failed lookup leaves the current page in place and can be retried.
+Jump to latest resumes following. No navigation action sends provider input.
+
 ## Entities
 
 | Entity | Responsibility |

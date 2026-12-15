@@ -142,6 +142,19 @@ fn indexed_pages_and_unicode_chunks_reach_history_without_writes() {
         vec!["turn-2", "turn-3", "turn-4"]
     );
     assert!(latest.has_older && !latest.has_newer);
+    let preview = store
+        .read_turns(&session, 1, HistoryWindow::AtTurn { position: 1 })
+        .unwrap();
+    assert_eq!(preview.entries.len(), 1);
+    assert_eq!(preview.entries[0].id, "turn-1");
+    assert!(preview.has_older && preview.has_newer);
+    assert!(
+        store
+            .read_turns(&session, 1, HistoryWindow::AtTurn { position: 5 })
+            .unwrap()
+            .entries
+            .is_empty()
+    );
     assert_eq!(
         latest.entries[2]
             .final_assistant_message

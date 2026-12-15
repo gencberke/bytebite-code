@@ -660,6 +660,18 @@ impl HistoryStore {
                 false,
                 if collection.name == "turns" { 1 } else { 100 },
             ),
+            // The navigator resolves one immutable Turn position without loading intervening pages.
+            HistoryWindow::AtTurn { position } if collection.name == "turns" => {
+                ("=", position, false, 1)
+            }
+            HistoryWindow::AtTurn { .. } => {
+                return Err(Self::read_error(
+                    session,
+                    collection.parent_id,
+                    HistoryReadErrorCode::InvalidCursor,
+                    "Turn positions only address Session history",
+                ));
+            }
             HistoryWindow::Around { anchor_id } => {
                 let anchor = self.anchor(session, &collection, &anchor_id)?;
                 let start = if collection.name == "turns" {

@@ -209,6 +209,47 @@ export async function pagingSmoke(app) {
   )
   await captureThemes(app, 'latest-three')
 
+  const marks = '[data-slot="turn-navigator"] button'
+  assert.equal((await app.browser.$$(marks)).length, prompts.length)
+  const first = app.browser.$(marks)
+  await first.moveTo()
+  await until(async () => {
+    const text = await app.browser
+      .$('[data-slot="tooltip-content"]')
+      .getText()
+      .catch(() => '')
+    return text.includes(prompts[0]) && text.includes('Codex peer finished.')
+  }, 'preview the unloaded first Turn and its reply')
+  assert.equal((await turns(app)).length, 3, 'preview leaves the history window alone')
+  await app.appearance('turn-preview')
+  await first.click()
+  await until(
+    () =>
+      app.browser.execute((prompt) => {
+        const scroll = document.querySelector('[data-slot="history-scroll"]')
+        const first = scroll.querySelector('[data-turn-id]')
+        const mark = document.querySelector('[data-slot="turn-navigator"] button')
+        const top = first?.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+        return (
+          first?.textContent.includes(prompt) &&
+          top >= 0 &&
+          top < 48 &&
+          mark?.getAttribute('aria-current') === 'location'
+        )
+      }, prompts[0]),
+    'jump to the first Turn from outside the resident window'
+  )
+  await app.appearance('turn-selected')
+  await app.browser.$('button=Jump to latest').click()
+  await until(
+    async () =>
+      (await app.browser.$(marks + '[aria-current="location"]').getAttribute('aria-label')).includes(prompts[3]),
+    'follow the latest Turn again'
+  )
+  app.result.assertions.push('An unloaded Turn previews without mounting, opens at its prompt and returns to latest')
+  await app.newSession()
+  await selectSaved(app, id)
+
   // Observe real input delivery and geometry without changing the scroll position or app state.
   await app.browser.execute(() => {
     const scroller = document.querySelector('[data-slot="history-scroll"]')

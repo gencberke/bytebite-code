@@ -39,7 +39,7 @@ definitions; implementation generates their TypeScript from Rust.
 | `epoch` | Opaque engine-run identity, also returned by `connect`. Different epochs never share read results, cursors or sequence fences. |
 | `sequence` | Existing exactly representable unsigned 32-bit global event sequence. A read fence, not a history position or a new durable event log. |
 | `HistoryCursor` | Opaque string, at most 4 KiB. Encodes a version, epoch, Session, collection/parent and exclusive stable ordering boundary. Validated by the engine; not parsed or manufactured by the UI. |
-| `HistoryWindow` | One of `first`, `latest`, `before {cursor}`, `after {cursor}`, `around {anchorId}`. No numeric page number, OFFSET or client-selected unbounded limit. |
+| `HistoryWindow` | One of `first`, `latest`, `before {cursor}`, `after {cursor}`, `around {anchorId}`, or `atTurn {position}` for Session history only. No numeric page number, OFFSET or client-selected unbounded limit. |
 | `HistoryPage<T>` | `{epoch, sequence, sessionId, parentId, collectionRevision, entries, beforeCursor, afterCursor, hasOlder, hasNewer}`. `parentId` is null for Turn pages and identifies the Turn/Item for nested pages. `collectionRevision` is null for append-ordered Turn/Item/Request collections and identifies a file-list revision. Entries are ascending in canonical order. |
 | Page edges | Both boundary cursors are present for a nonempty page, including a current end page. `hasOlder`/`hasNewer` describe existence at `sequence`; a later live insertion can change it. An empty valid collection has null cursors and both flags false. |
 | `HistoryTextValue` | `{preview, complete, byteLength, textRef}`. `preview` is a raw UTF-8 prefix, not formatted UI copy. If complete, it is the entire value and no fetch is needed. `textRef` is always present, including empty/inline values, so later fragments have an identity and base revision. Empty is distinct from incomplete. |
@@ -69,6 +69,10 @@ write no command receipt or selection/read marker.
 | `read_question_selections` | `sessionId`, `requestId`, `questionId`, `window` | `HistoryPage<HistoryQuestionSelection>` |
 | `read_item_changes` | `sessionId`, `itemId`, `window` | `HistoryPage<HistoryFileChange>` |
 | `read_history_text` | `sessionId`, `textRef`, `window` | `HistoryTextChunk` |
+
+The navigator's `atTurn` reads at most one Turn overview at an exact immutable
+position in the selected Session. An absent position returns an empty page.
+This lookup neither advances the reader's cursors nor loads message bodies.
 
 The selected Session initially uses `latest`. Expanding settled work starts at
 `first`; live work can follow `latest`. Requests, notices and changed-file lists

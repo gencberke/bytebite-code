@@ -332,6 +332,10 @@ export function historyPage<T extends { id: string; position: number }>(
     const cursor = Number(window.cursor)
     start = sorted.filter((entry) => entry.position <= cursor).length
     end = Math.min(count, start + size)
+  } else if (window.kind === 'atTurn') {
+    start = sorted.findIndex((entry) => entry.position === window.position)
+    if (start < 0) start = count
+    end = Math.min(count, start + 1)
   } else if (window.kind === 'around') {
     const index = sorted.findIndex((entry) => entry.id === window.anchorId)
     if (index < 0) throw readError('entityNotFound', 'History entry not found', header.sessionId, window.anchorId)

@@ -564,7 +564,12 @@ export class HistoryPageState<T extends Row> {
           page.parentId !== this.parentId
         )
           throw new Error('History page response has a different identity')
-        const maximum = this.parentId === null ? (window.kind === 'before' || window.kind === 'after' ? 1 : 3) : 100
+        const maximum =
+          this.parentId === null
+            ? window.kind === 'before' || window.kind === 'after' || window.kind === 'atTurn'
+              ? 1
+              : 3
+            : 100
         if (page.entries.length > maximum || historyEncodedBytes(page) > 256 * 1024)
           throw new Error('History page exceeds its wire budget')
         if (!Number.isInteger(page.sequence) || page.sequence < 0 || page.sequence > 0xffffffff)
