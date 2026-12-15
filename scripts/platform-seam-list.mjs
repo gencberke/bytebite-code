@@ -7,7 +7,11 @@
 export const SEAMS = [
   {
     seam: 'Owned process tree',
-    files: ['crates/sphyrna-runtime/src/lib.rs', 'crates/sphyrna-runtime/src/windows.rs']
+    files: [
+      'crates/sphyrna-runtime/src/lib.rs',
+      'crates/sphyrna-runtime/src/sign_in.rs',
+      'crates/sphyrna-runtime/src/windows.rs'
+    ]
   },
   { seam: 'Process usage', files: ['crates/sphyrna-runtime/src/process_usage.rs'] },
   { seam: 'Connection owner', files: ['crates/sphyrna-runtime/src/connection_owner.rs'] },
@@ -107,11 +111,13 @@ export const CONFINED_LATER = [
 export const TESTS_OF_ONE_PLATFORM = [
   {
     reason:
-      'the Windows twins of sphyrna-runtime’s macOS tests on real processes: Job Object ownership, launch gate, cleanup and reaping; which process holds a connection; process usage (W2)',
+      'the Windows twins of sphyrna-runtime’s macOS tests on real processes: Job Object ownership, launch gate, cleanup and reaping; which process holds a connection; process usage; sign-in with its two streams joined; npm detection and update through node.exe (W2)',
     files: [
       'crates/sphyrna-runtime/tests/windows_connection_owner.rs',
       'crates/sphyrna-runtime/tests/windows_owned_processes.rs',
-      'crates/sphyrna-runtime/tests/windows_process_usage.rs'
+      'crates/sphyrna-runtime/tests/windows_process_usage.rs',
+      'crates/sphyrna-runtime/tests/windows_provider_installation.rs',
+      'crates/sphyrna-runtime/tests/windows_sign_in.rs'
     ]
   },
   {

@@ -1,6 +1,6 @@
 //! A child for the Windows tests of the runtime's platform seams (owned
-//! processes, connection owner, process usage): each mode behaves as one kind
-//! of provider process does. Never packaged.
+//! processes, connection owner, process usage, sign-in): each mode behaves as
+//! one kind of provider process does. Never packaged.
 //! It starts no window: its own grandchild shares its console.
 use sphyrna_provider::RuntimeRegistry;
 use std::{
@@ -12,6 +12,11 @@ use std::{
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let argument = |index: usize| arguments.get(index).map_or("", String::as_str);
+    // Copied in as `node.exe` and given npm's entry script first, it answers
+    // as npm does to what the installation detection asks.
+    if argument(0).ends_with("npm-cli.js") {
+        return npm(&arguments[1..]);
+    }
     match argument(0) {
         // Write the marker (when given) as the first thing it does, then
         // answer each input line until the input ends.
@@ -92,6 +97,28 @@ fn main() {
                 value = std::hint::black_box(value.wrapping_mul(31).wrapping_add(7));
             }
         }
+        // Like a sign-in printing on both streams with Windows line ends: the
+        // named variable on stdout, the working folder on stderr, then an
+        // unterminated last line, and exit 0.
+        "streams" => {
+            write(&format!(
+                "out {}\r\n",
+                std::env::var(argument(1)).unwrap_or_default()
+            ));
+            let mut error = io::stderr().lock();
+            write!(
+                error,
+                "err {}\r\n",
+                std::env::current_dir().unwrap().display()
+            )
+            .unwrap();
+            error.flush().unwrap();
+            write("done");
+        }
+        // Like a sign-in that opened a browser and waits for it whatever
+        // happens to its input: start a grandchild that never ends, name both,
+        // print an address on stderr, and wait.
+        "browser" => browser(),
         mode => {
             eprintln!("unknown fixture mode {mode:?}");
             std::process::exit(64);
@@ -163,6 +190,47 @@ fn tree() {
         .unwrap();
     say(&format!("grandchild {}", grandchild.id()));
     drain_input();
+}
+
+// The grandchild is left running on purpose: only the job can end it.
+#[allow(clippy::zombie_processes)]
+fn browser() -> ! {
+    let grandchild = Command::new(std::env::current_exe().unwrap())
+        .arg("park")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    say(&format!("root {}", std::process::id()));
+    say(&format!("grandchild {}", grandchild.id()));
+    eprint!("visit: https://example.test/sign-in\r\n");
+    park()
+}
+
+/// npm's answers: `root -g --prefix <prefix>` names the prefix's
+/// `node_modules`, `view` a release, and `install` records its arguments in
+/// `install-arguments` beside this executable and reports success.
+fn npm(arguments: &[String]) {
+    match arguments.first().map(String::as_str) {
+        Some("root") => {
+            let prefix = arguments
+                .iter()
+                .skip_while(|argument| *argument != "--prefix")
+                .nth(1)
+                .expect("a prefix");
+            say(&format!("{prefix}\\node_modules"));
+        }
+        Some("view") => say("\"9.9.9\""),
+        Some("install") => {
+            let record = std::env::current_exe()
+                .unwrap()
+                .with_file_name("install-arguments");
+            std::fs::write(record, serde_json::to_string(arguments).unwrap()).unwrap();
+            say("added 1 package");
+        }
+        _ => std::process::exit(2),
+    }
 }
 
 /// Prints each record it is given, so the test can reap it.

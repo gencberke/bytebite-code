@@ -166,6 +166,8 @@ struct Token {
 enum JobMode {
     Protocol,
     Probe,
+    /// A probe whose stderr is its stdout pipe, so both read as one stream.
+    JoinedProbe,
     Request,
     Installer,
 }
@@ -348,6 +350,30 @@ impl Job {
         )
         .await
     }
+    /// Like `spawn_probe`, with the child's stderr written into the same pipe
+    /// as its stdout, in the order it writes them. This takes the place of the
+    /// `exec "$0" "$@" 2>&1` shell line macOS uses, since no shell is started
+    /// here.
+    pub(crate) async fn spawn_joined_probe(
+        executable: &Path,
+        workspace: &Path,
+        arguments: &[&str],
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        home_environment: Option<(&str, &Path)>,
+        policy: ProcessPolicy,
+    ) -> Result<(Self, Input, Output), String> {
+        Self::spawn_mode(
+            executable,
+            workspace,
+            arguments,
+            registry,
+            home_environment,
+            &[],
+            JobMode::JoinedProbe,
+            policy,
+        )
+        .await
+    }
     /// Run a bounded request with prompt input and retain the child's exit status.
     pub async fn spawn_request(
         executable: &Path,
@@ -430,11 +456,16 @@ impl Job {
             Some(pipe) => (Some(pipe.server), pipe.client),
             None => (None, null_device(false).map_err(transport)?),
         };
+        let (output_server, child_output) = (output.server, output.client);
         let (stderr_server, child_error) = match stderr {
             Some(pipe) => (Some(pipe.server), pipe.client),
+            // A second handle to the same pipe end: the child inherits each
+            // handle once, and both of its streams write into one pipe.
+            None if matches!(mode, JobMode::JoinedProbe) => {
+                (None, child_output.try_clone().map_err(transport)?)
+            }
             None => (None, null_device(true).map_err(transport)?),
         };
-        let (output_server, child_output) = (output.server, output.client);
         let name = job_name();
         let job_handle = create_job(&name)?;
         let launch = create_suspended(
@@ -466,7 +497,7 @@ impl Job {
             // asks it nothing: it is ended at once instead (GEN-298).
             exit_grace: policy.exit_grace.map(|grace| match mode {
                 JobMode::Protocol | JobMode::Request => grace,
-                JobMode::Probe | JobMode::Installer => ExitGrace {
+                JobMode::Probe | JobMode::JoinedProbe | JobMode::Installer => ExitGrace {
                     after_input_closed: Duration::ZERO,
                     ..grace
                 },

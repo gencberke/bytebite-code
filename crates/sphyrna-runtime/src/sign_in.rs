@@ -7,7 +7,9 @@ use tokio::{io::AsyncReadExt, sync::oneshot, time::timeout};
 pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const LINE_LIMIT: usize = 4 * 1024;
 /// The shell joins the CLI's stderr to its stdout: Codex prints its sign-in address on stderr,
-/// Claude Code on stdout, and an owned probe job reads only stdout.
+/// Claude Code on stdout, and an owned probe job reads only stdout. Windows starts no shell; its
+/// job joins the two streams itself.
+#[cfg(not(windows))]
 const JOIN_STREAMS: &str = "exec \"$0\" \"$@\" 2>&1";
 
 /// Run a provider's sign-in command as an owned job in its configuration directory and wait
@@ -25,15 +27,21 @@ pub async fn sign_in(
     cancel: oneshot::Receiver<()>,
     mut on_line: impl FnMut(&str) + Send,
 ) -> Result<(), String> {
+    #[cfg(not(windows))]
     let executable = executable
         .to_str()
         .ok_or("The provider executable path is not valid text")?;
+    #[cfg(not(windows))]
     let mut shell = vec!["-c", JOIN_STREAMS, executable];
+    #[cfg(not(windows))]
     shell.extend_from_slice(arguments);
+    // On Windows the provider's configuration directory is the working folder of a live
+    // process for the whole sign-in, so it cannot be renamed or removed meanwhile.
     let directory = home_environment
         .map(|(_, home)| home.to_path_buf())
         .unwrap_or_else(std::env::temp_dir);
-    let (mut job, input, mut output) = Job::spawn_probe(
+    #[cfg(not(windows))]
+    let started = Job::spawn_probe(
         Path::new("/bin/sh"),
         &directory,
         &shell,
@@ -41,8 +49,19 @@ pub async fn sign_in(
         home_environment,
         policy,
     )
-    .await
-    .map_err(|error| format!("Could not start the sign-in: {error}"))?;
+    .await;
+    #[cfg(windows)]
+    let started = Job::spawn_joined_probe(
+        executable,
+        &directory,
+        arguments,
+        registry,
+        home_environment,
+        policy,
+    )
+    .await;
+    let (mut job, input, mut output) =
+        started.map_err(|error| format!("Could not start the sign-in: {error}"))?;
     // Closed input: a CLI that falls back to asking for a pasted code keeps waiting for the
     // browser instead (Claude Code), and the user can cancel.
     drop(input);

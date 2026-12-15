@@ -65,6 +65,34 @@ impl Command {
     }
 }
 
+/// A package manager as an owned process starts it: its executable, and the
+/// arguments that come before the manager's own (on Windows, npm's entry
+/// script for `node.exe`).
+#[derive(Clone)]
+struct Tool {
+    executable: PathBuf,
+    leading: Vec<String>,
+}
+
+impl Tool {
+    fn direct(executable: PathBuf) -> Self {
+        Self {
+            executable,
+            leading: Vec::new(),
+        }
+    }
+
+    fn command(&self, arguments: impl IntoIterator<Item = impl Into<String>>) -> Command {
+        Command::new(
+            self.executable.clone(),
+            self.leading
+                .iter()
+                .cloned()
+                .chain(arguments.into_iter().map(Into::into)),
+        )
+    }
+}
+
 enum Latest {
     Brew {
         command: Command,
@@ -376,7 +404,28 @@ fn writable(path: &Path) -> bool {
     {
         path.is_dir() && effective_access(path, libc::W_OK | libc::X_OK)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // A folder's read-only attribute says nothing about who may write in
+        // it, so a file is created there and deleted as its handle closes.
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let name = format!(
+            ".sphyrna-write-check-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos())
+        );
+        path.is_dir()
+            && std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+                .open(path.join(name))
+                .is_ok()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         path.metadata()
             .is_ok_and(|entry| entry.is_dir() && !entry.permissions().readonly())
@@ -553,25 +602,24 @@ async fn package(
     })?;
     let parent = modules.parent()?;
     let location = modules.to_string_lossy();
+    // The locations below are matched as `/`-separated text.
+    #[cfg(windows)]
+    let location = location.replace('\\', "/");
     let target = format!("{package}@latest");
     if location.contains("/.bun/install/global/") {
         return Some(Installation::manual(format!("bun install -g {target}")));
     }
     if location.contains("/pnpm/global/") || location.contains("/.local/share/pnpm/global/") {
         let display = format!("pnpm add -g {target}");
-        let Some(tool) = find_tool(bins, "pnpm") else {
+        let Some(tool) = package_tool(bins, "pnpm") else {
             return Some(Installation::manual(display));
         };
-        let root = probe(
-            &Command::new(tool.clone(), ["root", "-g"]),
-            registry.clone(),
-        )
-        .await?;
+        let root = probe(&tool.command(["root", "-g"]), registry.clone()).await?;
         let root = std::str::from_utf8(&root).ok()?.trim();
         if Path::new(root).canonicalize().ok().as_deref() != Some(modules) {
             return Some(Installation::manual(display));
         }
-        let version = probe(&Command::new(tool.clone(), ["--version"]), registry).await?;
+        let version = probe(&tool.command(["--version"]), registry).await?;
         let approve = stable_release(std::str::from_utf8(&version).ok()?.trim())
             .is_some_and(|release| release >= [10, 4, 0]);
         let mut args = vec!["add".into(), "-g".into()];
@@ -581,11 +629,8 @@ async fn package(
         args.push(target.clone());
         return Some(Installation::managed(
             format!("pnpm {}", args.join(" ")),
-            Latest::Package(Command::new(
-                tool.clone(),
-                ["view", &target, "version", "--json"],
-            )),
-            Command::new(tool, args),
+            Latest::Package(tool.command(["view", &target, "version", "--json"])),
+            tool.command(args),
             writable(modules),
         ));
     }
@@ -595,24 +640,24 @@ async fn package(
     if location.contains("/.volta/") {
         return Some(Installation::manual(format!("volta install {target}")));
     }
+    #[cfg(not(windows))]
     if parent.file_name()? != "lib" {
         return None;
     }
+    #[cfg(not(windows))]
     let prefix = parent.parent()?;
+    #[cfg(windows)]
+    let prefix = &windows_npm::prefix(cli, parent)?;
     let prefix_arg = prefix.to_str()?;
     let display = format!(
         "npm install -g --prefix {} --allow-scripts={package} {target}",
-        quote(prefix_arg)
+        path_word(prefix_arg)
     );
-    let prefix_tool = prefix.join("bin/npm");
-    let Some(tool) = executable_file(&prefix_tool)
-        .then_some(prefix_tool)
-        .or_else(|| find_tool(bins, "npm"))
-    else {
+    let Some(tool) = npm_tool(prefix, bins) else {
         return Some(Installation::manual(display));
     };
     let proof = probe(
-        &Command::new(tool.clone(), ["root", "-g", "--prefix", prefix_arg]),
+        &tool.command(["root", "-g", "--prefix", prefix_arg]),
         registry,
     )
     .await?;
@@ -622,30 +667,164 @@ async fn package(
     }
     Some(Installation::managed(
         display,
-        Latest::Package(Command::new(
-            tool.clone(),
-            [
-                "view",
-                &target,
-                "version",
-                "--json",
-                "--fetch-retries=0",
-                "--fetch-timeout=4000",
-            ],
-        )),
-        Command::new(
-            tool,
-            [
-                "install",
-                "-g",
-                "--prefix",
-                prefix_arg,
-                &format!("--allow-scripts={package}"),
-                &target,
-            ],
-        ),
-        writable(modules) && writable(&prefix.join("bin")),
+        Latest::Package(tool.command([
+            "view",
+            &target,
+            "version",
+            "--json",
+            "--fetch-retries=0",
+            "--fetch-timeout=4000",
+        ])),
+        tool.command([
+            "install",
+            "-g",
+            "--prefix",
+            prefix_arg,
+            &format!("--allow-scripts={package}"),
+            &target,
+        ]),
+        writable(modules) && writable(&npm_bin_folder(prefix)),
     ))
+}
+
+/// The npm that owns `prefix`: one installed into the prefix itself, which is
+/// the one npm's own command runs once npm updated itself there, else the
+/// first in PATH.
+#[cfg(not(windows))]
+fn npm_tool(prefix: &Path, bins: &[PathBuf]) -> Option<Tool> {
+    let prefix_tool = prefix.join("bin/npm");
+    executable_file(&prefix_tool)
+        .then_some(prefix_tool)
+        .or_else(|| find_tool(bins, "npm"))
+        .map(Tool::direct)
+}
+
+#[cfg(windows)]
+fn npm_tool(prefix: &Path, bins: &[PathBuf]) -> Option<Tool> {
+    windows_npm::tool_in(prefix, "npm", bins).or_else(|| package_tool(bins, "npm"))
+}
+
+/// The first package manager named `name` in PATH, as an owned process starts it.
+#[cfg(not(windows))]
+fn package_tool(bins: &[PathBuf], name: &str) -> Option<Tool> {
+    find_tool(bins, name).map(Tool::direct)
+}
+
+#[cfg(windows)]
+fn package_tool(bins: &[PathBuf], name: &str) -> Option<Tool> {
+    windows_npm::package_tool(bins, name)
+}
+
+/// Where npm writes the commands of a global package under `prefix`.
+#[cfg(not(windows))]
+fn npm_bin_folder(prefix: &Path) -> PathBuf {
+    prefix.join("bin")
+}
+
+#[cfg(windows)]
+fn npm_bin_folder(prefix: &Path) -> PathBuf {
+    prefix.to_path_buf()
+}
+
+/// npm's global layout and how a package manager is started on Windows,
+/// decided here only. No package manager is ever started through `cmd.exe`
+/// or a batch file:
+/// - A manager shipped as a native `<name>.exe` is started as it is.
+/// - npm is a `.cmd` shim that runs `node.exe` on
+///   `node_modules\npm\bin\npm-cli.js` beside it, so it is started as that
+///   `node.exe` with that script. `node.exe` is the one beside the shim, else
+///   the first in PATH, as the shim itself chooses.
+/// - Any other shim (pnpm or yarn through corepack or npm, a file named
+///   `npm.cmd` that does not run npm's script) is not started: its
+///   installation reports a manual update.
+///
+/// The PATH folder that first holds `<name>.exe` or `<name>.cmd` decides, as
+/// it would for the user's own shell; a later folder is not tried in its
+/// place.
+#[cfg(windows)]
+mod windows_npm {
+    use super::{Cli, Tool};
+    use crate::executable_search::plain_path;
+    use std::{
+        io::Read,
+        path::{Path, PathBuf},
+    };
+
+    const SHIM_LIMIT: u64 = 64 * 1024;
+    const NPM_SCRIPT: [&str; 4] = ["node_modules", "npm", "bin", "npm-cli.js"];
+
+    /// The npm global prefix owning `cli` whose `node_modules` lies directly
+    /// in `parent`, in its plain spelling. npm puts a global package's
+    /// commands beside `node_modules` as `.cmd` shims; the provider's must
+    /// be there and run this package, which tells npm's layout apart from
+    /// any other folder holding a `node_modules`.
+    pub(super) fn prefix(cli: Cli, parent: &Path) -> Option<PathBuf> {
+        let shim = parent.join(format!("{}.cmd", cli.command()));
+        let package = cli.package().replace('/', "\\");
+        let runs_package = shim_text(&shim)?
+            .to_ascii_lowercase()
+            .replace('/', "\\")
+            .contains(&format!("\\node_modules\\{package}\\").to_ascii_lowercase());
+        runs_package.then(|| plain_path(parent.to_path_buf()))
+    }
+
+    /// `name` as it is started from `folder`, if `folder` holds it.
+    pub(super) fn tool_in(folder: &Path, name: &str, bins: &[PathBuf]) -> Option<Tool> {
+        let executable = folder.join(format!("{name}.exe"));
+        if executable.is_file() {
+            return Some(Tool::direct(executable));
+        }
+        if name != "npm" {
+            return None;
+        }
+        npm_shim(&folder.join("npm.cmd"), bins)
+    }
+
+    pub(super) fn package_tool(bins: &[PathBuf], name: &str) -> Option<Tool> {
+        let folder = bins
+            .iter()
+            .filter(|path| path.is_absolute())
+            .find(|folder| {
+                ["exe", "cmd"]
+                    .iter()
+                    .any(|extension| folder.join(format!("{name}.{extension}")).is_file())
+            })?;
+        tool_in(folder, name, bins)
+    }
+
+    fn npm_shim(shim: &Path, bins: &[PathBuf]) -> Option<Tool> {
+        let names_script = shim_text(shim)?
+            .to_ascii_lowercase()
+            .replace('/', "\\")
+            .contains(&NPM_SCRIPT.join("\\"));
+        let folder = shim.parent()?;
+        let script = NPM_SCRIPT
+            .iter()
+            .fold(folder.to_path_buf(), |path, part| path.join(part));
+        if !names_script || !script.is_file() {
+            return None;
+        }
+        let node = Some(folder.join("node.exe"))
+            .into_iter()
+            .chain(
+                bins.iter()
+                    .filter(|path| path.is_absolute())
+                    .map(|bin| bin.join("node.exe")),
+            )
+            .find(|candidate| candidate.is_file())?;
+        Some(Tool {
+            executable: node,
+            leading: vec![script.to_str()?.to_owned()],
+        })
+    }
+
+    fn shim_text(shim: &Path) -> Option<String> {
+        let mut text = String::new();
+        std::fs::File::open(shim)
+            .and_then(|file| file.take(SHIM_LIMIT).read_to_string(&mut text))
+            .ok()?;
+        Some(text)
+    }
 }
 
 fn native(cli: Cli, real: &Path) -> Option<Installation> {
@@ -662,6 +841,27 @@ fn native(cli: Cli, real: &Path) -> Option<Installation> {
             Some(Installation::manual("claude update".into()))
         }
         Cli::Claude => None,
+    }
+}
+
+/// A path as one word of the command line the user would type it on.
+#[cfg(not(windows))]
+fn path_word(value: &str) -> String {
+    quote(value)
+}
+
+/// On Windows the user's shell takes a double-quoted word; a path cannot
+/// contain a double quote.
+#[cfg(windows)]
+fn path_word(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"\\/-_.:@".contains(&byte))
+    {
+        value.into()
+    } else {
+        format!("\"{value}\"")
     }
 }
 
@@ -929,6 +1129,156 @@ mod tests {
             );
             let fixed = resolve_mise(&unpinned, &unpinned.real).await;
             assert!(!fixed.can_update());
+        }
+    }
+
+    /// npm's global layout and how its tools start on Windows; nothing here
+    /// starts a process.
+    #[cfg(windows)]
+    mod windows {
+        use super::*;
+        use std::fs;
+
+        /// The `npm.cmd` Node.js installs beside `node.exe` (npm 11).
+        const NPM_SHIM: &str = ":: Created by npm, please don't edit manually.\r\n@ECHO OFF\r\n\r\nSETLOCAL\r\n\r\nSET \"NODE_EXE=%~dp0\\node.exe\"\r\nIF NOT EXIST \"%NODE_EXE%\" (\r\n  SET \"NODE_EXE=node\"\r\n)\r\n\r\nSET \"NPM_PREFIX_JS=%~dp0\\node_modules\\npm\\bin\\npm-prefix.js\"\r\nSET \"NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js\"\r\nFOR /F \"delims=\" %%F IN ('CALL \"%NODE_EXE%\" \"%NPM_PREFIX_JS%\"') DO (\r\n  SET \"NPM_PREFIX_NPM_CLI_JS=%%F\\node_modules\\npm\\bin\\npm-cli.js\"\r\n)\r\nIF EXIST \"%NPM_PREFIX_NPM_CLI_JS%\" (\r\n  SET \"NPM_CLI_JS=%NPM_PREFIX_NPM_CLI_JS%\"\r\n)\r\n\r\n\"%NODE_EXE%\" \"%NPM_CLI_JS%\" %*\r\n";
+        /// The shim npm writes for Claude Code's command, from a real install.
+        const CLAUDE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
+        /// A shim of another tool that happens to be named `npm.cmd`.
+        const FOREIGN_SHIM: &str = "@ECHO off\r\n\"%~dp0\\tools\\npm-wrapper.exe\" %*\r\n";
+
+        struct Registry;
+        impl RuntimeRegistry for Registry {
+            fn store(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        fn file(path: &Path, text: &str) -> PathBuf {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+            path.to_path_buf()
+        }
+
+        /// A Node.js folder as its installer lays it out, with `npm.cmd`
+        /// written as given.
+        fn nodejs(folder: &Path, shim: &str, with_node: bool) -> PathBuf {
+            file(&folder.join("npm.cmd"), shim);
+            file(&folder.join("npm"), "#!/bin/sh\n");
+            if with_node {
+                file(&folder.join("node.exe"), "");
+            }
+            file(&folder.join("node_modules\\npm\\bin\\npm-cli.js"), "// npm")
+        }
+
+        #[test]
+        fn npm_is_started_as_node_on_its_entry_script_never_as_its_shim() {
+            let root = tempfile::tempdir().unwrap();
+            let folder = root.path().join("Program Files x\\nodejs");
+            let script = nodejs(&folder, NPM_SHIM, true);
+            let tool = package_tool(std::slice::from_ref(&folder), "npm").expect("npm");
+            assert_eq!(tool.executable, folder.join("node.exe"));
+            assert_eq!(tool.leading, [script.to_str().unwrap()]);
+            // Without a node.exe beside it, the shim runs the first in PATH.
+            fs::remove_file(folder.join("node.exe")).unwrap();
+            let other = root.path().join("other bin");
+            file(&other.join("node.exe"), "");
+            let tool = package_tool(&[folder.clone(), other.clone()], "npm").expect("npm");
+            assert_eq!(tool.executable, other.join("node.exe"));
+            assert_eq!(tool.leading, [script.to_str().unwrap()]);
+            assert!(package_tool(std::slice::from_ref(&folder), "npm").is_none());
+            // A folder holding only the extensionless shell script is passed over.
+            let script_only = root.path().join("script only");
+            file(&script_only.join("npm"), "#!/bin/sh\n");
+            assert!(
+                package_tool(&[script_only, folder.clone(), other], "npm")
+                    .is_some_and(|tool| tool.leading == [script.to_str().unwrap()])
+            );
+        }
+
+        #[test]
+        fn a_shim_that_does_not_run_npm_is_never_started() {
+            let root = tempfile::tempdir().unwrap();
+            let foreign = root.path().join("foreign");
+            nodejs(&foreign, FOREIGN_SHIM, true);
+            let real = root.path().join("nodejs");
+            nodejs(&real, NPM_SHIM, true);
+            // The first folder holding npm decides, as for the user's shell.
+            assert!(package_tool(&[foreign, real.clone()], "npm").is_none());
+            // Another manager's shim is not started; its native executable is.
+            file(&real.join("pnpm.cmd"), NPM_SHIM);
+            assert!(package_tool(std::slice::from_ref(&real), "pnpm").is_none());
+            file(&real.join("pnpm.exe"), "");
+            let tool = package_tool(std::slice::from_ref(&real), "pnpm").expect("pnpm.exe");
+            assert_eq!(tool.executable, real.join("pnpm.exe"));
+            assert!(tool.leading.is_empty());
+        }
+
+        #[test]
+        fn npms_layout_needs_the_providers_own_shim_beside_node_modules() {
+            let root = tempfile::tempdir().unwrap();
+            let prefix = root.path().join("npm prefix");
+            file(
+                &prefix.join("node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"),
+                "",
+            );
+            let canonical = prefix.canonicalize().unwrap();
+            assert!(windows_npm::prefix(Cli::Claude, &canonical).is_none());
+            file(
+                &prefix.join("claude.cmd"),
+                &CLAUDE_SHIM.replace("@anthropic-ai\\claude-code", "@someone\\claude"),
+            );
+            assert!(windows_npm::prefix(Cli::Claude, &canonical).is_none());
+            file(&prefix.join("claude.cmd"), CLAUDE_SHIM);
+            let found = windows_npm::prefix(Cli::Claude, &canonical).expect("npm's layout");
+            // The plain spelling, which npm and the user can both take.
+            assert!(!found.to_str().unwrap().starts_with(r"\\?\"), "{found:?}");
+            assert_eq!(found.canonicalize().unwrap(), canonical);
+            assert!(windows_npm::prefix(Cli::Codex, &canonical).is_none());
+        }
+
+        #[tokio::test]
+        async fn an_install_without_a_startable_manager_is_a_truthful_manual_update() {
+            let root = tempfile::tempdir().unwrap();
+            let prefix = root.path().join("npm prefix");
+            let real = file(
+                &prefix.join("node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"),
+                "",
+            );
+            file(&prefix.join("claude.cmd"), CLAUDE_SHIM);
+            let real = real.canonicalize().unwrap();
+            let npm = package(Cli::Claude, &real, &[], Arc::new(Registry))
+                .await
+                .expect("npm owns it");
+            let plain = crate::executable_search::plain_path(prefix.canonicalize().unwrap());
+            assert_eq!(
+                npm.command(),
+                format!(
+                    "npm install -g --prefix \"{}\" --allow-scripts=@anthropic-ai/claude-code \
+                     @anthropic-ai/claude-code@latest",
+                    plain.display()
+                )
+            );
+            assert!(!npm.can_update());
+            assert!(npm.latest.is_none());
+            let pnpm = file(
+                &root.path().join(
+                    "pnpm\\global\\5\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+                ),
+                "",
+            )
+            .canonicalize()
+            .unwrap();
+            let pnpm = package(Cli::Claude, &pnpm, &[], Arc::new(Registry))
+                .await
+                .expect("pnpm owns it");
+            assert_eq!(
+                pnpm.command(),
+                "pnpm add -g @anthropic-ai/claude-code@latest"
+            );
+            assert!(!pnpm.can_update());
         }
     }
 
