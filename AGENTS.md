@@ -62,11 +62,12 @@ a limit to lift or a run to repeat. Run one UI test file with
 `pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, one test process at
 a time.
 
-**Working together.** Small changes: do them. Larger ones: the lead picks a
-compact team ([roles](docs/working-agreement.md#roles-and-delegation)), with
-independent design review for a major redesign or new surface and independent
-QA where work, control or subscription allowance could be lost. Other sessions
-share this checkout: stage only your own files and leave their work alone.
+**Working together.** Work solo by default, even on large tasks. Assess the
+work first. Delegate only on explicit request, for a clear benefit from
+independent parallel work, or for [required independent review](docs/working-agreement.md#when-to-delegate).
+Reuse the same agent for related follow-ups. Keep independent design review
+for major redesigns and new surfaces, and independent QA for changes risking
+work, control or subscription allowance. Stage only your files in this shared checkout.
 
 **Git.** `main` is the daily branch. Commit finished, checked work yourself;
 push, tag or open a PR only when asked ([Git rules](docs/working-agreement.md#git)).

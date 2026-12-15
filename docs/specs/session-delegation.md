@@ -68,9 +68,7 @@ Built:
   `SessionSummary.created_by_session_id`, generated into TypeScript.
 - `send_message` (GEN-301 slice 2): the tool and its receipts, with the
   sender recorded on the Item or queued entry; see the
-  [as-built notes](#sendmessage). The tool definitions number eleven with
-  `delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`, past the five
-  whose cost the cap below was measured for; probe P3 re-measures them.
+  [as-built notes](#sendmessage) and the [current tools](#tools).
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
   state, the ID of the queued entry a delivery rides in, and the rest of the
@@ -522,7 +520,7 @@ where the rules above leave a detail open:
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `activity`, `idle_seconds` and `next` as `delegate`'s. |
+| `task_status` | `task_id` (from `delegate` or a follow-up `send_message`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `activity`, `idle_seconds` and `next` as `delegate`'s. |
 | `task_cancel` | `task_id` | `task_id` and the task's `status` after the call. |
 
 Rules (T3 `task_status`, `task_cancel`):
@@ -1604,23 +1602,25 @@ the app's own data.
 
 ### Tools
 
-Five tools, each with a short description and the parameters below; their
-definitions were measured at about 725 tokens on any provider. GEN-301 adds
-`send_message` and GEN-69 `delegate`, `task_status`, `task_cancel`,
-`task_answer` and `task_wait`
-([tools for delegation and messages](#tools-for-delegation-and-messages)),
-eleven in all; probe P3 re-measures the eleven and replaces this cap with
-their cost. Results are MCP `structuredContent` with the same JSON as text. A
+The endpoint offers eleven tools. The five below handle Session operations.
+[Delegation and messages](#tools-for-delegation-and-messages) use `send_message`,
+`delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`.
+The [original cost measurement](../reference/m2-agent-interface-findings.md#context-cost-measured)
+covered only the first five. [Later measurements](../reference/m2-subagent-flow-findings.md#seventh-round-the-lookup-before-the-first-call-verified-live)
+used all eleven as defined on December 8. Neither establishes the cost of
+the current wording across providers.
+
+Results are MCP `structuredContent` with the same JSON as text. A
 result never exceeds 16 KiB: message text is cut at 4,000 characters with
 `truncated: true`, and lists are paged. Permission levels are the app's, as
 each provider offers them.
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds`, the caller's [call length](#limits). |
+| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds`, the caller's [call length](#limits), and `delegation` with eligibility, depth and running task limits. |
 | `start_session` | `message` (literal text, required); optional `provider_instance`, `model`, `effort`, `permission_level`, `title`, `request_id` | `session_id`, `turn_id`, the effective provider instance, model, effort, permission level and interaction mode, and `replayed`. |
 | `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
-| `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (1 to 50, default 50) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
+| `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (minimum 1, default and cap from `capabilities.wait_max_seconds`) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
 | `stop_session` | `session_id`; optional `turn_id` | `turn_id` and `stopping`, `interrupted` or `already_settled`. |
 
 Rules:
@@ -1733,36 +1733,33 @@ models".
 out of the prompt until the model looks them up, one more model request
 before the first call. `delegate` and `task_wait` carry `_meta`
 `anthropic/alwaysLoad`, so Claude Code puts those two in the prompt from
-the start, as its own subagent tool is: about 530 tokens more in each
-request against a request and about 2 s at a Session's first delegation
+the start. On December 8, those definitions added about 530 tokens per
+request and saved one request and about 2 s at the first delegation
 ([measured](../reference/m2-subagent-flow-findings.md#seventh-round-the-lookup-before-the-first-call-verified-live)).
 The other nine stay behind the lookup. Codex and OpenCode offer no such
 switch and ignore the mark, as Antigravity does.
 
 ### What an agent is told about where it runs
 
-The owner's idea of 2026-12-08: an agent knows it works inside ByteBite
-Code and in which role, in a few sentences, because every Session pays
-for them once in its context (a 63-word text cost 58 input tokens on
-Codex, cached after the first request). The text depends on the caller
-(`crates/bytebite-code-engine/src/agent_introduction.rs`):
+The [role introduction](../../crates/bytebite-code-engine/src/agent_introduction.rs)
+is short because it shares the model's context with the conversation.
+The [tool descriptions](../../crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs)
+carry the details of individual calls.
 
-- **A Session the user directs:** "You are working inside ByteBite Code,
-  a desktop app in which a user directs coding agents on several
-  providers. These tools let you hand work to other agents: `delegate`
-  starts a child Session on any provider. A child's result reaches you by
-  itself, in this Turn or as your next message, so do not poll or sleep
-  for it. Text that starts with [ByteBite Code] comes from the app, not
-  from the user."
-- **A delegated child:** "You are working inside ByteBite Code on a task
-  another agent delegated to you. That agent, not a person, reads only
-  your final message, as your report: give the result first, then what
-  you checked and what you did not, and leave out how you got there. If
-  you cannot go on without a decision, ask instead of guessing. If the
-  task asks you to report on the way, `send_message` with session_id
-  "parent" reaches that agent while it works."
+- **A Session the user directs** works directly by default. It assesses the
+  task before starting a native or delegated subagent. Delegation needs an
+  explicit request, a required independent review or a clear benefit from
+  independent parallel work. Size alone is insufficient. Prefer the same
+  agent for related follow-ups.
+- For ByteBite tasks, `delegate` starts a child and `send_message` reuses
+  its Session. Unread results arrive automatically. Wait with `task_wait`
+  when blocked and follow `next` to confirm results returned by a wait.
+  The introduction identifies messages prefixed `[ByteBite Code]` as app messages.
+- **A delegated child** reports its result, checks and gaps to its parent
+  in its final message. It asks when blocked on a decision and can send
+  requested progress to `session_id: "parent"` with `send_message`.
 
-It travels as the `instructions` of the endpoint's `initialize` answer,
+The introduction travels as the `instructions` of the endpoint's `initialize` answer,
 which Claude Code, Codex and OpenCode put before the model (observed
 live). Antigravity does not, so its adapter sends the same text, carried
 on the launch's endpoint grant, as `_meta.antigravity.systemPrompt.append`
@@ -2010,7 +2007,7 @@ answers:
    it. Later the same day the owner agreed to a tool that answers a
    child's question: built as `task_answer`, a task tool, and on
    2026-12-08 `task_wait` ([question 8](#open-questions)). The endpoint
-   lists eleven tools; probe P3 has not re-measured their cost.
+   lists eleven tools. See [Tools](#tools) for the measurements.
 2. **Depth and count limits.** "At first a subagent must not delegate to
    other subagents: depth 1." Built: a delegated child's `delegate` is
    `limit_reached`, and `capabilities` says so. The count limit of eight

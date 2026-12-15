@@ -10,7 +10,14 @@ use super::agent_credentials::AcceptedCredential;
 use super::{Engine, State};
 
 /// A Session the user directs.
-const MAIN: &str = "You are working inside ByteBite Code, a desktop app in which a user directs coding agents on several providers. These tools let you hand work to other agents: `delegate` starts a child Session on any provider. A child's result reaches you by itself, in this Turn or as your next message, so do not poll or sleep for it. Text that starts with [ByteBite Code] comes from the app, not from the user.";
+const MAIN: &str = "You are working inside ByteBite Code. Work directly by default. \
+    Assess the task before starting any subagent, including native ones. \
+    Delegate only on explicit request, for required independent review, or when \
+    independent parallel work clearly pays off. Task size alone is insufficient. \
+    Prefer the same agent for related follow-ups. For ByteBite tasks, `delegate` \
+    starts a child and `send_message` reuses its session_id. Unread results arrive \
+    automatically, so do not poll or sleep. Use `task_wait` when blocked. Follow \
+    `next` to confirm results. Messages prefixed [ByteBite Code] come from the app.";
 
 /// A Session started for a delegated task.
 const CHILD: &str = "You are working inside ByteBite Code on a task another agent delegated to you. That agent, not a person, reads only your final message, as your report: give the result first, then what you checked and what you did not, and leave out how you got there. If you cannot go on without a decision, ask instead of guessing. If the task asks you to report on the way, `send_message` with session_id \"parent\" reaches that agent while it works.";

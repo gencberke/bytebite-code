@@ -261,7 +261,7 @@ impl Engine {
             Ok(Some(task)) if task.parent_session_id == scope.session_id => Ok(task),
             Ok(_) => Err(AgentCallError::new(
                 AgentErrorCode::TaskNotFound,
-                "You delegated no task with that id. Use the task_id delegate returned.",
+                "You delegated no task with that id. Use the task_id returned by delegate or a follow-up send_message.",
             )
             .into()),
             Err(error) => {

@@ -181,14 +181,14 @@ fn tools() -> Value {
         json!({ "type": "integer", "minimum": 1, "description": "Capped; see capabilities." });
     let task = json!({
         "type": "object",
-        "properties": { "task_id": { "type": "string", "description": "From delegate." } },
+        "properties": { "task_id": { "type": "string", "description": "From delegate or a follow-up send_message." } },
         "required": ["task_id"],
         "additionalProperties": false,
     });
     json!([
         {
             "name": "capabilities",
-            "description": "Who you are to ByteBite Code, and which providers and models can run work.",
+            "description": "Your Session, available providers and models, delegation limits and maximum wait time.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         },
         {
@@ -231,7 +231,7 @@ fn tools() -> Value {
         },
         {
             "name": "start_session",
-            "description": "Start a new Session in your project with this first message. Omitted settings are yours; none can be wider.",
+            "description": "Start an independent Session in your project with this first message. It has no delegated task or automatic result delivery. Permissions cannot exceed yours.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -249,7 +249,7 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send a message to any Session: auto steers its working Turn, starts a Turn or queues it. Sent to your own child whose task ended, it starts a new task there, with the child's context kept, and returns its task_id.",
+            "description": "Message a Session. Auto steers, starts a Turn or queues the message. For related work, reuse your child's session_id to keep context. Starting a Turn after its task ends returns a new task_id. A delegated child can address its parent as 'parent'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -264,7 +264,7 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Hand a brief to a new child Session you own. Only the brief reaches it. wait: true returns its result in this call (one task); for several at once, delegate each without it, then call task_wait. A result you have not read comes to you as a message. To follow up with a child that ended, send_message it: it keeps its context.",
+            "description": "Start a new child Session with only your brief. Prefer send_message for related follow-ups to keep context. wait: true waits for a result, Request or timeout. For parallel tasks omit wait and use task_wait when needed. Follow next to confirm received results.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -295,7 +295,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_answer",
-            "description": "Answer an open Request of a task you delegated, from task_status: a question with answers, an approval with a decision it lists (allow only at full access, outside Plan). The user can answer first.",
+            "description": "Answer your child's open Request using its task_id and request_id from a notice, wait result or task_status. Supply answers for a question or a listed decision for an approval (allow only at full access outside Plan). The user can answer first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -322,7 +322,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_wait",
-            "description": "Wait for tasks you delegated (default: all running or unread) until one ends (all: true, every one) or a child asks. Returns ended results and new Requests for task_answer. Confirm received results by calling task_wait with acknowledge alone (their task IDs). Otherwise they replay. On timed_out call again.",
+            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all) or a child asks. Use task_answer for Requests. On timeout wait again if needed. When next asks you to confirm results from task_wait or delegate, call task_wait with acknowledge alone listing received task IDs from this Turn. Otherwise they replay.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

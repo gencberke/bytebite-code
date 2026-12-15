@@ -62,8 +62,8 @@ pub struct TaskWaitCall {
     pub all: bool,
 }
 
-/// One of the caller's own delegated tasks, by the `task_id` `delegate`
-/// returned (`task_status`, `task_cancel`).
+/// One of the caller's own tasks, by the `task_id` returned by `delegate`
+/// or a follow-up `send_message` (`task_status`, `task_cancel`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskCall {
