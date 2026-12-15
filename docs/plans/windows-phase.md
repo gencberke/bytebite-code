@@ -388,14 +388,96 @@ Cheap experiments that can change the plan. Run P1 to P4 before W2 is sized.
 | P3 | Is `codex app-server --stdio` the same protocol on Windows, and what do its sandbox modes ask for? | W3 |
 | P4 | Claude Code's `stream-json` on Windows: path forms in events, JSON arguments passed without `cmd.exe` | W3, seam 10 |
 | P5 | Can the Mac compile the engine crates for a Windows target? Measured the other way: a Windows machine type-checks the macOS target for crates without a C build (contracts, queue, provider, runtime, checkpoint, ACP, agent endpoint) and cannot for the engine, the adapters' tests or the host, which build SQLite. | The pre-commit check |
-| P6 | Hardened Git reads show phantom modifications in a CRLF checkout (measured). Which line-ending settings must they carry over, and do the engine's own reads agree? | W4, seam 9 |
+| P6 | Hardened Git reads show phantom modifications in a CRLF checkout (measured). Which line-ending settings must they carry over, and do the engine's own reads agree? Answered below. | W4, seam 9 |
 | P7 | One native case end to end through the embedded driver in WebView2 | W3 |
 | P8 | The window frame options, as pictures | Decision 3 |
 | P9 | Runner minutes per Windows job with a cache, and current private-repository pricing | Decision 8 |
-| P10 | Deleting a workspace or worktree while a runtime works in it | W4, Session deletion |
+| P10 | Deleting a workspace or worktree while a runtime works in it. Answered below. | W4, Session deletion |
 | P11 | Do `agy` and `opencode` exist for Windows and speak ACP over stdio? | W7 |
 | P12 | Toasts from a development build and from an installed build; activation | W5 |
-| P13 | Does an open folder handle pin the folder and its ancestors against rename? | W4 design |
+| P13 | Does an open folder handle pin the folder and its ancestors against rename? Answered below. | W4 design |
+
+### Answers for the workspace slice (P6, P10, P13)
+
+Measured on Windows 11 with Git 2.53 for Windows, with Git and Win32 calls
+in temporary folders, not through the engine.
+
+**P6, line endings and the hardened reads.**
+
+- Only `core.autocrlf` has to come from the user's configuration, and only
+  for a repository without line-ending attributes; with `text=auto`,
+  `eol=lf` or `eol=crlf` attributes the hardened answer already equals the
+  user's. The Changes read already copies it; the phantom rows come from
+  entries whose stat data is stale, so they flicker rather than stay.
+- Reading configuration values runs nothing from it (tested with a
+  configuration full of program settings). Values that are safe to carry:
+  `core.autocrlf`, `core.eol`, `core.safecrlf`, `core.longpaths`,
+  `core.ignorecase`, `core.symlinks`, `core.filemode`, `safe.directory`.
+  Never carried: anything that names a program.
+- Two faults block workspace Changes on Windows whatever is carried. The
+  read refuses any repository when a filter driver is configured anywhere,
+  and a stock Git for Windows configures `filter.lfs` for the whole
+  system; the same holds on a Mac after `git lfs install`. And a read fails
+  on anything Git writes to its error stream, while `git diff` warns "LF
+  will be replaced by CRLF" as soon as an agent writes an LF line into a
+  CRLF checkout; `-c core.safecrlf=false` removes the warning and leaves
+  the counts as they were.
+- Also on Windows: a path over 260 characters is left out with a warning
+  unless `core.longpaths=true` is forced; the hardened reads lose the
+  user's global `safe.directory` entries, which work when passed as `-c`.
+- The private Git directory can be built without the symlink privilege:
+  junctions for `refs` and `info`, a copy of `packed-refs`.
+- Turn capture hashes raw bytes. In an `autocrlf` checkout without
+  attributes every text file then differs from its LF blob, which inflates
+  counts and cost; hashing through Git's built-in conversion under a
+  private configuration is the candidate fix (read from the code, not run).
+
+**P10, a folder in use.** A process whose current directory is the folder,
+or that holds any file open below it, blocks renaming the folder and every
+ancestor. Deleting such a folder is destructive: the recursive delete
+removes the contents and then fails, leaving the empty folder.
+`git worktree remove` drops its registration and deletes the files before
+it fails, and `--force` then answers that it is not a working tree. Once
+the processes are gone everything succeeds at once, with no retry. So a
+workspace or worktree is removed only after its runtime's job is empty,
+and "in use" can be asked without side effects by renaming the folder to a
+sibling name and back. `session_worktrees.rs` starts the removal right
+after the deletion is committed; nothing was seen waiting for the
+runtime (read, not run).
+
+**P13, pinning by handle.** A directory handle opened without delete
+sharing pins the folder more strongly than Unix does: while it is open
+nobody can rename, move, delete or replace the folder or any ancestor, so a
+path names the pinned folder for as long as the handle lives. It does not
+protect what is inside: a folder inside can still be swapped for a
+junction, and a relative open follows a junction in a middle component, so
+reads walk one component at a time and refuse reparse points. Relative
+opens refuse `..`. With delete sharing the folder can be renamed and the
+handle follows it, as on Unix, and a swap shows in the file identity.
+`windows-sys`, already a dependency, has every call needed.
+
+**Design these answers support.** Seam 8: a pin per operation without
+delete sharing, compared with the Session's remembered folder identity (a
+volume serial and a 128-bit file id, so the engine's two-number identity
+widens), Git started at the pinned path, files read by a per-component
+relative walk. The user cannot rename the project folder or a parent
+during an operation; a running provider already blocks that during a Turn.
+Seam 9: one Git constructor without a console window and inside a job,
+`core.safecrlf=false` and `core.longpaths=true` on reads, the user's
+`safe.directory` passed on, and the filter refusal narrowed to the paths
+that really use a configured filter. Order by least new mechanism: Files
+browser, workspace Changes, Turn Changes, branch switching, Session
+worktrees. `object_store.rs` is not called by the engine and stays
+unsupported.
+
+**For the owner in W4:** Windows cannot ask a windowless Git to stop
+gently. A checkout or worktree command that runs past its limit either
+runs to its end or is ended and its `index.lock` reported.
+
+Not measured: Explorer's own dialogs, the standard library's recursive
+delete itself, ReFS, network and OneDrive folders, real symbolic links,
+and what narrowing the filter refusal and forcing `core.safecrlf` change
+on macOS.
 
 ## Risks
 
