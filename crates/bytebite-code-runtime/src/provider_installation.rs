@@ -154,6 +154,8 @@ impl Latest {
 }
 
 struct Installation {
+    /// The located executable this installation was resolved from.
+    executable: Option<PathBuf>,
     display: String,
     identity: String,
     latest: Option<Latest>,
@@ -165,6 +167,7 @@ impl Installation {
     fn managed(display: String, latest: Latest, update: Command, writable: bool) -> Self {
         let identity = update.identity();
         Self {
+            executable: None,
             display,
             identity,
             latest: Some(latest),
@@ -175,6 +178,7 @@ impl Installation {
 
     fn manual(display: String) -> Self {
         Self {
+            executable: None,
             identity: display.clone(),
             display,
             latest: None,
@@ -184,6 +188,7 @@ impl Installation {
     }
 }
 
+/// When the lookup started, and what it found.
 type VersionEntry = Arc<Mutex<Option<(Instant, Option<String>)>>>;
 type VersionCache = Mutex<BTreeMap<String, VersionEntry>>;
 static VERSIONS: OnceLock<VersionCache> = OnceLock::new();
@@ -205,7 +210,15 @@ impl ProviderInstallation for Installation {
         self.update.is_some()
     }
 
-    async fn latest(&self, fresh: bool, registry: Arc<dyn RuntimeRegistry>) -> Option<String> {
+    fn executable(&self) -> Option<PathBuf> {
+        self.executable.clone()
+    }
+
+    async fn latest(
+        &self,
+        fresh_since: Option<Instant>,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
         let latest = self.latest.as_ref()?;
         let key = latest.command().identity();
         // Share one in-flight lookup per command. Other installers can probe
@@ -217,23 +230,29 @@ impl ProviderInstallation for Installation {
                     || entry.try_lock().is_ok_and(|value| {
                         value
                             .as_ref()
-                            .is_some_and(|(checked, version)| checked.elapsed() < ttl(version))
+                            .is_some_and(|(started, version)| started.elapsed() < ttl(version))
                     })
             });
             cache.entry(key).or_default().clone()
         };
         let mut cached = entry.lock().await;
-        if !fresh
-            && let Some((checked, version)) = cached.as_ref()
-            && checked.elapsed() < ttl(version)
-        {
-            return version.clone();
+        if let Some((started, version)) = cached.as_ref() {
+            // A lookup already under way when a Refresh began is older than it;
+            // one started during the Refresh answers for all of it, found or not.
+            let reusable = match fresh_since {
+                Some(since) => *started >= since,
+                None => started.elapsed() < ttl(version),
+            };
+            if reusable {
+                return version.clone();
+            }
         }
+        let started = Instant::now();
         let version = match probe(latest.command(), registry).await {
             Some(output) => latest.version(&output),
             None => None,
         };
-        *cached = Some((Instant::now(), version.clone()));
+        *cached = Some((started, version.clone()));
         version
     }
 
@@ -458,7 +477,10 @@ pub async fn resolve_with_profile(
         .await
         .ok()?;
     }
-    install.map(|entry| Arc::new(entry) as Arc<dyn ProviderInstallation>)
+    install.map(|mut entry| {
+        entry.executable = Some(executable.to_owned());
+        Arc::new(entry) as Arc<dyn ProviderInstallation>
+    })
 }
 
 async fn find_tool(bins: &[PathBuf], name: &'static str) -> Option<PathBuf> {
@@ -1159,7 +1181,10 @@ mod tests {
             let active = resolve(Cli::Claude, &link, registry(false)).await.unwrap();
             assert!(active.can_update());
             assert_eq!(
-                active.latest(true, registry(false)).await.as_deref(),
+                active
+                    .latest(Some(Instant::now()), registry(false))
+                    .await
+                    .as_deref(),
                 Some("2.1.332")
             );
             let linked_prefix = prefix.join("linked-prefix");
@@ -1370,7 +1395,7 @@ mod tests {
                 )
             };
             let first = installation(slow);
-            let waiting = tokio::spawn(async move { first.latest(false, registry(false)).await });
+            let waiting = tokio::spawn(async move { first.latest(None, registry(false)).await });
             timeout(Duration::from_secs(4), async {
                 while !gate.exists() {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1380,7 +1405,7 @@ mod tests {
             .unwrap();
             let found = timeout(
                 Duration::from_secs(4),
-                installation(fast).latest(false, registry(false)),
+                installation(fast).latest(None, registry(false)),
             )
             .await;
             fs::remove_file(gate).unwrap();
@@ -1514,7 +1539,10 @@ mod tests {
             assert!(installation.can_update());
             assert_eq!(installation.command(), "mise upgrade codex");
             assert_eq!(
-                installation.latest(true, registry(false)).await.as_deref(),
+                installation
+                    .latest(Some(Instant::now()), registry(false))
+                    .await
+                    .as_deref(),
                 Some("9.9.9")
             );
             let fixed = resolve_mise(&unpinned, &unpinned.real).await;

@@ -62,7 +62,11 @@ impl ProviderInstallation for Installer {
     fn can_update(&self) -> bool {
         true
     }
-    async fn latest(&self, _: bool, _: Arc<dyn RuntimeRegistry>) -> Option<String> {
+    async fn latest(
+        &self,
+        _: Option<std::time::Instant>,
+        _: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
         Some("1.0.2".into())
     }
     async fn update(

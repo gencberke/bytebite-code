@@ -45,6 +45,31 @@ struct Installed {
     hold: Notify,
     release_turn: Notify,
     runs: Mutex<Vec<u32>>,
+    /// A scripted executable the adapter currently finds; its script prints its version.
+    active: Mutex<Option<PathBuf>>,
+    /// Executables whose own version the engine read.
+    probed_executables: Mutex<Vec<PathBuf>>,
+    /// An executable resolved by the real installer resolution.
+    resolved: Mutex<Option<PathBuf>>,
+}
+
+/// The version a scripted executable prints: `echo <version>`.
+fn script_version(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .trim()
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+#[cfg(unix)]
+fn script(path: &std::path::Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[derive(Clone)]
@@ -76,7 +101,10 @@ impl Peer {
 #[async_trait]
 impl ProviderInstallation for Peer {
     fn identity(&self) -> String {
-        self.name.into()
+        match self.installed.active.lock().unwrap().as_ref() {
+            Some(path) => path.display().to_string(),
+            None => self.name.into(),
+        }
     }
     fn command(&self) -> String {
         format!("installer upgrade {}", self.name)
@@ -84,9 +112,16 @@ impl ProviderInstallation for Peer {
     fn can_update(&self) -> bool {
         !self.manual
     }
+    fn executable(&self) -> Option<PathBuf> {
+        self.installed.active.lock().unwrap().clone()
+    }
 
-    async fn latest(&self, fresh: bool, registry: Arc<dyn RuntimeRegistry>) -> Option<String> {
-        if fresh {
+    async fn latest(
+        &self,
+        fresh_since: Option<std::time::Instant>,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        if fresh_since.is_some() {
             // Hold inside the provider after the engine has asked for a probe,
             // so a refusal depends on the runtime's launch boundary.
             if take_one(&self.installed.held_latest) {
@@ -186,10 +221,33 @@ impl Provider for Peer {
 
     async fn installation(
         &self,
-        _: Arc<dyn RuntimeRegistry>,
+        registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<Arc<dyn ProviderInstallation>> {
         self.installed.discoveries.fetch_add(1, SeqCst);
+        let resolved = self.installed.resolved.lock().unwrap().clone();
+        if let Some(executable) = resolved {
+            use bytebite_code_runtime::provider_installation::{Cli, resolve};
+            return resolve(Cli::Codex, &executable, registry).await;
+        }
         (!self.installed.unowned.load(SeqCst)).then(|| Arc::new(self.clone()) as _)
+    }
+
+    async fn executable_version(
+        &self,
+        executable: PathBuf,
+        _: PathBuf,
+        _: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        self.installed
+            .probed_executables
+            .lock()
+            .unwrap()
+            .push(executable.clone());
+        Some(if self.installed.active.lock().unwrap().is_some() {
+            script_version(&executable)
+        } else {
+            format!("1.0.{}", self.version())
+        })
     }
 
     async fn inspect_with_version(
@@ -217,13 +275,18 @@ impl Provider for Peer {
             // Only cancellation ends a held check.
             self.installed.check_gate.notified().await;
         }
+        let active = self.installed.active.lock().unwrap().clone();
         Ok(ProviderAvailability {
-            executable: if self.installed.moved.load(SeqCst) {
+            executable: if let Some(path) = &active {
+                path.display().to_string()
+            } else if self.installed.moved.load(SeqCst) {
                 format!("elsewhere/{}", self.name)
             } else {
                 self.name.into()
             },
-            version: format!("1.0.{}", self.version()),
+            version: active
+                .as_deref()
+                .map_or_else(|| format!("1.0.{}", self.version()), script_version),
             compatibility: Default::default(),
             title_unavailable_reason: None,
             models: vec![ModelInfo {
@@ -1776,5 +1839,150 @@ async fn a_profile_change_fails_a_turn_parked_for_its_new_worktree() {
     );
     assert!(original.installed.runs.lock().unwrap().is_empty());
     assert!(replacement.installed.runs.lock().unwrap().is_empty());
+    engine.shutdown().await;
+}
+
+/// The active CLI can change after the last readiness check while the old
+/// binary stays executable on disk. Refresh pairs the release of the CLI it
+/// resolves with that CLI's own version, not the version last checked, and a
+/// later passive check keeps it.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn refresh_reads_the_version_of_the_cli_it_resolves() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let old = bin.path().canonicalize().unwrap().join("old/codex");
+    let new = bin.path().canonicalize().unwrap().join("new/codex");
+    script(&old, "echo 1.0.0");
+    script(&new, "echo 1.0.1");
+    let codex = Peer::new("Codex", false);
+    *codex.installed.active.lock().unwrap() = Some(old.clone());
+    codex.installed.mode.store(1, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    let offer = state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(offer.current_version.as_deref(), Some("1.0.0"));
+    assert!(update(&engine, "fail", None).accepted);
+    let failed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert_eq!(failed.current_version.as_deref(), Some("1.0.0"));
+    wait(|| (!check(&engine, "codex").checking).then_some(())).await;
+
+    // Another Codex comes first; the old one is still there and still runs.
+    *codex.installed.active.lock().unwrap() = Some(new.clone());
+    refresh_releases(&engine, "refresh");
+    wait(|| {
+        (engine.subscribe().snapshot.provider_updates.check_state
+            == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+    let failed = entry(&engine, "codex").unwrap();
+    assert_eq!(failed.state, ProviderUpdateState::Failed);
+    assert_eq!(
+        failed.current_version.as_deref(),
+        Some("1.0.1"),
+        "the result follows the version of the CLI Refresh resolved"
+    );
+    assert_eq!(
+        codex.installed.probed_executables.lock().unwrap().last(),
+        Some(&new)
+    );
+    assert!(dismiss(&engine, "dismiss", "codex").accepted);
+    let offer = state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(offer.current_version.as_deref(), Some("1.0.1"));
+    assert_eq!(
+        check(&engine, "codex").availability.unwrap().executable,
+        old.display().to_string(),
+        "no readiness check ran in between"
+    );
+
+    // A passive check once the Refresh's lookup expires keeps the version read.
+    // Its recorded result clears the Refresh's check state.
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    tokio::time::advance(Duration::from_secs(61 * 60)).await;
+    wait(|| {
+        (codex.installed.discoveries.load(SeqCst) > discoveries
+            && engine
+                .subscribe()
+                .snapshot
+                .provider_updates
+                .check_state
+                .is_none())
+        .then_some(())
+    })
+    .await;
+    let offer = state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(offer.current_version.as_deref(), Some("1.0.1"));
+    engine.shutdown().await;
+}
+
+/// Profiles sharing one CLI share one release lookup per Refresh, through the
+/// real installation cache: a scripted npm answers a newer release each time it
+/// is asked, so a repeated lookup would show the profiles different releases.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn one_refresh_asks_for_a_shared_cli_release_once() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let prefix = directory.path().canonicalize().unwrap();
+    let modules = prefix.join("lib/node_modules");
+    let executable = modules.join("@openai/codex/bin/codex");
+    script(&executable, "echo 1.0.1");
+    let lookups = prefix.join("lookups");
+    script(
+        &prefix.join("bin/npm"),
+        &format!(
+            "case \"$1\" in\n  --version) echo 11.16.0 ;;\n  root) printf '%s\\n' '{modules}' ;;\n  view) echo lookup >> '{lookups}'; printf '\"1.0.%s\"\\n' $((10 + $(wc -l < '{lookups}'))) ;;\n  *) exit 2 ;;\nesac",
+            modules = modules.display(),
+            lookups = lookups.display(),
+        ),
+    );
+    let count = || {
+        std::fs::read_to_string(&lookups)
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    };
+    let default = Peer::new("Codex", false);
+    let work = Peer::new("Codex", false);
+    for peer in [&default, &work] {
+        *peer.installed.resolved.lock().unwrap() = Some(executable.clone());
+    }
+    let mut registry = ProviderRegistry::new("codex", Arc::new(default.clone())).unwrap();
+    registry
+        .register("codex-work", Arc::new(work.clone()))
+        .unwrap();
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    let latest = |instance: &str| entry(&engine, instance).map(|entry| entry.latest_version);
+    let both = |release: &'static str| {
+        let latest = &latest;
+        wait(move || {
+            (latest("codex").as_deref() == Some(release)
+                && latest("codex-work").as_deref() == Some(release))
+            .then_some(())
+        })
+    };
+    // Automatic checks share the cached lookup.
+    both("1.0.11").await;
+    assert_eq!(count(), 1);
+
+    for (scan, release) in [("refresh", "1.0.12"), ("refresh-again", "1.0.13")] {
+        let before = count();
+        refresh_releases(&engine, scan);
+        wait(|| {
+            (engine.subscribe().snapshot.provider_updates.check_state
+                == Some(ProviderUpdateCheckState::Current))
+            .then_some(())
+        })
+        .await;
+        assert_eq!(count(), before + 1, "{scan} asked npm once");
+        assert_eq!(latest("codex").as_deref(), Some(release));
+        assert_eq!(latest("codex-work").as_deref(), Some(release));
+    }
     engine.shutdown().await;
 }

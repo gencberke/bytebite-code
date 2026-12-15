@@ -280,6 +280,15 @@ impl Provider for OpenCodeProvider {
         provider_installation::resolve(Cli::OpenCode, &executable, registry).await
     }
 
+    async fn executable_version(
+        &self,
+        executable: PathBuf,
+        workspace: PathBuf,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        version(&executable, &workspace, Some(registry)).await.ok()
+    }
+
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
         compatibility::classify(version)
     }

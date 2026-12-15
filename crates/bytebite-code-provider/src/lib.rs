@@ -247,6 +247,18 @@ pub trait Provider: Send + Sync + 'static {
     ) -> Option<Arc<dyn maintenance::ProviderInstallation>> {
         None
     }
+    /// Read the version of exactly `executable`, a path `installation` resolved,
+    /// in a bounded, owned process that sends no model request. Like `inspect`,
+    /// a started process is registered durably and released when this future is
+    /// dropped. `None` when it could not be read.
+    async fn executable_version(
+        &self,
+        _executable: PathBuf,
+        _workspace: PathBuf,
+        _registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        None
+    }
     fn classify_update_target(&self, _version: &str) -> ProviderCompatibility {
         ProviderCompatibility::Unknown
     }

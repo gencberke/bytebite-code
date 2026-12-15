@@ -367,6 +367,22 @@ impl Provider for ClaudeProvider {
         .await
     }
 
+    async fn executable_version(
+        &self,
+        executable: PathBuf,
+        workspace: PathBuf,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        version(
+            &executable,
+            &workspace,
+            Some(registry),
+            self.home_environment(),
+        )
+        .await
+        .ok()
+    }
+
     fn classify_update_target(
         &self,
         version: &str,

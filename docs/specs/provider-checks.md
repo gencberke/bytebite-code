@@ -204,7 +204,12 @@ feature.
 
 The status bar always offers Provider updates. Opening the popover does
 no work. Its Refresh button sends `refreshProviderUpdates` once, bypassing
-the lookup cache even with automatic checks off. This changes no preference
+the lookup cache even with automatic checks off. Profiles sharing one CLI share
+one lookup per scan, found or not. Refresh compares the release with the
+version of the exact executable it resolved, read again, so a CLI switched or
+replaced since the last readiness check is not paired with that check's
+version; an unreadable version leaves no offer. Automatic checks reuse the
+checked version only for that same executable. This changes no preference
 and starts no installer. The ongoing scan is shared across repeated requests.
 `ProviderUpdates.checkState` distinguishes checking, a completed scan and
 unavailable results. No checkable install or a failed lookup cannot establish

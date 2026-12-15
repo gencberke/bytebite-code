@@ -11,7 +11,7 @@ use bytebite_code_provider::{
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -521,7 +521,7 @@ impl Engine {
             return;
         }
         if state.installed_version(instance).is_some() {
-            self.start_installation_probe(state, instance, false);
+            self.start_installation_probe(state, instance, None);
         }
     }
 
@@ -551,13 +551,23 @@ impl Engine {
             pending: pending.clone(),
             unavailable,
         });
+        // Profiles sharing a CLI share one release lookup in this scan.
+        let scan_started = Instant::now();
         for instance in pending {
-            self.start_installation_probe(state, &instance, true);
+            self.start_installation_probe(state, &instance, Some(scan_started));
         }
         self.publish_provider_updates(state);
     }
 
-    fn start_installation_probe(&self, state: &mut State, instance: &str, manual: bool) {
+    /// `refresh` is the start of the manual Refresh scan this probe belongs to;
+    /// `None` is a passive check.
+    fn start_installation_probe(
+        &self,
+        state: &mut State,
+        instance: &str,
+        refresh: Option<Instant>,
+    ) {
+        let manual = refresh.is_some();
         let Some((version, provider)) = state
             .installed_version(instance)
             .map(str::to_owned)
@@ -606,14 +616,33 @@ impl Engine {
                 if manual && !folder.unchanged().await {
                     return Some((checked, None));
                 }
-                let fresh = manual || previous.is_some_and(|stamp| stamp.checked != checked);
+                let fresh_since = refresh.or_else(|| {
+                    previous
+                        .is_some_and(|stamp| stamp.checked != checked)
+                        .then(Instant::now)
+                });
                 let installed = match provider.installation(registry.clone()).await {
-                    Some(target) => Some(Installation {
-                        latest: target.latest(fresh, registry).await,
-                        target,
-                        current: version.clone(),
-                        manually_checked: manual,
-                    }),
+                    Some(target) => {
+                        let current = Self::installation_version(
+                            provider.clone(),
+                            target.as_ref(),
+                            &checked,
+                            manual,
+                            &version,
+                            registry.clone(),
+                        )
+                        .await;
+                        match current {
+                            Some(current) => Some(Installation {
+                                latest: target.latest(fresh_since, registry).await,
+                                target,
+                                current,
+                                manually_checked: manual,
+                            }),
+                            // A version that is not the target's own cannot be compared with its release.
+                            None => None,
+                        }
+                    }
                     None => None,
                 };
                 Some((checked, installed))
@@ -665,6 +694,43 @@ impl Engine {
         );
     }
 
+    /// The installed version to compare with `target`'s release. The active CLI
+    /// can change after the last readiness check (another one first in PATH, or
+    /// one replaced in place), so a manual Refresh reads the version of the exact
+    /// executable the target was resolved from. A passive check reuses the
+    /// checked version only while it belongs to that same executable.
+    async fn installation_version(
+        provider: Arc<dyn Provider>,
+        target: &dyn ProviderInstallation,
+        checked: &CheckedExecutable,
+        manual: bool,
+        checked_version: &str,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        let Some(executable) = target.executable() else {
+            return Some(checked_version.to_owned());
+        };
+        if !manual {
+            let located = executable.clone();
+            let same = tokio::task::spawn_blocking(move || std::fs::canonicalize(located).ok())
+                .await
+                .ok()
+                .flatten()
+                .is_some_and(|located| checked.canonical.as_ref() == Some(&located));
+            if same {
+                return Some(checked_version.to_owned());
+            }
+        }
+        let directory = super::provider_checks::CheckDirectory::resolve(provider.clone(), None)
+            .await
+            .ok()?;
+        let version = provider
+            .executable_version(executable, directory.path.clone(), registry)
+            .await;
+        directory.release().await;
+        version
+    }
+
     fn record_installation_probe(
         &self,
         state: &mut State,
@@ -692,10 +758,14 @@ impl Engine {
             {
                 installed.latest.clone_from(&previous.latest);
             }
+            let current = installed.current.clone();
             state
                 .maintenance
                 .installations
                 .insert(instance.to_owned(), installed);
+            // A result recorded against the version last checked follows the
+            // version this probe read.
+            Self::reconcile_update_notice(state, instance, &current);
             if state
                 .maintenance
                 .notices
@@ -997,7 +1067,7 @@ impl Engine {
             report("Checking the latest version…".to_owned());
             let current = target.verify_installations(&weak).await?;
             update_may_start(&weak)?;
-            let fresh = current.latest(true, registry.clone()).await;
+            let fresh = current.latest(Some(Instant::now()), registry.clone()).await;
             update_may_start(&weak)?;
             let fresh = fresh
                 .ok_or("The installer could not verify the latest version. Check the connection and retry.")?;

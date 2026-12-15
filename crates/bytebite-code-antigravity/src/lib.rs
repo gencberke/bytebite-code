@@ -216,6 +216,15 @@ impl Provider for AntigravityProvider {
         provider_installation::resolve(Cli::Antigravity, &executable, registry).await
     }
 
+    async fn executable_version(
+        &self,
+        executable: PathBuf,
+        workspace: PathBuf,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<String> {
+        version(&executable, &workspace, Some(registry)).await.ok()
+    }
+
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
         compatibility::classify(version)
     }
