@@ -74,6 +74,7 @@ struct Peer {
 }
 
 fn main() {
+    sphyrna_provider_test_support::staged_provider::apply_sidecar();
     let scenario = env::var("SPHYRNA_ANTIGRAVITY_SCENARIO").unwrap_or_else(|_| "text".into());
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {

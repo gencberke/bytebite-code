@@ -995,8 +995,7 @@ impl Peer {
         }
         if self.directory.join("emit-stderr").exists() {
             if self.scenario == Scenario::MissingTerminal {
-                let mut child = Command::new("/bin/sleep")
-                    .arg("60")
+                let mut child = sleeper()
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::inherit())
@@ -1583,8 +1582,7 @@ impl Peer {
             | Scenario::InterruptNoTerminal
             | Scenario::Descendant => {
                 if self.scenario == Scenario::Descendant {
-                    let child = Command::new("/bin/sleep")
-                        .arg("60")
+                    let child = sleeper()
                         .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
@@ -2649,7 +2647,28 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+/// What a descendant of this peer is started with to sleep for a minute.
+const SLEEP_ARGUMENT: &str = "--scripted-sleep";
+
+/// A descendant that sleeps for a minute. Windows has no `/bin/sleep`, so
+/// there the peer starts itself to sleep.
+fn sleeper() -> Command {
+    #[cfg(unix)]
+    let (program, argument) = (PathBuf::from("/bin/sleep"), "60");
+    #[cfg(windows)]
+    let (program, argument) = (env::current_exe().unwrap(), SLEEP_ARGUMENT);
+    let mut command = Command::new(program);
+    command.arg(argument);
+    command
+}
+
 fn main() {
+    // A sleeping descendant is no launch of the provider.
+    if env::args().nth(1).as_deref() == Some(SLEEP_ARGUMENT) {
+        thread::sleep(Duration::from_secs(60));
+        return;
+    }
+    sphyrna_provider_test_support::staged_provider::apply_sidecar();
     if let Err(error) = run() {
         eprintln!("scripted Claude peer: {error}");
         std::process::exit(1);

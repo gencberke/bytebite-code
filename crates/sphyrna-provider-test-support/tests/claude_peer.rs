@@ -2,6 +2,7 @@
 //! fixture behavior only; no Claude adapter or installed CLI is involved.
 
 use serde_json::{Value, json};
+use sphyrna_provider_test_support::liveness::process_exists;
 use std::{
     fs,
     path::PathBuf,
@@ -583,9 +584,6 @@ async fn tool_error_and_interrupt_without_terminal_are_controllable() {
     assert!(peer.finish().await.success());
 }
 
-// The peer's descendant is `/bin/sleep` and liveness is read with `/bin/kill -0`;
-// a Windows twin needs a Rust child and a liveness helper without `kill`.
-#[cfg(unix)]
 #[tokio::test]
 async fn descendant_is_recorded_and_reaped_on_normal_peer_exit() {
     let fixture = Fixture::new();
@@ -593,23 +591,7 @@ async fn descendant_is_recorded_and_reaped_on_normal_peer_exit() {
     peer.start().await;
     fixture.wait_for("descendant-pid").await;
     let pid = fs::read_to_string(fixture.control.join("descendant-pid")).unwrap();
-    assert!(
-        Command::new("/bin/kill")
-            .args(["-0", &pid])
-            .stderr(Stdio::null())
-            .status()
-            .await
-            .unwrap()
-            .success()
-    );
+    assert!(process_exists(pid.parse().unwrap()));
     assert!(peer.finish().await.success());
-    assert!(
-        !Command::new("/bin/kill")
-            .args(["-0", &pid])
-            .stderr(Stdio::null())
-            .status()
-            .await
-            .unwrap()
-            .success()
-    );
+    assert!(!process_exists(pid.parse().unwrap()));
 }

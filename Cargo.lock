@@ -3984,6 +3984,7 @@ dependencies = [
  "sphyrna-contracts",
  "sphyrna-engine",
  "sphyrna-provider",
+ "sphyrna-provider-test-support",
  "sphyrna-runtime",
  "tempfile",
  "tokio",

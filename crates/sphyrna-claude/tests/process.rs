@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ModelSelection, ToolActionKind, WorkModes, WorkStatus};
 use sphyrna_provider::{
@@ -10,8 +9,11 @@ use sphyrna_provider::{
     attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
+use sphyrna_provider_test_support::{
+    liveness::process_exists,
+    staged_provider::{LaunchField, StagedProvider, provider_path, scripted_peer},
+};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -20,6 +22,9 @@ use tokio::{sync::mpsc, time::timeout};
 
 struct Fixture {
     root: PathBuf,
+    /// How the scripted Claude is staged, for a test to stage it again changed.
+    staging: StagedProvider,
+    executable: PathBuf,
     provider: Arc<ClaudeProvider>,
 }
 impl Fixture {
@@ -27,43 +32,30 @@ impl Fixture {
         let root =
             std::env::temp_dir().join(format!("sphyrna-claude-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("workspace")).unwrap();
-        let peer = std::env::var("SPHYRNA_TEST_CLAUDE").unwrap_or_else(|_| {
-            let executable = std::env::current_exe().unwrap();
-            let parent = executable.parent().unwrap();
-            [
-                parent.join("sphyrna-scripted-claude"),
-                parent.join("../sphyrna-scripted-claude"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .expect("build scripted Claude peer first")
-            .canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
-        });
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        let executable = root.join("claude");
-        let script = format!(
-            r#"#!/bin/sh
-export SPHYRNA_CLAUDE_SCENARIO={}
-export SPHYRNA_CLAUDE_CONTROL_DIR={}
-phase="$1"
-for arg do
-  case "$arg" in --safe-mode|--session-id|--resume) phase="$arg";; esac
-done
-printf '%s\t%s\t%s\n' "$phase" "${{CLAUDE_CONFIG_DIR-}}" "${{HOME-}}" >> "$SPHYRNA_CLAUDE_CONTROL_DIR/launches"
-exec {} "$@"
-"#,
-            quote(scenario),
-            quote(root.to_str().unwrap()),
-            quote(&peer)
-        );
-        std::fs::write(&executable, script).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let peer = std::env::var_os("SPHYRNA_TEST_CLAUDE")
+            .map_or_else(|| scripted_peer("sphyrna-scripted-claude"), PathBuf::from);
+        let staging = StagedProvider::new(peer)
+            .variable("SPHYRNA_CLAUDE_SCENARIO", scenario)
+            .variable("SPHYRNA_CLAUDE_CONTROL_DIR", &root)
+            .record(
+                root.join("launches"),
+                '\t',
+                [
+                    LaunchField::Phase(vec![
+                        "--safe-mode".into(),
+                        "--session-id".into(),
+                        "--resume".into(),
+                    ]),
+                    LaunchField::Variable("CLAUDE_CONFIG_DIR".into()),
+                    LaunchField::Variable("HOME".into()),
+                ],
+            );
+        let executable = staging.stage(&root, "claude");
         Self {
             root,
-            provider: Arc::new(ClaudeProvider::new(executable)),
+            staging,
+            provider: Arc::new(ClaudeProvider::new(executable.clone())),
+            executable,
         }
     }
     fn start(
@@ -252,7 +244,10 @@ async fn approval_allow_uses_original_input_once() {
                 is_command,
                 ..
             } => {
-                assert!(subject.ends_with("/workspace/approved.txt"), "{subject}");
+                assert!(
+                    Path::new(&subject).ends_with("workspace/approved.txt"),
+                    "{subject}"
+                );
                 assert!(scope.is_empty(), "{scope}");
                 assert!(!is_command);
                 controls
@@ -542,6 +537,10 @@ async fn exit_without_result_fails() {
         .unwrap_err();
     assert!(error.contains("without a result"), "{error}");
 }
+// The holder is a job-controlled background `sleep` the shell script starts
+// in its own process group; the Windows provider is no script, and every
+// process it starts stays in its Job Object.
+#[cfg(unix)]
 #[tokio::test]
 async fn exit_while_a_descendant_holds_output_fails_within_the_watchdog() {
     // During the Turn, a background child in its own process group (so launchd
@@ -568,13 +567,7 @@ async fn exit_while_a_descendant_holds_output_fails_within_the_watchdog() {
         .unwrap_err();
     assert!(error.contains("without a result"), "{error}");
     let pid = std::fs::read_to_string(holder).unwrap();
-    assert!(
-        !std::process::Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(!process_exists(pid.trim().parse().unwrap()));
 }
 #[tokio::test]
 async fn fragmented_frames_preserve_stream() {
@@ -675,13 +668,7 @@ async fn stop_cleans_up_descendant() {
         }
     }
     task.await.unwrap().unwrap();
-    assert!(
-        !std::process::Command::new("/bin/kill")
-            .args(["-0", pid.trim()])
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert!(!process_exists(pid.trim().parse().unwrap()));
 }
 #[tokio::test]
 async fn stop_revokes_pending_approval() {
@@ -716,9 +703,10 @@ async fn stop_revokes_pending_approval() {
 #[tokio::test]
 async fn newer_version_starts_without_confirmation() {
     let f = Fixture::new("text");
-    let executable = f.root.join("claude");
-    let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
-    std::fs::write(&executable, script).unwrap();
+    f.staging
+        .clone()
+        .answer(&["--version"], Some("2.1.999 (Claude Code)"))
+        .stage(&f.root, "claude");
     let model_selection = ModelSelection {
         provider: "claude".into(),
         model: "scripted-model".into(),
@@ -1257,14 +1245,14 @@ async fn configured_home_reaches_claude_checks_admission_and_turns() {
     let expected_os_home = os_home.as_str();
     let exercise = |installed| async move {
         let f = Fixture::new("text");
-        let root = f.root.canonicalize().unwrap();
+        let root = provider_path(&f.root);
         let workspace = root.join("workspace");
         let home = root.join("separate Claude account");
         std::fs::create_dir(&home).unwrap();
         let provider = if installed {
             ClaudeProvider::installed(ExecutableSearch::new(vec![root.clone()], None, vec![]))
         } else {
-            ClaudeProvider::new(root.join("claude"))
+            ClaudeProvider::new(root.join(f.executable.file_name().unwrap()))
         }
         .with_home(home.clone());
         provider.inspect(workspace.clone(), None).await.unwrap();
@@ -1381,7 +1369,12 @@ async fn missing_executable_check_names_the_searched_locations() {
         error.starts_with("Claude Code is not available in PATH"),
         "{error}"
     );
-    for searched in [path_dir, home.join(".local/bin"), home.join("bin"), system] {
+    for searched in [
+        path_dir,
+        home.join(".local").join("bin"),
+        home.join("bin"),
+        system,
+    ] {
         assert!(error.contains(&searched.display().to_string()), "{error}");
     }
 
@@ -2073,6 +2066,7 @@ async fn refused_and_unacknowledged_settings_never_make_the_next_prompt_ready() 
 /// Make the scripted Claude of `phase` go on after its stdin closes, as a CLI
 /// still saving a renewed login does (GEN-298): `setup` runs first, then the
 /// peer, which ends when its input closes, then `then`.
+#[cfg(unix)]
 fn after_input_closes(f: &Fixture, phase: &str, setup: &str, then: &str) {
     let executable = f.root.join("claude");
     let script = std::fs::read_to_string(&executable).unwrap();
@@ -2082,15 +2076,14 @@ fn after_input_closes(f: &Fixture, phase: &str, setup: &str, then: &str) {
     std::fs::write(&executable, script.replacen("exec ", &wrapper, 1)).unwrap();
 }
 
+#[cfg(unix)]
 fn process_running(pid: &str) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", pid])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+    process_exists(pid.parse().unwrap())
 }
 
+// The scripted Claude goes on after its input closes inside a shell script
+// that runs it as a child; the Windows provider is the peer itself.
+#[cfg(unix)]
 #[tokio::test]
 async fn claude_finishes_saving_before_its_turn_or_check_process_is_cleaned_up() {
     // 1.5 s outlasts the 700 ms the app waited before it killed a Turn's
@@ -2121,6 +2114,9 @@ async fn claude_finishes_saving_before_its_turn_or_check_process_is_cleaned_up()
     }
 }
 
+// SIGTERM, which the script traps, and the bound that counts its stage have
+// no Windows counterpart: Windows ends the provider's Job Object.
+#[cfg(unix)]
 #[tokio::test]
 async fn claude_ignoring_input_close_and_sigterm_is_still_killed_within_the_bound() {
     let f = Fixture::new("text");
@@ -2150,6 +2146,9 @@ async fn claude_ignoring_input_close_and_sigterm_is_still_killed_within_the_boun
     }
 }
 
+// The script traps SIGTERM and holds a background `sleep` after Claude exits;
+// Windows has no SIGTERM and its provider is no script.
+#[cfg(unix)]
 #[tokio::test]
 async fn an_unanswered_stop_ends_a_working_claude_as_promptly_as_before() {
     // Claude ignores the interrupt, its input closing and SIGTERM. The Turn

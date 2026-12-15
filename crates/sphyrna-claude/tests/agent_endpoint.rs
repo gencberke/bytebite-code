@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! The agent endpoint through a real Claude adapter (GEN-300): the scripted
 //! Claude receives the server by `mcp_set_servers` and calls the app's real
 //! endpoint from its own process with the header it was given.
@@ -9,7 +8,11 @@ use sphyrna_claude::ClaudeProvider;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use sphyrna_contracts::{Command, InteractionMode, RequestStatus, TurnStatus, WorkModes};
 use sphyrna_engine::{AcceptedCredential, Engine};
-use std::{net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, path::PathBuf, sync::Arc};
+use sphyrna_provider_test_support::{
+    liveness::kill_process,
+    staged_provider::{StagedProvider, scripted_peer},
+};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
@@ -72,29 +75,10 @@ impl Fixture {
         let workspace = root.path().join("workspace");
         std::fs::create_dir_all(&control).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = [
-            parent.join("sphyrna-scripted-claude"),
-            parent.join("../sphyrna-scripted-claude"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("build and stage scripted Claude first")
-        .canonicalize()
-        .unwrap();
-        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        let executable = control.join("claude");
-        std::fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO='{scenario}'\nexec {} \"$@\"\n",
-                quote(&control),
-                quote(&peer)
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let executable = StagedProvider::new(scripted_peer("sphyrna-scripted-claude"))
+            .variable("SPHYRNA_CLAUDE_CONTROL_DIR", &control)
+            .variable("SPHYRNA_CLAUDE_SCENARIO", scenario)
+            .stage(&control, "claude");
         let engine = Engine::open(
             workspace,
             Arc::new(ClaudeProvider::new(executable)),
@@ -355,11 +339,7 @@ async fn a_cold_resume_gets_a_new_credential_and_a_reused_runtime_none() {
     );
 
     // The process is lost; the next Turn resumes the conversation in a new one.
-    let killed = std::process::Command::new("/bin/kill")
-        .args(["-KILL", &first_pid.to_string()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    assert!(kill_process(first_pid as u32));
     wait(SCRIPTED, || fixture.owned_runtimes() == 0).await;
     fixture.follow(&session, "resumed");
     let status = fixture.settled(&session, 2, SCRIPTED).await;

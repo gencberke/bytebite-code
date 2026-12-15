@@ -98,6 +98,7 @@ const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
 const PLAIN_MODEL: &str = "opencode/big-pickle";
 
 fn main() {
+    sphyrna_provider_test_support::staged_provider::apply_sidecar();
     let scenario = env::var("SPHYRNA_OPENCODE_SCENARIO").unwrap_or_else(|_| "text".into());
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();

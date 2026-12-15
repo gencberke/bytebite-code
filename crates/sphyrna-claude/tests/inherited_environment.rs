@@ -4,14 +4,16 @@
 //! and a profile's own `CLAUDE_CONFIG_DIR` still reach them.
 //!
 //! The test changes this process's environment, so it is alone in its binary.
-#![cfg(target_os = "macos")]
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_contracts::ModelSelection;
 use sphyrna_provider::{
     Provider, RuntimeGeneration, RuntimeLaunch, TurnRequest, execution::run_single_turn,
     sign_in::SignInRequest,
 };
-use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
+use sphyrna_provider_test_support::staged_provider::{
+    LaunchField, StagedProvider, provider_path, scripted_peer,
+};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot},
     time::timeout,
@@ -21,36 +23,24 @@ use tokio::{
 /// the variables this test is about and its configuration directory, then
 /// runs the scripted peer.
 fn recording_claude(root: &Path) -> std::path::PathBuf {
-    let executable = std::env::current_exe().unwrap();
-    let parent = executable.parent().unwrap();
-    let peer = [
-        parent.join("sphyrna-scripted-claude"),
-        parent.join("../sphyrna-scripted-claude"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
-    .expect("build scripted Claude peer first")
-    .canonicalize()
-    .unwrap();
-    let path = root.join("claude");
-    std::fs::write(
-        &path,
-        format!(
-            r#"#!/bin/sh
-names=$(env | grep -E '^(CLAUDECODE|CLAUDE_CODE_|SPHYRNA_INHERITED_)' | cut -d= -f1 | sort | tr '\n' ' ')
-printf '%s|%s|%s\n' "$1" "$names" "${{CLAUDE_CONFIG_DIR-}}" >> '{root}/environment'
-[ "$1" = auth ] && [ "$2" = login ] && exit 0
-export SPHYRNA_CLAUDE_SCENARIO=text
-export SPHYRNA_CLAUDE_CONTROL_DIR='{root}'
-exec '{peer}' "$@"
-"#,
-            root = root.display(),
-            peer = peer.display(),
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
+    StagedProvider::new(scripted_peer("sphyrna-scripted-claude"))
+        .variable("SPHYRNA_CLAUDE_SCENARIO", "text")
+        .variable("SPHYRNA_CLAUDE_CONTROL_DIR", root)
+        .record(
+            root.join("environment"),
+            '|',
+            [
+                LaunchField::Argument(1),
+                LaunchField::VariableNames(vec![
+                    "CLAUDECODE".into(),
+                    "CLAUDE_CODE_".into(),
+                    "SPHYRNA_INHERITED_".into(),
+                ]),
+                LaunchField::Variable("CLAUDE_CONFIG_DIR".into()),
+            ],
+        )
+        .answer(&["auth", "login"], None)
+        .stage(root, "claude")
 }
 
 #[tokio::test]
@@ -64,7 +54,7 @@ async fn claude_processes_do_not_inherit_an_agent_sessions_variables() {
         std::env::set_var("SPHYRNA_INHERITED_SETTING", "kept");
     }
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = provider_path(directory.path());
     let workspace = root.join("workspace");
     let home = root.join("Work account");
     std::fs::create_dir(&workspace).unwrap();

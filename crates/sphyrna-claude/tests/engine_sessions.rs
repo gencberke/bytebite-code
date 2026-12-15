@@ -1,22 +1,19 @@
-#![cfg(target_os = "macos")]
-
-use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
+use sphyrna_claude::ClaudeProvider;
 use sphyrna_contracts::{
     Command, InteractionMode, ItemKind, ModelSelection, TurnStatus, WorkModes,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_provider_test_support::{
+    liveness::process_exists,
+    staged_provider::{LaunchField, StagedProvider, provider_path, scripted_peer},
+};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
-
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
 
 struct Fixture {
     root: TempDir,
@@ -36,30 +33,14 @@ impl Fixture {
         for path in [&workspace, &control, &other_control] {
             fs::create_dir(path).unwrap();
         }
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = [
-            parent.join("sphyrna-scripted-claude"),
-            parent.join("../sphyrna-scripted-claude"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("build and stage scripted Claude first")
-        .canonicalize()
-        .unwrap();
+        let peer = scripted_peer("sphyrna-scripted-claude");
         let wrapper = |control: &Path| {
             fs::write(control.join("scenario"), "resume").unwrap();
-            let executable = control.join("claude");
-            let script = format!(
-                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=\"$(cat {})\"\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
-                quote(control),
-                quote(&control.join("scenario")),
-                quote(&control.join("invocations")),
-                quote(&peer)
-            );
-            fs::write(&executable, script).unwrap();
-            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
-            executable
+            StagedProvider::new(&peer)
+                .variable("SPHYRNA_CLAUDE_CONTROL_DIR", control)
+                .variable_from_file("SPHYRNA_CLAUDE_SCENARIO", control.join("scenario"))
+                .record(control.join("invocations"), ' ', [LaunchField::Arguments])
+                .stage(control, "claude")
         };
         let executable = wrapper(&control);
         let other_executable = wrapper(&other_control);
@@ -493,15 +474,8 @@ async fn editing_a_profile_executable_closes_its_quiet_attachment_before_a_follo
     let session = start(&engine);
     wait_turn(&engine, &session, 1).await;
     let original = prompts(&fixture.control);
-    let pid = original[0]["pid"].to_string();
-    let alive = || {
-        std::process::Command::new("/bin/kill")
-            .args(["-0", &pid])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    };
+    let pid = original[0]["pid"].as_u64().unwrap() as u32;
+    let alive = || process_exists(pid);
     assert!(
         alive(),
         "quiet process should still be alive before the edit"
@@ -651,6 +625,10 @@ async fn profile_edit_before_prompt(warm: bool) {
     engine.shutdown().await;
 }
 
+// The install is a symlink the test points at a moved, rewritten shell
+// script; Windows makes symlinks only with Developer Mode or elevation, and
+// its provider is no script to rewrite.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
     let fixture = Fixture::new();
@@ -660,11 +638,9 @@ async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
     std::os::unix::fs::symlink(&fixture.executable, &link).unwrap();
     let engine = Engine::open(
         fixture.workspace.clone(),
-        Arc::new(ClaudeProvider::installed(ExecutableSearch::new(
-            vec![bin],
-            None,
-            vec![],
-        ))),
+        Arc::new(ClaudeProvider::installed(
+            sphyrna_claude::ExecutableSearch::new(vec![bin], None, vec![]),
+        )),
         fixture.root.path().join("store"),
     );
     ready(&engine, &fixture.workspace).await;
@@ -1297,7 +1273,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     let fixture = Fixture::new();
     let home = fixture.root.path().join("named account");
     fs::create_dir(&home).unwrap();
-    let home = home.canonicalize().unwrap();
+    let home = provider_path(&home);
     let engine = fixture.open_named();
     ready(&engine, &fixture.workspace).await;
     let added = engine.dispatch(Command::AddProviderProfile {
@@ -1379,7 +1355,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     );
     assert_ne!(
         Path::new(args["workspace"].as_str().unwrap()),
-        fixture.workspace.canonicalize().unwrap()
+        provider_path(&fixture.workspace)
     );
     assert!(args["input"].as_str().unwrap().ends_with("first message"));
     assert!(!fixture.control.join("title-call").exists());

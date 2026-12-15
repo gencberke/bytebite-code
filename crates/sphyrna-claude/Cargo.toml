@@ -16,5 +16,6 @@ sphyrna-runtime = { path = "../sphyrna-runtime" }
 [dev-dependencies]
 sphyrna-agent-endpoint = { path = "../sphyrna-agent-endpoint" }
 sphyrna-engine = { path = "../sphyrna-engine", features = ["diagnostics"] }
+sphyrna-provider-test-support = { path = "../sphyrna-provider-test-support" }
 tempfile = "3"
 rusqlite = { version = "=0.41.1", features = ["bundled"] }

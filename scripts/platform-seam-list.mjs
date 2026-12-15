@@ -74,7 +74,10 @@ export const SEAMS = [
       'apps/desktop/src-tauri/src/acceptance.rs',
       'crates/sphyrna-codex/src/bin/sphyrna-scripted-codex.rs',
       'crates/sphyrna-provider-test-support/src/bin/sphyrna-fake-provider.rs',
-      'crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-opencode.rs'
+      'crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-claude.rs',
+      'crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-opencode.rs',
+      'crates/sphyrna-provider-test-support/src/liveness.rs',
+      'crates/sphyrna-provider-test-support/src/staged_provider.rs'
     ]
   }
 ]
@@ -129,12 +132,6 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/sphyrna-antigravity/tests/agent_endpoint.rs',
       'crates/sphyrna-antigravity/tests/engine_sessions.rs',
       'crates/sphyrna-antigravity/tests/process.rs',
-      'crates/sphyrna-claude/tests/agent_endpoint.rs',
-      'crates/sphyrna-claude/tests/engine_sessions.rs',
-      'crates/sphyrna-claude/tests/inherited_environment.rs',
-      'crates/sphyrna-claude/tests/limit_recovery.rs',
-      'crates/sphyrna-claude/tests/process.rs',
-      'crates/sphyrna-claude/tests/steering.rs',
       'crates/sphyrna-codex/tests/admission_checks.rs',
       'crates/sphyrna-codex/tests/agent_endpoint.rs',
       'crates/sphyrna-codex/tests/automatic_checks.rs',
@@ -171,9 +168,13 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/sphyrna-engine/tests/process_lifecycle.rs',
       'crates/sphyrna-engine/tests/provider_registry.rs',
       'crates/sphyrna-engine/tests/provider_sign_in.rs',
-      'crates/sphyrna-engine/tests/provider_updates.rs',
-      'crates/sphyrna-provider-test-support/tests/claude_peer.rs'
+      'crates/sphyrna-engine/tests/provider_updates.rs'
     ]
+  },
+  {
+    reason:
+      'a few tests whose shell-script provider does what no Windows provider does: a re-pointed symlink to a rewritten script, a job-controlled background holder of its output, a trapped SIGTERM; the rest of each file runs on both',
+    files: ['crates/sphyrna-claude/tests/engine_sessions.rs', 'crates/sphyrna-claude/tests/process.rs']
   },
   {
     reason:

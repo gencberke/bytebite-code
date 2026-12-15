@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! Guidance written into a working Claude Turn (GEN-69, D-79), through the
 //! real adapter against the scripted Claude: a `next` user frame acknowledged
 //! by its `command_lifecycle`, the app's own text marked as not the user's,
@@ -14,7 +13,8 @@ use sphyrna_provider::{
     execution::RuntimeActivity,
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
-use std::{collections::HashSet, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
+use sphyrna_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
+use std::{collections::HashSet, path::PathBuf, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
 struct Fixture {
@@ -27,33 +27,12 @@ impl Fixture {
         let root =
             std::env::temp_dir().join(format!("sphyrna-claude-steer-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("workspace")).unwrap();
-        let peer = std::env::var("SPHYRNA_TEST_CLAUDE").unwrap_or_else(|_| {
-            let executable = std::env::current_exe().unwrap();
-            let parent = executable.parent().unwrap();
-            [
-                parent.join("sphyrna-scripted-claude"),
-                parent.join("../sphyrna-scripted-claude"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-            .expect("build scripted Claude peer first")
-            .canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
-        });
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        let executable = root.join("claude");
-        std::fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nexport SPHYRNA_CLAUDE_SCENARIO=steer\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexec {} \"$@\"\n",
-                quote(root.to_str().unwrap()),
-                quote(&peer)
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let peer = std::env::var_os("SPHYRNA_TEST_CLAUDE")
+            .map_or_else(|| scripted_peer("sphyrna-scripted-claude"), PathBuf::from);
+        let executable = StagedProvider::new(peer)
+            .variable("SPHYRNA_CLAUDE_SCENARIO", "steer")
+            .variable("SPHYRNA_CLAUDE_CONTROL_DIR", &root)
+            .stage(&root, "claude");
         Self {
             root,
             provider: ClaudeProvider::new(executable),

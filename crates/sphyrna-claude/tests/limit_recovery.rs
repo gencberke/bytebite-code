@@ -1,28 +1,24 @@
-#![cfg(target_os = "macos")]
 //! A Claude Code Turn stopped by the account's usage limit (GEN-72), through
 //! the real engine and Claude adapter with only the CLI scripted.
 
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_contracts::{Command, SessionControl, TurnStatus};
 use sphyrna_engine::Engine;
+use sphyrna_provider_test_support::staged_provider::{LaunchField, StagedProvider, scripted_peer};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
-
 struct Fixture {
     root: TempDir,
     workspace: PathBuf,
     control: PathBuf,
+    executable: PathBuf,
 }
 
 impl Fixture {
@@ -33,40 +29,23 @@ impl Fixture {
         for path in [&workspace, &control] {
             fs::create_dir(path).unwrap();
         }
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = [
-            parent.join("sphyrna-scripted-claude"),
-            parent.join("../sphyrna-scripted-claude"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("build and stage scripted Claude first")
-        .canonicalize()
-        .unwrap();
-        let executable = control.join("claude");
-        fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO='{scenario}'\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
-                quote(&control),
-                quote(&control.join("invocations")),
-                quote(&peer)
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let executable = StagedProvider::new(scripted_peer("sphyrna-scripted-claude"))
+            .variable("SPHYRNA_CLAUDE_CONTROL_DIR", &control)
+            .variable("SPHYRNA_CLAUDE_SCENARIO", scenario)
+            .record(control.join("invocations"), ' ', [LaunchField::Arguments])
+            .stage(&control, "claude");
         Self {
             root,
             workspace,
             control,
+            executable,
         }
     }
 
     async fn open(&self) -> Engine {
         let engine = Engine::open(
             self.workspace.clone(),
-            Arc::new(ClaudeProvider::new(self.control.join("claude"))),
+            Arc::new(ClaudeProvider::new(self.executable.clone())),
             self.root.path().join("store"),
         );
         engine.start_provider_checks();

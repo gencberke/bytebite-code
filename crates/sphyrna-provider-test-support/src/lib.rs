@@ -3,6 +3,7 @@ pub mod execution;
 
 pub mod liveness;
 mod process;
+pub mod staged_provider;
 pub use process::ProcessProvider;
 
 use serde::{Deserialize, Serialize};
