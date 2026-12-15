@@ -21,7 +21,8 @@ use std::{
 mod windows;
 
 const CONFIG_BYTES: usize = 1024 * 1024;
-/// The name of each private Git directory in the temporary folder.
+/// The name of each private Git directory: in the temporary folder on Unix,
+/// in the app's own folder there on Windows (`read_context/windows.rs`).
 const PRIVATE_PREFIX: &str = "bytebite-code-git-read-";
 
 /// Settings that shape how Git compares and prints the working tree, copied
@@ -73,6 +74,9 @@ pub(crate) struct ReadContext<'a> {
     root: &'a File,
     git_dir: PathBuf,
     objects: PathBuf,
+    /// Keeps a sweep from taking `common` while it is in use; dropped first.
+    #[cfg(windows)]
+    _held: windows::Held,
     common: tempfile::TempDir,
     /// Filter drivers with a command, defined only where the read may leave
     /// them defined while no listed path requests them.
@@ -265,11 +269,13 @@ fn private_context<'a>(
     filters: BTreeSet<String>,
     deadline: Instant,
 ) -> Result<Prepared<'a>> {
-    #[cfg(windows)]
-    windows::sweep_once(PRIVATE_PREFIX);
+    #[cfg(unix)]
     let common = tempfile::Builder::new()
         .prefix(PRIVATE_PREFIX)
         .tempdir()
+        .map_err(|source| io("create private Git directory", source))?;
+    #[cfg(windows)]
+    let (common, held) = windows::private_directory(PRIVATE_PREFIX)
         .map_err(|source| io("create private Git directory", source))?;
     std::fs::write(
         common.path().join("config"),
@@ -308,6 +314,8 @@ fn private_context<'a>(
         root,
         git_dir: git_dir.to_owned(),
         objects: common_dir.join("objects"),
+        #[cfg(windows)]
+        _held: held,
         common,
         filters,
     };

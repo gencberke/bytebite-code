@@ -207,9 +207,11 @@ fn a_listed_path_requesting_a_system_wide_filter_is_unavailable() {
     ));
 }
 
-/// Git for Windows enters a junction as if it were a folder. A tracked file
-/// replaced by one reads as deleted, and what lies behind it is listed by
-/// name only: no read follows it, so nothing of its contents reaches a row.
+/// Git for Windows enters a junction as if it were a folder; the read never
+/// lets it. A tracked file replaced by one reads as deleted. A tracked folder
+/// replaced by one is one untracked row, and its tracked files read as
+/// deleted without content, as Unix reads a folder replaced by a symbolic
+/// link. Nothing behind either junction is named or read.
 #[test]
 fn a_file_or_folder_swapped_for_a_junction_is_not_followed() {
     let mut repository = Repository::new(&[("core.autocrlf", "false")]);
@@ -226,6 +228,41 @@ fn a_file_or_folder_swapped_for_a_junction_is_not_followed() {
     fs::remove_dir_all(root.join("folder")).unwrap();
     repository.junction("folder", &outside);
     let changes = repository.files();
+    let summary: Vec<_> = changes
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.layer.clone(),
+                file.change.clone(),
+                file.availability.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "folder",
+                Layer::Untracked,
+                Kind::Added,
+                Availability::Unsupported
+            ),
+            (
+                "folder/inner",
+                Layer::Unstaged,
+                Kind::Deleted,
+                Availability::Unsupported
+            ),
+            (
+                "tracked",
+                Layer::Unstaged,
+                Kind::Deleted,
+                Availability::Ready
+            ),
+        ]
+    );
+    assert!(changes[2].patch.as_deref().unwrap().contains("-body\n"));
     for file in &changes {
         assert!(
             !file
@@ -236,31 +273,75 @@ fn a_file_or_folder_swapped_for_a_junction_is_not_followed() {
             "{file:?}"
         );
     }
-    let find = |path: &str| {
+}
+
+/// Git never lists or walks what a junction names: one row per junction,
+/// wherever it is, and none for what lies behind it. Behind them lie many
+/// files and a folder that no longer exists, which Git warns about, and so
+/// fails the read, as soon as it tries to open it.
+#[test]
+fn git_never_lists_or_walks_what_a_junction_names() {
+    let mut repository = Repository::new(&[("core.autocrlf", "false")]);
+    let root = repository.root.clone();
+    let many = repository.outside("many");
+    fs::create_dir(many.join("deeper")).unwrap();
+    for index in 0..300 {
+        fs::write(many.join(format!("outside-name-{index}.txt")), "x\n").unwrap();
+        fs::write(
+            many.join("deeper").join(format!("outside-name-{index}")),
+            "x\n",
+        )
+        .unwrap();
+    }
+    fs::write(many.join("a.txt"), "outside-secret\n").unwrap();
+    let gone = root.with_file_name("gone");
+    fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+    fs::create_dir(root.join("kept")).unwrap();
+    fs::write(root.join("kept/a.txt"), "inside\n").unwrap();
+    repository.commit("baseline");
+    // Untracked, at the top and inside a new folder, and a tracked folder.
+    repository.junction("linked", &many);
+    repository.junction("dangling", &gone);
+    fs::create_dir_all(root.join("fresh/inner")).unwrap();
+    fs::write(root.join("fresh/inner/new.txt"), "new\n").unwrap();
+    fs::write(root.join("fresh/inner/skip.log"), "ignored\n").unwrap();
+    repository.junction("fresh/inner/linked", &many);
+    fs::remove_dir_all(root.join("kept")).unwrap();
+    repository.junction("kept", &many);
+    let changes = repository.files();
+    let summary: Vec<_> = changes
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.layer.clone(),
+                file.availability.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("dangling", Layer::Untracked, Availability::Unsupported),
+            (
+                "fresh/inner/linked",
+                Layer::Untracked,
+                Availability::Unsupported
+            ),
+            ("fresh/inner/new.txt", Layer::Untracked, Availability::Ready),
+            ("kept", Layer::Untracked, Availability::Unsupported),
+            ("kept/a.txt", Layer::Unstaged, Availability::Unsupported),
+            ("linked", Layer::Untracked, Availability::Unsupported),
+        ]
+    );
+    assert_eq!(changes[4].change, Kind::Deleted);
+    assert!(
         changes
             .iter()
-            .find(|file| file.path == path)
-            .unwrap_or_else(|| panic!("{path} in {changes:?}"))
-    };
-    let tracked = find("tracked");
-    assert_eq!(
-        (&tracked.layer, &tracked.change),
-        (&Layer::Unstaged, &Kind::Deleted)
+            .all(|file| file.patch.as_deref().is_none_or(|patch| {
+                !patch.contains("outside-secret") && !patch.contains("outside-name")
+            }))
     );
-    assert!(tracked.patch.as_deref().unwrap().contains("-body\n"));
-    // Git reads `folder/inner` through the junction; the read refuses it
-    // before Git can.
-    let inner = find("folder/inner");
-    assert_eq!(inner.layer, Layer::Unstaged);
-    assert_eq!(inner.availability, Availability::Unsupported);
-    for path in ["tracked/secret.txt", "folder/secret.txt"] {
-        let row = find(path);
-        assert_eq!(
-            (&row.layer, &row.availability),
-            (&Layer::Untracked, &Availability::Unsupported)
-        );
-        assert!(row.patch.is_none());
-    }
 }
 
 /// A saved workspace whose path now runs through a junction is not read.

@@ -387,6 +387,9 @@ mod tests {
     /// reads run beside it. Once the provider ends and the app closes its
     /// copy, the pipe must reach its end while every Git is still running:
     /// a Git start that inherited every inheritable handle would hold it open.
+    /// The reads have no limit of their own for minutes, far beyond the
+    /// check, so an ended read cannot be what lets the pipe end; the test
+    /// then ends them through their cancel check.
     #[cfg(windows)]
     #[test]
     fn git_reads_beside_a_provider_start_hold_none_of_its_pipe_ends() {
@@ -394,6 +397,7 @@ mod tests {
             Environment, Start, command_line, create_job, null_device, pipe, start_suspended,
         };
         use std::{os::windows::io::AsRawHandle, sync::mpsc, thread};
+        const CANCELLED: &str = "cancelled by the test";
         use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
         const READS: usize = 6;
         let temp = tempfile::tempdir().unwrap();
@@ -427,13 +431,30 @@ mod tests {
             )
         };
         assert_ne!(marked, 0);
-        let deadline = Instant::now() + Duration::from_secs(8);
+        let limit = Duration::from_secs(300);
+        let deadline = Instant::now() + limit;
+        let cancel = Arc::new(AtomicBool::new(false));
         let reads: Vec<_> = (0..READS)
             .map(|index| {
                 let directory = folder(temp.path());
-                let alias = format!("alias.pause=!echo > started.{index}; sleep 30");
+                let alias = format!("alias.pause=!echo > started.{index}; sleep 600");
+                let cancel = cancel.clone();
                 thread::spawn(move || {
-                    discover(&directory, &["-c", &alias, "pause"], 1024, deadline)
+                    execute_within(
+                        read_command(&directory),
+                        &["-c", &alias, "pause"],
+                        None,
+                        1024,
+                        deadline,
+                        limit,
+                        || {
+                            if cancel.load(Ordering::Acquire) {
+                                Err(CheckpointError::Incomplete(CANCELLED.into()))
+                            } else {
+                                Ok(())
+                            }
+                        },
+                    )
                 })
             })
             .collect();
@@ -467,11 +488,89 @@ mod tests {
             matches!(reached, Ok(Ok(()))),
             "a Git read holds the provider's pipe end"
         );
+        assert!(Instant::now() + Duration::from_secs(240) < deadline);
+        let cancelled = Instant::now();
+        cancel.store(true, Ordering::Release);
         for read in reads {
             let error = read.join().unwrap().err().unwrap().to_string();
-            assert!(error.contains("timed out"), "{error}");
+            assert!(error.contains(CANCELLED), "{error}");
         }
-        assert!(Instant::now() < deadline + Duration::from_secs(3));
+        assert!(cancelled.elapsed() < Duration::from_secs(3));
+    }
+
+    /// A read whose deadline has passed creates no Git at all.
+    #[cfg(windows)]
+    #[test]
+    fn a_deadline_already_past_starts_no_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = folder(temp.path());
+        let result = discover(
+            &directory,
+            &["-c", "alias.mark=!echo > started", "mark"],
+            1024,
+            Instant::now(),
+        );
+        assert!(result.err().unwrap().to_string().contains("timed out"));
+        // Long enough for a Git that was started to have written its mark.
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!temp.path().join("started").exists());
+    }
+
+    /// A read the caller's check cancels ends Git and everything it started,
+    /// and returns within the one-second grace.
+    #[cfg(windows)]
+    #[test]
+    fn a_cancelled_read_ends_its_git_within_the_grace() {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, WAIT_OBJECT_0},
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let directory = folder(temp.path());
+        let pid_file = temp.path().join("child.pid");
+        let cancel_after = Instant::now() + Duration::from_secs(10);
+        let first_refusal = std::cell::Cell::new(None);
+        let started = Instant::now();
+        let result = execute_within(
+            read_command(&directory),
+            &[
+                "-c",
+                "alias.pause=!sleep 600 & cat /proc/$!/winpid > child.pid; wait",
+                "pause",
+            ],
+            None,
+            1024,
+            started + Duration::from_secs(300),
+            Duration::from_secs(300),
+            || {
+                if pid_file.metadata().is_ok_and(|file| file.len() > 0)
+                    || Instant::now() >= cancel_after
+                {
+                    first_refusal.set(first_refusal.get().or(Some(Instant::now())));
+                    Err(CheckpointError::Incomplete("cancelled".into()))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let returned = Instant::now();
+        assert_eq!(result.err().unwrap().to_string(), "cancelled");
+        let refused = first_refusal.get().unwrap();
+        assert!(refused < cancel_after, "Git never started its child");
+        assert!(returned - refused < Duration::from_millis(1500));
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: a plain open by id; a null handle means it no longer exists.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if !handle.is_null() {
+            // SAFETY: the handle is open and closed right after.
+            let ended = unsafe { WaitForSingleObject(handle, 1000) } == WAIT_OBJECT_0;
+            unsafe { CloseHandle(handle) };
+            assert!(ended, "Git's descendant {pid} survived the cancel");
+        }
     }
 
     #[cfg(unix)]

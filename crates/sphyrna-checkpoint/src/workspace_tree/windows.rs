@@ -321,6 +321,28 @@ mod tests {
         git(&root, &["fsck", "--no-progress"]);
     }
 
+    /// Deletion marks are not cut at the Changes panel's row limit: here
+    /// the deleted file sorts after more than that many other changes.
+    #[test]
+    fn a_deletion_mark_does_not_depend_on_how_many_changes_sort_before_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = sphyrna_contracts::path_spelling::canonical(temp.path()).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "core.autocrlf", "false"]);
+        for index in 0..210 {
+            fs::write(root.join(format!("a{index:03}")), "before").unwrap();
+        }
+        fs::write(root.join("zz"), "tracked").unwrap();
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-qm", "baseline"]);
+        for index in 0..210 {
+            fs::write(root.join(format!("a{index:03}")), "after!").unwrap();
+        }
+        fs::remove_file(root.join("zz")).unwrap();
+        let workspace = OpenWorkspace::open(&root).unwrap();
+        assert_eq!(marks(&workspace, "").deleted, ["zz"]);
+    }
+
     #[test]
     fn git_marks_reach_paths_longer_than_the_classic_limit() {
         let temp = tempfile::tempdir().unwrap();

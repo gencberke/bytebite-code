@@ -102,14 +102,28 @@ fn file(path: String, layer: Layer, code: u8) -> WorkspaceFileChange {
     }
 }
 
-fn status_entries(bytes: &[u8], scope: &Path) -> Result<(Vec<Entry>, bool)> {
+/// Escape `path` so a `glob` pathspec matches it literally.
+fn glob_literal(path: &str) -> String {
+    let mut pattern = String::new();
+    for character in path.chars() {
+        if matches!(character, '*' | '?' | '[' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern
+}
+
+/// The rows of `git status --porcelain=v2 -z`, at most `limit` of them; the
+/// flag says some were left out.
+fn status_entries(bytes: &[u8], scope: &Path, limit: usize) -> Result<(Vec<Entry>, bool)> {
     let mut result = Vec::new();
     let mut truncated = false;
     for record in bytes
         .split(|byte| *byte == 0)
         .filter(|record| !record.is_empty())
     {
-        if result.len() >= MAX_ENTRIES {
+        if result.len() >= limit {
             truncated = true;
             break;
         }
@@ -148,7 +162,7 @@ fn status_entries(bytes: &[u8], scope: &Path) -> Result<(Vec<Entry>, bool)> {
             .ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
             .to_owned();
         let mut push = |layer, code, old: Option<String>, new: Option<String>| {
-            if result.len() >= MAX_ENTRIES {
+            if result.len() >= limit {
                 truncated = true;
                 return;
             }
@@ -248,9 +262,17 @@ pub(crate) fn directory_git_marks(
             )
         })
     };
-    // Reuse the Changes parser and row cap. This metadata query loads no patches.
-    let scope = if folder.is_empty() { "." } else { folder };
+    // Reuse the Changes parser, without its row cap: a mark must not depend
+    // on how many other changes sort before it. Only the folder's own
+    // children are asked for, and this metadata query loads no patches.
+    const MARKS_BYTES: usize = 32 * 1024 * 1024;
+    let children = if folder.is_empty() {
+        ":(glob)*".to_owned()
+    } else {
+        format!(":(glob){}/*", glob_literal(folder))
+    };
     let args = [
+        "--no-literal-pathspecs",
         "status",
         "--porcelain=v2",
         "-z",
@@ -258,7 +280,7 @@ pub(crate) fn directory_git_marks(
         "--no-renames",
         "--ignore-submodules=all",
         "--",
-        scope,
+        &children,
     ];
     // Git follows a symlinked index, which could name another repository's
     // files. Deleted rows come only from a regular index file in the Git
@@ -281,9 +303,9 @@ pub(crate) fn directory_git_marks(
     let index_before = index();
     let deleted = index_before
         .ok_or_else(|| invalid("Git index is not a regular file"))
-        .and_then(|_| git.run(&args, None, META, deadline))
+        .and_then(|_| git.run(&args, None, MARKS_BYTES, deadline))
         .and_then(git_read::checked)
-        .and_then(|bytes| status_entries(&bytes, Path::new("")))
+        .and_then(|bytes| status_entries(&bytes, Path::new(""), usize::MAX))
         .map(|(entries, _)| {
             entries
                 .into_iter()
@@ -309,6 +331,8 @@ mod current {
     mod diff_batch;
     #[cfg(unix)]
     mod unix;
+    #[cfg(windows)]
+    mod untracked_listing;
     #[cfg(windows)]
     mod windows;
 
@@ -340,11 +364,17 @@ mod current {
     const FILE_BYTES: usize = 1024 * 1024;
     const PATCH_BYTES: usize = 256 * 1024;
     const TOTAL_BYTES: usize = 2 * 1024 * 1024;
+    /// Git for Windows enters a junction as if it were a folder, so there
+    /// the read lists untracked entries itself (`untracked_listing.rs`).
+    #[cfg(unix)]
+    const UNTRACKED_FILES: &str = "--untracked-files=all";
+    #[cfg(windows)]
+    const UNTRACKED_FILES: &str = "--untracked-files=no";
     const STATUS: &[&str] = &[
         "status",
         "--porcelain=v2",
         "-z",
-        "--untracked-files=all",
+        UNTRACKED_FILES,
         "--no-renames",
         "--ignore-submodules=dirty",
         "--ignored=no",
@@ -430,15 +460,7 @@ mod current {
     fn exclude_descendants(path: &str) -> String {
         // Git's literal pathspec also matches descendants. Exclude everything
         // below the exact path before Git loads any of those file bodies.
-        let mut pattern = String::from(":(top,exclude,glob)");
-        for character in path.chars() {
-            if matches!(character, '*' | '?' | '[' | '\\') {
-                pattern.push('\\');
-            }
-            pattern.push(character);
-        }
-        pattern.push_str("/**");
-        pattern
+        format!(":(top,exclude,glob){}/**", glob_literal(path))
     }
 
     fn type_change_counts(body: &str) -> Option<(u32, u32)> {
@@ -761,7 +783,26 @@ mod current {
             }
         };
         let before = status(&git, &scope_text, deadline)?;
-        let (mut entries, truncated) = status_entries(&before, scope)?;
+        #[cfg_attr(unix, allow(unused_mut))]
+        let (mut entries, mut truncated) = status_entries(&before, scope, MAX_ENTRIES)?;
+        #[cfg(windows)]
+        let listing = {
+            let mut listed = untracked_listing::list(
+                &git,
+                &workspace_fd,
+                if scope.as_os_str().is_empty() {
+                    ""
+                } else {
+                    &scope_text
+                },
+                MAX_ENTRIES - entries.len(),
+                deadline,
+            )?;
+            untracked_listing::below_links(&mut entries, &listed.linked_folders);
+            truncated |= listed.truncated;
+            entries.append(&mut listed.entries);
+            listed
+        };
         // A listed path whose attributes request a configured filter would
         // read differently without it, and the private context runs none.
         if let Some(message) =
@@ -893,6 +934,10 @@ mod current {
             || git_directories(&root_fd, deadline)? != git_identity
             || status(&git, &scope_text, deadline)? != before
         {
+            return Err(changed());
+        }
+        #[cfg(windows)]
+        if !listing.unchanged(&workspace_fd)? {
             return Err(changed());
         }
         Ok(WorkspaceChangesData::Ready {

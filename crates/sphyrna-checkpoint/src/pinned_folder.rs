@@ -161,6 +161,14 @@ pub(crate) struct FolderEntry {
     pub attributes: u32,
 }
 
+impl FolderEntry {
+    /// Whether it is or names a folder: a plain folder, or a junction or
+    /// another reparse point that Git for Windows would take for one.
+    pub(crate) fn names_folder(&self) -> bool {
+        self.attributes & FILE_ATTRIBUTE_DIRECTORY != 0
+    }
+}
+
 /// A folder held open without delete sharing; see the module documentation.
 #[derive(Debug)]
 pub(crate) struct PinnedFolder(File);
@@ -340,6 +348,40 @@ fn open_relative(
 /// and without blocking anyone who writes, renames or deletes it.
 pub(crate) fn open_entry(folder: &File, name: &OsStr) -> Result<(File, EntryKind), OpenError> {
     open_relative(folder, name, READ, SHARE_ALL)
+}
+
+/// Open the folder at `path` without following its last name; earlier names
+/// are resolved as the system does. `exclusive` shares it with nobody, so the
+/// open fails while anyone else has it open; otherwise it is shared with
+/// every opener except one that would rename or delete it. Anything but a
+/// plain folder is refused.
+pub(crate) fn open_folder_at(path: &Path, exclusive: bool) -> io::Result<File> {
+    let wide_path = wide(path.as_os_str());
+    // SAFETY: `wide_path` is NUL-terminated and outlives the call; the
+    // handle is not inheritable.
+    let handle = unsafe {
+        CreateFileW(
+            wide_path.as_ptr(),
+            READ,
+            if exclusive { 0 } else { PIN },
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a new handle that nothing else owns.
+    let folder = unsafe { File::from_raw_handle(handle) };
+    match kind(&folder)? {
+        EntryKind::Directory => Ok(folder),
+        kind => Err(refused(&format!(
+            "{} is not a plain folder ({kind:?})",
+            path.display()
+        ))),
+    }
 }
 
 /// Whether `folder` holds an entry spelled `name` in any letter case.

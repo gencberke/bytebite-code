@@ -4,15 +4,22 @@
 //!
 //! A junction outlives a crash in the temporary folder and names the live
 //! repository, so a cleaner that descends it would delete the repository's
-//! refs. Folders a crashed run left are swept once per process, links first.
+//! refs. The private directories live in one folder of the app's own in the
+//! system temporary folder, a plain folder and never a link, held while a
+//! read uses it. Once per process, directories a crashed run left there are
+//! swept, links first; nothing else in the temporary folder is looked at.
 use crate::pinned_folder::{self, EntryKind, OpenError, PinnedFolder};
 use std::{
     ffi::OsStr,
-    fs, io,
-    path::Path,
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
     sync::Once,
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+/// The app's folder for private Git directories, in the temporary folder.
+const PARENT: &str = "bytebite-code-git-reads";
 
 /// The largest `packed-refs` the preview copies.
 pub(super) const PACKED_REFS_BYTES: usize = 64 * 1024 * 1024;
@@ -50,35 +57,78 @@ pub(super) fn link(
     Ok(true)
 }
 
-/// Sweep, once per process, the private folders a crashed run left.
-pub(super) fn sweep_once(prefix: &str) {
+/// What a read holds while its private directory is in use: the app's folder
+/// and the directory itself, neither of which can then be renamed, deleted
+/// or replaced. A sweep skips a directory someone holds.
+pub(super) struct Held {
+    _directory: File,
+    _parent: File,
+}
+
+/// A new private directory named with `prefix` in the app's folder, and what
+/// holds it until the read ends. Sweeps the folder once per process first.
+pub(super) fn private_directory(prefix: &str) -> io::Result<(tempfile::TempDir, Held)> {
+    let (parent, held_parent) = private_parent(&std::env::temp_dir())?;
     static SWEPT: Once = Once::new();
     SWEPT.call_once(|| {
         if let Some(cutoff) = SystemTime::now().checked_sub(STALE_AFTER) {
-            sweep_stale(&std::env::temp_dir(), prefix, cutoff);
+            sweep_stale(&parent, prefix, cutoff);
         }
     });
+    let directory = tempfile::Builder::new()
+        .prefix(prefix)
+        .tempdir_in(&parent)?;
+    let held = Held {
+        _directory: pinned_folder::open_folder_at(directory.path(), false)?,
+        _parent: held_parent,
+    };
+    Ok((directory, held))
 }
 
-/// Remove each folder of `temp` named with `prefix` and last written before
-/// `cutoff`: its links first, each removed itself and never entered.
-pub(super) fn sweep_stale(temp: &Path, prefix: &str, cutoff: SystemTime) {
-    let Ok(entries) = fs::read_dir(temp) else {
+/// The app's folder in `temp`, made if missing, and a handle that keeps it
+/// in place. Its own name is never followed: a link or file planted there is
+/// refused rather than used.
+fn private_parent(temp: &Path) -> io::Result<(PathBuf, File)> {
+    let parent = temp.join(PARENT);
+    match fs::create_dir(&parent) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+        _ => {}
+    }
+    let held = pinned_folder::open_folder_at(&parent, false)?;
+    Ok((parent, held))
+}
+
+/// Remove each directory of the app's folder `parent` named with `prefix`,
+/// last written before `cutoff` and held by no read: its links first, each
+/// removed itself and never entered. The name, kind and age come from the
+/// listing, before anything is opened.
+fn sweep_stale(parent: &Path, prefix: &str, cutoff: SystemTime) {
+    let Ok(folder) = pinned_folder::open_folder_at(parent, false) else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let ours = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with(prefix));
-        let stale = pinned_folder::status(&path)
-            .is_ok_and(|(kind, _)| kind == EntryKind::Directory)
-            && entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .is_ok_and(|written| written < cutoff);
-        if !ours || !stale {
+    // FILETIME counts 100 ns intervals from 1601, 11 644 473 600 s before 1970.
+    let Some(cutoff) = cutoff
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from((since.as_secs() + 11_644_473_600) * 10_000_000).ok())
+    else {
+        return;
+    };
+    let stale: Vec<_> = pinned_folder::entries(&folder)
+        .flatten()
+        .filter(|entry| {
+            entry
+                .name
+                .to_str()
+                .is_some_and(|name| name.starts_with(prefix))
+                && entry.kind == EntryKind::Directory
+                && entry.last_write < cutoff
+        })
+        .collect();
+    for entry in stale {
+        let path = parent.join(&entry.name);
+        // A read in use holds its directory, so it cannot be opened alone.
+        if pinned_folder::open_folder_at(&path, true).is_err() {
             continue;
         }
         let mut linked = false;
@@ -124,6 +174,44 @@ mod tests {
         );
         assert!(!stale.exists());
         assert!(other.exists());
+        assert_eq!(
+            fs::read_to_string(repository.join("main")).unwrap(),
+            "live ref\n"
+        );
+    }
+
+    /// The app's folder is never a link planted under its name, and a sweep
+    /// leaves alone a stale-looking directory that a read still holds.
+    #[test]
+    fn the_app_folder_is_never_a_link_and_a_held_directory_is_not_swept() {
+        let temp = tempfile::tempdir().unwrap();
+        let temp = sphyrna_contracts::path_spelling::canonical(temp.path()).unwrap();
+        let elsewhere = temp.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        folder_junction::create(&temp.join(PARENT), &elsewhere).unwrap();
+        assert!(private_parent(&temp).is_err());
+        fs::remove_dir(temp.join(PARENT)).unwrap();
+
+        let (parent, _held_parent) = private_parent(&temp).unwrap();
+        let repository = temp.join("repository-refs");
+        fs::create_dir(&repository).unwrap();
+        fs::write(repository.join("main"), "live ref\n").unwrap();
+        let [held, left] = ["held", "left"].map(|name| {
+            let directory = parent.join(format!("bytebite-code-git-read-{name}"));
+            fs::create_dir(&directory).unwrap();
+            folder_junction::create(&directory.join("refs"), &repository).unwrap();
+            directory
+        });
+        let pin = pinned_folder::open_folder_at(&held, false).unwrap();
+        sweep_stale(
+            &parent,
+            "bytebite-code-git-read-",
+            SystemTime::now() + Duration::from_secs(60),
+        );
+        assert!(!left.exists());
+        assert!(held.join("refs").join("main").exists());
+        drop(pin);
+        fs::remove_dir(held.join("refs")).unwrap();
         assert_eq!(
             fs::read_to_string(repository.join("main")).unwrap(),
             "live ref\n"
