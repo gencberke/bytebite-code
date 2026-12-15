@@ -1915,7 +1915,7 @@ before changing visibility.
 
 ## D-85: Group Settings by task and keep Provider updates in reach
 
-Status: accepted direction
+Status: accepted
 
 2026-12-15 · Owner, [GEN-299](https://linear.app/gencberke/issue/GEN-299)
 and [GEN-323](https://linear.app/gencberke/issue/GEN-323). Use B at
@@ -1927,4 +1927,7 @@ Extend D-54 by keeping Provider updates beside Settings even when no update
 is known. A dot signals availability. Refresh requests release information
 once, including when automatic checks are off. Only an explicit update action
 may run an installer. Providers should help people install a missing CLI and
-check it again. Connected appearance and setup details require owner review.
+check it again.
+
+On 2026-12-15 the owner accepted the connected Settings B, Providers setup
+and Provider updates designs shown at `c9f2e78e`.

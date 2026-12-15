@@ -18,17 +18,19 @@ The idle composer and its demo say “Message ByteBite Code”. Review the
 `app-shell/app-shell:settledSession` sample alongside a completed native Turn.
 
 **Settings ([GEN-299](https://linear.app/gencberke/issue/GEN-299)).**
-On December 15 the owner chose B at `5c90b93d`, with section links, compact
-choices and fixed save feedback. Use `settings/settings-directions:groupedGeneral`,
+On 2026-12-15 the owner accepted the connected Settings B and Providers
+setup at `c9f2e78e` (D-85). Keep the section links, compact choices and
+fixed save feedback. Use `settings/settings-directions:groupedGeneral`,
 `groupedAppearance`, `groupedSessions`, `groupedTranscript`, `groupedArchive` and
-`groupedSaveFailed` for this direction. The connected window and Providers
-setup (`settings/provider-management:setup` and `setupNarrow`) await review.
+`groupedSaveFailed`. The setup references are `settings/provider-management:setup`
+and `setupNarrow`.
 
 **CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**
-The Update all actions in `settings/provider-management:updateAll` and
-`status-bar/status-bar:updateAvailable` await owner review alongside the
-persistent shortcut, availability dot and refresh states (`updateIdle`,
-`updateChecking`, `updateChecksOff`, `updateCurrent`, `updateCheckUnavailable`).
+On 2026-12-15 the owner accepted the connected Provider updates design at
+`c9f2e78e` (D-85), including the persistent shortcut, availability dot,
+refresh states and Update all. Use `settings/provider-management:updateAll`,
+`status-bar/status-bar:updateAvailable`, `updateIdle`, `updateChecking`,
+`updateChecksOff`, `updateCurrent` and `updateCheckUnavailable`.
 
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
 The two-line rows in `session-timeline/child-work:narrowColumn`,
@@ -63,7 +65,7 @@ pins `app-shell/design-comparison:compare` at `fb2f63b9`. Compose A's body
 with B's question, approval and queue tray. Working follows the latest message,
 Completed lives inside Worked for. Use Summary A, fixed Archived without an
 outer box, New tab B with A tabs and Changes A, and Usage C with bars in both
-states. Settings A is provisional. [GEN-304](https://linear.app/gencberke/issue/GEN-304)
+states. Settings B superseded A on December 15. [GEN-304](https://linear.app/gencberke/issue/GEN-304)
 uses the top-row activity time at `e65abea7`. The sender state
 `session-timeline/user-message:agentMessage` is pending
 [GEN-301](https://linear.app/gencberke/issue/GEN-301) review. These choices
