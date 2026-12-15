@@ -65,6 +65,23 @@ test('rejects build dependencies across boundaries while allowing dev dependenci
   ])
 })
 
+test('keeps the process constructor free of our crates and Git reads apart from providers', () => {
+  const metadata = workspace(['sphyrna-owned-process', 'sphyrna-checkpoint', 'sphyrna-runtime', 'sphyrna-contracts'])
+  dependency(metadata, 'sphyrna-checkpoint', 'sphyrna-owned-process', { target: 'cfg(windows)' })
+  dependency(metadata, 'sphyrna-runtime', 'sphyrna-owned-process', { target: 'cfg(windows)' })
+  dependency(metadata, 'sphyrna-owned-process', 'windows-sys', { path: null })
+  dependency(metadata, 'sphyrna-checkpoint', 'sphyrna-runtime', { kind: 'dev' })
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+  dependency(metadata, 'sphyrna-owned-process', 'sphyrna-contracts')
+  dependency(metadata, 'sphyrna-runtime', 'bridge')
+  dependency(metadata, 'bridge', 'sphyrna-checkpoint')
+  dependency(metadata, 'sphyrna-checkpoint', 'sphyrna-runtime')
+  const violations = checkRustBoundaries(metadata)
+  assert.ok(violations.includes('sphyrna-owned-process -> sphyrna-contracts'), violations.join('\n'))
+  assert.ok(violations.includes('sphyrna-runtime -> bridge -> sphyrna-checkpoint'), violations.join('\n'))
+  assert.ok(violations.includes('sphyrna-checkpoint -> sphyrna-runtime'), violations.join('\n'))
+})
+
 test('keeps the agent endpoint and the engine apart in both directions', () => {
   const metadata = workspace(['sphyrna-agent-endpoint', 'sphyrna-contracts'])
   dependency(metadata, 'sphyrna-agent-endpoint', 'sphyrna-contracts')

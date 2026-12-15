@@ -14,6 +14,17 @@ export const SEAMS = [
       'crates/sphyrna-runtime/src/windows.rs'
     ]
   },
+  {
+    seam: 'Starting helper processes',
+    files: [
+      'crates/sphyrna-owned-process/src/command_line.rs',
+      'crates/sphyrna-owned-process/src/environment.rs',
+      'crates/sphyrna-owned-process/src/job.rs',
+      'crates/sphyrna-owned-process/src/lib.rs',
+      'crates/sphyrna-owned-process/src/start.rs',
+      'crates/sphyrna-owned-process/src/stdio.rs'
+    ]
+  },
   { seam: 'Process usage', files: ['crates/sphyrna-runtime/src/process_usage.rs'] },
   { seam: 'Connection owner', files: ['crates/sphyrna-runtime/src/connection_owner.rs'] },
   {

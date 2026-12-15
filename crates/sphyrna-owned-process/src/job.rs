@@ -1,0 +1,80 @@
+//! The Job Object a process is created in.
+use std::{
+    ffi::OsStr,
+    io,
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    ptr::null,
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
+    System::JobObjects::{
+        CreateJobObjectW, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    },
+};
+
+/// A new job, named or not, that no process can leave: it allows no
+/// breakaway, so everything its members start joins it too. Closing its last
+/// handle ends every member; a member that crashes ends without an error
+/// dialog. A name that already exists is refused with `AlreadyExists`, so the
+/// job is always new and the caller's handle the only one.
+pub fn create_job(name: Option<&OsStr>) -> io::Result<OwnedHandle> {
+    let name: Option<Vec<u16>> = name.map(|name| name.encode_wide().chain([0]).collect());
+    if name
+        .as_ref()
+        .is_some_and(|name| name[..name.len() - 1].contains(&0))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the job name contains a NUL character",
+        ));
+    }
+    // SAFETY: the name is NUL-terminated and outlives the call; null
+    // attributes give a handle no child inherits.
+    let raw =
+        unsafe { CreateJobObjectW(null(), name.as_ref().map_or(null(), |name| name.as_ptr())) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: no call since `CreateJobObjectW` has changed the last error.
+    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    // SAFETY: a non-null result is a new handle that nothing else owns.
+    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+    if existed {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the job name is already in use",
+        ));
+    }
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+    // SAFETY: `limits` is a valid value of the class named, of the size given.
+    let set = unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    };
+    if set == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
+}
+
+/// End every process of `job` with `exit_code`. Ending a job with no process
+/// left succeeds.
+pub fn terminate_job(job: &OwnedHandle, exit_code: u32) -> io::Result<()> {
+    // SAFETY: `job` is a live job handle; the call fails without the
+    // terminate right, which the result reports.
+    if unsafe { TerminateJobObject(job.as_raw_handle(), exit_code) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}

@@ -6,14 +6,19 @@ use crate::{CheckpointError, Result, git_process};
 use std::os::unix::process::CommandExt;
 use std::{
     fs::File,
-    io::{Read, Write},
-    process::{Child, Command, ExitStatus, Stdio},
+    io::Read,
+    process::{Command, ExitStatus},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
     time::{Duration, Instant},
+};
+#[cfg(unix)]
+use std::{
+    io::Write,
+    process::{Child, Stdio},
+    thread,
 };
 
 pub(crate) struct ReadOutput {
@@ -26,30 +31,26 @@ pub(crate) struct ReadOutput {
 #[cfg(windows)]
 mod windows;
 
+#[cfg(unix)]
 struct ReadChild {
     child: Child,
     group: i32,
-    #[cfg(windows)]
-    tree: windows::ProcessTree,
     stopped: bool,
 }
 
+#[cfg(unix)]
 impl ReadChild {
     fn stop(&mut self) {
         if !self.stopped {
             // SAFETY: spawn created this process group; never target the caller's group.
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-self.group, libc::SIGKILL)
-            };
-            #[cfg(windows)]
-            self.tree.end();
+            unsafe { libc::kill(-self.group, libc::SIGKILL) };
             let _ = self.child.wait();
             self.stopped = true;
         }
     }
 }
 
+#[cfg(unix)]
 impl Drop for ReadChild {
     fn drop(&mut self) {
         self.stop();
@@ -165,10 +166,31 @@ pub(crate) fn execute_within(
     if Instant::now() >= deadline {
         return Err(CheckpointError::Incomplete("Git preview timed out".into()));
     }
+    command.args(args);
+    // The limit is fixed before Git is created, so it covers the creation.
+    #[cfg(windows)]
+    {
+        let command_deadline = deadline.min(Instant::now() + command_limit);
+        windows::execute(&command, input, limit, command_deadline, check)
+    }
     #[cfg(unix)]
+    {
+        execute_in_group(command, input, limit, deadline, command_limit, check)
+    }
+}
+
+/// [`execute_within`] on Unix: Git in a process group of its own.
+#[cfg(unix)]
+fn execute_in_group(
+    mut command: Command,
+    input: Option<Vec<u8>>,
+    limit: usize,
+    deadline: Instant,
+    command_limit: Duration,
+    check: impl Fn() -> Result<()>,
+) -> Result<ReadOutput> {
     command.process_group(0);
     command
-        .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -180,15 +202,10 @@ pub(crate) fn execute_within(
         operation: "run read-only Git".into(),
         source,
     };
-    #[cfg(unix)]
     let child = command.spawn().map_err(spawn_error)?;
-    #[cfg(windows)]
-    let (child, tree) = windows::ProcessTree::spawn(&mut command).map_err(spawn_error)?;
     let mut process = ReadChild {
         group: child.id() as i32,
         child,
-        #[cfg(windows)]
-        tree,
         stopped: false,
     };
     let child = &mut process.child;
@@ -217,13 +234,9 @@ pub(crate) fn execute_within(
         }
         if exceeded.load(Ordering::Acquire) || Instant::now() >= command_deadline {
             // The child owns this fresh process group, including any Git descendants.
-            #[cfg(unix)]
             unsafe {
                 libc::kill(-process.group, libc::SIGKILL);
             }
-            // The job holds Git and everything it started.
-            #[cfg(windows)]
-            process.tree.end();
             break child.wait().map_err(|source| CheckpointError::Io {
                 operation: "reap Git".into(),
                 source,
@@ -365,6 +378,100 @@ mod tests {
             unsafe { CloseHandle(handle) };
             assert!(ended, "Git's descendant {pid} survived");
         }
+    }
+
+    /// The guard for platform seam 6. A provider's pipe end is inheritable
+    /// while that provider is created; here it stays so while the Git reads
+    /// start, so every Git start overlaps that moment. A provider-style child
+    /// created by the app's process constructor holds the pipe, and Git
+    /// reads run beside it. Once the provider ends and the app closes its
+    /// copy, the pipe must reach its end while every Git is still running:
+    /// a Git start that inherited every inheritable handle would hold it open.
+    #[cfg(windows)]
+    #[test]
+    fn git_reads_beside_a_provider_start_hold_none_of_its_pipe_ends() {
+        use sphyrna_owned_process::{
+            Environment, Start, command_line, create_job, null_device, pipe, start_suspended,
+        };
+        use std::{os::windows::io::AsRawHandle, sync::mpsc, thread};
+        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+        const READS: usize = 6;
+        let temp = tempfile::tempdir().unwrap();
+        let (provider_output, provider_end) = pipe().unwrap();
+        // The provider: sort.exe lives until its input ends.
+        let (provider_input, provider_input_writer) = pipe().unwrap();
+        let provider_error = null_device(true).unwrap();
+        let sort = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("sort.exe");
+        let provider_job = create_job(None).unwrap();
+        let provider = start_suspended(Start {
+            application: &sort,
+            command_line: command_line(sort.as_os_str(), []).unwrap(),
+            environment: &Environment::inherited().block().unwrap(),
+            directory: temp.path(),
+            stdio: [&provider_input, &provider_end, &provider_error],
+            job: &provider_job,
+        })
+        .unwrap();
+        provider.thread.resume().unwrap();
+        drop((provider_input, provider_error));
+        // The constructor made the end inheritable only while it created the
+        // provider; it stays so from here on, as if that moment lasted.
+        // SAFETY: a live handle this test owns.
+        let marked = unsafe {
+            SetHandleInformation(
+                provider_end.as_raw_handle(),
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            )
+        };
+        assert_ne!(marked, 0);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let reads: Vec<_> = (0..READS)
+            .map(|index| {
+                let directory = folder(temp.path());
+                let alias = format!("alias.pause=!echo > started.{index}; sleep 30");
+                thread::spawn(move || {
+                    discover(&directory, &["-c", &alias, "pause"], 1024, deadline)
+                })
+            })
+            .collect();
+        let all_started = Instant::now() + Duration::from_secs(6);
+        while (0..READS).any(|index| !temp.path().join(format!("started.{index}")).exists()) {
+            assert!(Instant::now() < all_started, "the Git reads did not start");
+            thread::sleep(Duration::from_millis(20));
+        }
+        // The provider ends and the app closes its own copy of the pipe end.
+        drop(provider_input_writer);
+        assert!(sphyrna_owned_process::wait(
+            &provider.process,
+            Duration::from_secs(5)
+        ));
+        drop(provider_end);
+        let (end, ended) = mpsc::channel();
+        thread::spawn(move || {
+            let mut rest = Vec::new();
+            let _ = end.send(
+                File::from(provider_output)
+                    .read_to_end(&mut rest)
+                    .map(|_| ()),
+            );
+        });
+        let reached = ended.recv_timeout(Duration::from_secs(1));
+        assert!(
+            reads.iter().all(|read| !read.is_finished()),
+            "a Git read ended before the pipe was checked"
+        );
+        assert!(
+            matches!(reached, Ok(Ok(()))),
+            "a Git read holds the provider's pipe end"
+        );
+        for read in reads {
+            let error = read.join().unwrap().err().unwrap().to_string();
+            assert!(error.contains("timed out"), "{error}");
+        }
+        assert!(Instant::now() < deadline + Duration::from_secs(3));
     }
 
     #[cfg(unix)]

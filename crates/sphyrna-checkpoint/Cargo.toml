@@ -11,18 +11,17 @@ sha2 = "0.10"
 tempfile = "3"
 uuid.workspace = true
 
-# Pinned workspace access: handle-relative opens, file identity, junctions and
-# a windowless Git.
+# Pinned workspace access: handle-relative opens, file identity and junctions;
+# Git through the app's one process constructor (platform seam 6).
 [target.'cfg(windows)'.dependencies]
+sphyrna-owned-process = { path = "../sphyrna-owned-process" }
 windows-sys = { version = "0.61", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
-    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_IO",
     "Win32_System_Ioctl",
-    "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }

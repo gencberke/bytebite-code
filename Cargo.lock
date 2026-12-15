@@ -3968,6 +3968,7 @@ dependencies = [
  "rustix",
  "sha2 0.10.9",
  "sphyrna-contracts",
+ "sphyrna-owned-process",
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",
@@ -4104,6 +4105,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sphyrna-owned-process"
+version = "0.2.16"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "sphyrna-provider"
 version = "0.2.16"
 dependencies = [
@@ -4144,6 +4152,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sphyrna-contracts",
+ "sphyrna-owned-process",
  "sphyrna-provider",
  "tempfile",
  "tokio",

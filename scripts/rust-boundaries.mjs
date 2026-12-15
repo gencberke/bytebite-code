@@ -107,6 +107,16 @@ export function checkRustBoundaries(metadata) {
     )
   }
   for (const root of engineRoots) traverse(root, (name) => name === endpoint)
+  // The process constructor (platform seam 6) lies beneath every crate that
+  // starts a process and reaches none of ours. Git reads and providers stay
+  // apart: the checkpoint and runtime crates never depend on each other.
+  const constructor = 'sphyrna-owned-process'
+  if (byName.has(constructor)) traverse(constructor, (name) => byName.has(name))
+  const apart = ['sphyrna-checkpoint', 'sphyrna-runtime'].filter((name) => byName.has(name))
+  if (apart.length === 2) {
+    traverse(apart[0], (name) => name === apart[1])
+    traverse(apart[1], (name) => name === apart[0])
+  }
   return violations
 }
 

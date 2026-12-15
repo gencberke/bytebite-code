@@ -34,7 +34,9 @@
 //!   `ExitGrace::after_terminate` is not used, and a job dropped uncleaned is
 //!   terminated at once even when it has an exit grace.
 //! - Transport: the provider's stdin, stdout and stderr are pipes whose far
-//!   end only it holds; it inherits exactly those three handles.
+//!   end only it holds; it inherits exactly those three handles. The process
+//!   is created by `sphyrna-owned-process`, the app's one constructor
+//!   (platform seam 6); its policy stays here.
 //! - Only a native executable is started, never `cmd.exe` or a batch file. A
 //!   provider installed as a Node script is started as `node.exe` on that
 //!   script, as npm's shim would start it: Node is the root, and what the
@@ -47,12 +49,15 @@
 use super::*;
 use crate::stderr_tail::StderrCapture;
 use sphyrna_contracts::path_spelling;
+use sphyrna_owned_process::{
+    self as owned_process, CommandLineError, Environment, PrimaryThread, Start, exit_code,
+    null_device, start_suspended, terminate_job, variable_key,
+};
 use std::{
     collections::{BTreeMap, hash_map::RandomState},
-    ffi::{OsStr, OsString, c_void},
+    ffi::{OsStr, OsString},
     hash::BuildHasher,
     io,
-    marker::PhantomData,
     mem::size_of,
     os::windows::{
         ffi::OsStrExt,
@@ -73,31 +78,20 @@ use tokio::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA,
-        FILETIME, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT,
-        INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0,
+        ERROR_FILE_NOT_FOUND, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, FILETIME, GENERIC_READ,
+        GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
     },
     Storage::FileSystem::{
-        CreateFileW, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_WRITE_ATTRIBUTES, OPEN_EXISTING,
+        CreateFileW, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING,
     },
     System::{
         JobObjects::{
-            CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION,
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-            JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList,
-            JobObjectExtendedLimitInformation, OpenJobObjectW, QueryInformationJobObject,
-            SetInformationJobObject, TerminateJobObject,
+            IsProcessInJob, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+            JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicAccountingInformation,
+            JobObjectBasicProcessIdList, OpenJobObjectW, QueryInformationJobObject,
         },
         Threading::{
-            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
-            GetProcessTimes, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-            OpenProcess, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
-            PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-            ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
-            UpdateProcThreadAttribute, WaitForSingleObject,
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
         },
     },
 };
@@ -118,8 +112,6 @@ const CLEANUP_LIMIT: Duration = Duration::from_secs(2);
 const STATUS_LIMIT: Duration = Duration::from_secs(2);
 /// How often cleanup checks whether the terminated job is empty.
 const EXIT_POLL: Duration = Duration::from_millis(5);
-/// The longest command line `CreateProcessW` accepts, its NUL included.
-const COMMAND_LINE_LIMIT: usize = 32_767;
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -441,10 +433,8 @@ impl Job {
             .chain(arguments.iter().copied())
             .collect();
         let command_line = command_line(&program, &arguments)?;
-        let directory = wide_path(
-            &path_spelling::plain(workspace.to_path_buf()),
-            "working folder",
-        )?;
+        let directory = path_spelling::plain(workspace.to_path_buf());
+        check_path(&directory, "working folder")?;
         let environment = environment_block(
             policy.withheld_environment,
             path_environment,
@@ -482,14 +472,16 @@ impl Job {
         };
         let name = job_name();
         let job_handle = create_job(&name)?;
-        let launch = create_suspended(
-            &program,
+        // Suspended, inside its job from creation, inheriting exactly these
+        // three handles (platform seam 6).
+        let launch = start_suspended(Start {
+            application: &program,
             command_line,
-            &environment,
-            &directory,
-            &job_handle,
-            [&child_input, &child_output, &child_error],
-        )
+            environment: &environment,
+            directory: &directory,
+            stdio: [&child_input, &child_output, &child_error],
+            job: &job_handle,
+        })
         .map_err(|e| format!("Could not start {}: {e}", program.display()))?;
         // The provider has its own copies; ours would keep its input open
         // and its output from ending.
@@ -573,15 +565,8 @@ impl Job {
                 "Could not read Provider version exit status: the process is still running".into(),
             );
         }
-        let mut code = 0u32;
-        // SAFETY: `process` is a live process handle with query access and
-        // `code` is a valid place for the result.
-        if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
-            return Err(format!(
-                "Could not read Provider version exit status: {}",
-                io::Error::last_os_error()
-            ));
-        }
+        let code = exit_code(process)
+            .map_err(|error| format!("Could not read Provider version exit status: {error}"))?;
         Ok(VersionStatus {
             success: code == 0,
             error: None,
@@ -850,77 +835,28 @@ fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
 }
 
-fn wide_path(path: &Path, what: &str) -> Result<Vec<u16>, String> {
+fn check_path(path: &Path, what: &str) -> Result<(), String> {
     if path.as_os_str().encode_wide().any(|unit| unit == 0) {
         return Err(format!("The provider {what} contains a NUL character"));
     }
-    Ok(wide(path.as_os_str()))
+    Ok(())
 }
 
 /// The command line `CommandLineToArgvW` and the C runtime split back into
 /// exactly `executable` and `arguments`; no shell sees it.
 fn command_line(executable: &Path, arguments: &[&str]) -> Result<Vec<u16>, String> {
-    let mut line: Vec<u16> = Vec::new();
-    // The program name ends at its closing quote; Windows paths contain none.
-    line.push(u16::from(b'"'));
-    line.extend(executable.as_os_str().encode_wide());
-    line.push(u16::from(b'"'));
-    for argument in arguments {
-        if argument.contains('\0') {
-            return Err("A provider launch argument contains a NUL byte".into());
-        }
-        line.push(u16::from(b' '));
-        append_argument(&mut line, argument);
-    }
-    if line.len() >= COMMAND_LINE_LIMIT {
-        return Err("Provider launch arguments exceed the Windows command-line limit".into());
-    }
-    line.push(0);
-    Ok(line)
-}
-
-/// Quote one argument: backslashes are literal except before a quote, where
-/// they and the quote are escaped, and before the closing quote.
-fn append_argument(line: &mut Vec<u16>, argument: &str) {
-    let quoted = argument.is_empty() || argument.contains([' ', '\t', '\n', '\x0b', '"']);
-    if !quoted {
-        line.extend(argument.encode_utf16());
-        return;
-    }
-    let backslash = u16::from(b'\\');
-    let quote = u16::from(b'"');
-    line.push(quote);
-    let mut backslashes = 0;
-    for unit in argument.encode_utf16() {
-        if unit == backslash {
-            backslashes += 1;
-        } else {
-            if unit == quote {
-                line.extend(std::iter::repeat_n(backslash, backslashes + 1));
+    owned_process::command_line(executable.as_os_str(), arguments.iter().map(OsStr::new)).map_err(
+        |error| match error {
+            CommandLineError::Nul => "A provider launch argument contains a NUL byte".into(),
+            CommandLineError::TooLong => {
+                "Provider launch arguments exceed the Windows command-line limit".into()
             }
-            backslashes = 0;
-        }
-        line.push(unit);
-    }
-    line.extend(std::iter::repeat_n(backslash, backslashes));
-    line.push(quote);
-}
-
-/// A variable name as Windows compares it: without case.
-fn variable_key(name: &OsStr) -> Vec<u16> {
-    name.encode_wide()
-        .map(|unit| {
-            char::from_u32(unit.into())
-                .and_then(|character| {
-                    let mut upper = character.to_uppercase();
-                    match (upper.next(), upper.next()) {
-                        (Some(single), None) => u16::try_from(u32::from(single)).ok(),
-                        _ => None,
-                    }
-                })
-                .unwrap_or(unit)
-        })
-        .collect()
+            CommandLineError::QuoteInProgram => format!(
+                "Provider executable {} contains a quote",
+                executable.display()
+            ),
+        },
+    )
 }
 
 /// The child's environment block: the app's environment without what the
@@ -938,37 +874,22 @@ fn environment_block(
     values: &[(&str, &str)],
 ) -> Result<Vec<u16>, String> {
     use std::os::windows::ffi::OsStringExt;
-    let mut environment: BTreeMap<Vec<u16>, (OsString, OsString)> = BTreeMap::new();
-    let mut set = |name: OsString, value: OsString| {
-        environment.insert(variable_key(&name), (name, value));
-    };
-    for (name, value) in std::env::vars_os() {
-        let upper = OsString::from_wide(&variable_key(&name));
-        if !withheld.is_some_and(|withheld| withheld(&upper)) {
-            set(name, value);
-        }
+    let mut environment = Environment::inherited();
+    if let Some(withheld) = withheld {
+        environment.retain(|name| !withheld(&OsString::from_wide(&variable_key(name))));
     }
     if let Some(path) = path_environment {
-        set("PATH".into(), path);
+        environment.set("PATH", path);
     }
     if let Some((key, home)) = home_environment {
-        set(key.into(), provider_directory(home)?.into_os_string());
+        environment.set(key, provider_directory(home)?.into_os_string());
     }
     for (key, value) in values {
-        set((*key).into(), (*value).into());
+        environment.set(*key, *value);
     }
-    let mut block: Vec<u16> = Vec::new();
-    for (name, value) in environment.values() {
-        block.extend(name.encode_wide());
-        block.push(u16::from(b'='));
-        block.extend(value.encode_wide());
-        block.push(0);
-    }
-    if block.is_empty() {
-        block.push(0);
-    }
-    block.push(0);
-    Ok(block)
+    environment
+        .block()
+        .map_err(|error| format!("Provider launch environment is not usable: {error}"))
 }
 
 /// The configured provider directory, rechecked immediately before the
@@ -1054,45 +975,16 @@ fn valid_job_name(name: &str) -> bool {
     })
 }
 
+/// The provider's new named job: nothing the provider starts can leave it,
+/// and closing it ends every member (`owned_process::create_job`).
 fn create_job(name: &str) -> Result<OwnedHandle, String> {
-    let wide_name = wide(OsStr::new(name));
-    // SAFETY: `wide_name` is NUL-terminated and outlives the call; null
-    // attributes give a handle no child inherits.
-    let raw = unsafe { CreateJobObjectW(null(), wide_name.as_ptr()) };
-    if raw.is_null() {
-        return Err(format!(
-            "Could not create Provider runtime ownership: {}",
-            io::Error::last_os_error()
-        ));
-    }
-    // SAFETY: no call since `CreateJobObjectW` has changed the last error.
-    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    // SAFETY: a non-null result is a new handle that nothing else owns.
-    let job = unsafe { OwnedHandle::from_raw_handle(raw) };
-    if existed {
-        return Err("Provider runtime ownership name is already in use".into());
-    }
-    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    // No breakaway flag: nothing the provider starts can leave the job. A
-    // crashing member ends without an error dialog nobody asked for.
-    limits.BasicLimitInformation.LimitFlags =
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
-    // SAFETY: `limits` is a valid value of the class named, of the size given.
-    let set = unsafe {
-        SetInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectExtendedLimitInformation,
-            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast::<c_void>(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-    };
-    if set == 0 {
-        return Err(format!(
-            "Could not create Provider runtime ownership: {}",
-            io::Error::last_os_error()
-        ));
-    }
-    Ok(job)
+    owned_process::create_job(Some(OsStr::new(name))).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            "Provider runtime ownership name is already in use".into()
+        } else {
+            format!("Could not create Provider runtime ownership: {error}")
+        }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -1149,25 +1041,6 @@ impl Pipe {
     }
 }
 
-/// The `NUL` device for a stream the provider does not get.
-fn null_device(write: bool) -> io::Result<OwnedHandle> {
-    let name = wide(OsStr::new("NUL"));
-    let access = if write { GENERIC_WRITE } else { GENERIC_READ };
-    // SAFETY: `name` is NUL-terminated and outlives the call.
-    let raw = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            access,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            null(),
-            OPEN_EXISTING,
-            0,
-            null_mut(),
-        )
-    };
-    owned(raw)
-}
-
 /// Own the result of a call that returns `INVALID_HANDLE_VALUE` or null on
 /// failure; call it straight after, before the last error changes.
 fn owned(raw: HANDLE) -> io::Result<OwnedHandle> {
@@ -1178,197 +1051,18 @@ fn owned(raw: HANDLE) -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
-/// A suspended provider, already in its job.
-struct Launch {
-    process: OwnedHandle,
-    thread: OwnedHandle,
-    pid: u32,
-}
-
-/// A process-and-thread attribute list, deleted when dropped. It points into
-/// the values given to `set`, which the lifetime keeps alive.
-struct AttributeList<'a> {
-    buffer: Vec<usize>,
-    values: PhantomData<&'a [HANDLE]>,
-}
-impl<'a> AttributeList<'a> {
-    fn new(count: u32) -> io::Result<Self> {
-        let mut size = 0usize;
-        // SAFETY: with a null list the call only reports the size it needs.
-        unsafe { InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size) };
-        if size == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut buffer = vec![0usize; size.div_ceil(size_of::<usize>())];
-        // SAFETY: `buffer` is pointer-aligned and at least `size` bytes long.
-        if unsafe {
-            InitializeProcThreadAttributeList(buffer.as_mut_ptr().cast(), count, 0, &mut size)
-        } == 0
-        {
-            // Not initialized, so not deleted: the buffer is simply freed.
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Self {
-            buffer,
-            values: PhantomData,
-        })
-    }
-    fn as_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
-        self.buffer.as_mut_ptr().cast()
-    }
-    fn set(&mut self, attribute: u32, values: &'a [HANDLE]) -> io::Result<()> {
-        // SAFETY: the list is initialized; `values` outlives the list by its
-        // lifetime, and its size in bytes is given.
-        let set = unsafe {
-            UpdateProcThreadAttribute(
-                self.as_ptr(),
-                0,
-                attribute as usize,
-                values.as_ptr().cast(),
-                std::mem::size_of_val(values),
-                null_mut(),
-                null(),
-            )
-        };
-        if set == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-}
-impl Drop for AttributeList<'_> {
-    fn drop(&mut self) {
-        // SAFETY: the list was initialized in `new` and is deleted once.
-        unsafe { DeleteProcThreadAttributeList(self.as_ptr()) };
-    }
-}
-
-/// The handles the provider inherits, inheritable only while it is created.
-/// Another thread that starts a process with handle inheritance during this
-/// window (as `std::process::Command` does) can inherit them too. A leaked
-/// copy of the provider's stdin end lets that process read the provider's
-/// input, taking bytes meant for the provider; a leaked copy of its stdout
-/// or stderr end keeps that stream from ending for us after the provider
-/// exits, until that process exits too. One process constructor for the
-/// whole app that lists its handles (platform seam 6) closes this window.
-struct Inheritable<'a>(&'a [&'a OwnedHandle]);
-impl<'a> Inheritable<'a> {
-    fn set(handles: &'a [&'a OwnedHandle]) -> io::Result<Self> {
-        let inheritable = Self(handles);
-        for handle in handles {
-            // SAFETY: `handle` is a live handle owned by the caller.
-            if unsafe {
-                SetHandleInformation(
-                    handle.as_raw_handle(),
-                    HANDLE_FLAG_INHERIT,
-                    HANDLE_FLAG_INHERIT,
-                )
-            } == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
-        }
-        Ok(inheritable)
-    }
-}
-impl Drop for Inheritable<'_> {
-    fn drop(&mut self) {
-        for handle in self.0 {
-            // SAFETY: `handle` is a live handle owned by the caller.
-            unsafe { SetHandleInformation(handle.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) };
-        }
-    }
-}
-
-/// Create the provider suspended, inside `job`, without a console window,
-/// inheriting exactly its three standard handles.
-fn create_suspended(
-    executable: &Path,
-    mut command_line: Vec<u16>,
-    environment: &[u16],
-    directory: &[u16],
-    job: &OwnedHandle,
-    stdio: [&OwnedHandle; 3],
-) -> io::Result<Launch> {
-    let application = wide(executable.as_os_str());
-    let inherited: [HANDLE; 3] = stdio.map(|handle| handle.as_raw_handle());
-    let jobs: [HANDLE; 1] = [job.as_raw_handle()];
-    let mut attributes = AttributeList::new(2)?;
-    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
-    attributes.set(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
-    let mut startup = STARTUPINFOEXW::default();
-    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = inherited[0];
-    startup.StartupInfo.hStdOutput = inherited[1];
-    startup.StartupInfo.hStdError = inherited[2];
-    startup.lpAttributeList = attributes.as_ptr();
-    let mut information = PROCESS_INFORMATION::default();
-    let failure = {
-        let _inheritable = Inheritable::set(&stdio)?;
-        // SAFETY: every string is NUL-terminated (the environment block
-        // doubly) and outlives the call; `command_line` is writable as the
-        // call requires; `startup` is a complete STARTUPINFOEXW whose list
-        // and handles stay alive until the call returns; `information`
-        // receives the result.
-        let created = unsafe {
-            CreateProcessW(
-                application.as_ptr(),
-                command_line.as_mut_ptr(),
-                null(),
-                null(),
-                1,
-                CREATE_SUSPENDED
-                    | CREATE_NO_WINDOW
-                    | CREATE_UNICODE_ENVIRONMENT
-                    | EXTENDED_STARTUPINFO_PRESENT,
-                environment.as_ptr().cast(),
-                directory.as_ptr(),
-                (&startup as *const STARTUPINFOEXW).cast::<STARTUPINFOW>(),
-                &mut information,
-            )
-        };
-        // Read before `_inheritable` resets the flags and the last error.
-        (created == 0).then(io::Error::last_os_error)
-    };
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    // SAFETY: on success both handles are new and owned by nothing else.
-    let (process, thread) = unsafe {
-        (
-            OwnedHandle::from_raw_handle(information.hProcess),
-            OwnedHandle::from_raw_handle(information.hThread),
-        )
-    };
-    Ok(Launch {
-        process,
-        thread,
-        pid: information.dwProcessId,
+/// Let the suspended provider run, through the primary thread its creation
+/// returned. It was suspended exactly once.
+fn resume(thread: &PrimaryThread) -> Result<(), String> {
+    thread.resume().map_err(|error| match error.raw_os_error() {
+        Some(_) => format!("Could not authorize Provider runtime: {error}"),
+        None => "Provider runtime was not held before authorization".into(),
     })
-}
-
-/// Let the suspended provider run. It was suspended exactly once.
-fn resume(thread: &OwnedHandle) -> Result<(), String> {
-    // SAFETY: `thread` is the provider's initial thread handle, with the
-    // suspend-resume right `CreateProcessW` grants.
-    let previous = unsafe { ResumeThread(thread.as_raw_handle()) };
-    match previous {
-        1 => Ok(()),
-        u32::MAX => Err(format!(
-            "Could not authorize Provider runtime: {}",
-            io::Error::last_os_error()
-        )),
-        _ => Err("Provider runtime was not held before authorization".into()),
-    }
 }
 
 /// Wait up to `limit` for `process` to exit; whether it has.
 pub(crate) fn wait(process: &OwnedHandle, limit: Duration) -> bool {
-    // Never `u32::MAX`, which waits forever.
-    let milliseconds = limit.as_millis().min(u128::from(u32::MAX - 1)) as u32;
-    // SAFETY: `process` is a live process handle with the synchronize right.
-    unsafe { WaitForSingleObject(process.as_raw_handle(), milliseconds) == WAIT_OBJECT_0 }
+    owned_process::wait(process, limit)
 }
 
 pub(crate) fn exited(process: &OwnedHandle) -> bool {
@@ -1565,13 +1259,8 @@ fn end_job(job: &OwnedHandle) -> Result<(), String> {
     let deadline = Instant::now() + CLEANUP_LIMIT;
     loop {
         let members = member_handles(job);
-        // SAFETY: `job` is a live job handle with the terminate right.
-        if unsafe { TerminateJobObject(job.as_raw_handle(), TERMINATED_EXIT_CODE) } == 0 {
-            return Err(format!(
-                "Could not end owned Provider work: {}",
-                io::Error::last_os_error()
-            ));
-        }
+        terminate_job(job, TERMINATED_EXIT_CODE)
+            .map_err(|error| format!("Could not end owned Provider work: {error}"))?;
         let unconfirmed: String = match members {
             Err(error) => format!("Could not inspect owned Provider work: {error}"),
             Ok(members) => {
@@ -1596,90 +1285,8 @@ fn end_job(job: &OwnedHandle) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn split(line: &[u16]) -> Vec<String> {
-        // What the C runtime's argument parser makes of the line, for the
-        // rules `append_argument` relies on.
-        let text = String::from_utf16(&line[..line.len() - 1]).unwrap();
-        let mut arguments = vec![];
-        let mut chars = text.chars().peekable();
-        // The program name: up to its closing quote.
-        assert_eq!(chars.next(), Some('"'));
-        for character in chars.by_ref() {
-            if character == '"' {
-                break;
-            }
-        }
-        loop {
-            while chars.peek().is_some_and(|c| *c == ' ' || *c == '\t') {
-                chars.next();
-            }
-            if chars.peek().is_none() {
-                break;
-            }
-            let mut argument = String::new();
-            let mut quoted = false;
-            loop {
-                let mut backslashes = 0;
-                while chars.peek() == Some(&'\\') {
-                    chars.next();
-                    backslashes += 1;
-                }
-                match chars.peek() {
-                    Some('"') => {
-                        argument.extend(std::iter::repeat_n('\\', backslashes / 2));
-                        chars.next();
-                        if backslashes % 2 == 1 {
-                            argument.push('"');
-                        } else {
-                            quoted = !quoted;
-                        }
-                    }
-                    Some(' ' | '\t') if !quoted => {
-                        argument.extend(std::iter::repeat_n('\\', backslashes));
-                        break;
-                    }
-                    None => {
-                        argument.extend(std::iter::repeat_n('\\', backslashes));
-                        break;
-                    }
-                    Some(_) => {
-                        argument.extend(std::iter::repeat_n('\\', backslashes));
-                        argument.push(chars.next().unwrap());
-                    }
-                }
-            }
-            arguments.push(argument);
-        }
-        arguments
-    }
-
     #[test]
-    fn arguments_survive_spaces_quotes_and_backslashes() {
-        let arguments = [
-            "plain",
-            "two words",
-            "quote\"inside",
-            "trailing\\",
-            "back\\\\\"slash",
-            "",
-            "tab\there",
-            "C:\\path with space\\",
-        ];
-        let line = command_line(Path::new("C:\\bin\\provider.exe"), &arguments).unwrap();
-        assert_eq!(split(&line), arguments);
-        assert!(command_line(Path::new("C:\\p.exe"), &["a\0b"]).is_err());
-    }
-
-    #[test]
-    fn variable_names_compare_without_case() {
-        assert_eq!(
-            variable_key(OsStr::new("Path")),
-            variable_key(OsStr::new("PATH"))
-        );
-        assert_ne!(
-            variable_key(OsStr::new("PATH")),
-            variable_key(OsStr::new("PATHEXT"))
-        );
+    fn a_launch_value_may_not_replace_the_provider_directory_in_any_case() {
         let refusal = check_launch_values(
             Some(("CLAUDE_CONFIG_DIR", Path::new("C:\\home"))),
             &[("claude_config_dir", "C:\\elsewhere")],
