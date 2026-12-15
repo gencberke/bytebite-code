@@ -167,6 +167,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 - Bounded provider stderr and the end-of-stream drain budget in `crates/sphyrna-runtime/src/stderr_tail.rs` follow the policy in `packages/effect-codex-app-server/src/_internal/stdio.ts`. The Rust implementation and launcher transport are independently written.
 
+## Visual Studio Code launcher and npm command shims
+
+- Source: [microsoft/vscode](https://github.com/microsoft/vscode) `resources/win32/bin/code.cmd`, MIT, Copyright (c) Microsoft Corporation; and the `.cmd` shims npm's [cmd-shim](https://github.com/npm/cmd-shim) (ISC) wrote for Claude Code and Codex on a Windows machine.
+- Used in: test fixtures only. `apps/desktop/src-tauri/src/editor.rs` holds the seven-line launcher text and `crates/sphyrna-runtime/src/executable_search.rs` the shim texts, so that the Windows resolution of an editor and of a provider is tested against what those tools really write. Neither is run or shipped.
+
 ## OpenAI Codex protocol
 
 - Source: [openai/codex](https://github.com/openai/codex), installed `codex-cli 0.167.0` stable app-server schema generated on 2026-11-12. Upstream [license](https://github.com/openai/codex/blob/main/LICENSE): Apache-2.0, checked on the same date.

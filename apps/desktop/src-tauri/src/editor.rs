@@ -3,10 +3,7 @@ use sphyrna_engine::Engine;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Stdio,
-    time::Duration,
 };
-use tokio::{process::Command, time::timeout};
 
 pub(crate) struct EditorLaunch {
     executable: PathBuf,
@@ -16,11 +13,48 @@ pub(crate) struct EditorLaunch {
 }
 
 struct EditorLocations {
-    system_open: PathBuf,
+    /// The system's text-open command; absent where the platform has none yet.
+    system_open: Option<PathBuf>,
+    /// Where editors install: Applications folders on macOS, program folders on Windows.
     applications: Vec<PathBuf>,
     search_path: Vec<PathBuf>,
     current_directory: Option<PathBuf>,
 }
+
+/// The editors the app knows, and where each platform keeps them.
+struct KnownEditor {
+    name: &'static str,
+    /// macOS: the app bundle and the launchers inside it.
+    #[cfg_attr(windows, allow(dead_code))]
+    bundle: &'static str,
+    #[cfg_attr(windows, allow(dead_code))]
+    bundle_commands: &'static [&'static str],
+    /// The launcher on PATH: `code`, or on Windows `code.cmd`.
+    command: &'static str,
+    /// Windows: the install folder and the editor's own executable in it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    install_folder: &'static str,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    executable: &'static str,
+}
+
+const VSCODE: KnownEditor = KnownEditor {
+    name: "VS Code",
+    bundle: "Visual Studio Code.app",
+    bundle_commands: &["code"],
+    command: "code",
+    install_folder: "Microsoft VS Code",
+    executable: "Code.exe",
+};
+
+const CURSOR: KnownEditor = KnownEditor {
+    name: "Cursor",
+    bundle: "Cursor.app",
+    bundle_commands: &["cursor", "code"],
+    command: "cursor",
+    install_folder: "cursor",
+    executable: "Cursor.exe",
+};
 
 /// `search_path` is the login shell's PATH that provider discovery found (GEN-128): an app
 /// started from Finder or the Dock inherits a PATH without the user's command-line tools.
@@ -29,30 +63,71 @@ pub(crate) fn prepare(
     request: &EditorOpenRequest,
     search_path: Option<OsString>,
 ) -> Result<EditorLaunch, String> {
-    if !cfg!(target_os = "macos") {
-        return Err("Opening file links in an editor is currently supported on macOS.".into());
-    }
-    let applications = std::env::var_os("HOME")
-        .filter(|home| Path::new(home).is_absolute())
-        .and_then(|home| path_spelling::canonical(home).ok())
-        .map(|home| home.join("Applications"))
-        .into_iter()
-        .chain([PathBuf::from("/Applications")])
-        .collect();
+    let locations = EditorLocations::of_this_system(search_path)?;
+    let (workspace, preference) = engine.editor_context(&request.session_id)?;
+    locations.prepare(&workspace, preference, request)
+}
+
+/// The PATH entries and the folder the app runs in, as the search compares them.
+fn search_locations(search_path: Option<OsString>) -> (Vec<PathBuf>, Option<PathBuf>) {
     let search_path = search_path
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
     let current_directory = std::env::current_dir()
         .ok()
         .and_then(|directory| path_spelling::canonical(directory).ok());
-    let (workspace, preference) = engine.editor_context(&request.session_id)?;
-    EditorLocations {
-        system_open: PathBuf::from("/usr/bin/open"),
-        applications,
-        search_path,
-        current_directory,
+    (search_path, current_directory)
+}
+
+impl EditorLocations {
+    #[cfg(target_os = "macos")]
+    fn of_this_system(search_path: Option<OsString>) -> Result<Self, String> {
+        let applications = std::env::var_os("HOME")
+            .filter(|home| Path::new(home).is_absolute())
+            .and_then(|home| path_spelling::canonical(home).ok())
+            .map(|home| home.join("Applications"))
+            .into_iter()
+            .chain([PathBuf::from("/Applications")])
+            .collect();
+        let (search_path, current_directory) = search_locations(search_path);
+        Ok(Self {
+            system_open: Some(PathBuf::from("/usr/bin/open")),
+            applications,
+            search_path,
+            current_directory,
+        })
     }
-    .prepare(&workspace, preference, request)
+
+    /// A user install lies under the profile's `Programs` folder, a machine install under
+    /// Program Files.
+    #[cfg(windows)]
+    fn of_this_system(search_path: Option<OsString>) -> Result<Self, String> {
+        let program_folder = |variable: &str, below: &str| {
+            std::env::var_os(variable)
+                .filter(|folder| Path::new(folder).is_absolute())
+                .and_then(|folder| path_spelling::canonical(Path::new(&folder).join(below)).ok())
+        };
+        let applications = [
+            program_folder("LOCALAPPDATA", "Programs"),
+            program_folder("ProgramFiles", ""),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let (search_path, current_directory) = search_locations(search_path);
+        Ok(Self {
+            system_open: None,
+            applications,
+            search_path,
+            current_directory,
+        })
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
+    fn of_this_system(search_path: Option<OsString>) -> Result<Self, String> {
+        let _ = search_locations(search_path);
+        Err("Opening file links in an editor is not available on this platform yet.".into())
+    }
 }
 
 impl EditorLocations {
@@ -75,27 +150,31 @@ impl EditorLocations {
         };
 
         if preference == EditorPreference::System {
+            let Some(system_open) = &self.system_open else {
+                return Err("Opening files in the system text editor is not available on Windows yet. Choose VS Code or Cursor in Settings.".into());
+            };
             if request.line.is_some() {
                 result.notice = Some("The system text editor was asked to open the file. macOS cannot pass it a line or column from this link.".into());
             }
             return Ok(EditorLaunch {
-                executable: self.system_open.clone(),
+                executable: system_open.clone(),
                 args: vec!["-t".into(), "--".into(), path.into_os_string()],
                 editor_name: "the system text editor",
                 result,
             });
         }
 
-        let (editor_name, bundle, command, commands) = match preference {
-            EditorPreference::Vscode => {
-                ("VS Code", "Visual Studio Code.app", "code", &["code"][..])
-            }
-            EditorPreference::Cursor => ("Cursor", "Cursor.app", "cursor", &["cursor", "code"][..]),
+        let editor = match preference {
+            EditorPreference::Vscode => &VSCODE,
+            EditorPreference::Cursor => &CURSOR,
             EditorPreference::System => unreachable!("system text editor handled above"),
         };
-        let executable = self
-            .find_editor(workspace, bundle, command, commands)
-            .ok_or_else(|| format!("{editor_name} was not found. Install it or add {command} to your PATH, then retry."))?;
+        let (editor_name, command) = (editor.name, editor.command);
+        let executable = self.find_editor(workspace, editor).ok_or_else(|| {
+            format!(
+                "{editor_name} was not found. Install it or add {command} to your PATH, then retry."
+            )
+        })?;
         if path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -118,7 +197,7 @@ impl EditorLocations {
             args.push("--classic".into());
         }
         match request.line {
-            Some(line) if !path_text.contains(':') => {
+            Some(line) if !colon_in_path(path_text) => {
                 args.push("--goto".into());
                 let mut target = format!("{path_text}:{line}");
                 if let Some(column) = request.column {
@@ -143,21 +222,12 @@ impl EditorLocations {
         })
     }
 
-    fn find_editor(
-        &self,
-        workspace: &Path,
-        bundle: &str,
-        command: &str,
-        bundle_commands: &[&str],
-    ) -> Option<PathBuf> {
-        let installed_bundle = self.applications.iter().find_map(|applications| {
-            let bundle = applications.join(bundle);
-            bundle_commands.iter().find_map(|name| {
-                executable_file(&bundle.join("Contents/Resources/app/bin").join(name))
-                    .filter(|candidate| candidate.starts_with(&bundle))
-            })
-        });
-        installed_bundle.or_else(|| {
+    fn find_editor(&self, workspace: &Path, editor: &KnownEditor) -> Option<PathBuf> {
+        let installed = self
+            .applications
+            .iter()
+            .find_map(|applications| installed_editor(applications, editor));
+        installed.or_else(|| {
             let canonical_workspace = path_spelling::canonical(workspace).ok();
             let workspace = canonical_workspace.as_deref().unwrap_or(workspace);
             self.search_path
@@ -170,13 +240,94 @@ impl EditorLocations {
                     {
                         return None;
                     }
-                    executable_file(&entry.join(command)).filter(|candidate| {
+                    path_editor(&entry, editor).filter(|candidate| {
                         !candidate.starts_with(workspace)
                             && candidate.parent() != self.current_directory.as_deref()
                     })
                 })
         })
     }
+}
+
+/// The editor inside its own install, never a file a link redirects elsewhere.
+#[cfg(not(windows))]
+fn installed_editor(applications: &Path, editor: &KnownEditor) -> Option<PathBuf> {
+    let bundle = applications.join(editor.bundle);
+    editor.bundle_commands.iter().find_map(|name| {
+        executable_file(&bundle.join("Contents/Resources/app/bin").join(name))
+            .filter(|candidate| candidate.starts_with(&bundle))
+    })
+}
+
+#[cfg(windows)]
+fn installed_editor(applications: &Path, editor: &KnownEditor) -> Option<PathBuf> {
+    let folder = applications.join(editor.install_folder);
+    executable_file(&folder.join(editor.executable)).filter(|candidate| {
+        candidate.starts_with(&folder) && is_editor_executable(candidate, editor)
+    })
+}
+
+#[cfg(not(windows))]
+fn path_editor(entry: &Path, editor: &KnownEditor) -> Option<PathBuf> {
+    executable_file(&entry.join(editor.command))
+}
+
+/// The editor's own executable in a PATH entry, or the one its `.cmd` launcher runs. The
+/// launcher itself is never run: a batch file goes through the command interpreter.
+#[cfg(windows)]
+fn path_editor(entry: &Path, editor: &KnownEditor) -> Option<PathBuf> {
+    executable_file(&entry.join(editor.executable))
+        .or_else(|| launcher_target(&entry.join(format!("{}.cmd", editor.command))))
+        .filter(|candidate| is_editor_executable(candidate, editor))
+}
+
+#[cfg(windows)]
+fn is_editor_executable(path: &Path, editor: &KnownEditor) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(editor.executable))
+}
+
+/// The executable a VS Code style launcher starts: its line `"%~dp0..\Code.exe" ...` names it
+/// relative to the launcher's folder. Read as text; anything else names nothing.
+#[cfg(windows)]
+fn launcher_target(launcher: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    const LIMIT: u64 = 64 * 1024;
+    let launcher = executable_file(launcher)?;
+    let mut text = String::new();
+    std::fs::File::open(&launcher)
+        .ok()?
+        .take(LIMIT)
+        .read_to_string(&mut text)
+        .ok()?;
+    let folder = launcher.parent()?;
+    text.lines().find_map(|line| {
+        let quoted = line
+            .trim_start()
+            .trim_start_matches('@')
+            .strip_prefix('"')?;
+        let relative = quoted[..quoted.find('"')?].strip_prefix("%~dp0")?;
+        if relative.contains('%')
+            || !relative
+                .rsplit('.')
+                .next()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+        {
+            return None;
+        }
+        executable_file(&folder.join(relative))
+    })
+}
+
+/// The editors read `path:line:column` from the right, so a colon in the path could be read as
+/// a position. A Windows drive's colon (`C:\`) cannot.
+fn colon_in_path(path: &str) -> bool {
+    let after_drive = match path.as_bytes() {
+        [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic() => &path[2..],
+        _ => path,
+    };
+    after_drive.contains(':')
 }
 
 fn executable_file(path: &Path) -> Option<PathBuf> {
@@ -217,7 +368,10 @@ fn resolve_file(workspace: &Path, path: &str) -> Result<PathBuf, String> {
 }
 
 impl EditorLaunch {
+    #[cfg(not(windows))]
     pub(crate) async fn run(self) -> Result<EditorOpenResult, String> {
+        use std::{process::Stdio, time::Duration};
+        use tokio::{process::Command, time::timeout};
         let name = self.editor_name;
         let status = timeout(
             Duration::from_secs(10),
@@ -242,6 +396,192 @@ impl EditorLaunch {
             return Err(format!("{name} could not open the file ({status})."));
         }
         Ok(self.result)
+    }
+
+    /// The editor's own executable, started apart from the app: it outlives it, has no console
+    /// and holds none of the app's handles. A first instance is the editor itself, so nothing
+    /// waits for it to end.
+    #[cfg(windows)]
+    pub(crate) async fn run(self) -> Result<EditorOpenResult, String> {
+        detached_start::start(&self.executable, &self.args)
+            .map_err(|error| format!("Could not launch {}: {error}", self.editor_name))?;
+        Ok(self.result)
+    }
+}
+
+/// `CreateProcessW` with no inherited handles. The standard library's process start passes
+/// every inheritable handle, among them the pipe ends of a provider being started at that moment,
+/// which a long-lived editor would then hold open.
+#[cfg(windows)]
+mod detached_start {
+    use std::{
+        ffi::{OsStr, OsString},
+        io,
+        os::windows::{
+            ffi::OsStrExt,
+            io::{FromRawHandle, OwnedHandle},
+        },
+        path::Path,
+    };
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED},
+        System::Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT,
+            CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
+        },
+    };
+
+    /// What the editor's own launcher clears or must not see: Electron would run as Node, or
+    /// hand the request to the window of the terminal the app was started from.
+    const WITHHELD: [&str; 3] = ["ELECTRON_RUN_AS_NODE", "VSCODE_IPC_HOOK_CLI", "VSCODE_DEV"];
+
+    /// Starts `executable` in its own folder; returns the process for a test to watch.
+    pub(super) fn start(executable: &Path, args: &[OsString]) -> io::Result<OwnedHandle> {
+        let application = wide(executable.as_os_str());
+        let mut command_line = command_line(executable.as_os_str(), args);
+        let environment = environment_block(std::env::vars_os());
+        let folder = executable.parent().map(|folder| wide(folder.as_os_str()));
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            ..Default::default()
+        };
+        let base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
+        // Out of any job the app runs in, so it outlives the app; a job that forbids that keeps it.
+        let mut result = create(
+            &application,
+            &mut command_line,
+            &environment,
+            folder.as_deref(),
+            &startup,
+            base | CREATE_BREAKAWAY_FROM_JOB,
+        );
+        if matches!(&result, Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32))
+        {
+            result = create(
+                &application,
+                &mut command_line,
+                &environment,
+                folder.as_deref(),
+                &startup,
+                base,
+            );
+        }
+        let information = result?;
+        // SAFETY: both handles were just returned to this process and are closed or owned once.
+        unsafe {
+            CloseHandle(information.hThread);
+            Ok(OwnedHandle::from_raw_handle(information.hProcess))
+        }
+    }
+
+    fn create(
+        application: &[u16],
+        command_line: &mut [u16],
+        environment: &[u16],
+        folder: Option<&[u16]>,
+        startup: &STARTUPINFOW,
+        flags: u32,
+    ) -> io::Result<PROCESS_INFORMATION> {
+        let mut information = PROCESS_INFORMATION::default();
+        // SAFETY: every string is NUL-terminated and outlives the call; the command line is
+        // writable as the call requires; `bInheritHandles` is FALSE.
+        let created = unsafe {
+            CreateProcessW(
+                application.as_ptr(),
+                command_line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                flags,
+                environment.as_ptr().cast(),
+                folder.map_or(std::ptr::null(), <[u16]>::as_ptr),
+                startup,
+                &mut information,
+            )
+        };
+        if created == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(information)
+    }
+
+    fn wide(text: &OsStr) -> Vec<u16> {
+        text.encode_wide().chain([0]).collect()
+    }
+
+    /// Each argument quoted as the C runtime's parser reads it back.
+    pub(super) fn command_line(executable: &OsStr, args: &[OsString]) -> Vec<u16> {
+        let mut line = Vec::new();
+        for (index, arg) in std::iter::once(executable)
+            .chain(args.iter().map(OsString::as_os_str))
+            .enumerate()
+        {
+            if index > 0 {
+                line.push(u16::from(b' '));
+            }
+            quote(arg, &mut line);
+        }
+        line.push(0);
+        line
+    }
+
+    fn quote(arg: &OsStr, line: &mut Vec<u16>) {
+        let units: Vec<u16> = arg.encode_wide().collect();
+        let plain = !units.is_empty()
+            && !units.iter().any(|&unit| {
+                unit == u16::from(b' ') || unit == u16::from(b'\t') || unit == u16::from(b'"')
+            });
+        if plain {
+            line.extend(units);
+            return;
+        }
+        line.push(u16::from(b'"'));
+        let mut backslashes = 0;
+        for unit in units {
+            if unit == u16::from(b'\\') {
+                backslashes += 1;
+                continue;
+            }
+            // Backslashes before a quote are doubled, and the quote escaped.
+            let doubled = if unit == u16::from(b'"') {
+                backslashes * 2 + 1
+            } else {
+                backslashes
+            };
+            line.extend(std::iter::repeat_n(u16::from(b'\\'), doubled));
+            backslashes = 0;
+            line.push(unit);
+        }
+        // Before the closing quote, too.
+        line.extend(std::iter::repeat_n(u16::from(b'\\'), backslashes * 2));
+        line.push(u16::from(b'"'));
+    }
+
+    /// The app's environment without `WITHHELD`, sorted by name as Windows keeps it.
+    pub(super) fn environment_block(
+        variables: impl Iterator<Item = (OsString, OsString)>,
+    ) -> Vec<u16> {
+        let mut kept: Vec<(OsString, OsString)> = variables
+            .filter(|(name, _)| {
+                !WITHHELD.iter().any(|withheld| {
+                    name.to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(withheld))
+                })
+            })
+            .collect();
+        kept.sort_by_key(|(name, _)| name.to_string_lossy().to_uppercase());
+        let mut block = Vec::new();
+        for (name, value) in kept {
+            block.extend(name.encode_wide());
+            block.push(u16::from(b'='));
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        if block.is_empty() {
+            block.push(0);
+        }
+        block.push(0);
+        block
     }
 }
 
@@ -272,7 +612,7 @@ mod tests {
             let workspace = root.join("workspace");
             fs::create_dir(&workspace).unwrap();
             let locations = EditorLocations {
-                system_open: root.join("system/open"),
+                system_open: Some(root.join("system/open")),
                 applications: vec![root.join("Applications")],
                 search_path: vec![
                     PathBuf::from("relative"),
@@ -473,5 +813,307 @@ exit {status}
                 .unwrap_err()
                 .contains("Could not launch Cursor")
         );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::{
+        fs,
+        os::windows::io::AsRawHandle,
+        sync::atomic::{AtomicU32, Ordering},
+        time::{Duration, Instant},
+    };
+
+    /// VS Code's `resources/win32/bin/code.cmd`, as its installer writes it for `Code.exe`.
+    const VSCODE_LAUNCHER: &str = "@echo off\r\nsetlocal\r\nset VSCODE_DEV=\r\nset ELECTRON_RUN_AS_NODE=1\r\n\"%~dp0..\\Code.exe\" \"%~dp0..\\resources\\app\\out\\cli.js\" %*\r\nIF %ERRORLEVEL% NEQ 0 EXIT /b %ERRORLEVEL%\r\nendlocal\r\n";
+
+    struct Fixture {
+        root: PathBuf,
+        workspace: PathBuf,
+        locations: EditorLocations,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let root = path_spelling::canonical(std::env::temp_dir())
+                .unwrap()
+                .join(format!(
+                    "bytebite-code-editor-{}-{}",
+                    std::process::id(),
+                    NEXT.fetch_add(1, Ordering::Relaxed)
+                ));
+            fs::create_dir(&root).unwrap();
+            let workspace = root.join("workspace");
+            fs::create_dir(&workspace).unwrap();
+            let locations = EditorLocations {
+                system_open: None,
+                applications: vec![root.join("Programs")],
+                search_path: vec![
+                    PathBuf::from("relative"),
+                    root.join("cwd"),
+                    workspace.join("bin"),
+                    root.join("bin"),
+                ],
+                current_directory: Some(root.join("cwd")),
+            };
+            Self {
+                root,
+                workspace,
+                locations,
+            }
+        }
+
+        /// A file at `relative` with `text`; an editor executable is never run by these tests.
+        fn file(&self, relative: &str, text: &str) -> PathBuf {
+            let path = self.root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        }
+
+        fn prepare(
+            &self,
+            editor: EditorPreference,
+            path: &str,
+            line: Option<u32>,
+            column: Option<u32>,
+        ) -> Result<EditorLaunch, String> {
+            self.locations.prepare(
+                &self.workspace,
+                editor,
+                &EditorOpenRequest {
+                    session_id: "saved-session".into(),
+                    path: path.into(),
+                    line,
+                    column,
+                },
+            )
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn args(launch: &EditorLaunch) -> Vec<String> {
+        launch
+            .args
+            .iter()
+            .map(|arg| arg.to_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn installed_editors_open_with_their_own_executable_and_a_position_after_a_drive() {
+        let fixture = Fixture::new();
+        let code = fixture.file("Programs/Microsoft VS Code/Code.exe", "");
+        let cursor = fixture.file("Programs/cursor/Cursor.exe", "");
+        fixture.file("workspace/quoted 'file' $(nothing).rs", "text");
+        let file = fixture.workspace.join("quoted 'file' $(nothing).rs");
+
+        let launch = fixture
+            .prepare(
+                EditorPreference::Vscode,
+                "quoted 'file' $(nothing).rs",
+                Some(17),
+                Some(3),
+            )
+            .unwrap();
+        assert_eq!(launch.executable, code);
+        assert_eq!(
+            args(&launch),
+            ["--goto".into(), format!("{}:17:3", file.display())]
+        );
+        assert!(
+            launch.result.position_forwarded,
+            "a drive's colon is not a position"
+        );
+
+        let launch = fixture
+            .prepare(
+                EditorPreference::Cursor,
+                file.to_str().unwrap(),
+                Some(25),
+                None,
+            )
+            .unwrap();
+        assert_eq!(launch.executable, cursor);
+        assert_eq!(
+            args(&launch),
+            [
+                "--classic".into(),
+                "--goto".into(),
+                format!("{}:25", file.display())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_launcher_on_path_resolves_to_the_editor_it_starts_and_untrusted_ones_are_passed_over() {
+        let mut fixture = Fixture::new();
+        fixture.file("workspace/existing.txt", "text");
+        // Before the trusted entry: the app's folder and the workspace, each with a launcher.
+        fixture.file("cwd/code.cmd", VSCODE_LAUNCHER);
+        fixture.file("cwd/Code.exe", "");
+        fixture.file("workspace/bin/code.cmd", VSCODE_LAUNCHER);
+        fixture.file("workspace/Code.exe", "");
+        // A trusted entry whose launcher points into the workspace names nothing.
+        fixture.file("bin/code.cmd", "@\"%~dp0..\\workspace\\Code.exe\" %*\r\n");
+        let error = fixture
+            .prepare(EditorPreference::Vscode, "existing.txt", None, None)
+            .err()
+            .unwrap();
+        assert!(error.contains("VS Code was not found"), "{error}");
+
+        // VS Code installed elsewhere, its bin folder on PATH after the rest.
+        let code = fixture.file("VS Code/Code.exe", "");
+        fixture.file("VS Code/bin/code.cmd", VSCODE_LAUNCHER);
+        let bin = fixture.root.join("VS Code/bin");
+        fixture.locations.search_path.push(bin);
+        let launch = fixture
+            .prepare(EditorPreference::Vscode, "existing.txt", Some(4), None)
+            .unwrap();
+        assert_eq!(
+            launch.executable, code,
+            "the editor, never the batch launcher"
+        );
+
+        // A `cursor.cmd` that starts something else (an npm shim) is not Cursor.
+        fixture.file(
+            "bin/cursor.cmd",
+            "@\"%~dp0\\node.exe\" \"%~dp0\\cursor.js\" %*\r\n",
+        );
+        fixture.file("bin/node.exe", "");
+        let error = fixture
+            .prepare(EditorPreference::Cursor, "existing.txt", None, None)
+            .err()
+            .unwrap();
+        assert!(error.contains("Cursor was not found"), "{error}");
+    }
+
+    #[test]
+    fn the_system_text_editor_is_not_offered_on_windows_yet() {
+        let fixture = Fixture::new();
+        fixture.file("workspace/existing.txt", "text");
+        let error = fixture
+            .prepare(EditorPreference::System, "existing.txt", None, None)
+            .err()
+            .unwrap();
+        assert_eq!(
+            error,
+            "Opening files in the system text editor is not available on Windows yet. Choose VS Code or Cursor in Settings."
+        );
+    }
+
+    #[test]
+    fn each_argument_reaches_the_editor_as_it_was_given() {
+        use windows_sys::Win32::{Foundation::LocalFree, UI::Shell::CommandLineToArgvW};
+        let given: Vec<OsString> = [
+            "--goto",
+            r"C:\a folder\file.rs:3:1",
+            r#"quote " inside"#,
+            r"trailing\",
+            r"spaced trailing\ ",
+            "",
+            r"back\\slashes",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        let line =
+            detached_start::command_line(r"C:\Program Files\Editor\Code.exe".as_ref(), &given);
+        let mut count = 0;
+        // SAFETY: `line` is NUL-terminated; the returned array is freed once below.
+        let parsed = unsafe {
+            let argv = CommandLineToArgvW(line.as_ptr(), &mut count);
+            assert!(!argv.is_null());
+            let parsed: Vec<String> = (0..count as usize)
+                .map(|index| {
+                    let arg = *argv.add(index);
+                    let length = (0..).take_while(|&at| *arg.add(at) != 0).count();
+                    String::from_utf16(std::slice::from_raw_parts(arg, length)).unwrap()
+                })
+                .collect();
+            LocalFree(argv.cast());
+            parsed
+        };
+        let mut expected = vec![r"C:\Program Files\Editor\Code.exe".to_owned()];
+        expected.extend(given.iter().map(|arg| arg.to_str().unwrap().to_owned()));
+        assert_eq!(parsed, expected);
+    }
+
+    #[test]
+    fn the_editor_never_sees_electron_node_mode_or_another_editor_window() {
+        let block = detached_start::environment_block(
+            [
+                ("Path", r"C:\Windows"),
+                ("electron_run_as_node", "1"),
+                ("VSCODE_IPC_HOOK_CLI", r"\\.\pipe\x"),
+                ("VSCODE_DEV", "1"),
+                ("APPDATA", r"C:\Users\u\AppData\Roaming"),
+            ]
+            .into_iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+        );
+        let text = String::from_utf16(&block).unwrap();
+        assert_eq!(
+            text,
+            "APPDATA=C:\\Users\\u\\AppData\\Roaming\0Path=C:\\Windows\0\0"
+        );
+    }
+
+    /// The start passes no handle: an inheritable pipe end the app holds is not kept open by the
+    /// started program, so its reader sees the end as soon as the app closes it.
+    #[test]
+    fn a_started_program_holds_none_of_the_apps_inheritable_handles() {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, ERROR_BROKEN_PIPE, HANDLE, WAIT_TIMEOUT},
+            Security::SECURITY_ATTRIBUTES,
+            Storage::FileSystem::ReadFile,
+            System::{
+                Pipes::CreatePipe,
+                Threading::{TerminateProcess, WaitForSingleObject},
+            },
+        };
+        let system = std::env::var_os("SystemRoot").expect("SystemRoot is set");
+        // A long-lived program without a window that every Windows has.
+        let ping = PathBuf::from(system).join(r"System32\PING.EXE");
+        let inheritable = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: std::ptr::null_mut(),
+            bInheritHandle: 1,
+        };
+        let (mut read, mut write): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: both out-pointers are valid; the handles are closed below.
+        assert_ne!(
+            unsafe { CreatePipe(&mut read, &mut write, &inheritable, 0) },
+            0
+        );
+        let started = detached_start::start(&ping, &["-n".into(), "10".into(), "127.0.0.1".into()]);
+        // SAFETY: `write` is this test's own pipe end.
+        unsafe { CloseHandle(write) };
+        let process = started.expect("ping starts");
+        let began = Instant::now();
+        let mut byte = 0u8;
+        let mut count = 0;
+        // SAFETY: `read` is this test's own pipe end; one byte fits.
+        let ended = unsafe { ReadFile(read, &mut byte, 1, &mut count, std::ptr::null_mut()) };
+        let error = std::io::Error::last_os_error().raw_os_error();
+        // SAFETY: the process handle is owned by `process`; it is ended and waited for here.
+        let still_running = unsafe {
+            let still_running = WaitForSingleObject(process.as_raw_handle(), 0) == WAIT_TIMEOUT;
+            TerminateProcess(process.as_raw_handle(), 1);
+            WaitForSingleObject(process.as_raw_handle(), 5_000);
+            CloseHandle(read);
+            still_running
+        };
+        assert_eq!(ended, 0, "nothing was written");
+        assert_eq!(error, Some(ERROR_BROKEN_PIPE as i32));
+        assert!(still_running, "the pipe ended while the program still ran");
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 }

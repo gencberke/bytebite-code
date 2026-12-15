@@ -47,6 +47,14 @@ its start, and a positioned reference forwards its column when present.
 - System sends the file to the macOS default text editor through the system
   text-open action. This sends scripts as documents. A line or column request
   produces an explanation that macOS opens the file without positioning it.
+- On Windows, System is not available yet and asks the user to choose VS Code
+  or Cursor. Named editors resolve from `%LOCALAPPDATA%\Programs` or
+  `%ProgramFiles%` (`Microsoft VS Code\Code.exe`, `cursor\Cursor.exe`), then
+  from a safe PATH entry holding the editor's executable or its `.cmd`
+  launcher, which is read, never run, for the executable it starts. A drive's
+  colon does not count as a colon in the path. The editor starts detached,
+  without inherited handles and without `ELECTRON_RUN_AS_NODE`,
+  `VSCODE_IPC_HOOK_CLI` or `VSCODE_DEV`.
 - VS Code and Cursor receive a file and position as a single argument after
   `--goto`. Cursor also receives `--classic`, following T3 Code. For positioned
   paths containing a colon, the host sends the exact file path as a file-only

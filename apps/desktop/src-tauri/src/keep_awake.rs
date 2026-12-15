@@ -1,9 +1,10 @@
 //! Keep awake (resource-usage-and-keep-awake spec, GEN-44): the host holds macOS's
-//! prevent-idle-system-sleep assertion while the saved mode wants it. On holds it always,
+//! prevent-idle-system-sleep assertion, or Windows' system-required power request, while the
+//! saved mode wants it; neither keeps the display on. On holds it always,
 //! Agent while a Session is working, Off never. The host follows the saved setting and the
 //! Sessions' Turns on its own subscription to the engine's update stream, on one thread
 //! that blocks on it, so nothing polls. The assertion belongs to this process: Quit
-//! releases it, and macOS drops it if the process ends any other way. No helper process.
+//! releases it, and the system drops it if the process ends any other way. No helper process.
 
 use sphyrna_contracts::{
     EngineUpdate, KEEP_AWAKE_SETTING_KEY, KeepAwakeMode, KeepAwakeState, KeepAwakeStatus,
@@ -31,19 +32,21 @@ pub(crate) fn saved_mode(settings: &Result<SettingsSnapshot, String>) -> KeepAwa
     }))
 }
 
-/// The platform's assertion. Tests use a fake; the app uses IOKit's.
+/// The platform's assertion. Tests use a fake; the app uses IOKit's or a Windows power request.
 pub(crate) trait SleepAssertions {
     type Held;
-    /// Ask the system to keep the Mac from idle sleep, or say why it refused.
+    /// Ask the system to keep the computer from idle sleep, or say why it refused.
     fn acquire(&mut self, name: &str) -> Result<Self::Held, String>;
     fn release(&mut self, held: Self::Held);
 }
 
-/// The assertion's name, as `pmset -g assertions` lists it.
+/// The assertion's name, as `pmset -g assertions` or `powercfg /requests` lists it.
 fn assertion_name(mode: KeepAwakeMode) -> &'static str {
-    match mode {
-        KeepAwakeMode::On => "ByteBite Code keeps this Mac awake (On)",
-        _ => "ByteBite Code keeps this Mac awake (Agent)",
+    match (mode, cfg!(target_os = "macos")) {
+        (KeepAwakeMode::On, true) => "ByteBite Code keeps this Mac awake (On)",
+        (_, true) => "ByteBite Code keeps this Mac awake (Agent)",
+        (KeepAwakeMode::On, false) => "ByteBite Code keeps this computer awake (On)",
+        (_, false) => "ByteBite Code keeps this computer awake (Agent)",
     }
 }
 
@@ -290,15 +293,31 @@ impl SleepAssertions for PlatformAssertions {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub(crate) struct PlatformAssertions;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+impl SleepAssertions for PlatformAssertions {
+    type Held = power_request::Held;
+
+    fn acquire(&mut self, name: &str) -> Result<power_request::Held, String> {
+        power_request::acquire(name)
+    }
+
+    fn release(&mut self, held: power_request::Held) {
+        power_request::release(held);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) struct PlatformAssertions;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 impl SleepAssertions for PlatformAssertions {
     type Held = ();
 
     fn acquire(&mut self, _name: &str) -> Result<(), String> {
-        Err("Keep awake needs macOS.".into())
+        Err("Keep awake is not available on this platform yet.".into())
     }
 
     fn release(&mut self, _held: ()) {}
@@ -399,6 +418,71 @@ mod iokit {
     }
 }
 
+/// A power request is per handle, not per thread, so any thread may set and clear it.
+#[cfg(windows)]
+mod power_request {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        System::{
+            Power::{
+                PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest,
+            },
+            Threading::{POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0},
+        },
+    };
+
+    /// `POWER_REQUEST_CONTEXT_VERSION`.
+    const CONTEXT_VERSION: u32 = 0;
+
+    /// A set system-required request, cleared and closed by `release`.
+    pub(crate) struct Held(HANDLE);
+
+    // SAFETY: a power request handle is a kernel handle, usable from any thread.
+    unsafe impl Send for Held {}
+
+    /// `PowerRequestSystemRequired`: the system stays out of idle sleep; the display may sleep.
+    pub(super) fn acquire(name: &str) -> Result<Held, String> {
+        let mut reason: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let context = REASON_CONTEXT {
+            Version: CONTEXT_VERSION,
+            Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+            Reason: REASON_CONTEXT_0 {
+                SimpleReasonString: reason.as_mut_ptr(),
+            },
+        };
+        // SAFETY: the context and its NUL-terminated reason live across the call, which copies them.
+        let handle = unsafe { PowerCreateRequest(&context) };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(refused());
+        }
+        // SAFETY: `handle` is the power request just created.
+        if unsafe { PowerSetRequest(handle, PowerRequestSystemRequired) } == 0 {
+            let reason = refused();
+            // SAFETY: closes the request this function owns.
+            unsafe { CloseHandle(handle) };
+            return Err(reason);
+        }
+        Ok(Held(handle))
+    }
+
+    /// Clears and closes the request; true when Windows confirmed both.
+    pub(super) fn release(held: Held) -> bool {
+        // SAFETY: `held` owns a set request; it is cleared and closed once, here.
+        unsafe {
+            let cleared = PowerClearRequest(held.0, PowerRequestSystemRequired) != 0;
+            let closed = CloseHandle(held.0) != 0;
+            cleared && closed
+        }
+    }
+
+    fn refused() -> String {
+        format!(
+            "Windows refused the power request ({}).",
+            std::io::Error::last_os_error()
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,7 +571,7 @@ mod tests {
         assert_eq!(status.state, KeepAwakeState::Held);
         assert_eq!(
             take(&fake),
-            ["acquire ByteBite Code keeps this Mac awake (On)"]
+            [format!("acquire {}", assertion_name(KeepAwakeMode::On))]
         );
         keep.set_working(true);
         keep.set_working(false);
@@ -516,7 +600,7 @@ mod tests {
         assert_eq!(keep.status().state, KeepAwakeState::Held);
         assert_eq!(
             take(&fake),
-            ["acquire ByteBite Code keeps this Mac awake (Agent)"]
+            [format!("acquire {}", assertion_name(KeepAwakeMode::Agent))]
         );
         assert_eq!(keep.set_working(true), None, "no change, nothing asked");
 
@@ -534,9 +618,9 @@ mod tests {
         assert_eq!(
             take(&fake),
             [
-                "acquire ByteBite Code keeps this Mac awake (Agent)",
-                "release",
-                "acquire ByteBite Code keeps this Mac awake (On)"
+                format!("acquire {}", assertion_name(KeepAwakeMode::Agent)),
+                "release".into(),
+                format!("acquire {}", assertion_name(KeepAwakeMode::On))
             ]
         );
         assert_eq!(fake.live.borrow().len(), 1);
@@ -582,7 +666,10 @@ mod tests {
         assert!(fake.live.borrow().is_empty());
         assert_eq!(
             take(&fake),
-            ["acquire ByteBite Code keeps this Mac awake (On)", "release"]
+            [
+                format!("acquire {}", assertion_name(KeepAwakeMode::On)),
+                "release".into()
+            ]
         );
     }
 
@@ -611,6 +698,26 @@ mod tests {
         assert!(listed(), "held: pmset lists it");
         platform.release(held);
         assert!(!listed(), "released: pmset no longer lists it");
+    }
+
+    /// The real power request: Windows creates, sets, clears and closes it. Reading it back
+    /// with `powercfg /requests` needs an administrator, so the API's answers stand for it.
+    #[cfg(windows)]
+    #[test]
+    fn the_platform_power_request_is_set_and_then_cleared() {
+        let name = format!("ByteBite Code keep-awake test {}", std::process::id());
+        let mut platform = PlatformAssertions;
+        let held = platform
+            .acquire(&name)
+            .expect("Windows grants the power request");
+        assert!(
+            power_request::release(held),
+            "Windows cleared and closed it"
+        );
+        let second = platform
+            .acquire(&name)
+            .expect("a released request can be taken again");
+        platform.release(second);
     }
 
     fn summary(id: &str, status: TurnStatus) -> SessionSummary {

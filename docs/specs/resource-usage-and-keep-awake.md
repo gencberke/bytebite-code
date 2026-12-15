@@ -102,7 +102,10 @@ restart countdown. This is R7's "active only while a Turn runs".
 
 The assertion is macOS's prevent-idle-system-sleep assertion, named
 "ByteBite Code keeps this Mac awake (On)" or "(Agent)", so `pmset -g
-assertions` names it. It does not keep the display on.
+assertions` names it. It does not keep the display on. On Windows it is a
+system-required power request named "ByteBite Code keeps this computer awake
+(On)" or "(Agent)", which `powercfg /requests` names; it does not keep the
+display on either.
 
 ## Commands and events
 
