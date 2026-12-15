@@ -150,7 +150,7 @@ has one durable admission receipt and at most one native write.
 
 While a Turn works, Stop stays in the composer's send position even with a
 draft (D-55). Enter queues the draft, and Mod+Enter steers while the working
-Turn accepts guidance, on every provider (D-83). Settings → General → "Messages sent while the agent
+Turn accepts guidance, on every provider (D-83). Settings → Sessions → "Messages sent while the agent
 works" (`general.followUpBehavior`, `"queue"` or `"steer"`) swaps the two keys,
 as T3 Code's `followUpBehavior` does: with Steer, Enter steers and Mod+Enter
 queues. A missing or unrecognized value queues, which keeps the behavior from

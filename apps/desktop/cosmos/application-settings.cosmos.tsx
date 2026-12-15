@@ -35,7 +35,6 @@ function InteractiveSettings() {
         onFollowUpBehavior={(followUpBehavior) => setSettings((current) => ({ ...current, followUpBehavior }))}
         onTitleModel={(selected) => setSettings((current) => ({ ...current, title: { ...current.title, selected } }))}
         onTitleEffort={(effort) => setSettings((current) => ({ ...current, title: { ...current.title, effort } }))}
-        onEditor={(editor) => setSettings((current) => ({ ...current, editor }))}
       />
     </div>
   )

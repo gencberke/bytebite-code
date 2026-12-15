@@ -44,7 +44,7 @@ export function AutomaticArchiveGroup({
     if (days !== undefined && days !== view.days) onDaysChange(days)
   }
   return (
-    <SettingsGroup title={labels.group}>
+    <SettingsGroup title={labels.group} showTitle={false}>
       <SettingsRow label={labels.automatic} description={labels.automaticDescription}>
         <Switch
           aria-label={labels.automatic}

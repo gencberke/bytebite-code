@@ -1,32 +1,24 @@
 // GEN-250 composite, accepted for now at `7c427ac` (D-62): where file links open, in General
 // settings. This page shows the Editor group first so the picture includes it.
 import { defineFixture } from '@/fixtures/define-fixture'
-import { ApplicationSettings, SettingsSaveStatus } from './application-settings'
+import { SettingsSaveStatus } from './application-settings'
 import { applicationSettings, appSettingsPages } from './application-settings-samples'
-import type { ApplicationSettingsView } from './application-settings-view'
 import { FileLinkSettings, type EditorSetting, type FileLinkTarget } from './file-link-settings'
 import { SettingsPage } from './settings-page'
 
 const ignore = () => {}
-// The existing groups without their Editor group, which the new one replaces.
-const others: ApplicationSettingsView = { ...applicationSettings, editor: undefined }
-
 function Sample({ openIn, editor }: { openIn: FileLinkTarget; editor: EditorSetting | null }) {
   return (
     <div className="h-190 w-275">
-      <SettingsPage pageId="general" pages={appSettingsPages} onPageChange={ignore} onClose={ignore}>
-        <SettingsSaveStatus view={others.save} onRetry={ignore} />
-        {/* First here so the picture shows it; in the page it keeps the Editor group's place, last. */}
+      <SettingsPage
+        pageId="general"
+        pages={appSettingsPages}
+        onPageChange={ignore}
+        onClose={ignore}
+        sections={['Editor']}
+        saveStatus={<SettingsSaveStatus view={applicationSettings.save} onRetry={ignore} />}
+      >
         <FileLinkSettings openIn={openIn} editor={editor} onOpenIn={ignore} onEditor={ignore} />
-        <ApplicationSettings
-          view={others}
-          onKeepRunning={ignore}
-          onAutoContinue={ignore}
-          onFollowUpBehavior={ignore}
-          onTitleModel={ignore}
-          onTitleEffort={ignore}
-          onDefaultPermission={ignore}
-        />
       </SettingsPage>
     </div>
   )

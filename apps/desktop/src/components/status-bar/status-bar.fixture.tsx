@@ -13,6 +13,7 @@ import {
   updateFinished,
   updateRunning,
   updatesAvailable,
+  updatesIdle,
   updatesWithManual,
   updateStillOutdated
 } from './status-bar-samples'
@@ -109,8 +110,7 @@ export const keepAwakeOpen = defineFixture({
   )
 })
 
-// Provider updates (GEN-137, approved by the owner on 2026-11-20). The M1 status bar backs only Settings, so
-// these states show Settings and the update icon after it, with its popover open.
+// Provider updates (GEN-137). The persistent trigger and manual release checks await owner review.
 function Updates({ updates }: { updates: ProviderUpdatesView }) {
   return (
     <Frame tall>
@@ -119,6 +119,7 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
         leading={
           <ProviderUpdateIndicator
             updates={updates}
+            onRefresh={() => undefined}
             onUpdate={() => undefined}
             onRetry={() => undefined}
             onDismiss={() => undefined}
@@ -130,6 +131,28 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
     </Frame>
   )
 }
+
+export const updateIdle = defineFixture({ width: 800, render: () => <Updates updates={updatesIdle} /> })
+
+export const updateChecksOff = defineFixture({
+  width: 800,
+  render: () => <Updates updates={{ entries: [], checksEnabled: false }} />
+})
+
+export const updateChecking = defineFixture({
+  width: 800,
+  render: () => <Updates updates={{ entries: [], checkState: 'checking' }} />
+})
+
+export const updateCurrent = defineFixture({
+  width: 800,
+  render: () => <Updates updates={{ entries: [], checkState: 'current' }} />
+})
+
+export const updateCheckUnavailable = defineFixture({
+  width: 800,
+  render: () => <Updates updates={{ entries: [], checkState: 'unavailable' }} />
+})
 
 /** Both providers have a newer version. Update all names its targets in the note. */
 export const updateAvailable = defineFixture({ width: 800, render: () => <Updates updates={updatesAvailable} /> })
@@ -143,7 +166,7 @@ export const updateAvailableManual = defineFixture({
 /** The installer runs; its latest line is the progress. New messages to Codex wait. */
 export const updating = defineFixture({ width: 800, render: () => <Updates updates={updateRunning} /> })
 
-/** Shown briefly after the update, then the icon leaves the bar. */
+/** Shown briefly after the update, then the trigger returns to its resting state. */
 export const updated = defineFixture({ width: 800, render: () => <Updates updates={updateFinished} /> })
 
 /** The installer failed; its last output and the manual command stay readable. */
@@ -190,13 +213,22 @@ export const updateIconsAtRest = defineFixture({
   width: 800,
   render: () => (
     <div className="flex w-80 flex-col gap-2">
-      {[updatesAvailable, updateRunning, updateFinished, updateFailedRun, updateStillOutdated].map((updates, index) => (
+      {[
+        updatesIdle,
+        updatesAvailable,
+        updateRunning,
+        updateFinished,
+        updateFailedRun,
+        updateStillOutdated,
+        updateFailedWithAvailable
+      ].map((updates, index) => (
         <div key={index} className="rounded-md bg-sidebar text-sidebar-foreground">
           <StatusBar
             onOpenSettings={() => undefined}
             leading={
               <ProviderUpdateIndicator
                 updates={updates}
+                onRefresh={() => undefined}
                 onUpdate={() => undefined}
                 onRetry={() => undefined}
                 onDismiss={() => undefined}

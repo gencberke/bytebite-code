@@ -81,7 +81,6 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
             onAutoContinue={() => {}}
             onTitleModel={() => {}}
             onTitleEffort={() => {}}
-            onEditor={() => {}}
           />
         )
       }

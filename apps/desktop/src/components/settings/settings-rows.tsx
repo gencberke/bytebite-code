@@ -1,3 +1,12 @@
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import { ChevronDownMdIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
@@ -24,8 +33,8 @@ export function SettingsGroup({
     <section aria-label={title} tabIndex={-1} className="focus-ring flex scroll-mt-2 flex-col gap-2 rounded-lg">
       {/* The title starts where the rows' text starts inside the well. */}
       {showTitle || description || action ? (
-        <header className="flex items-end gap-3 px-4">
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <header className="flex flex-wrap items-end gap-3 px-4">
+          <div className="flex min-w-0 basis-48 grow flex-col gap-0.5">
             {showTitle ? <h2 className="text-row font-medium text-foreground">{title}</h2> : null}
             {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
           </div>
@@ -100,5 +109,49 @@ export function SettingsChoice<T extends string>({
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
+  )
+}
+
+export function ChoiceRow<T extends string>({
+  label,
+  description,
+  options,
+  value,
+  onChange
+}: {
+  label: string
+  description?: string
+  options: Record<T, string>
+  value: T | null
+  onChange: (value: T) => void
+}) {
+  const current = value === null ? 'Choose editor' : options[value]
+  const keys = Object.keys(options) as T[]
+  return (
+    <SettingsRow label={label} description={description}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="sm" className="ml-auto font-normal" aria-label={`${label}, ${current}`}>
+            {current}
+            <ChevronDownMdIcon className="text-muted-foreground" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuRadioGroup
+            value={value ?? ''}
+            onValueChange={(next) => {
+              const key = keys.find((candidate) => candidate === next)
+              if (key) onChange(key)
+            }}
+          >
+            {keys.map((key) => (
+              <DropdownMenuRadioItem key={key} value={key}>
+                {options[key]}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SettingsRow>
   )
 }

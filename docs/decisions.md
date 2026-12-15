@@ -1912,3 +1912,19 @@ work. Keep the repository private until the Windows port is ready and the
 owner approves publication. Review the history, local paths, agent permissions
 and [Claude Code distribution decision](#d-44-claude-code-integration-modes-and-sign-in)
 before changing visibility.
+
+## D-85: Group Settings by task and keep Provider updates in reach
+
+Status: accepted direction
+
+2026-12-15 · Owner, [GEN-299](https://linear.app/gencberke/issue/GEN-299)
+and [GEN-323](https://linear.app/gencberke/issue/GEN-323). Use B at
+`5c90b93d`, with the current page's sections below the page list. Give
+Sessions, Transcript and Archive their own pages. Prefer menus for choices
+and switches for binary settings. See [Settings](design/surfaces.md).
+
+Extend D-54 by keeping Provider updates beside Settings even when no update
+is known. A dot signals availability. Refresh requests release information
+once, including when automatic checks are off. Only an explicit update action
+may run an installer. Providers should help people install a missing CLI and
+check it again. Connected appearance and setup details require owner review.

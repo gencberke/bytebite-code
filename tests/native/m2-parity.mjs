@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -265,11 +266,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     return (await app.identity()).session
   }
 
-  const openGeneral = async () => {
+  const openSettingsPage = async (page) => {
     if (!(await browser().$(settingsPageSelector).isExisting()))
       await browser().$('button[aria-label="Settings"]').click()
-    await browser().$('aside[aria-label="Settings pages"]').$('button=General').click()
-    await browser().$('h1=General').waitForDisplayed()
+    await browser().$('aside[aria-label="Settings pages"]').$(`button=${page}`).click()
+    await browser().$(`h1=${page}`).waitForDisplayed()
   }
   const closeSettings = async () => {
     await browser().$('button[aria-label="Close settings"]').click()
@@ -280,7 +281,6 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       (selector) => document.querySelector(selector)?.scrollIntoView({ block: 'start' }),
       `${settingsPageSelector} section[aria-label="${label}"]`
     )
-  const choice = (group, label) => browser().$(`[aria-label="${group}"]`).$(`button=${label}`)
   /** Right-clicks the view button, which opens the Activity order menu, and lists its orders. */
   /**
    * Right-clicks the view button for the Activity order menu. The embedded web view may not turn a
@@ -322,7 +322,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((entry) => entry.textContent === label)
       item.click()
     }, label)
-  const chosen = async (group, label) => (await choice(group, label).getAttribute('data-state')) === 'on'
+  const chosen = (group, label) => browser().$(`button[aria-label="${group}, ${label}"]`).isExisting()
   const settingsText = () => browser().$(settingsPageSelector).getText()
   const noticeTexts = () =>
     browser().execute(() =>
@@ -563,13 +563,14 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await browser().keys('Escape')
 
   // Settings → General: the Sidebar rows, the default Archive rows and the empty archived list.
-  await openGeneral()
+  await openSettingsPage('General')
   await observe('Settings shows the Activity view chosen by ⌘2', () => chosen('Sidebar view', 'Activity'))
   await observe(
     'Settings no longer chooses the Activity order',
     async () => !(await browser().$('[aria-label="Activity order"]').isExisting())
   )
   await capture('m2-settings-sidebar')
+  await openSettingsPage('Archive')
   await scrollToGroup('Archive')
   observed.archive.defaultSwitch = await archiveSwitch().getAttribute('aria-checked')
   expect(
@@ -689,11 +690,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
 
   // A refused sidebar save, last in this launch: a store fault latches until the engine reopens.
   await reach(`${sidebarSettings}:sidebarSaveFailed`, async () => {
-    await openGeneral()
+    await openSettingsPage('General')
     const fault = refuseSetting('general.sidebar')
     try {
       const before = fault.stored()
-      await choice('Sidebar view', 'Projects').click()
+      await chooseSetting(browser(), 'Sidebar view', 'Projects')
       await observe('a refused sidebar save says so in Settings', async () =>
         (await settingsText()).includes('The sidebar view could not be saved')
       )
@@ -753,7 +754,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     observed.archive.landing
   )
 
-  await openGeneral()
+  await openSettingsPage('Archive')
   await scrollToGroup('Archive')
   const listed = await archivedSessions()
   observed.archive.listOrder = listed.map((row) => row.sessionId)
@@ -843,7 +844,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await observe('a restored Session is back in the sidebar', () => rowExists(ids.open))
   expect((await sidebar()).open === ids.open, 'the restored Session stays open', (await sidebar()).open)
 
-  await openGeneral()
+  await openSettingsPage('Archive')
   await scrollToGroup('Archived sessions')
   const idleTitle = await archivedTitle(ids.idle)
   await browser().$(`button[aria-label="Restore ${idleTitle}"]`).click()
@@ -867,7 +868,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
 
   // A refused period save, last in this launch for the same reason as the sidebar fault.
   await reach(`${archiveSettings}:archiveSaveFailed`, async () => {
-    await openGeneral()
+    await openSettingsPage('Archive')
     await scrollToGroup('Archive')
     const fault = refuseSetting('general.archiveAfterInactiveDays')
     try {
@@ -912,7 +913,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'the 30-day period survives relaunch and the refused save',
     observed.archive.afterRelaunch.days
   )
-  await openGeneral()
+  await openSettingsPage('Archive')
   await scrollToGroup('Archived sessions')
   expect(
     (await settingsText()).includes('Without a project · Archived'),

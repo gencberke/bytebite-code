@@ -1,6 +1,6 @@
 import type { ProviderInstance, ProviderState } from '@/app-source/provider-source'
 import type { OnboardingAgentView } from '@/components/onboarding/onboarding-view'
-import { agentName } from '@/components/onboarding/onboarding-wording'
+import { agentName, installCommands } from '@/components/onboarding/onboarding-wording'
 import { providerMark, providerVersionLabel } from './provider-mapping'
 
 /**
@@ -9,12 +9,12 @@ import { providerMark, providerVersionLabel } from './provider-mapping'
  */
 const commands = {
   Codex: {
-    missing: 'npm install -g @openai/codex',
+    missing: installCommands.Codex,
     signedOut: 'codex login',
     update: 'npm install -g @openai/codex@latest'
   },
   Claude: {
-    missing: 'npm install -g @anthropic-ai/claude-code',
+    missing: installCommands.Claude,
     signedOut: 'claude',
     update: 'npm install -g @anthropic-ai/claude-code@latest'
   }

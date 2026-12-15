@@ -213,6 +213,7 @@ const regions = {
   loadingReply: '[data-slot="loading-reply"]',
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
+  settingsPage: '[data-slot="settings-page"]',
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
   childDetailHeader: '[data-slot="child-work-panel"] > div:has(> dl)',
@@ -221,6 +222,7 @@ const regions = {
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   profileDialog: '[role="dialog"]',
+  missingProviderRow: '[data-provider-status="missing"]',
   profileCheckRow: '[data-provider-status="signed-out"]',
   titleSettings: 'section[aria-label="Session titles"]',
   logDialog: '[data-slot="dialog-content"]',
@@ -228,7 +230,7 @@ const regions = {
   providerUpdateAll: '[data-slot="provider-update-all"]',
   claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
-  checksSwitch: 'button[aria-label="Check for provider updates"]',
+  checksSwitch: 'div:has(> button[aria-label="Check for provider updates"])',
   attachmentOverlay: '[data-slot="attachment-drop-overlay"]',
   attachmentPreview: '[role="dialog"]',
   attachmentQueue: '[data-slot="queued-messages"]',
@@ -249,7 +251,7 @@ const regions = {
   restartFixture: '[data-fixture-root] [data-slot="toned-notice"]',
   editedLineOpen: '[data-slot="turn-changes-line"][data-state$="open"]',
   editedTooltip: '[data-slot="tooltip-content"]',
-  // Settings → General's Sessions group, which holds "Compact idle sessions" (GEN-73).
+  // Settings → Sessions, which holds "Compact idle sessions" (GEN-73).
   sessionsGroup: 'section[aria-label="Sessions"]',
   // The status bar's open resource popover and Keep awake menu (GEN-44).
   statusPopover: '[data-slot="popover-content"][data-state="open"]',
@@ -433,11 +435,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         ? ['attachments-codex', 'attachments-claude']
         : only === 'm1-parity'
           ? ['m1-parity-edited', 'm1-parity']
-          : only === 'provider-updates'
-            ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
-            : only
-              ? [only]
-              : undefined
+          : only === 'provider-update-actions'
+            ? ['provider-update-offline', 'provider-updates']
+            : only === 'provider-updates'
+              ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
+              : only
+                ? [only]
+                : undefined
   const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
     const app = new App(service, binary, run, id, script)
@@ -967,9 +971,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
-        for (const state of ['generalNavigation', 'pinnedSessionView', 'pinnedSaveFailed'])
-          await fixture(settingsFixture, state)
-        await fixture(settingsFixture, 'generalNavigation', settingsNarrow, '-narrow')
+        // The fixture fills its viewport. Match the connected dialog, including when the host is narrow.
+        for (const [id, file, state, suffix] of settingsStates) {
+          const frame = app.result.captures.find((capture) => capture.name === id).rects.settingsPage
+          await fixture(file, state, frame, suffix)
+        }
       } else if (selection === 'titles') {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
@@ -1044,6 +1050,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           // A pair may name its own labels, such as Target or Pending fixture beside Test app.
           const labels = pair.labels ?? [
             (comparison && !providerUpdateComparisons[selection]) ||
+            ['provider-updates-off', 'provider-updates-unavailable', 'provider-updates-current'].includes(pair.id) ||
             pair.id === 'provider-updates-checks' ||
             pair.id === 'provider-updates-all' ||
             pair.id === 'provider-updates-available' ||
@@ -1432,6 +1439,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await scenario('application-settings', 'ordinary', async (app) => {
       await applicationSettings(app, {
         general: () => shot(app, 'settings-general'),
+        sessions: () => shot(app, 'settings-sessions'),
+        archive: () => shot(app, 'settings-archive'),
+        appearance: () => shot(app, 'settings-appearance'),
         sessionView: () => shot(app, 'settings-session-view'),
         narrow: async () => {
           await viewport(app.browser, settingsNarrow.width, settingsNarrow.height)
@@ -1594,6 +1604,9 @@ const progressComparisons = {
 }
 
 const updatePairStates = [
+  ['off', 'status-bar/status-bar', 'updateChecksOff', 'providerUpdatePopup'],
+  ['unavailable', 'status-bar/status-bar', 'updateCheckUnavailable', 'providerUpdatePopup'],
+  ['current', 'status-bar/status-bar', 'updateCurrent', 'providerUpdatePopup'],
   ['available', 'status-bar/status-bar', 'updateAvailableManual', 'providerUpdatePopup'],
   ['updating', 'status-bar/status-bar', 'updating', 'providerUpdatePopup'],
   ['failed', 'status-bar/status-bar', 'updateFailed', 'providerUpdatePopup'],
@@ -1717,15 +1730,19 @@ const titleSettingsPairs = titleSettingsFixtures.map(([id, state]) => ({
   design: [shotName(settingsFixture, state), 'titleSettings'],
   app: [id, 'titleSettings']
 }))
-const settingsPairs = [
-  ['settings-general', 'generalNavigation'],
-  ['settings-general-narrow', 'generalNavigation', '-narrow'],
-  ['settings-session-view', 'pinnedSessionView'],
-  ['settings-save-failed', 'pinnedSaveFailed']
-].map(([id, state, suffix = '']) => ({
+const settingsStates = [
+  ['settings-general', settingsFixture, 'generalNavigation'],
+  ['settings-general-narrow', settingsFixture, 'generalNavigation', '-narrow'],
+  ['settings-sessions', settingsFixture, 'sessionsNavigation'],
+  ['settings-appearance', 'settings/settings-directions', 'groupedAppearance'],
+  ['settings-archive', 'settings/settings-directions', 'groupedArchive'],
+  ['settings-session-view', settingsFixture, 'pinnedSessionView'],
+  ['settings-save-failed', settingsFixture, 'pinnedSaveFailed']
+]
+const settingsPairs = settingsStates.map(([id, file, state, suffix = '']) => ({
   id,
-  design: [`${shotName(settingsFixture, state)}${suffix}`, 'root'],
-  app: [id, 'window']
+  design: [`${shotName(file, state)}${suffix}`, 'settingsPage'],
+  app: [id, 'settingsPage']
 }))
 
 /** Pair id → [design capture, region] and [app capture, region]. */
@@ -1743,11 +1760,19 @@ const providerVersionPairs = [
 ]
 
 const providerChecksComparison = {
-  fixtures: [['settings/provider-management', 'profileCheckFailed']],
+  fixtures: [
+    ['settings/provider-management', 'profileSignedOut'],
+    ['settings/provider-management', 'claudeMissing']
+  ],
   pairs: [
     {
+      id: 'provider-missing',
+      design: [shotName('settings/provider-management', 'claudeMissing'), 'missingProviderRow'],
+      app: ['provider-missing', 'missingProviderRow']
+    },
+    {
       id: 'profile-check-failed',
-      design: [shotName('settings/provider-management', 'profileCheckFailed'), 'profileCheckRow'],
+      design: [shotName('settings/provider-management', 'profileSignedOut'), 'profileCheckRow'],
       app: ['profile-check-failed', 'profileCheckRow']
     }
   ]

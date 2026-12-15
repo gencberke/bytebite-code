@@ -148,7 +148,7 @@ test('a name-only Claude account saves without paths and signs in once with its 
         { provider: 'Claude', name: 'Work', command: '', configDirectory: '', email: 'me@example.test' }
       ])
       assert.deepEqual(signIns, [['work', 'me@example.test']])
-      assert.match(dialog().textContent!, /Finish signing in to Claude in your browser/)
+      assert.match(dialog().textContent!, /Finish signing in to Claude Code in your browser/)
 
       await React.act(async () => setInstances([{ ...account, status: 'ready', version: '2.1.311' }]))
       assert.match(dialog().textContent!, /Signed in\. The account is ready\./)
@@ -214,7 +214,7 @@ test('a sign-in whose account check then fails says why and offers the check aga
       })
       await React.act(async () => button(dialog(), 'Continue')!.click())
       await React.act(frame)
-      assert.match(dialog().textContent!, /Finish signing in to Claude in your browser/)
+      assert.match(dialog().textContent!, /Finish signing in to Claude Code in your browser/)
 
       // The browser sign-in finished; the account's check that follows failed.
       await React.act(async () =>

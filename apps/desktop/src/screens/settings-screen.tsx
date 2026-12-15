@@ -8,7 +8,12 @@ import {
   providerSaveFailed,
   providerSignInFailed
 } from '@/components/settings/provider-management-wording'
-import { ApplicationSettings, generalSections, SettingsSaveStatus } from '@/components/settings/application-settings'
+import {
+  ApplicationSettings,
+  GeneralSettings,
+  settingsSections,
+  SettingsSaveStatus
+} from '@/components/settings/application-settings'
 import { LocalErrorLog } from '@/components/settings/local-error-log'
 import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
 import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
@@ -92,7 +97,7 @@ function SettingsNotifications({
   )
 }
 
-/** The archived list reads while General shows and follows the engine's membership changes. */
+/** The archived list reads while Archive shows and follows the engine's membership changes. */
 function SettingsArchivedSessions({
   source,
   onOpenSession
@@ -209,6 +214,7 @@ function SettingsProviders({
         updates
           ? {
               enabled: updates.checksEnabled,
+              checking: updateRequests.refreshPending(),
               onChange: (enabled) =>
                 void controller.action({
                   kind: 'setProviderUpdateChecks',
@@ -256,18 +262,22 @@ export function SettingsScreen({
     ...(settings ? (['general'] as const) : []),
     ...(appearance ? (['appearance'] as const) : []),
     ...(settings ? (['session-view'] as const) : []),
+    ...(settings ? (['sessions'] as const) : []),
+    ...(controller.source.sessionArchive || controller.source.inactivityArchive ? (['archive'] as const) : []),
     ...(controller.source.notifications ? (['notifications'] as const) : []),
     'providers',
     ...(controller.source.usageHistory ? (['usage'] as const) : [])
   ]
   const shown = pages.includes(page) ? page : 'providers'
   const general = shown === 'general'
+  const sessions = shown === 'sessions'
+  const archive = shown === 'archive'
   const view =
-    settingsState && (general || shown === 'session-view')
-      ? applicationSettingsView(settingsState, general ? providers : undefined, sidebar)
+    settingsState && (general || sessions || archive || shown === 'session-view')
+      ? applicationSettingsView(settingsState, sessions ? providers : undefined, sidebar)
       : undefined
-  const automatic = general && settingsState && !settingsState.load ? controller.source.inactivityArchive : undefined
-  const archived = general ? controller.source.sessionArchive : undefined
+  const automatic = archive && settingsState && !settingsState.load ? controller.source.inactivityArchive : undefined
+  const archived = archive ? controller.source.sessionArchive : undefined
   return (
     <SettingsWindow onClose={onClose}>
       <SettingsPage
@@ -277,18 +287,13 @@ export function SettingsScreen({
         onPageChange={onPageChange}
         onClose={onClose}
         focusOnMount
-        responsive
-        sections={
-          general
-            ? generalSections(settingsState?.load ? undefined : view, {
-                automatic: Boolean(automatic),
-                archived: Boolean(archived),
-                diagnostics: Boolean(diagnostics)
-              })
-            : undefined
-        }
+        sections={settingsSections(shown, settingsState?.load ? undefined : view, {
+          automatic: Boolean(automatic),
+          archived: Boolean(archived),
+          diagnostics: Boolean(diagnostics)
+        })}
         saveStatus={
-          settings && view ? (
+          settings && view && (!archive || settingsState?.load) ? (
             <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
           ) : appearanceSource && appearance && shown === 'appearance' ? (
             <SettingsSaveStatus
@@ -306,16 +311,21 @@ export function SettingsScreen({
           />
         ) : null}
         {settings && settingsState && !settingsState.load && view && general ? (
-          <ApplicationSettings
+          <GeneralSettings
             view={view}
             onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
+            onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
+            onEditor={(editor) => settings.update({ editor })}
+          />
+        ) : null}
+        {settings && settingsState && !settingsState.load && view && sessions ? (
+          <ApplicationSettings
+            view={view}
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
             onAutoResumeLimited={(autoResumeLimited) => settings.update({ autoResumeLimited })}
             onIdleCompaction={(idleCompaction) => settings.update({ idleCompaction })}
             onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
-            onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
-            onEditor={(editor) => settings.update({ editor })}
             onDefaultPermission={(value) => settings.update({ defaultPermission: value === 'provider' ? null : value })}
             onTitleModel={(id) => {
               if (!id) {

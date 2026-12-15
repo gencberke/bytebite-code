@@ -9,8 +9,7 @@ import { closeProviders, openProviders } from './provider-profiles.mjs'
 export async function providerState(app) {
   const { browser } = app
   const row = () => browser.$('[data-provider-instance="default"]')
-  // Check again leads the Providers group and checks every instance (the compact list, GEN-130).
-  const checkAgain = () => browser.$('section[aria-label="Providers"] header').$('button*=Check')
+  const checkAgain = () => browser.$('section[aria-label="Providers"] header').$('button=Check all')
   const state = (value) =>
     until(async () => (await row().getAttribute('data-provider-status')) === value, `provider ${value}`)
   const settings = () => openProviders(app)
@@ -42,7 +41,13 @@ export async function providerState(app) {
   await app.gate('handshake-failure')
   await checkAgain().click()
   await state('failed')
-  assert.match(await row().getText(), /Last known models \(refresh required\): Scripted Codex model/)
+  const stale = row().$('summary*=Last known models')
+  assert.match(await stale.getText(), /Refresh required/)
+  const models = row().$('details > p')
+  assert.equal(await browser.execute((el) => el.closest('details').open, await models), false)
+  await stale.click()
+  assert.ok(await browser.execute((el) => el.closest('details').open, await models))
+  assert.match(await models.getText(), /Scripted Codex model/)
   assert.match(await row().getText(), /scripted handshake failed/)
   await app.appearance('settings-failed-refresh')
   await close()

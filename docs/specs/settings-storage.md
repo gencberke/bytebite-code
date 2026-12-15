@@ -7,7 +7,7 @@ the `sessionView` data contract are implemented. `appearance` and `sidePanels`
 are connected end to end. The desktop settings source connects `sessionView`,
 `general.autoContinue`, `titleModel` and `editor` to the same store.
 [GEN-25](https://linear.app/gencberke/issue/GEN-25) records the native
-General and Session view persistence and failure recovery cases.
+Sessions and Transcript persistence and failure recovery cases.
 
 ## Purpose and boundary
 
@@ -75,7 +75,7 @@ or enforce that restriction on arbitrary values.
   or `open`. Each field defaults to `folded` when absent or invalid, including
   when the whole value is absent or is not an object. Unknown fields do not
   affect the display. Only the three typed display choices are written by the
-  Session view settings. They apply to the timeline without changing history
+  Transcript settings. They apply to the timeline without changing history
   or starting provider work.
   - The desktop reads the saved value through `readSettings` and reconciles
     `settingChanged` and `settingRemoved` against the snapshot sequence.
@@ -119,7 +119,7 @@ or enforce that restriction on arbitrary values.
 - `titleModel` ([GEN-26](https://linear.app/gencberke/issue/GEN-26)): the
   `TitleModelSelection` value records a global provider instance, model, and
   reasoning effort. Null effort resolves to the model's catalog default.
-  When no preference is saved, General shows No title model and new Sessions
+  When no preference is saved, Sessions shows No title model and new Sessions
   keep the fallback from the first message. Choosing that option clears the
   key. Both selecting and clearing use the same autosave and Retry path. A
   changed selection must match a current catalog with an available title
@@ -155,25 +155,25 @@ or enforce that restriction on arbitrary values.
   open draft if the draft still sits in the previous default, as T3 Code's
   draft follows the setting until a mode is picked in the composer; a mode
   chosen in the draft stays. Saved Sessions keep their own modes. Settings →
-  General → Sessions shows one Default permissions select (Each provider's
+  Sessions → Permissions shows one Default permissions select (Each provider's
   default, Supervised, Accept edits, Full access); Each provider's default
   clears the key. Under it one line names the mode each provider kind starts in
   for the current choice, from its catalog ("Codex: Read only · Claude:
-  Manual"), and Full access adds a short caution (GEN-245). It autosaves like the other General settings. No secrets.
+  Manual"), and Full access adds a short caution (GEN-245). It autosaves like the other session settings. No secrets.
 
 - `general.followUpBehavior`: what Enter does while a Turn works, `"queue"` or
   `"steer"`; Mod+Enter does the other for one message
   ([steer an active Turn](session-continuation.md#steer-an-active-turn)).
   It follows T3 Code's `followUpBehavior`. A missing or unrecognized value
   reads as `"queue"`. The window reads it; the engine does not apply it.
-  Settings → General autosaves it like the other General settings. No secrets.
+  Settings → Sessions autosaves it like the other session settings. No secrets.
 
 - `general.autoResumeLimited` ([GEN-72](https://linear.app/gencberke/issue/GEN-72)):
   whether each new eligible limit failure is armed to resume once at its
   reported reset ([limit recovery](limit-recovery.md)). Only a saved `true`
   turns it on. The engine reads it as each limited Turn settles; turning it
-  off keeps existing arms. Settings → General autosaves it as "Resume after
-  usage limits" like the other General settings. No secrets.
+  off keeps existing arms. Settings → Sessions autosaves it as "Resume after
+  usage limits" like the other session settings. No secrets.
 
 - `general.idleCompaction` ([GEN-73](https://linear.app/gencberke/issue/GEN-73)):
   when the app compacts an idle Session over 200,000 tokens
@@ -181,8 +181,8 @@ or enforce that restriction on arbitrary values.
   `"beforeCacheExpires"` (Before the cache expires) or `"off"` (Never). A
   missing or unrecognized value reads as `"onReturn"`, the default. The engine
   reads it at each Send; until Before the cache expires is built it behaves as
-  When you return. Settings → General autosaves it as "Compact idle sessions"
-  like the other General settings. No secrets.
+  When you return. Settings → Sessions autosaves it as "Compact idle sessions"
+  like the other session settings. No secrets.
 
 - `general.keepRunning` ([GEN-76](https://linear.app/gencberke/issue/GEN-76)):
   whether work keeps running when the last window closes
@@ -190,7 +190,7 @@ or enforce that restriction on arbitrary values.
   turns it off; absent, not a boolean or unreadable keeps work running
   (proposed, built as the default). The host reads it at each close, so a
   change applies to the next close; the engine does not apply it. Settings →
-  General autosaves it like the other General settings, except that a refused
+  Sessions autosaves it like the other session settings, except that a refused
   or failed save shows the saved value again, because the switch must say what
   the next close does; Retry sends the refused choice again. No secrets.
 
@@ -215,11 +215,16 @@ or enforce that restriction on arbitrary values.
 
 ## Integration and open choices
 
-General lists only available sections. A section shortcut focuses its group
+Group pages by task (D-85). General holds sidebar view, file links, editor
+and diagnostics. Sessions holds behavior, permissions and titles. Transcript
+controls the detail shown by default. Archive holds automatic archive and
+the paged list. Stored keys stay unchanged.
+
+The page index lists only available sections. A section shortcut focuses its group
 and brings it into view. Changing pages starts at the top. Keep save status
 and retry outside the scrolling content. Escape first reverts a changed
-archive interval, then closes Settings. The section arrangement is pending
-owner review.
+archive interval, then closes Settings. A failed settings read offers Retry
+on Archive even though the automatic interval cannot be shown yet.
 
 The engine uses the generic key/value seam. Each setting's owning journey must
 define its key, value validation, default, behavior, applicable secrets boundary
@@ -229,8 +234,8 @@ as an alternative to this seam.
 The global title model is defined with its consumer in
 [GEN-26](https://linear.app/gencberke/issue/GEN-26). Automatic restart continuation
 is M1 under [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements).
-The General page autosaves the boolean `general.autoContinue` with the same
-committed-value and Retry behavior as Session view. An absent or invalid value
+The Sessions page autosaves the boolean `general.autoContinue` with the same
+committed-value and Retry behavior as Transcript. An absent or invalid value
 defaults to false. The engine applies it to
 [eligible interrupted Turns](session-continuation.md) after recovery and keeps
 held queues waiting for explicit Resume. Window-close behavior uses
@@ -251,7 +256,8 @@ the provider's native configuration.
 
 Providers stores the update-check switch as the boolean
 `providers.checkForUpdates`. A missing key enables checks. This setting
-controls version discovery and does not initiate installation. See
+controls automatic discovery. A one-time refresh remains available and
+does not initiate installation. See
 [provider updates](provider-checks.md#provider-updates).
 
 ## Acceptance

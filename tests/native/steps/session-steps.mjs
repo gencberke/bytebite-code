@@ -11,6 +11,7 @@
  *   `assertNoRuntimeErrors(browser)` before closing so uncaught frontend errors
  *   or unhandled promise rejections always fail the journey.
  */
+import { chooseSetting } from './settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -63,20 +64,12 @@ export async function configureAppearanceViaSettings(app, { theme, transparency,
   await browser.$('button[aria-label="Settings"]').click()
   await browser.$('[data-slot="settings-page"]').waitForDisplayed({ timeout: 15000 })
   await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-  await browser.$('[aria-label="Motion"]').waitForDisplayed({ timeout: 15000 })
+  await browser.$('button[aria-label^="Motion, "]').waitForDisplayed({ timeout: 15000 })
 
   const selectOption = async (groupLabel, buttonLabel) => {
-    const button = browser.$(`[aria-label="${groupLabel}"]`).$(`button=${buttonLabel}`)
-    await button.waitForDisplayed({ timeout: 10000 })
-    if ((await button.getAttribute('data-state')) !== 'on') {
-      await button.click()
-      await until(async () => (await button.getAttribute('data-state')) === 'on', `${groupLabel}=${buttonLabel} active`)
-      await until(
-        async () =>
-          (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
-        `${groupLabel}=${buttonLabel} persisted`
-      )
-    }
+    await chooseSetting(browser, groupLabel, buttonLabel)
+    await browser.$(`button[aria-label="${groupLabel}, ${buttonLabel}"]`).waitForDisplayed()
+    await browser.$('[data-save-status="saved"]').waitForDisplayed()
   }
 
   if (theme) await selectOption('Theme', theme)

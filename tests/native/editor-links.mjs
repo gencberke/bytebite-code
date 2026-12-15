@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -9,27 +10,25 @@ const position = ':7:3'
 /** The external Codex peer only supplies genuine assistant Markdown. The host launches System. */
 export async function editorLinks(app, capture) {
   const { browser } = app
-  const pick = (label) => browser.$('[data-slot="toggle-group"][aria-label="Editor"]').$(`button=${label}`)
+  const pick = (label) => browser.$(`button[aria-label="Preferred editor, ${label}"]`)
   const chosen = () =>
     browser.execute(async () => {
       const snapshot = await window.__TAURI_INTERNALS__.invoke('read_settings')
       return snapshot.settings.find((setting) => setting.key === 'editor')?.value
     })
   const select = async (label, value) => {
-    await pick(label).click()
+    await chooseSetting(browser, 'Preferred editor', label)
     await until(async () => (await chosen()) === value, `saved editor: ${label}`)
     await browser.$('[data-save-status="saved"]').waitForDisplayed()
-    assert.equal(await pick(label).getAttribute('data-state'), 'on')
+    await pick(label).waitForDisplayed()
   }
   await browser.$('button[aria-label="Settings"]').click()
   await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
-  await pick('System').waitForDisplayed()
-  assert.equal(await pick('System').getAttribute('data-state'), 'on')
+  await pick('Default app').waitForDisplayed()
   await select('VS Code', 'vscode')
-  await select('System', 'system')
-  const destination = browser.$('[aria-label="Open file links in"]')
-  assert.equal(await destination.$('button=Side panel').getAttribute('data-state'), 'on')
-  await destination.$('button=Default app').click()
+  await select('Default app', 'system')
+  await browser.$('button[aria-label="Open file links in, Side panel"]').waitForDisplayed()
+  await chooseSetting(browser, 'Open file links in', 'Preferred editor')
   await until(async () => {
     const saved = await browser.execute(async () => {
       const snapshot = await window.__TAURI_INTERNALS__.invoke('read_settings')

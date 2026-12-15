@@ -143,10 +143,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
   const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
   const sectionLabels = () =>
     [...container.querySelectorAll('[data-slot="session-section"]')].map((node) => node.getAttribute('aria-label'))
-  const choice = (group: string, label: string) =>
-    [...window.document.body.querySelectorAll<HTMLButtonElement>(`[aria-label="${group}"] button`)].find(
-      (button) => button.textContent === label
-    )!
+  const sidebarView = () => window.document.body.querySelector('button[aria-label^="Sidebar view, "]')?.textContent
   const sidebarSaves = () =>
     engine.dispatched.flatMap((command) =>
       command.kind === 'saveSetting' && isSidebarSave(command) ? [command.setting.value] : []
@@ -185,7 +182,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     // The saved choice is restored: Activity, by last activity, in the sidebar and in Settings.
     assert.equal(toggle().getAttribute('aria-pressed'), 'true')
     assert.equal(sectionLabels()[0], 'Working')
-    assert.equal(choice('Sidebar view', 'Activity').getAttribute('data-state'), 'on')
+    assert.equal(sidebarView(), 'Activity')
     assert.equal(
       window.document.querySelector('[aria-label="Activity order"]'),
       null,
@@ -197,7 +194,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     assert.equal(toggle().getAttribute('aria-pressed'), 'false')
     await flush()
     assert.deepEqual(stored, { view: 'projects', activityOrder: 'last-activity' })
-    assert.equal(choice('Sidebar view', 'Projects').getAttribute('data-state'), 'on', 'Settings agrees')
+    assert.equal(sidebarView(), 'Projects', 'Settings agrees')
 
     // The view button's right-click marks the saved order; choosing another shows Activity in it.
     await React.act(async () => {
@@ -228,7 +225,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     held.release()
     await flush()
     assert.equal(toggle().getAttribute('aria-pressed'), 'true', 'the last saved view is back')
-    assert.equal(choice('Sidebar view', 'Activity').getAttribute('data-state'), 'on')
+    assert.equal(sidebarView(), 'Activity')
     assert.deepEqual(stored, { view: 'activity', activityOrder: 'attention' })
     assert.match(
       controller.actionError ?? '',

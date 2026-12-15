@@ -88,9 +88,7 @@ export async function firstRun(app) {
     await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
-    const editor = browser.$('[data-slot="toggle-group"][aria-label="Editor"]')
-    await editor.waitForDisplayed()
-    assert.equal(await editor.$('button=Cursor').getAttribute('data-state'), 'on')
+    await browser.$('button[aria-label="Preferred editor, Cursor"]').waitForDisplayed()
     await browser.$('button[aria-label="Close settings"]').click()
   } finally {
     await app.browser?.execute(() => sessionStorage.removeItem('__BYTEBITE_CODE_FIRST_RUN__')).catch(() => undefined)

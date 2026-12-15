@@ -183,6 +183,13 @@ records the initial native flow and independent reviews.
 
 ## Provider updates
 
+In Settings → Providers, **Check all** runs readiness checks for eligible
+instances. **Check again** retries just that row. A missing CLI links to its
+official guide. Standard Codex and Claude Code setups also offer the first-run
+npm command to copy. A custom executable path calls for checking that path.
+The app never executes these setup commands. A signed-out account offers
+sign-in. A stale catalog stays available behind its model count.
+
 The ordinary check discovers the installed executable and its version. An
 independent update check then resolves ownership from that executable and
 checks its package manager or vendor release channel. When account inspection
@@ -194,6 +201,16 @@ an hour. A failed release lookup retries after one minute, then doubles
 the delay up to an hour while the executable stays unchanged. Offline or malformed answers
 produce no update availability. The engine has no network client for this
 feature.
+
+The status bar always offers Provider updates. Opening the popover does
+no work. Its Refresh button sends `refreshProviderUpdates` once, bypassing
+the lookup cache even with automatic checks off. This changes no preference
+and starts no installer. The ongoing scan is shared across repeated requests.
+`ProviderUpdates.checkState` distinguishes checking, a completed scan and
+unavailable results. No checkable install or a failed lookup cannot establish
+that everything is current. A dot marks available releases. During a scan,
+Update all waits for the whole list. A later readiness check invalidates
+obsolete manual offers when an installation changes or disappears.
 
 - Homebrew requires a matching keg or cask (including `claude-code@latest`
   and `anomalyco/tap/opencode-v2`) and a brew

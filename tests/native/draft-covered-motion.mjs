@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { hostWindow } from './window-visibility.mjs'
 
@@ -9,7 +10,7 @@ export async function draftCoveredMotion(app) {
   await settings().waitForDisplayed()
   await settings().click()
   await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-  await browser.$('[aria-label="Motion"]').$('button=Full').click()
+  await chooseSetting(browser, 'Motion', 'Full')
   await close().click()
   await hostWindow(app.control, 'restore')
   const canvas = browser.$('canvas[data-slot="ocean-scene"]')

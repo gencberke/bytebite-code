@@ -80,8 +80,6 @@ const frame = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (root: ParentNode, text: string) =>
   [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
 
-
-
 async function mount(node: ReactNode) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -90,8 +88,7 @@ async function mount(node: ReactNode) {
   await React.act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>))
   return {
     act: React.act,
-    rerender: (next: ReactNode) =>
-      React.act(async () => root.render(<TooltipProvider>{next}</TooltipProvider>)),
+    rerender: (next: ReactNode) => React.act(async () => root.render(<TooltipProvider>{next}</TooltipProvider>)),
     unmount: () => React.act(async () => root.unmount())
   }
 }
@@ -175,9 +172,76 @@ test('the launch error opens Settings when it is given the way there', async (t)
     try {
       await ui.act(async () => button(document, 'Open Settings')!.click())
       assert.deepEqual(opened, ['settings'])
-      await ui.rerender(<LaunchConnectionNotice provider="Codex" checking={false} error={error} onRefresh={() => undefined} />)
+      await ui.rerender(
+        <LaunchConnectionNotice provider="Codex" checking={false} error={error} onRefresh={() => undefined} />
+      )
       assert.equal(button(document, 'Open Settings'), undefined)
     } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('missing providers open their own guides and check only the chosen tool until Check all', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { providerEntries } = await import('../src/components/settings/provider-management-samples')
+    const { openWebLinksInBrowser } = await import('../src/real-source/external-links')
+    const opened: string[] = []
+    const checked: string[] = []
+    const copied: string[] = []
+    const stop = openWebLinksInBrowser(document, async (url) => opened.push(url))
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => copied.push(text) } })
+    const missing: ProviderEntryView[] = providerEntries.map((entry) => ({
+      ...entry,
+      status: 'missing',
+      version: undefined,
+      reason: 'Searched: /bin, /Users/example/.local/bin.'
+    }))
+    const render = (instances: ProviderEntryView[]) => (
+      <ProviderManagement
+        namedProfiles
+        instances={instances}
+        onCheck={(id) => checked.push(id)}
+        onRetryCheck={(id) => checked.push(id)}
+      />
+    )
+    const ui = await mount(render(missing))
+    try {
+      const rows = [...document.querySelectorAll('[data-provider-instance]')]
+      for (const row of rows) {
+        const details = row.querySelector('details')!
+        assert.equal(details.open, false)
+        assert.match(details.textContent!, /Searched: \/bin/)
+        row.querySelector<HTMLAnchorElement>('a')!.click()
+      }
+      assert.deepEqual(opened, [
+        'https://developers.openai.com/codex/cli/',
+        'https://code.claude.com/docs/en/setup#install-claude-code',
+        'https://antigravity.google/docs/cli/getting-started',
+        'https://opencode.ai/docs/'
+      ])
+      const codex = rows[0]!
+      codex.querySelector('summary')!.click()
+      await ui.act(async () =>
+        codex.querySelector<HTMLButtonElement>('[aria-label="Copy the Codex install command"]')!.click()
+      )
+      assert.deepEqual(copied, ['npm install -g @openai/codex'])
+      assert.deepEqual(checked, [], 'reading and copying instructions starts no provider check')
+      await ui.act(async () => button(codex, 'Check again')!.click())
+      assert.deepEqual(checked, ['default'])
+      await ui.rerender(render([providerEntries[0]!, ...missing.slice(1)]))
+      assert.equal(codex.querySelector('a'), null)
+      assert.equal(codex.querySelector('details'), null)
+      checked.length = 0
+      await ui.act(async () => button(document, 'Check all')!.click())
+      assert.deepEqual(
+        checked,
+        missing.map((instance) => instance.id)
+      )
+    } finally {
+      stop()
       await ui.unmount()
     }
   })
@@ -224,7 +288,12 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       // A refusal after a failed sign-in replaces its error instead of stacking under it.
       const failed = { ...account, signIn: { running: false, error: 'The sign-in page closed.' } } as ProviderEntryView
       await ui.rerender(
-        <ProviderManagement namedProfiles instances={[failed]} onCheck={() => undefined} onSignIn={async () => answer} />
+        <ProviderManagement
+          namedProfiles
+          instances={[failed]}
+          onCheck={() => undefined}
+          onSignIn={async () => answer}
+        />
       )
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
@@ -235,7 +304,12 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       // Trying again clears the old reason; an accepted sign-in leaves none.
       answer = undefined
       await ui.rerender(
-        <ProviderManagement namedProfiles instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
+        <ProviderManagement
+          namedProfiles
+          instances={[account]}
+          onCheck={() => undefined}
+          onSignIn={async () => answer}
+        />
       )
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
@@ -279,12 +353,18 @@ test('the first run continues once an agent is ready and says when finishing was
 
       // A signed-out agent offers Settings, which finishes the first run into Providers.
       await ui.rerender(
-        onboarding([{ ...codex, status: 'signed-out', reason: 'Codex is not signed in.', command: 'codex login' }], 'agents')
+        onboarding(
+          [{ ...codex, status: 'signed-out', reason: 'Codex is not signed in.', command: 'codex login' }],
+          'agents'
+        )
       )
       await ui.act(async () => button(document, 'Open Settings')!.click())
       await ui.act(frame)
       assert.deepEqual(finishes, ['provider-settings'])
-      assert.match(document.querySelector('[role="alert"]')!.textContent!, /Could not save that setup is finished\. History write failed/)
+      assert.match(
+        document.querySelector('[role="alert"]')!.textContent!,
+        /Could not save that setup is finished\. History write failed/
+      )
       // Another step starts without the error of the step that tried (Gemini review, 2026-12-05).
       await ui.act(async () => button(document, 'Back')!.click())
       await ui.act(async () => button(document, 'Get started')!.click())
@@ -335,10 +415,13 @@ test('a first run finished into Settings opens Settings even when the saved even
   // mounted on the event and read no chosen page, so Settings → Providers never opened.
   const { RealFirstRun } = await import('../src/real-source/first-run-source')
   let run: InstanceType<typeof RealFirstRun>
-  run = new RealFirstRun(async () => {
-    run.setting(2, true)
-    return { commandId: 'c', accepted: true, sessionId: null, turnId: null, projectId: null, error: null }
-  }, () => 'c')
+  run = new RealFirstRun(
+    async () => {
+      run.setting(2, true)
+      return { commandId: 'c', accepted: true, sessionId: null, turnId: null, projectId: null, error: null }
+    },
+    () => 'c'
+  )
   run.snapshot({ sequence: 1, settings: [] } as never)
   const seen: (string | undefined)[] = []
   run.subscribe(() => seen.push(run.readEntry()))
@@ -394,7 +477,9 @@ test('a deferred screen keeps its state when its code arrives after it opened', 
         </button>
       )
     }
-    const { Deferred } = deferredScreen(() => new Promise<React.ComponentType<{ label: string }>>((resolve) => (arrive = resolve)))
+    const { Deferred } = deferredScreen(
+      () => new Promise<React.ComponentType<{ label: string }>>((resolve) => (arrive = resolve))
+    )
     const ui = await mount(<Deferred label="Clicks" />)
     try {
       await ui.act(async () => arrive(Counter))

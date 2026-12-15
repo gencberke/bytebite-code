@@ -801,8 +801,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       return snapshot.settings.find(({ key }) => key === 'general.keepRunning')?.value
     }
     await app.browser.$('button[aria-label="Settings"]').click()
-    await app.browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
-    await app.browser.$('h1=General').waitForDisplayed()
+    await app.browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
+    await app.browser.$('h1=Sessions').waitForDisplayed()
     assert.equal(await keepRunning().getAttribute('aria-checked'), 'true', 'work keeps running by default')
     await keepRunning().click()
     await until(async () => (await savedKeepRunning()) === false, 'Keep sessions running is saved off')

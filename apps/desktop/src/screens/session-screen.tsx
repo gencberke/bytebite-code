@@ -245,7 +245,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     }),
     [dismissedVersionWarnings, dismissVersionWarning, updateRequests, openProviderSettings]
   )
-  const latestUpdates = providerUpdatesView(providers)
+  const latestUpdates = providerUpdatesView(providers, updateRequests.refreshPending())
   const retryable = providerUpdates?.entries.some(
     (entry) => (entry.state === 'failed' || entry.state === 'outdated') && !entry.manualCommand
   )
@@ -375,6 +375,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 providerUpdates ? (
                   <ProviderUpdateIndicator
                     updates={latestUpdates}
+                    onRefresh={() => void updateRequests.refresh()}
                     onUpdate={() => void updateRequests.update(null)}
                     onRetry={retryable ? () => void updateRequests.retry() : undefined}
                     onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}

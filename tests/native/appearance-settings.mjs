@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -10,7 +11,7 @@ export async function appearanceSettings(app) {
     await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-    await browser.$('[aria-label="Motion"]').waitForDisplayed()
+    await browser.$('button[aria-label^="Motion, "]').waitForDisplayed()
   }
   const saved = () =>
     until(
@@ -18,9 +19,8 @@ export async function appearanceSettings(app) {
       'appearance saved'
     )
   const chooseMotion = async (label, value) => {
-    const option = browser.$('[aria-label="Motion"]').$(`button=${label}`)
-    await option.click()
-    await until(async () => (await option.getAttribute('data-state')) === 'on', `${label} motion selected`)
+    await chooseSetting(browser, 'Motion', label)
+    await browser.$(`button[aria-label="Motion, ${label}"]`).waitForDisplayed()
     await saved()
     assert.equal(await browser.execute(() => document.documentElement.dataset.motion ?? null), value)
   }
@@ -45,11 +45,10 @@ export async function appearanceSettings(app) {
   }
 
   await openAppearance()
-  assert.equal(await browser.$('[aria-label="Motion"]').$('button=Full').getAttribute('data-state'), 'on')
+  await browser.$('button[aria-label="Motion, Full"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'full')
   // Settings opens over the app, which stays mounted behind it, so a change shows on both at once (D-59).
   assert.equal(await browser.$('[data-slot="app-shell"]').isExisting(), true)
-  const transparency = (label) => browser.$('[aria-label="Transparency"]').$(`button=${label}`)
   const windowOpaque = (value) =>
     until(
       async () => (await readFile(join(app.control, 'window-opaque'), 'utf8').catch(() => '')) === String(value),
@@ -61,25 +60,25 @@ export async function appearanceSettings(app) {
       shell: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-translucent-sidebar') ?? false,
       settings: document.querySelector('[data-slot="settings-page"]')?.hasAttribute('data-translucent') ?? false
     }))
-  assert.equal(await transparency('Off').getAttribute('data-state'), 'on')
+  await browser.$('button[aria-label="Transparency, Off"]').waitForDisplayed()
   await windowOpaque(true)
-  await transparency('40%').click()
+  await chooseSetting(browser, 'Transparency', '40%')
   await saved()
   await until(async () => (await translucency()).root === 'medium', '40% transparency applied')
   assert.deepEqual(await translucency(), { root: 'medium', shell: true, settings: true })
   await windowOpaque(false)
   const backingHistory = () => readFile(join(app.control, 'window-backing-history'), 'utf8')
   const translucentHistory = await backingHistory()
-  await transparency('60%').click()
+  await chooseSetting(browser, 'Transparency', '60%')
   await saved()
   await until(async () => (await translucency()).root === 'high', '60% transparency applied')
   assert.deepEqual(await translucency(), { root: 'high', shell: true, settings: true })
-  await transparency('80%').click()
+  await chooseSetting(browser, 'Transparency', '80%')
   await saved()
   await until(async () => (await translucency()).root === 'max', '80% transparency applied')
   assert.deepEqual(await translucency(), { root: 'max', shell: true, settings: true })
   await chooseMotion('Reduced', 'reduced')
-  await transparency('Off').click()
+  await chooseSetting(browser, 'Transparency', 'Off')
   await saved()
   await until(async () => (await translucency()).root === null, 'transparency off')
   assert.deepEqual(await translucency(), { root: null, shell: false, settings: false })
@@ -127,14 +126,14 @@ export async function appearanceSettings(app) {
   await app.open()
   browser = app.browser
   await openAppearance()
-  assert.equal(await browser.$('[aria-label="Motion"]').$('button=Reduced').getAttribute('data-state'), 'on')
+  await browser.$('button[aria-label="Motion, Reduced"]').waitForDisplayed()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'reduced')
 
   for (const [label, theme] of [
     ['Light', 'light'],
     ['Dark', 'dark']
   ]) {
-    await browser.$('[aria-label="Theme"]').$(`button=${label}`).click()
+    await chooseSetting(browser, 'Theme', label)
     await saved()
     await until(
       async () =>
@@ -154,7 +153,7 @@ export async function appearanceSettings(app) {
       ).href
     )
     await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
-    await browser.$('[aria-label="Motion"]').$('button=Reduced').click()
+    await chooseSetting(browser, 'Motion', 'Reduced')
     await captureTransparency(`fixture-transparency-${theme}`)
   }
   await browser.url(origin)

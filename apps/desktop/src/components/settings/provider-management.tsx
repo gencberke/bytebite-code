@@ -5,10 +5,12 @@ import {
   CircleDashedIcon,
   DotsHorizontalIcon,
   ExclamationMarkCircleIcon,
+  ExternalLinkIcon,
   PlusIcon,
   UpgradeIcon,
   WarningIcon
 } from '@/components/ui/icons'
+import { agentName, installCommands } from '@/components/onboarding/onboarding-wording'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -36,6 +38,7 @@ import type {
   ProviderSaveResult
 } from './provider-management-view'
 import { outdatedUpdateLabel, updateImpact } from '../status-bar/provider-update-wording'
+import { installGuides } from './provider-management-wording'
 
 /** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
 const statuses: Record<
@@ -45,7 +48,7 @@ const statuses: Record<
   unchecked: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not checked' },
   checking: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Checking…' },
   ready: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Ready' },
-  missing: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not found' },
+  missing: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'CLI not found' },
   'signed-out': { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Not signed in' },
   unsupported: { icon: WarningIcon, className: 'text-status-warning-text', label: 'Unsupported version' },
   incompatible: { icon: ExclamationMarkCircleIcon, className: 'text-destructive', label: 'Known broken version' },
@@ -55,8 +58,34 @@ const statuses: Record<
 /** An instance's name tells instances of one provider apart; a provider with one instance is named alone. */
 const instanceLabel = (instance: ProviderEntryView, instances: ProviderEntryView[]) =>
   instances.some((other) => other !== instance && other.provider === instance.provider)
-    ? `${instance.mark.name} · ${instance.name}`
-    : instance.mark.name
+    ? `${agentName[instance.provider]} · ${instance.name}`
+    : agentName[instance.provider]
+
+/** Keep long search paths and optional npm instructions out of the list until requested. */
+function SetupDetails({ instance }: { instance: ProviderEntryView }) {
+  const { provider, reason } = instance
+  const command =
+    instance.status === 'missing' &&
+    !instance.profile?.executablePath &&
+    (provider === 'Codex' || provider === 'Claude')
+      ? installCommands[provider]
+      : undefined
+  if (!command && !reason) return null
+  return (
+    <details className="text-xs text-muted-foreground">
+      <summary className="focus-ring w-fit cursor-default rounded-xs hover:text-foreground">
+        {command ? 'Install command and details' : 'Check details'}
+      </summary>
+      {command ? (
+        <div className="mt-2 flex flex-col gap-1">
+          <span>If you use npm, run this in Terminal.</span>
+          <CommandToCopy command={command} label={`Copy the ${agentName[instance.provider]} install command`} />
+        </div>
+      ) : null}
+      {reason ? <p className="mt-2 select-text">{reason}</p> : null}
+    </details>
+  )
+}
 
 /** Edit and Remove for one instance, behind its row's menu. */
 function InstanceMenu({ label, onEdit, onRemove }: { label: string; onEdit?: () => void; onRemove?: () => void }) {
@@ -94,9 +123,8 @@ type Props = {
   /** Runs this instance's update, or tries a failed or still-outdated one again (GEN-80, GEN-146). */
   onUpdate?(id: string): void
   onUpdateAll?(): void
-  updateChecks?: { enabled: boolean; onChange(enabled: boolean): void }
+  updateChecks?: { enabled: boolean; checking?: boolean; onChange(enabled: boolean): void }
 }
-/** Pending J01 instance management; the existing read-only provider fixtures remain intact. */
 export function ProviderManagement({
   instances,
   namedProfiles,
@@ -126,7 +154,7 @@ export function ProviderManagement({
     const refusal = await onSignIn(id)
     if (refusal) setSignInRefusals((current) => ({ ...current, [id]: refusal }))
   }
-  const checkable = instances.filter((instance) => instance.canCheck !== false)
+  const checkable = instances.filter((instance) => instance.canCheck !== false && !instance.signIn?.running)
   const checking = checkable.some((instance) => instance.status === 'checking')
   const updating = instances.some((instance) => instance.update?.state === 'updating')
   const available = instances.filter(({ update }) => update?.state === 'available' && !update.manualCommand)
@@ -135,7 +163,11 @@ export function ProviderManagement({
       <SettingsGroup
         title="Providers"
         showTitle={false}
-        description="ByteBite Code uses the providers installed and signed in on this computer."
+        description={
+          instances.some((instance) => instance.status === 'missing' && !instance.profile?.executablePath)
+            ? 'Install missing command-line tools in Terminal, then check again.'
+            : 'ByteBite Code uses the command-line tools on this Mac.'
+        }
         action={
           <div className="flex items-center gap-1">
             <Button
@@ -145,7 +177,7 @@ export function ProviderManagement({
               onClick={() => checkable.forEach((instance) => onCheck(instance.id))}
             >
               {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
-              {checking ? 'Checking…' : 'Check again'}
+              Check all
             </Button>
             {onSave ? (
               <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
@@ -160,9 +192,13 @@ export function ProviderManagement({
           <div data-slot="provider-update-all">
             <SettingsRow
               label="Available CLI updates"
-              description={updateImpact(available.map((instance) => instance.mark.name))}
+              description={updateImpact(available.map((instance) => agentName[instance.provider]))}
             >
-              <Button size="sm" disabled={instances.some((instance) => instance.update?.pending)} onClick={onUpdateAll}>
+              <Button
+                size="sm"
+                disabled={updateChecks?.checking || instances.some((instance) => instance.update?.pending)}
+                onClick={onUpdateAll}
+              >
                 <UpgradeIcon />
                 Update all
               </Button>
@@ -177,56 +213,94 @@ export function ProviderManagement({
             const retryCheck =
               onRetryCheck &&
               instance.canCheck !== false &&
+              !instance.signIn?.running &&
               ['failed', 'missing', 'signed-out'].includes(instance.status)
+            const missing = instance.status === 'missing' && !instance.signIn?.running
             const manageable = !namedProfiles || !!instance.profile
             const updatable =
               onUpdate && instance.update && !instance.update.manualCommand && instance.update.state !== 'updating'
             const signIn = instance.signIn
             // Any instance can sign in, including the default one in the provider's own directory.
-            const canSignIn = !!onSignIn && !signIn?.running && (instance.status === 'signed-out' || !!signIn?.error)
+            const canSignIn =
+              !!onSignIn && !missing && !signIn?.running && (instance.status === 'signed-out' || !!signIn?.error)
             // A refusal is the latest word until the row signs in, a new sign-in runs or the account is ready.
             const signInRefusal =
-              signIn?.running || instance.status === 'ready' ? undefined : signInRefusals[instance.id]
+              signIn?.running || instance.status === 'ready' || missing ? undefined : signInRefusals[instance.id]
             return (
-              <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
+              <div
+                key={instance.id}
+                role="group"
+                aria-label={label}
+                data-provider-instance={instance.id}
+                data-provider-status={instance.status}
+              >
                 <SettingsRow
                   label={
-                    <span className="flex items-start gap-3">
-                      <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
+                    <div className="flex items-start gap-3">
+                      <span
+                        aria-hidden="true"
+                        className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted"
+                      >
                         <ProviderMark provider={instance.mark} />
                       </span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-2">
-                        <span className="flex min-w-0 flex-col">
+                      <div className="flex min-w-0 flex-1 flex-col gap-2">
+                        <div className="flex min-w-0 flex-col">
                           <span className="truncate">{label}</span>
                           <span className="truncate font-mono text-xs text-muted-foreground">
                             {instance.command}
                             {instance.configDirectory ? ` · ${instance.configDirectory}` : ''}
                           </span>
-                          {instance.reason ? (
+                          {missing && instance.profile?.executablePath && onSave ? (
+                            <span className="mt-0.5 text-xs text-muted-foreground">
+                              Edit this account to correct or clear the executable path.
+                            </span>
+                          ) : null}
+                          {signIn?.running ? null : missing || (instance.status === 'signed-out' && onSignIn) ? (
+                            <SetupDetails instance={instance} />
+                          ) : instance.reason ? (
                             <span className="mt-0.5 text-xs text-muted-foreground">{instance.reason}</span>
                           ) : null}
                           {instance.catalogStale && instance.catalog.length ? (
-                            <span className="mt-0.5 text-xs text-muted-foreground">
-                              Last known models (refresh required): {instance.catalog.join(', ')}
-                            </span>
+                            <details className="mt-0.5 text-xs text-muted-foreground">
+                              <summary className="focus-ring w-fit cursor-pointer rounded-xs">
+                                Last known models ({instance.catalog.length}) · Refresh required
+                              </summary>
+                              <p className="max-h-32 overflow-y-auto select-text">{instance.catalog.join(', ')}</p>
+                            </details>
                           ) : null}
-                        </span>
+                        </div>
                         {instance.update ? (
-                          <UpdateStatus update={instance.update} provider={instance.mark.name} />
+                          <UpdateStatus update={instance.update} provider={agentName[instance.provider]} />
                         ) : null}
                         {instance.manualUpdateCommand && !instance.update?.manualCommand ? (
-                          <UpdateCommand provider={instance.mark.name} command={instance.manualUpdateCommand} />
+                          <UpdateCommand
+                            provider={agentName[instance.provider]}
+                            command={instance.manualUpdateCommand}
+                          />
                         ) : null}
                         {signInRefusal ? <RowError>{signInRefusal}</RowError> : null}
-                        {signIn && !(signInRefusal && !signIn.running) ? (
+                        {signIn && (signIn.running || (!signInRefusal && !missing)) ? (
                           <SignInStatus
                             signIn={signIn}
-                            provider={instance.mark.name}
+                            provider={agentName[instance.provider]}
                             onCancel={onCancelSignIn ? () => onCancelSignIn(instance.id) : undefined}
                           />
                         ) : null}
-                        {updatable || retryCheck || canSignIn ? (
+                        {missing || updatable || retryCheck || canSignIn ? (
                           <span className="flex flex-wrap gap-2">
+                            {missing ? (
+                              <Button asChild variant="outline" size="xs">
+                                <a
+                                  href={installGuides[instance.provider]}
+                                  aria-label={`Install guide for ${label}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  Install guide
+                                  <ExternalLinkIcon />
+                                </a>
+                              </Button>
+                            ) : null}
                             {canSignIn ? (
                               <Button variant="outline" size="xs" onClick={() => void signInFrom(instance.id)}>
                                 Sign in
@@ -234,7 +308,7 @@ export function ProviderManagement({
                             ) : null}
                             {retryCheck ? (
                               <Button
-                                variant="outline"
+                                variant={missing || canSignIn ? 'ghost' : 'outline'}
                                 size="xs"
                                 disabled={instance.update?.state === 'updating'}
                                 onClick={() => onRetryCheck(instance.id)}
@@ -256,19 +330,19 @@ export function ProviderManagement({
                             ) : null}
                           </span>
                         ) : null}
-                      </span>
-                    </span>
+                      </div>
+                    </div>
                   }
                 >
                   <span className="flex shrink-0 items-center gap-3 self-start">
                     <span className="flex min-h-control-sm items-center gap-1.5 text-xs text-foreground">
-                      {instance.status === 'checking' ? (
+                      {signIn?.running || instance.status === 'checking' ? (
                         <PendingIcon className="size-3.5" />
                       ) : (
                         <StatusIcon className={cn('size-3.5', status.className)} />
                       )}
-                      {status.label}
-                      {instance.version ? (
+                      {signIn?.running ? 'Signing in…' : status.label}
+                      {instance.version && !instance.catalogStale ? (
                         <span className="text-muted-foreground tabular-nums">{instance.version}</span>
                       ) : null}
                     </span>
@@ -290,7 +364,7 @@ export function ProviderManagement({
         {updateChecks ? (
           <SettingsRow
             label="Check for provider updates"
-            description="Look for new CLI versions automatically. Install available updates here or from the status bar."
+            description="Check automatically. You choose when to install updates."
           >
             <Switch
               aria-label="Check for provider updates"
@@ -518,7 +592,7 @@ export function ProviderInstanceEditor({
               }}
             >
               <option>Codex</option>
-              <option>Claude</option>
+              <option value="Claude">Claude Code</option>
             </NativeSelect>
           </Field>
           {account && input.provider === 'Claude' ? (
@@ -634,10 +708,16 @@ function UpdateCommand({ provider, command, fallback }: { provider: string; comm
       <span className="text-muted-foreground">
         {fallback ? 'Update it with its installer:' : 'ByteBite Code cannot update this install. Run:'}
       </span>
-      <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
-        <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{command}</code>
-        <CopyButton text={command} label={`Copy the ${provider} update command`} />
-      </div>
+      <CommandToCopy command={command} label={`Copy the ${provider} update command`} />
+    </div>
+  )
+}
+
+function CommandToCopy({ command, label }: { command: string; label: string }) {
+  return (
+    <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
+      <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground select-text">{command}</code>
+      <CopyButton text={command} label={label} />
     </div>
   )
 }
@@ -676,7 +756,6 @@ function SignInStatus({
   return (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="flex items-center gap-1.5 text-foreground" aria-live="polite">
-        <PendingIcon className="size-3.5" />
         Finish signing in to {provider} in your browser.
       </p>
       <span className="flex flex-wrap items-center gap-3">
@@ -737,12 +816,14 @@ export function AccountSignInDialog({
       ? (instance.reason ?? 'The account check failed.')
       : undefined
   const failure = refusal ?? (signIn && !signIn.running ? signIn.error : undefined) ?? checkFailure
-  const provider = instance?.mark.name ?? 'the provider'
+  const provider = instance ? agentName[instance.provider] : 'the provider'
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{instance ? `Sign in to ${instance.mark.name} · ${instance.name}` : 'Sign in'}</DialogTitle>
+          <DialogTitle>
+            {instance ? `Sign in to ${agentName[instance.provider]} · ${instance.name}` : 'Sign in'}
+          </DialogTitle>
           <DialogDescription>
             {email?.trim()
               ? `Continue as ${email.trim()} on the sign-in page.`

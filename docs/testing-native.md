@@ -231,14 +231,14 @@ Codex card, Cost reads the seeded session's exact estimate with an unpriced
 model and a partial source named, Tokens reads its exact total, and 7 days and
 Refresh read again.
 
-`pnpm test:native --ui-parity --case application-settings` saves General and
-Session view preferences, checks that the history opens tool output from the
+`pnpm test:native --ui-parity --case application-settings` saves Sessions and
+Transcript preferences, checks that the history opens tool output from the
 saved detail level, and Quits and relaunches the real app. A trigger on the
 case's disposable SQLite store tests failed-save feedback and Retry while the
 store remains faulted. With a pending approval, the same fault removes the live
 wait and clock from the saved working Turn. After reopening, the original saved Turn uses its
-previous detail preference before a fresh save changes the view. General and Session view captures compare the
-connected capability set to the Application Settings fixture in both themes.
+previous detail preference before a fresh save changes the view. General, Appearance, Sessions, Transcript and Archive captures compare the
+connected dialog with the Settings fixtures at the dialog’s size in both themes.
 
 `pnpm test:native --ui-parity --case background-tasks-ui` checks that a command
 ending inside its Turn folds into the work and can be inspected there. A task
@@ -251,8 +251,9 @@ discovery, status bar action, manual command, Retry, per-provider sending,
 old and new process versions, a verified old version, a failed post-install
 version check in both update views, a manual version recheck with automatic
 updates disabled, Quit waiting,
-and persistent opt-out with an offline installer. The run captures the status bar, Providers page and
-composer against the approved states in both themes. The unchanged version,
+and manual refresh while automatic checks stay off. Scripted replies change
+from offline to current to available without running an installer during refresh. The run captures the status bar, Providers page and
+composer against the approved states in both themes. Run `--ui-parity --case provider-update-actions` for those release checks and installer actions alone. The unchanged version,
 Quit and offline cases can run individually as `provider-update-outdated`,
 `provider-update-quit` or `provider-update-offline`. The Quit case sends macOS
 Command-Q to the acceptance host PID and observes the application's menu

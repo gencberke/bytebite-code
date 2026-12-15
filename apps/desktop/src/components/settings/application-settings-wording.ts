@@ -15,6 +15,11 @@ export function permissionModesLine(modes: { provider: string; mode: string }[])
   return modes.map(({ provider, mode }) => `${provider}: ${mode}`).join(' · ')
 }
 
+export function settingsSaveFailure(error?: string) {
+  const reason = error?.trim() || 'Settings could not be saved.'
+  return `${reason}${/[.!?]$/.test(reason) ? '' : '.'} Your last saved settings are still in use.`
+}
+
 /** Under Full access: what it lets an agent do. */
 export const fullAccessCaution =
   'Agents edit files and run commands without asking first. Use it only for workspaces you trust.'

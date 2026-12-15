@@ -1,3 +1,4 @@
+import type { SettingsPageId } from './settings-view'
 import { FileLinkSettings, type FileLinkTarget } from './file-link-settings'
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
@@ -8,7 +9,7 @@ import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import { sessionArchiveLabels } from './session-archive-wording'
-import { fullAccessCaution } from './application-settings-wording'
+import { fullAccessCaution, settingsSaveFailure } from './application-settings-wording'
 import { SidebarSettingsGroup, type SidebarSettingsValue } from './settings-sections'
 import { CompactIdleSessionsRow, type IdleCompactionView } from './compaction-setting'
 import type { ApplicationSettingsView, DefaultPermissionView } from './application-settings-view'
@@ -20,9 +21,31 @@ const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
   { value: 'full-access', label: 'Full access' }
 ]
 
-type Props = {
+type GeneralProps = {
   view: ApplicationSettingsView
   onSidebar?(value: SidebarSettingsValue): void
+  onFileLinkTarget(value: FileLinkTarget): void
+  onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
+}
+
+export function GeneralSettings({ view, onSidebar, onFileLinkTarget, onEditor }: GeneralProps) {
+  return (
+    <>
+      {view.sidebar && onSidebar ? <SidebarSettingsGroup value={view.sidebar} onValueChange={onSidebar} /> : null}
+      {view.editor !== undefined && onEditor ? (
+        <FileLinkSettings
+          editor={view.editor}
+          openIn={view.fileLinkTarget ?? 'side-panel'}
+          onOpenIn={onFileLinkTarget}
+          onEditor={onEditor}
+        />
+      ) : null}
+    </>
+  )
+}
+
+type Props = {
+  view: ApplicationSettingsView
   onKeepRunning?(value: boolean): void
   onAutoContinue(value: boolean): void
   onAutoResumeLimited?(value: boolean): void
@@ -30,33 +53,32 @@ type Props = {
   onFollowUpBehavior?(value: NonNullable<ApplicationSettingsView['followUpBehavior']>): void
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
-  onFileLinkTarget?(value: FileLinkTarget): void
-  onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
   onDefaultPermission?(value: DefaultPermissionView): void
 }
 
-/** Only include destinations the connected General page can show. */
-export function generalSections(
-  view: ApplicationSettingsView | undefined,
+export function settingsSections(
+  page: SettingsPageId,
+  view?: ApplicationSettingsView,
   extras: { automatic?: boolean; archived?: boolean; diagnostics?: boolean } = {}
 ) {
   const sections: string[] = []
-  if (view) {
-    if (view.sidebar) sections.push('Sidebar')
+  if (page === 'general') {
+    if (view?.sidebar) sections.push('Sidebar')
+    if (view?.editor !== undefined) sections.push('Editor')
+    if (extras.diagnostics) sections.push('Diagnostics')
+  } else if (page === 'sessions' && view) {
     sections.push('Sessions')
     if (view.defaultPermission !== undefined) sections.push('Permissions')
     if (view.title) sections.push('Session titles')
-    if (view.editor !== undefined) sections.push('Editor')
-  }
-  if (extras.automatic) sections.push(sessionArchiveLabels.group)
-  if (extras.archived) sections.push(sessionArchiveLabels.list)
-  if (extras.diagnostics) sections.push('Diagnostics')
+  } else if (page === 'archive') {
+    if (extras.automatic) sections.push(sessionArchiveLabels.group)
+    if (extras.archived) sections.push(sessionArchiveLabels.list)
+  } else return undefined
   return sections
 }
 
 export function ApplicationSettings({
   view,
-  onSidebar,
   onKeepRunning,
   onAutoContinue,
   onAutoResumeLimited,
@@ -64,15 +86,12 @@ export function ApplicationSettings({
   onFollowUpBehavior,
   onTitleModel,
   onTitleEffort,
-  onEditor,
-  onFileLinkTarget,
   onDefaultPermission
 }: Props) {
-  const { title, editor, defaultPermission } = view
+  const { title, defaultPermission } = view
   return (
     <>
-      {view.sidebar && onSidebar ? <SidebarSettingsGroup value={view.sidebar} onValueChange={onSidebar} /> : null}
-      <SettingsGroup title="Sessions">
+      <SettingsGroup title="Sessions" showTitle={false}>
         {view.keepRunning !== undefined && onKeepRunning ? (
           <SettingsRow
             label="Keep sessions running when the window closes"
@@ -211,14 +230,6 @@ export function ApplicationSettings({
           </SettingsNote>
         </SettingsGroup>
       ) : null}
-      {editor !== undefined && onEditor ? (
-        <FileLinkSettings
-          editor={editor}
-          openIn={view.fileLinkTarget ?? 'side-panel'}
-          onOpenIn={onFileLinkTarget}
-          onEditor={onEditor}
-        />
-      ) : null}
     </>
   )
 }
@@ -248,7 +259,7 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
       ) : view.status === 'error' ? (
         <>
           <ExclamationMarkCircleIcon className="size-3.5 shrink-0 text-destructive" />
-          <span>{view.error ?? 'Settings could not be saved.'} Your last saved settings are still in use.</span>
+          <span>{settingsSaveFailure(view.error)}</span>
           <Button variant="outline" size="xs" onClick={onRetry}>
             Retry save
           </Button>

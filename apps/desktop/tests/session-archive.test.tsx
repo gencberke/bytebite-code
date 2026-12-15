@@ -176,7 +176,14 @@ async function mountScreen(setup: (engine: Engine) => void) {
       input.dispatchEvent(new window.Event('input', { bubbles: true }))
     })
   }
-  const openSettings = () => act(() => button('Settings').click())
+  const openSettings = async () => {
+    await act(() => button('Settings').click())
+    const archive = [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Pages"] button')].find(
+      (b) => b.textContent === 'Archive'
+    )
+    assert.ok(archive)
+    await act(() => archive.click())
+  }
   return {
     app,
     engine,

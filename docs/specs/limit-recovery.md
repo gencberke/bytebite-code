@@ -188,7 +188,7 @@ the reset reached and the current run's timer.
   in a warning tone, armed or not. In Activity a limited Session is in
   Needs you whether read or not, ranked with failures.
 - The held queue shows the reason "Usage limit reached".
-- Settings → General has the switch "Resume after usage limits": "Continue a
+- Settings → Sessions has the switch "Resume after usage limits": "Continue a
   session once when its usage limit resets. You can cancel it in each
   session."
 

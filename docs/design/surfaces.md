@@ -45,9 +45,9 @@ Activity view ([GEN-77](https://linear.app/gencberke/issue/GEN-77), [spec](../sp
 
 Notification permission states were accepted on 2026-12-06 ([GEN-41](https://linear.app/gencberke/issue/GEN-41), [spec](../specs/notifications.md)): Settings → Notifications shows the approved master switch and the Work completes and Input is needed switches with their saved values. Turning it on while macOS asks shows a still clock beside the busy switch and "Asking macOS for permission…"; a denied permission puts how to allow it (System Settings › Notifications › ByteBite Code) in the master row's description, also when it is withdrawn while on; a build that cannot notify shows only the master row with "Unavailable in this build" and no switch. The fixture `settings/notification-settings` holds them with alternatives for each (a note under the rows or a warning above the group; disabled rows or the group's description; the switch shown on, or a still clock in its place). A click on a notification for a Session that no longer exists opens New session with the existing action error notice, "The session from this notification no longer exists."
 
-A usage-limit stop is connected ([GEN-72](https://linear.app/gencberke/issue/GEN-72), [spec](../specs/limit-recovery.md)): the limited Turn shows one faint line, the owner's choice, with the reset in local time and Resume and Resume at reset inline, or Resumes at with Resume now and Cancel while armed; the row and card show the Usage glyph in the warning tone and the Session stays in Needs you; Settings → General adds the switch "Resume after usage limits", off by default. See the [checkpoint](ui-implementation-checkpoint.md).
+A usage-limit stop is connected ([GEN-72](https://linear.app/gencberke/issue/GEN-72), [spec](../specs/limit-recovery.md)): the limited Turn shows one faint line, the owner's choice, with the reset in local time and Resume and Resume at reset inline, or Resumes at with Resume now and Cancel while armed; the row and card show the Usage glyph in the warning tone and the Session stays in Needs you; Settings → Sessions adds the switch "Resume after usage limits", off by default. See the [checkpoint](ui-implementation-checkpoint.md).
 
-Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both active lists and moves to the fixed, collapsible Archived section above the sidebar footer (GEN-310). Open reads the Session and Restore returns it to the active list. The sidebar and Settings share a paged archive. On either surface, a refusal shows where other sidebar action failures show. Settings → General ends its groups with Archive (a switch, Off by default, seven days proposed when turned on, and the days field while on) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. The original composites are `session-list/session-archive` and `settings/session-archive-settings`.
+Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both active lists and moves to the fixed, collapsible Archived section above the sidebar footer (GEN-310). Open reads the Session and Restore returns it to the active list. The sidebar and Settings share a paged archive. On either surface, a refusal shows where other sidebar action failures show. Settings → Archive contains automatic archiving (a switch, Off by default, seven days proposed when turned on, and the days field while on) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. The original composites are `session-list/session-archive` and `settings/session-archive-settings`.
 
 ## First run
 
@@ -189,7 +189,7 @@ an icon, with the still clock while an automatic compaction runs (a manual one's
 Turn line already says so) and the tokens when reported; a failure is the
 toned notice with Details. An automatic compaction is its notice alone,
 without a Turn line. Stop stays in the composer
-(`session-timeline/compaction-notice`). Settings → General's Sessions group
+(`session-timeline/compaction-notice`). Settings → Sessions
 has "Compact idle sessions", a select row with When you return and Never;
 Before the cache expires is offered once built (`settings/compaction-setting`).
 
@@ -323,9 +323,9 @@ images leave their alternative text in the reply. The native comparison for
 these connected states remains open.
 
 - Changes shows current uncommitted workspace changes grouped under Conflicts, Staged, Unstaged and Untracked headings, no Turn scope picker or rollup (D-43). The headings replace the label each row repeated (2026-12-05, [GEN-296](https://linear.app/gencberke/issue/GEN-296)); an expanded file mounts its diff only while it is near the visible part of the list. The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh, a Session switch, window focus and settled work refresh the list, and a switch keeps showing that Session's last list while it reads; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
-- The real status bar shows Settings and, when there is an update state to
-  report, the provider update icon (D-54). It shows an arrow for a newer
-  version, a still clock for a running installer, a green check for success, a red
+- Provider updates stays beside Settings in the status bar (D-85). Its
+  popover offers Refresh even with automatic checks off. A dot marks any
+  available release, including a manual one. The icon uses an arrow at rest, a still clock for a running installer, a green check for success, a red
   mark for failure or amber when the version is still old or unverified. The popover lists
   the providers and versions and shows the command for manual installs.
   Both the popover and Settings → Providers offer Update all for one or more
@@ -362,21 +362,27 @@ expand the implementation scope above.
   product menu (GEN-75).
 - Settings opens as a window over the app (D-59), which stays visible behind a
   blurred overlay so every appearance change shows at once: General, Appearance,
-  Session view, Notifications, Providers and Usage navigation on the chrome, the page in
+  Notifications, Sessions, Transcript, Archive, Providers and Usage on the chrome, the page in
   the inset panel, the breadcrumb and close action on its bar, and Escape or the
   overlay to dismiss it, with focus kept inside while it is open.
   For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))
   `settings/application-settings` as the General reference and the compact
   `settings:providers` list as the Providers reference and `settings:general` as the
   later design of the sidebar rows; both fixtures have since retired (below).
-  The real Providers page keeps the compact row and adds what M1 needs to it: Add instance beside Check again, Edit and Remove in the
+  The real Providers page keeps the compact row and adds what M1 needs to it: Add account beside Check all, Edit and Remove in the
   row's menu, an instance's name only when a provider has more than one, and the
   version and update states, with the composer refusing to send on a known broken
   version, warning on an unsupported one and holding new messages while the provider
   updates (owner approved 2026-11-20, GEN-137).
-  General contains sidebar view/order and separately specified Session policies.
-  Session detail levels are Thinking Hidden/Folded/Open, tools and command output
-  Folded/Open. Notifications has a master switch plus Work completes/Input is
+  General contains Sidebar, Editor and Diagnostics. Sessions holds behavior,
+  permissions and titles. Transcript offers a Thinking menu and switches for
+  expanding tools and command output. Archive groups automatic archiving and
+  the archived list. The active page's section links follow the page list.
+  A single page and section picker replaces the sidebar in narrow windows.
+  Providers distinguishes missing tools from sign-in problems. A missing tool
+  offers its official install guide and an individual recheck. Details include
+  the check reason and a copyable install command when available.
+  Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
   OpenCode shows its own mark rather than a model maker's, monochrome like the

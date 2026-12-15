@@ -12,9 +12,18 @@ says when a feature may close. Open work is in Linear.
 The idle composer and its demo say “Message ByteBite Code”. Review the
 `app-shell/app-shell:settledSession` sample alongside a completed native Turn.
 
+**Settings ([GEN-299](https://linear.app/gencberke/issue/GEN-299)).**
+On December 15 the owner chose B at `5c90b93d`, with section links, compact
+choices and fixed save feedback. Use `settings/settings-directions:groupedGeneral`,
+`groupedAppearance`, `groupedSessions`, `groupedTranscript`, `groupedArchive` and
+`groupedSaveFailed` for this direction. The connected window and Providers
+setup (`settings/provider-management:setup` and `setupNarrow`) await review.
+
 **CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**
 The Update all actions in `settings/provider-management:updateAll` and
-`status-bar/status-bar:updateAvailable` await owner review.
+`status-bar/status-bar:updateAvailable` await owner review alongside the
+persistent shortcut, availability dot and refresh states (`updateIdle`,
+`updateChecking`, `updateChecksOff`, `updateCurrent`, `updateCheckUnavailable`).
 
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
 The two-line rows in `session-timeline/child-work:narrowColumn`,
@@ -29,10 +38,8 @@ icon-free working time on December 13. The new references are
 They supersede earlier motion and glyph choices for these states and remain
 provisional until the owner accepts the connected views.
 
-**December 13 follow-up (GEN-299, GEN-310, GEN-307).** The earlier pins
-stand. Pending review are the General index and fixed save feedback in
-`settings/application-settings` (generalNavigation, pinnedSessionView,
-pinnedSaveFailed), the full question prompt and duplicate Project paths.
+**December 13 follow-up (GEN-310, GEN-307).** The earlier pins stand.
+The full question prompt and duplicate Project paths await review.
 `session-list/archive-tray` and `settings/provider-management:accountsReady`
 exercise current components. They do not replace the selected directions.
 
@@ -281,7 +288,7 @@ owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73), are
 (`compactIdleSessionsBeforeExpiry` was removed on 2026-12-08 with the
 option until slice 5 is built; its neighbour rows show the General page's
 current rows). The app wires both: the timeline maps every
-compaction Item onto the notice and Settings → General shows the row. While a
+compaction Item onto the notice and Settings → Sessions shows the row. While a
 compaction runs, a queued message waits in the existing queue tray with no
 Steer (Send now was removed on the owner's decision of 2026-12-08). Pictures of the
 wired states beside the fixtures, light and dark:

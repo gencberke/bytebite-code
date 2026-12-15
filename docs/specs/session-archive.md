@@ -96,12 +96,12 @@ available.
   reason where other sidebar action failures show (the open Session's or New
   session's notice, or Settings'); nothing is interrupted. Dismissing the menu
   changes nothing.
-- **Settings → General → Archive.** A switch, Off by default; turning it on
+- **Settings → Archive → Automatic archive.** A switch, Off by default; turning it on
   saves seven days. While on, an "Archive after" field takes whole days from 1
   to 90 and saves on Enter or blur; other input is not saved and the row says
   why; Escape puts back the saved value. A refused save shows the saved period
   again and says so where preference failures show.
-- **Settings → General → Archived sessions.** Title, Project ("Without a
+- **Settings → Archive → Archived sessions.** Title, Project ("Without a
   project" when none) and local archive date and time, newest archived first;
   50 rows per read with Show more. Each row has Open and Restore. Loading,
   empty, failed read with Retry and a failed Restore (reason on its row) are
@@ -169,7 +169,7 @@ were verified by `m2-parity`. GEN-45 records owner acceptance on 2026-12-05.
 
 Automatic archive is off by default, with seven
 days prefilled when turned on, and the Archived sessions list in Settings →
-General. This makes automatic hiding opt-in and
+Archive. This makes automatic hiding opt-in and
 gives restore a stable home.
 
 Opening an archived Session to read and the Open action on its row are a

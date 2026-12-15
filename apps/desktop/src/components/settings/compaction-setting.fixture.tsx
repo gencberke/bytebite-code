@@ -1,6 +1,6 @@
-// Settings → General's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md, "What is
+// Settings → Sessions's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md, "What is
 // visible") in the Sessions group between "Resume after usage limits" and "Messages sent while the
-// agent works", its neighbours as the General page shows them, for placement only. "Before the cache
+// agent works", its neighbours as the Sessions page shows them, for placement only. "Before the cache
 // expires" is not offered until it is built (slice 5).
 import { useState, type ReactNode } from 'react'
 import { Switch } from '@/components/ui/switch'
@@ -16,7 +16,13 @@ type Mode = IdleCompactionView
 function Page({ children }: { children: ReactNode }) {
   return (
     <div className="h-150 overflow-hidden rounded-md border">
-      <SettingsPage pageId="general" pages={appSettingsPages} onPageChange={() => {}} onClose={() => {}}>
+      <SettingsPage
+        pageId="sessions"
+        sections={['Sessions']}
+        pages={appSettingsPages}
+        onPageChange={() => {}}
+        onClose={() => {}}
+      >
         {children}
       </SettingsPage>
     </div>
@@ -28,7 +34,7 @@ function CompactionRow({ mode }: { mode: Mode }) {
   return <CompactIdleSessionsRow value={value} onValueChange={setValue} />
 }
 
-function General({ mode }: { mode: Mode }) {
+function Sessions({ mode }: { mode: Mode }) {
   return (
     <Page>
       <SettingsGroup title="Sessions">
@@ -59,7 +65,7 @@ function General({ mode }: { mode: Mode }) {
 }
 
 /** The default, When you return. */
-export const compactIdleSessions = defineFixture({ width: 960, render: () => <General mode="onReturn" /> })
+export const compactIdleSessions = defineFixture({ width: 960, render: () => <Sessions mode="onReturn" /> })
 
 /** Never: only the user's own /compact compacts. */
-export const compactIdleSessionsNever = defineFixture({ width: 960, render: () => <General mode="off" /> })
+export const compactIdleSessionsNever = defineFixture({ width: 960, render: () => <Sessions mode="off" /> })

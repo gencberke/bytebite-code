@@ -22,7 +22,7 @@ async function page(app, name) {
   if (!(await app.browser.$('[data-slot="settings-page"]').isExisting()))
     await app.browser.$('button[aria-label="Settings"]').click()
   await app.browser.$('aside[aria-label="Settings pages"]').$(`button=${name}`).click()
-  if (name === 'General') await picker(app, modelLabel).waitForDisplayed()
+  if (name === 'Sessions') await picker(app, modelLabel).waitForDisplayed()
 }
 
 async function choose(app, label, value) {
@@ -59,15 +59,15 @@ async function settingsNotice(app, reason) {
 
 async function recheck(app) {
   await page(app, 'Providers')
-  await app.browser.$('section[aria-label="Providers"] header').$('button=Check again').click()
+  await app.browser.$('section[aria-label="Providers"] header').$('button=Check all').click()
   await until(
     async () =>
-      (await app.browser.$('section[aria-label="Providers"] header').$('button=Check again').isEnabled()) &&
+      (await app.browser.$('section[aria-label="Providers"] header').$('button=Check all').isEnabled()) &&
       (await app.browser.$('[data-provider-instance="default"]').getAttribute('data-provider-status')) === 'ready',
     'default provider check completes',
     45000
   )
-  await page(app, 'General')
+  await page(app, 'Sessions')
 }
 
 const userMcp = { fixture: { command: 'fixture-user-mcp' } }
@@ -85,14 +85,14 @@ export async function prepareScriptedTitles(app) {
   await config(app, { mcp_servers: userMcp })
 }
 
-/** Settings → General is taller than the window; the pictures crop this section. */
+/** Settings → Sessions is taller than the window; the pictures crop this section. */
 const titlesSection = (app) => app.browser.$('section[aria-label="Session titles"]')
 
 export async function scriptedTitles(app, capture) {
   const pick = { providerInstance: 'default', model: 'alternate', effort: 'high' }
   const option = JSON.stringify([pick.providerInstance, pick.model])
   await app.setup()
-  await page(app, 'General')
+  await page(app, 'Sessions')
   await waitSave(app, 'saved')
   assert.equal(await picker(app, modelLabel).getValue(), '')
   assert.equal(await chosenTitle(app), undefined)
@@ -190,7 +190,7 @@ export async function scriptedTitles(app, capture) {
   await expectTitle(app, manual, 'Billing review notes')
   await app.selectSession(manual)
   assert.equal((await scriptedCalls(app)).length, 3, 'relaunch and opening history do not request another title')
-  await page(app, 'General')
+  await page(app, 'Sessions')
   assert.deepEqual(await chosenTitle(app), pick)
   assert.equal(await picker(app, modelLabel).getValue(), option)
   assert.equal(await picker(app, effortLabel).getValue(), 'high')

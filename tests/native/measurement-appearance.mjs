@@ -17,6 +17,7 @@
  * and `BYTEBITE_CODE_MEASURE_WINDOW_SIZE` change the page or the window's size and
  * place afterwards.
  */
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -196,10 +197,7 @@ export async function applyMeasuredAppearance(app) {
   const wanted = requested()
   const { browser } = app
   const choose = async (group, label) => {
-    const option = browser.$(`[aria-label="${group}"]`).$(`button=${label}`)
-    await option.waitForDisplayed()
-    if ((await option.getAttribute('data-state')) === 'on') return
-    await option.click()
+    await chooseSetting(browser, group, label)
     await until(
       async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
       `${group} ${label} saved`

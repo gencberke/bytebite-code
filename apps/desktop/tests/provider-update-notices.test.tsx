@@ -4,6 +4,7 @@ import test, { type TestContext } from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { ProviderInstance } from '../src/app-source/provider-source'
 import type { ProviderUpdates } from '../src/generated/contracts'
+import type { ProviderUpdatesView } from '../src/components/status-bar/status-bar-view'
 
 // Vite serves the provider marks' SVG files as URLs; here they are empty ones.
 registerHooks({
@@ -78,6 +79,79 @@ const frame = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (root: ParentNode, text: string) =>
   [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
 
+test('provider updates stays open across release checks, marking only available releases', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUpdateIndicator } = await import('../src/components/status-bar/provider-update-indicator')
+    const { updateFailedWithAvailable, updateFinished, updateRunning } =
+      await import('../src/components/status-bar/status-bar-samples')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    const calls: string[] = []
+    const render = (updates: ProviderUpdatesView) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ProviderUpdateIndicator
+              updates={updates}
+              onRefresh={() => calls.push('refresh')}
+              onUpdate={() => calls.push('install')}
+              onOpenSettings={() => calls.push('settings')}
+              onDismiss={() => calls.push('dismiss')}
+            />
+          </TooltipProvider>
+        )
+      )
+    try {
+      await render({ entries: [] })
+      const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Provider updates,"]')!
+      const dot = () => trigger.querySelector('[data-slot="provider-update-dot"]')
+      assert.equal(dot(), null)
+      await React.act(async () => trigger.click())
+      const popup = document.querySelector('[role="dialog"][aria-label="Provider updates"]')!
+      const refresh = () => popup.querySelector<HTMLButtonElement>('button[aria-label="Refresh provider updates"]')!
+      assert.match(popup.textContent!, /Refresh to check/)
+      assert.deepEqual(calls, [], 'opening never starts a check or an install')
+      await render({ entries: [], checksEnabled: false })
+      assert.match(popup.textContent!, /Automatic checks are off/)
+      await React.act(async () => refresh().click())
+      await render({ entries: [], checkState: 'checking' })
+      assert.match(popup.textContent!, /Checking for updates/)
+      assert.equal(refresh().disabled, true)
+      await React.act(async () => refresh().click())
+      assert.deepEqual(calls, ['refresh'])
+      await render({ entries: [], checkState: 'unavailable' })
+      assert.match(popup.textContent!, /Could not check all providers/)
+      assert.equal(refresh().disabled, false)
+      assert.equal(dot(), null)
+      await React.act(async () => button(popup, 'Provider settings')!.click())
+      assert.deepEqual(calls, ['refresh', 'settings'])
+      await render({ ...updateFailedWithAvailable, checkState: 'checking' })
+      assert.equal(button(popup, 'Update all')?.disabled, true)
+      await render({ entries: [], checkState: 'unavailable' })
+      await React.act(async () => refresh().click())
+      await render(updateFailedWithAvailable)
+      assert.ok(dot(), 'a failure cannot hide another provider’s release')
+      assert.match(trigger.getAttribute('aria-label')!, /update failed.*Update available/)
+      assert.ok(button(popup, 'Update all'))
+      await render(updateRunning)
+      assert.equal(refresh().disabled, true)
+      await render(updateFinished)
+      assert.equal(dot(), null)
+      await render({ entries: [], checkState: 'current' })
+      assert.match(popup.textContent!, /No updates found/)
+      assert.equal(dot(), null)
+      assert.equal(popup.isConnected, true)
+      assert.equal(trigger.isConnected, true)
+      assert.deepEqual(calls, ['refresh', 'settings', 'refresh'])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
 test('a failed version check shows an unverified install result in both provider views', async (t) => {
   await withDom(t, async () => {
     const React = await import('react')
@@ -119,6 +193,7 @@ test('a failed version check shows an unverified install result in both provider
         root.render(
           <TooltipProvider>
             <ProviderUpdateIndicator
+              onRefresh={() => undefined}
               updates={providerUpdatesView({ selectedId: instance.id, instances: [instance], updates })}
               onUpdate={() => undefined}
               onRetry={() => undefined}
@@ -166,6 +241,7 @@ test('Updated passes after three seconds in view, counting only while the window
           <StatusBar
             leading={
               <ProviderUpdateIndicator
+                onRefresh={() => undefined}
                 updates={updateFinished}
                 onUpdate={() => undefined}
                 onDismiss={() => undefined}
@@ -229,6 +305,7 @@ test('the status bar offers Try again on a still-outdated update it can run, and
               onOpenSettings={() => undefined}
               leading={
                 <ProviderUpdateIndicator
+                  onRefresh={() => undefined}
                   updates={updates}
                   onUpdate={() => calls.push('update')}
                   onRetry={() => calls.push('retry')}
@@ -265,12 +342,13 @@ test('the status bar offers Try again on a still-outdated update it can run, and
       })
       assert.equal(button(popover(), 'Try again'), undefined)
 
-      // When the last notice is dismissed, focus moves to Settings, not the page.
+      // Removing the final notice leaves the check action and focus in the open popover.
       await render(outdated)
       button(popover(), 'Dismiss')!.focus()
       await render({ entries: [] })
       await React.act(frame)
-      assert.equal(document.activeElement?.getAttribute('aria-label'), 'Settings')
+      assert.equal(document.activeElement, popover())
+      assert.ok(popover().querySelector('button[aria-label="Refresh provider updates"]'))
     } finally {
       await React.act(async () => root.unmount())
     }
@@ -354,6 +432,7 @@ test('a note added to a finished install shows with Updated and Outdated on both
           root.render(
             <TooltipProvider>
               <ProviderUpdateIndicator
+                onRefresh={() => undefined}
                 updates={{ entries: [entry(state)] }}
                 onUpdate={() => undefined}
                 onRetry={() => undefined}

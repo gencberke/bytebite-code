@@ -1,12 +1,9 @@
-// Design (pending, GEN-45): the Archive rows and the Archived sessions list in Settings → General,
+import { settingsSections } from './application-settings'
 import { appSettingsPages } from './application-settings-samples'
-// below the approved General groups. Off is the default and turning it on proposes seven days
-// (proposed, built as the default); a refused save is reported as other preference failures are.
 import type { ReactNode } from 'react'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
-import { SettingsSaveStatus } from './application-settings'
 import { ArchivedSessionsGroup, AutomaticArchiveGroup } from './session-archive-settings'
 import { archivedRows } from './session-archive-samples'
 import type { ArchivedSessionsView, AutomaticArchiveView } from './session-archive-view'
@@ -26,13 +23,13 @@ function Sample({
   return (
     <div className="h-190 w-275">
       <SettingsPage
-        pageId="general"
+        pageId="archive"
+        sections={settingsSections('archive', undefined, { automatic: true, archived: true })}
         pages={appSettingsPages}
         onPageChange={() => {}}
         onClose={() => {}}
         notice={notice}
       >
-        <SettingsSaveStatus view={{ status: 'saved' }} onRetry={() => {}} />
         <AutomaticArchiveGroup view={automatic} onDaysChange={() => {}} defaultText={defaultText} />
         <ArchivedSessionsGroup
           view={list}

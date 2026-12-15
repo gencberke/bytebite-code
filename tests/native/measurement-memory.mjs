@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 /**
  * GEN-62 memory: a completed Turn with a 5 MiB command output. The output is
@@ -109,13 +110,9 @@ async function chooseFontThroughSettings(browser, face) {
   try {
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-    const option = browser.$('[aria-label="Font"]').$(`button=${face === 'geist' ? 'Geist' : 'System'}`)
-    await option.scrollIntoView()
-    await option.click()
+    await chooseSetting(browser, 'Font', face === 'geist' ? 'Geist' : 'System')
     await until(
-      async () =>
-        (await option.getAttribute('data-state')) === 'on' &&
-        (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+      async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
       `${face} font saved`
     )
   } finally {

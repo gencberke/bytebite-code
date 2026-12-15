@@ -11,6 +11,8 @@ const claude = { executable: 'claude', installed: '2.1.311', latest: '2.1.320' }
 const row = (app, id = 'default') => app.browser.$(`[data-provider-instance="${id}"]`)
 const entry = (app) => app.browser.$('button[aria-label^="Provider updates,"]')
 const popover = (app) => app.browser.$('[role="dialog"][aria-label="Provider updates"]')
+const refresh = (app) => popover(app).$('button[aria-label="Refresh provider updates"]')
+const updateDot = (app) => entry(app).$('[data-slot="provider-update-dot"]')
 const draft = (app) => app.browser.$('textarea[aria-label="Message"]')
 const updateNotice = (app) => app.browser.$('[data-slot="provider-updating-notice"]')
 const modes = new WeakMap()
@@ -144,9 +146,10 @@ export async function providerUpdates(app, capture) {
   const pending = 'Keep my next message through the installer'
   await app.setup()
   await openUpdate(app, 'Updates available')
+  assert.ok(await updateDot(app).isDisplayed())
   assert.match(await popover(app).getText(), /Codex[\s\S]*0\.170\.0/)
   await popover(app).$('button=Update all').waitForDisplayed()
-  await popover(app).$('button[aria-label="Copy the Claude update command"]').waitForExist()
+  await popover(app).$('button[aria-label="Copy the Claude Code update command"]').waitForExist()
   await capture('provider-updates-available')
   await browser.keys('Escape')
   await openSettings(app)
@@ -230,7 +233,7 @@ export async function providerUpdates(app, capture) {
   // Claude's release stays offered: Update all ran only the automatic installer.
   await until(async () => {
     const label = (await entry(app).isExisting()) ? await entry(app).getAttribute('aria-label') : ''
-    return !label.includes('Codex updated') && label.includes('Update available: Claude 2.1.320')
+    return !label.includes('Codex updated') && label.includes('Update available: Claude Code 2.1.320')
   }, 'the Updated notice passes on its own and leaves the Claude release offered')
   await until(
     () => browser.$('button[aria-label="Send"]').isEnabled(),
@@ -320,7 +323,7 @@ export async function providerUpdateOutdated(app, capture) {
   await checks(app).click()
   await checkState(app, false)
   await rm(join(modes.get(app), 'version-unavailable'))
-  await app.browser.$('section[aria-label="Providers"] header').$('button*=Check').click()
+  await app.browser.$('section[aria-label="Providers"] header').$('button=Check all').click()
   await until(async () => {
     const text = await row(app).getText()
     return (
@@ -345,18 +348,65 @@ export async function providerUpdateOffline(app, capture) {
   await checks(app).click()
   await checkState(app, false)
   await closeSettings(app)
-  assert.equal(await entry(app).isExisting(), false)
+  await openUpdate(app, 'Automatic checks are off')
+  assert.equal(await updateDot(app).isExisting(), false)
+  assert.ok(await refresh(app).isEnabled())
+  await capture('provider-updates-off')
+  await app.browser.keys('Escape')
   await app.close()
   await rm(join(modes.get(app), 'brew.jsonl'), { force: true })
   await app.open()
   await openSettings(app)
   await checkState(app, false)
+  for (const [id, provider] of [
+    ['default', codex],
+    ['claude', claude]
+  ])
+    await until(async () => (await row(app, id).getText()).includes(provider.installed), `${id} installed version`)
   assert.equal(
     (await jsonLines(join(modes.get(app), 'brew.jsonl'))).some((call) => call.task === 'info'),
     false
   )
-  // Re-enable checks against two writable casks, including the @latest Claude installation.
+  await closeSettings(app)
+  // Refresh once while automatic checks are disabled, then recover from the offline lookup.
+  await openUpdate(app, 'Automatic checks are off')
+  await refresh(app).click()
+  await openUpdate(app, 'Could not check all providers')
+  assert.equal(await updateDot(app).isExisting(), false)
+  assert.equal(await popover(app).$('button=Update all').isExisting(), false)
+  await capture('provider-updates-unavailable')
+  const releases = join(modes.get(app), 'casks.json')
+  const available = await readFile(releases, 'utf8')
+  await writeFile(
+    releases,
+    JSON.stringify({
+      codex: { ...codex, latest: codex.installed },
+      'claude-code@latest': { ...claude, latest: claude.installed }
+    })
+  )
   await setMode(app, 'complete')
+  await refresh(app).click()
+  await openUpdate(app, 'No updates found')
+  assert.equal(await updateDot(app).isExisting(), false)
+  await capture('provider-updates-current')
+  // A manual check must bypass the successful lookup's normal one-hour cache too.
+  await writeFile(releases, available)
+  await refresh(app).click()
+  await openUpdate(app, 'Updates available')
+  await until(() => refresh(app).isEnabled(), 'manual release check finished')
+  assert.ok(await updateDot(app).isDisplayed())
+  assert.ok(await popover(app).$('button=Update all').isEnabled())
+  const callsAfterRefresh = await jsonLines(join(modes.get(app), 'brew.jsonl'))
+  assert.equal(
+    callsAfterRefresh.some((call) => call.task === 'upgrade'),
+    false
+  )
+  for (const cask of ['codex', 'claude-code@latest'])
+    assert.equal(callsAfterRefresh.filter((call) => call.task === 'info' && call.cask === cask).length, 3)
+  await app.browser.keys('Escape')
+  await openSettings(app)
+  await checkState(app, false)
+  // Re-enable checks against two writable casks, including the @latest Claude installation.
   await checks(app).click()
   await checkState(app, true)
   for (const [id, version] of [
@@ -381,6 +431,6 @@ export async function providerUpdateOffline(app, capture) {
   await closeSettings(app)
   app.result.assertions.push(
     'One Settings click updates and verifies both Codex and Claude @latest exactly once.',
-    'Offline lookup leaves the installed version usable and presents no update. Turning checks off persists through relaunch and prevents release lookups.'
+    'Automatic checks stay off across relaunch. Each manual refresh checks both releases once, progressing from offline to current to available without installing anything or enabling automatic checks.'
   )
 }

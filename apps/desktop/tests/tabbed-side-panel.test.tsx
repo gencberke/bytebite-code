@@ -558,17 +558,19 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.equal(maybe('[role="dialog"]'), null)
     assert.equal(document.activeElement, thumbnail)
 
-    const targetChoice = (label: string) => {
-      const choice = [...find('[aria-label="Open file links in"]').querySelectorAll('button')].find(
-        (element) => element.textContent === label
+    const targetChoice = () => find('button[aria-label^="Open file links in, "]')
+    const chooseDestination = async (label: string) => {
+      await key(targetChoice(), 'Enter')
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+        (el) => el.textContent === label
       )
-      assert.ok(choice, label)
-      return choice
+      assert.ok(item, label)
+      await click(item)
     }
     await click(button('Settings'))
-    assert.equal(targetChoice('Side panel').getAttribute('data-state'), 'on')
-    await click(targetChoice('VS Code'))
-    assert.equal(targetChoice('VS Code').getAttribute('data-state'), 'on')
+    assert.equal(targetChoice().textContent, 'Side panel')
+    await chooseDestination('Preferred editor')
+    assert.equal(targetChoice().textContent, 'Preferred editor')
     assert.equal(find('[data-save-status]').dataset.saveStatus, 'error')
     await click(button('Close settings'))
     const editorCalls = engine.callsOf('open_editor').length
@@ -590,7 +592,7 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.equal(engine.callsOf('open_editor').length, editorCalls + 1)
     assert.equal(reveal(), before)
     await click(button('Settings'))
-    await click(targetChoice('Side panel'))
+    await chooseDestination('Side panel')
     await click(button('Close settings'))
 
     await interact(() => {
