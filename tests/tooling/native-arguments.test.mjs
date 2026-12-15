@@ -18,7 +18,13 @@ test('documented native invocations are accepted', () => {
   parseNativeArguments(['--built', '--installed-questions', '--live', '--case', 'codex'])
   parseNativeArguments(['--built', '--holistic', '--case', 'daily-driver'])
   // The runner's own child process.
-  parseNativeArguments(['--runner', '/private/tmp/run', '--binary', '/private/tmp/bin/sphyrna-desktop', '--codex'])
+  parseNativeArguments([
+    '--runner',
+    '/private/tmp/run',
+    '--binary',
+    '/private/tmp/bin/bytebite-code-desktop',
+    '--codex'
+  ])
 })
 
 test('an unknown flag is refused by name', () => {
@@ -65,7 +71,7 @@ test('--stage selects an explicit release build only for the launching runner', 
 test('the runner refuses a merged argument before it starts any work', () => {
   // Outside a repository, with git pointed nowhere: if the refusal were missing,
   // the runner would stop at identifying the source tree, never at a build.
-  const directory = mkdtempSync(join(tmpdir(), 'sphyrna-arguments-'))
+  const directory = mkdtempSync(join(tmpdir(), 'bytebite-code-arguments-'))
   try {
     const result = spawnSync(
       process.execPath,
@@ -86,18 +92,18 @@ test('the runner refuses a merged argument before it starts any work', () => {
 })
 
 const expectedExecutables = [
-  'sphyrna-desktop',
-  'sphyrna-fake-provider',
+  'bytebite-code-desktop',
+  'bytebite-code-fake-provider',
   'bytebite-code-launcher',
-  'sphyrna-scripted-codex',
-  'sphyrna-scripted-claude',
-  'sphyrna-scripted-antigravity',
-  'sphyrna-scripted-opencode'
+  'bytebite-code-scripted-codex',
+  'bytebite-code-scripted-claude',
+  'bytebite-code-scripted-antigravity',
+  'bytebite-code-scripted-opencode'
 ]
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
 function retainedStage(t) {
-  const root = mkdtempSync(join(tmpdir(), 'sphyrna-retained-arguments-'))
+  const root = mkdtempSync(join(tmpdir(), 'bytebite-code-retained-arguments-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const bin = join(root, 'bin')
   mkdirSync(bin)
@@ -110,8 +116,8 @@ function retainedStage(t) {
   const identity = {
     profile: 'release',
     targetDirectory: 'target',
-    features: { 'sphyrna-desktop': ['acceptance'] },
-    frontend: { VITE_SPHYRNA_ACCEPTANCE: '1', tauriConfig: 'apps/desktop/src-tauri/tauri.acceptance.conf.json' },
+    features: { 'bytebite-code-desktop': ['acceptance'] },
+    frontend: { VITE_BYTEBITE_CODE_ACCEPTANCE: '1', tauriConfig: 'apps/desktop/src-tauri/tauri.acceptance.conf.json' },
     stage: { binaries }
   }
   const record = () => writeFileSync(identityPath, JSON.stringify(identity))
@@ -146,7 +152,7 @@ test('acceptance refuses debug and measurement stage identities', async (t) => {
   fixture.record()
   await assert.rejects(fixture.stage(), /must have the release profile/)
   fixture.identity.profile = 'release'
-  fixture.identity.features['sphyrna-desktop'].push('measure')
+  fixture.identity.features['bytebite-code-desktop'].push('measure')
   fixture.identity.targetDirectory = 'target/measure'
   fixture.record()
   await assert.rejects(fixture.stage(), /must be a normal acceptance build/)
@@ -154,13 +160,13 @@ test('acceptance refuses debug and measurement stage identities', async (t) => {
 
 test('acceptance refuses a changed executable or an incomplete name set', async (t) => {
   const fixture = retainedStage(t)
-  writeFileSync(join(fixture.bin, 'sphyrna-scripted-antigravity'), 'changed after the build')
-  await assert.rejects(fixture.stage(), /sphyrna-scripted-antigravity differs from its identity record/)
+  writeFileSync(join(fixture.bin, 'bytebite-code-scripted-antigravity'), 'changed after the build')
+  await assert.rejects(fixture.stage(), /bytebite-code-scripted-antigravity differs from its identity record/)
   const records = fixture.identity.stage.binaries
   const last = records.pop()
   fixture.record()
   await assert.rejects(fixture.stage(), /must list the seven acceptance executables/)
   records.push({ ...last, staged: records[0].staged })
   fixture.record()
-  await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop'/)
+  await assert.rejects(fixture.stage(), /duplicate executable 'bytebite-code-desktop'/)
 })

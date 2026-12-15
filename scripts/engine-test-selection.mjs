@@ -1,17 +1,17 @@
 export const engineTestPackages = [
-  'sphyrna-engine',
-  'sphyrna-agent-endpoint',
-  'sphyrna-checkpoint',
-  'sphyrna-contracts',
-  'sphyrna-queue',
-  'sphyrna-codex',
-  'sphyrna-claude',
-  'sphyrna-acp',
-  'sphyrna-antigravity',
-  'sphyrna-opencode',
-  'sphyrna-runtime',
-  'sphyrna-provider',
-  'sphyrna-provider-test-support'
+  'bytebite-code-engine',
+  'bytebite-code-agent-endpoint',
+  'bytebite-code-checkpoint',
+  'bytebite-code-contracts',
+  'bytebite-code-queue',
+  'bytebite-code-codex',
+  'bytebite-code-claude',
+  'bytebite-code-acp',
+  'bytebite-code-antigravity',
+  'bytebite-code-opencode',
+  'bytebite-code-runtime',
+  'bytebite-code-provider',
+  'bytebite-code-provider-test-support'
 ]
 
 export const engineTestUsage = `Usage: pnpm test:engine [--suite <target or package::target>] [--test <exact test name>]

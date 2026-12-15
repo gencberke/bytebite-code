@@ -39,7 +39,7 @@ Details behind the table, all verified unless marked:
 - **Codex dynamic tools.** The field appears only in the schema generated with
   `--experimental`, and only on `thread/start`, not on `thread/resume` or
   `thread/fork`. The adapter already initializes with `experimentalApi`
-  (`crates/sphyrna-codex/src/runtime.rs:183`). In a live run on GPT-6 Luna at
+  (`crates/bytebite-code-codex/src/runtime.rs:183`). In a live run on GPT-6 Luna at
   medium the model called a dynamic tool and received the answer; after a
   `thread/resume` in the same process, without passing the tools again, it
   called the tool again. Not tried: a resume in a new Codex process.
@@ -50,7 +50,7 @@ Details behind the table, all verified unless marked:
   `_meta.antigravity.systemPrompt.append`.
 - **The user's own MCP servers load today** in real Claude and Codex Sessions,
   because the real launch does not pass `--strict-mcp-config`
-  (`crates/sphyrna-claude/src/lib.rs:628-648`). A distinctive server name
+  (`crates/bytebite-code-claude/src/lib.rs:628-648`). A distinctive server name
   avoids a collision.
 
 ## Context cost, measured
@@ -79,7 +79,7 @@ the app over a local socket.
 
 - **Codex blocks it.** Verified with `codex sandbox`: under the adapter's
   policy (`workspace-write` with `network_access: false`,
-  `crates/sphyrna-codex/src/turn_run.rs:186`) a command could reach neither a
+  `crates/bytebite-code-codex/src/turn_run.rs:186`) a command could reach neither a
   loopback port (no connection) nor a Unix socket (`Operation not permitted`).
   With network access on, the loopback port answered. So every call would need
   an escalation, which is an approval.

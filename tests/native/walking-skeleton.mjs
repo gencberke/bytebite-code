@@ -78,11 +78,11 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       })
       browser = await service.startWdioSession(capabilities, {
         env: {
-          SPHYRNA_TEST_DRIVER: 'fake',
-          SPHYRNA_SCENARIO: name,
-          SPHYRNA_WORKSPACE: workspace,
-          SPHYRNA_CONTROL_DIR: control,
-          SPHYRNA_DATA_DIR: join(output, 'store')
+          BYTEBITE_CODE_TEST_DRIVER: 'fake',
+          BYTEBITE_CODE_SCENARIO: name,
+          BYTEBITE_CODE_WORKSPACE: workspace,
+          BYTEBITE_CODE_CONTROL_DIR: control,
+          BYTEBITE_CODE_DATA_DIR: join(output, 'store')
         },
         captureBackendLogs: true,
         logDir: output

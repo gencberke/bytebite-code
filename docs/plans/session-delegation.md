@@ -65,47 +65,47 @@ repository root.
 
 | Piece | Where |
 | --- | --- |
-| Endpoint tool names, descriptions, input schemas and parsing | `crates/sphyrna-agent-endpoint/src/mcp_protocol.rs`: `tools()`, `tool_call()` |
-| Tool names that adapters approve by name (Antigravity, Claude Code in Plan) | `crates/sphyrna-provider/src/agent_endpoint.rs`: `AGENT_TOOLS`, `is_agent_tool` |
-| Call and reply types, error codes, bounds | `crates/sphyrna-contracts/src/agent_calls.rs`: `AgentCall`, `AgentReply`, `AgentErrorCode`, `AGENT_RESULT_BYTES`, `AGENT_TEXT_CHARACTERS` |
-| The answer entry, caller check, fences and ceilings | `crates/sphyrna-engine/src/agent_calls.rs`: `Engine::agent_call`, `locked`, `check_caller`, `working_turn`, `caller_level`, `permission_level`, `wider`, `stop_session`, `agent_wait`, `waited_turn`, `concerns`, `read_session`, `final_reply` |
-| `start_session`'s admission, settings resolution, receipt replay and commit | `crates/sphyrna-engine/src/agent_session_start.rs`: `agent_start_session`, `plan`, `effort`, `replay`, `commit_start`, `digest`, `refusal` |
-| Receipts and the store's schema steps | `crates/sphyrna-engine/src/history_store.rs`: `CURRENT_SCHEMA` (15), `migrate_agent_requests`, `AgentRequestRecord`, `agent_request` |
-| Writing changes with a receipt in one transaction | `crates/sphyrna-engine/src/lib.rs`: `Engine::transition`, `transition_recording`, `dispatch_locked`, `execute` |
-| The user's Stop | `crates/sphyrna-engine/src/lib.rs`: `Command::Interrupt` in `dispatch_locked` (Stopping, `close_requests`, `sphyrna_queue::hold_waiting`, `Effect::Interrupt`) |
-| Recovery at startup | `crates/sphyrna-engine/src/lib.rs`: `recovery`; restart offers in `crates/sphyrna-engine/src/restart_continuation.rs` (`armed`, `start_restart_continuations`) |
-| Shutdown | `crates/sphyrna-engine/src/lib.rs`: `Engine::shutdown_within` |
-| Follow-up Turns from a Send | `crates/sphyrna-engine/src/continuation.rs`: `send_message`, `send_follow_up` |
-| Steering | `crates/sphyrna-engine/src/steering.rs`: `Engine::steer`, `SteerInput`, `SteerTarget`; capability `ProviderCapabilities::steering` in `crates/sphyrna-contracts/src/lib.rs`, set only in `crates/sphyrna-codex/src/lib.rs` |
-| Queue commands and queued starts | `crates/sphyrna-engine/src/queue.rs`: `decide_queue_command`, `schedule_queue`, `start_queued_prepared`, `hold_queue_head` |
-| Outcome delivered as a queued entry (the model for result delivery) | `crates/sphyrna-engine/src/provider_continuation.rs`: `notice`, `enqueue`, `queued_prompt`, `hold_reason` |
-| New Turns | `crates/sphyrna-engine/src/turn_start.rs`: `NewTurn` (with `opening_notice`), `StartedTurn` |
-| Provider children | `crates/sphyrna-engine/src/subagents.rs`: `ingest_subagent`, `apply_subagent`, `settle_children`, `lose_subagents`, `Engine::subagent_working`; reads `read_session_subagents`, `read_subagent_activity` in `crates/sphyrna-engine/src/history_live.rs` |
-| Archive blockers | `crates/sphyrna-engine/src/session_archive.rs`: `archive_blocker` |
-| Contracts | `crates/sphyrna-contracts/src/lib.rs`: `Subagent`, `SubagentState`, `Item` (`subagent`, `child_item_id`), `ApprovalRequest` (`child_item_id`, `child_title`), `QueuedMessage` (`background_task_id`), `SessionSummary` (`created_by_session_id`), `TurnOrigin` |
-| Worktrees | `crates/sphyrna-engine/src/session_worktrees.rs`; `WorkspaceChoice::NewWorktree { base }` in `crates/sphyrna-contracts/src/worktrees.rs` |
+| Endpoint tool names, descriptions, input schemas and parsing | `crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs`: `tools()`, `tool_call()` |
+| Tool names that adapters approve by name (Antigravity, Claude Code in Plan) | `crates/bytebite-code-provider/src/agent_endpoint.rs`: `AGENT_TOOLS`, `is_agent_tool` |
+| Call and reply types, error codes, bounds | `crates/bytebite-code-contracts/src/agent_calls.rs`: `AgentCall`, `AgentReply`, `AgentErrorCode`, `AGENT_RESULT_BYTES`, `AGENT_TEXT_CHARACTERS` |
+| The answer entry, caller check, fences and ceilings | `crates/bytebite-code-engine/src/agent_calls.rs`: `Engine::agent_call`, `locked`, `check_caller`, `working_turn`, `caller_level`, `permission_level`, `wider`, `stop_session`, `agent_wait`, `waited_turn`, `concerns`, `read_session`, `final_reply` |
+| `start_session`'s admission, settings resolution, receipt replay and commit | `crates/bytebite-code-engine/src/agent_session_start.rs`: `agent_start_session`, `plan`, `effort`, `replay`, `commit_start`, `digest`, `refusal` |
+| Receipts and the store's schema steps | `crates/bytebite-code-engine/src/history_store.rs`: `CURRENT_SCHEMA` (15), `migrate_agent_requests`, `AgentRequestRecord`, `agent_request` |
+| Writing changes with a receipt in one transaction | `crates/bytebite-code-engine/src/lib.rs`: `Engine::transition`, `transition_recording`, `dispatch_locked`, `execute` |
+| The user's Stop | `crates/bytebite-code-engine/src/lib.rs`: `Command::Interrupt` in `dispatch_locked` (Stopping, `close_requests`, `bytebite_code_queue::hold_waiting`, `Effect::Interrupt`) |
+| Recovery at startup | `crates/bytebite-code-engine/src/lib.rs`: `recovery`; restart offers in `crates/bytebite-code-engine/src/restart_continuation.rs` (`armed`, `start_restart_continuations`) |
+| Shutdown | `crates/bytebite-code-engine/src/lib.rs`: `Engine::shutdown_within` |
+| Follow-up Turns from a Send | `crates/bytebite-code-engine/src/continuation.rs`: `send_message`, `send_follow_up` |
+| Steering | `crates/bytebite-code-engine/src/steering.rs`: `Engine::steer`, `SteerInput`, `SteerTarget`; capability `ProviderCapabilities::steering` in `crates/bytebite-code-contracts/src/lib.rs`, set only in `crates/bytebite-code-codex/src/lib.rs` |
+| Queue commands and queued starts | `crates/bytebite-code-engine/src/queue.rs`: `decide_queue_command`, `schedule_queue`, `start_queued_prepared`, `hold_queue_head` |
+| Outcome delivered as a queued entry (the model for result delivery) | `crates/bytebite-code-engine/src/provider_continuation.rs`: `notice`, `enqueue`, `queued_prompt`, `hold_reason` |
+| New Turns | `crates/bytebite-code-engine/src/turn_start.rs`: `NewTurn` (with `opening_notice`), `StartedTurn` |
+| Provider children | `crates/bytebite-code-engine/src/subagents.rs`: `ingest_subagent`, `apply_subagent`, `settle_children`, `lose_subagents`, `Engine::subagent_working`; reads `read_session_subagents`, `read_subagent_activity` in `crates/bytebite-code-engine/src/history_live.rs` |
+| Archive blockers | `crates/bytebite-code-engine/src/session_archive.rs`: `archive_blocker` |
+| Contracts | `crates/bytebite-code-contracts/src/lib.rs`: `Subagent`, `SubagentState`, `Item` (`subagent`, `child_item_id`), `ApprovalRequest` (`child_item_id`, `child_title`), `QueuedMessage` (`background_task_id`), `SessionSummary` (`created_by_session_id`), `TurnOrigin` |
+| Worktrees | `crates/bytebite-code-engine/src/session_worktrees.rs`; `WorkspaceChoice::NewWorktree { base }` in `crates/bytebite-code-contracts/src/worktrees.rs` |
 | Host | `apps/desktop/src-tauri/src/agent_endpoint.rs` (unchanged by this plan) |
 | Child line and panel | `apps/desktop/src/screens/subagent-lines.tsx` (`useChildLine` takes the Session's mark), `screens/subagents-pane.tsx`, `screens/use-session-subagents.ts`; composite `components/session-timeline/child-work-{row,panel,view,samples,wording}.ts(x)` with `delegatedReview` and `onOpenSession` |
 | Request cards | `apps/desktop/src/screens/request-mapping.ts`, `components/session-requests/` |
 | Sidebar rows | `apps/desktop/src/screens/session-list-mapping.ts` (`childCount: 0`), `components/session-list/session-row.tsx` (nesting level, `ChildSessionsToggle`) |
 | User messages and the queue tray | `components/session-timeline/user-message.tsx`, `components/composer/work-control-dock.tsx` |
 | Notifications | `apps/desktop/src/app/session-notifications.ts` decides; `apps/desktop/src-tauri/src/notifications.rs` delivers |
-| Tests to extend | `crates/sphyrna-engine/src/agent_calls_tests.rs` (scripted peers held working with `hold:` prompts, a test endpoint, restart fixtures), `crates/sphyrna-engine/src/subagents_tests.rs`, `crates/sphyrna-engine/src/session_archive_tests.rs`, `crates/sphyrna-agent-endpoint` endpoint tests, each adapter's `agent_endpoint` suite |
+| Tests to extend | `crates/bytebite-code-engine/src/agent_calls_tests.rs` (scripted peers held working with `hold:` prompts, a test endpoint, restart fixtures), `crates/bytebite-code-engine/src/subagents_tests.rs`, `crates/bytebite-code-engine/src/session_archive_tests.rs`, `crates/bytebite-code-agent-endpoint` endpoint tests, each adapter's `agent_endpoint` suite |
 
 ### What the build adds
 
 | Path | Adds |
 | --- | --- |
-| `sphyrna-contracts/src/agent_calls.rs` | `DelegateCall`, `SendMessageCall`, `AgentDelegate`, `AgentSend`, a `task` block (`AgentTask`) and `delegated_by` on `AgentSessionRead` and `AgentWait`, `sender_session_id` on `AgentMessage`; codes `SessionArchived`, `NotSteerable`, `LimitReached` (the last after question 2). |
-| `sphyrna-contracts/src/lib.rs` | `SubagentOrigin`, and on `Subagent`: `origin`, `task_id`, `child_session_id`, `provider_instance`, `provider`; `sender_session_id` on `Item` and `QueuedMessage`; `delegated_task_ids` on `QueuedMessage`; `delegated_by` on `SessionSummary`. Generated into TypeScript; the UI ignores them until slice 7. |
-| `sphyrna-engine/src/history_store.rs` | Schema 16: table `delegated_tasks` with indexes by parent and child Session; receipts' digest gains the tool name. |
-| new `sphyrna-engine/src/delegated_tasks.rs` | The task record, settlement, delivery state, acknowledgement and disposal, the open-wait registry, recovery. Concept-named, beside `subagents.rs`. |
-| new `sphyrna-engine/src/agent_delegate.rs` | `delegate`'s admission and commit, sharing `agent_session_start::plan` and its commit path. |
-| new `sphyrna-engine/src/agent_task_wait.rs` | `task_wait`: the wait in the caller's Turn, its reads and wake-ups, the Requests each parent's agent was told of (`ReportedRequests`, also marked by `queue.rs` when a notice starts a Turn); its tests in `agent_task_wait_tests.rs`. |
-| new `sphyrna-engine/src/agent_messages.rs` | `send_message`: ceiling, mode choice, ordering, receipts, steer status. |
-| `sphyrna-engine/src/agent_calls.rs` | Dispatch of the two calls; `read_session`, `wait`, `stop_session` and `capabilities` additions. |
-| `sphyrna-engine/src/lib.rs` | `Command::Interrupt` reaches delegated descendants; `recovery` runs task recovery before admission. |
-| `sphyrna-agent-endpoint/src/mcp_protocol.rs`, `sphyrna-provider/src/agent_endpoint.rs` | The two tools' definitions and parsing; their names in `AGENT_TOOLS`. |
+| `bytebite-code-contracts/src/agent_calls.rs` | `DelegateCall`, `SendMessageCall`, `AgentDelegate`, `AgentSend`, a `task` block (`AgentTask`) and `delegated_by` on `AgentSessionRead` and `AgentWait`, `sender_session_id` on `AgentMessage`; codes `SessionArchived`, `NotSteerable`, `LimitReached` (the last after question 2). |
+| `bytebite-code-contracts/src/lib.rs` | `SubagentOrigin`, and on `Subagent`: `origin`, `task_id`, `child_session_id`, `provider_instance`, `provider`; `sender_session_id` on `Item` and `QueuedMessage`; `delegated_task_ids` on `QueuedMessage`; `delegated_by` on `SessionSummary`. Generated into TypeScript; the UI ignores them until slice 7. |
+| `bytebite-code-engine/src/history_store.rs` | Schema 16: table `delegated_tasks` with indexes by parent and child Session; receipts' digest gains the tool name. |
+| new `bytebite-code-engine/src/delegated_tasks.rs` | The task record, settlement, delivery state, acknowledgement and disposal, the open-wait registry, recovery. Concept-named, beside `subagents.rs`. |
+| new `bytebite-code-engine/src/agent_delegate.rs` | `delegate`'s admission and commit, sharing `agent_session_start::plan` and its commit path. |
+| new `bytebite-code-engine/src/agent_task_wait.rs` | `task_wait`: the wait in the caller's Turn, its reads and wake-ups, the Requests each parent's agent was told of (`ReportedRequests`, also marked by `queue.rs` when a notice starts a Turn); its tests in `agent_task_wait_tests.rs`. |
+| new `bytebite-code-engine/src/agent_messages.rs` | `send_message`: ceiling, mode choice, ordering, receipts, steer status. |
+| `bytebite-code-engine/src/agent_calls.rs` | Dispatch of the two calls; `read_session`, `wait`, `stop_session` and `capabilities` additions. |
+| `bytebite-code-engine/src/lib.rs` | `Command::Interrupt` reaches delegated descendants; `recovery` runs task recovery before admission. |
+| `bytebite-code-agent-endpoint/src/mcp_protocol.rs`, `bytebite-code-provider/src/agent_endpoint.rs` | The two tools' definitions and parsing; their names in `AGENT_TOOLS`. |
 | UI screens | Child mark from the child's provider, the panel reading the child Session's history, Open Session, the child's Requests in the parent's dock, sender attribution (after design), sidebar nesting (after question 3 and design). |
 
 No new crate and no new dependency edge: the work sits inside the engine, its
@@ -225,7 +225,7 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    captures against the fixtures, not native, waiting for the owner.
 8. **`isolation: worktree`** (after probe P1). A new linked worktree from the
    parent checkout's commit; refusals without Git or without the commit.
-   Checks in `sphyrna-engine::session_worktrees`: the child works in its own
+   Checks in `bytebite-code-engine::session_worktrees`: the child works in its own
    worktree at the parent's commit, uncommitted edits absent; refusals commit
    nothing.
 9. **Answered rules, one part each.** State: question 2 (`3e5df74d`, depth 1

@@ -1,7 +1,7 @@
-use sphyrna_claude::ClaudeProvider;
-use sphyrna_codex::CodexProvider;
-use sphyrna_contracts::{ProviderDriver, ProviderProfile};
-use sphyrna_provider::Provider;
+use bytebite_code_claude::ClaudeProvider;
+use bytebite_code_codex::CodexProvider;
+use bytebite_code_contracts::{ProviderDriver, ProviderProfile};
+use bytebite_code_provider::Provider;
 use std::{path::PathBuf, sync::Arc};
 
 pub(super) fn create(profile: &ProviderProfile) -> Arc<dyn Provider> {
@@ -12,14 +12,18 @@ pub(super) fn create(profile: &ProviderProfile) -> Arc<dyn Provider> {
         ProviderDriver::Codex => {
             let provider = match executable {
                 Some(path) => CodexProvider::new(path),
-                None => CodexProvider::installed(sphyrna_codex::ExecutableSearch::environment()),
+                None => {
+                    CodexProvider::installed(bytebite_code_codex::ExecutableSearch::environment())
+                }
             };
             Arc::new(provider.with_home(home))
         }
         ProviderDriver::Claude => {
             let provider = match executable {
                 Some(path) => ClaudeProvider::new(path),
-                None => ClaudeProvider::installed(sphyrna_claude::ExecutableSearch::environment()),
+                None => {
+                    ClaudeProvider::installed(bytebite_code_claude::ExecutableSearch::environment())
+                }
             };
             Arc::new(provider.with_home(home))
         }

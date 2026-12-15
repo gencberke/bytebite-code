@@ -1,4 +1,4 @@
-# Project-scoped Codex settings for Sphyrna; loaded only when the project is trusted.
+# Project-scoped Codex settings for ByteBite Code; loaded only when the project is trusted.
 # The `linear` MCP server itself is defined in the user config. These entries
 # let the tracking workflow (docs/workflows/tracking.md) run without a prompt.
 
@@ -12,7 +12,7 @@ matcher = "^compact$"
 
 [[hooks.SessionStart.hooks]]
 type = "command"
-command = "echo 'Sphyrna: If behavior changed, check the owning doc and relevant Linear issue before handoff. Keep the owner brief focused on outcomes and decisions.'"
+command = "echo 'ByteBite Code: If behavior changed, check the owning doc and relevant Linear issue before handoff. Keep the owner brief focused on outcomes and decisions.'"
 
 # Refuses stash, hard reset and branch changes in the shared main checkout, and
 # edits to ../t3code and ../orca (scripts/agent-guard.mjs). Review it once in /hooks.

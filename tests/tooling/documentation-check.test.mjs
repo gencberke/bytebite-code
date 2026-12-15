@@ -11,7 +11,7 @@ const spec = '# Example\n\nStatus: agreed\n\n## Purpose\n\nSave the draft.\n\n##
 const entry = '- [Example](example.md)'
 
 function check(t, body, index = entry) {
-  const root = mkdtempSync(path.join(tmpdir(), 'sphyrna-docs-'))
+  const root = mkdtempSync(path.join(tmpdir(), 'bytebite-code-docs-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const write = (file, text) => writeFileSync(path.join(root, file), text)
   mkdirSync(path.join(root, 'docs/specs'), { recursive: true })
@@ -58,7 +58,7 @@ test('a spec cannot mix a delivery status with a decision or leave empty section
 })
 
 test('the entry instructions have a word budget', (t) => {
-  const root = mkdtempSync(path.join(tmpdir(), 'sphyrna-docs-'))
+  const root = mkdtempSync(path.join(tmpdir(), 'bytebite-code-docs-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   mkdirSync(path.join(root, 'docs/archive'), { recursive: true })
   writeFileSync(path.join(root, 'CLAUDE.md'), '@AGENTS.md')

@@ -14,12 +14,12 @@ export async function firstRun(app) {
   // reload says), so wait until the replaced document is gone before looking anything up.
   const optIn = async () => {
     await browser.execute(() => {
-      sessionStorage.setItem('__SPHYRNA_FIRST_RUN__', '1')
-      window.__sphyrnaReplacedDocument = true
+      sessionStorage.setItem('__BYTEBITE_CODE_FIRST_RUN__', '1')
+      window.__bytebiteCodeReplacedDocument = true
     })
     await browser.url(origin)
     await until(
-      () => browser.execute(() => window.__sphyrnaReplacedDocument !== true),
+      () => browser.execute(() => window.__bytebiteCodeReplacedDocument !== true),
       'the opted-in document replaced the old one'
     )
   }
@@ -93,7 +93,7 @@ export async function firstRun(app) {
     assert.equal(await editor.$('button=Cursor').getAttribute('data-state'), 'on')
     await browser.$('button[aria-label="Close settings"]').click()
   } finally {
-    await app.browser?.execute(() => sessionStorage.removeItem('__SPHYRNA_FIRST_RUN__')).catch(() => undefined)
+    await app.browser?.execute(() => sessionStorage.removeItem('__BYTEBITE_CODE_FIRST_RUN__')).catch(() => undefined)
   }
   app.result.assertions.push(
     'An empty store opens the first run before the app. The scripted Codex shows Ready, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'

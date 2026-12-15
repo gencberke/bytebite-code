@@ -20,7 +20,7 @@ const extraRegions = { dialog: '[role="dialog"]', archiveWait: '[data-slot="arch
 export class DelegationApp extends ClaudeApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'approval')
-    this.environment.SPHYRNA_CODEX_SCENARIO = 'delegate'
+    this.environment.BYTEBITE_CODE_CODEX_SCENARIO = 'delegate'
   }
   async open() {
     await super.open()
@@ -67,7 +67,7 @@ const report = 'Halfway: the folder is readable. Writing the check next.'
 export class DelegationPushApp extends DelegationApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id)
-    this.environment.SPHYRNA_CLAUDE_SCENARIO = 'text'
+    this.environment.BYTEBITE_CODE_CLAUDE_SCENARIO = 'text'
   }
   async open() {
     await super.open()

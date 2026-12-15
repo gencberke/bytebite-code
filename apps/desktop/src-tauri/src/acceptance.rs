@@ -25,9 +25,9 @@ pub(crate) fn click_notification(app: tauri::AppHandle, session_id: String) {
 
 #[cfg(not(feature = "acceptance"))]
 mod disabled {
-    use sphyrna_contracts::ProviderDriver;
-    use sphyrna_engine::ProviderRegistry;
-    use sphyrna_provider::Provider;
+    use bytebite_code_contracts::ProviderDriver;
+    use bytebite_code_engine::ProviderRegistry;
+    use bytebite_code_provider::Provider;
     use std::{
         path::{Path, PathBuf},
         sync::Arc,
@@ -82,14 +82,14 @@ mod disabled {
 
 #[cfg(feature = "acceptance")]
 mod enabled {
-    use sphyrna_antigravity::AntigravityProvider;
-    use sphyrna_claude::ClaudeProvider;
-    use sphyrna_codex::{CodexProvider, ExecutableSearch};
-    use sphyrna_contracts::ProviderDriver;
-    use sphyrna_engine::ProviderRegistry;
-    use sphyrna_opencode::OpenCodeProvider;
-    use sphyrna_provider::Provider;
-    use sphyrna_provider_test_support::ProcessProvider;
+    use bytebite_code_antigravity::AntigravityProvider;
+    use bytebite_code_claude::ClaudeProvider;
+    use bytebite_code_codex::{CodexProvider, ExecutableSearch};
+    use bytebite_code_contracts::ProviderDriver;
+    use bytebite_code_engine::ProviderRegistry;
+    use bytebite_code_opencode::OpenCodeProvider;
+    use bytebite_code_provider::Provider;
+    use bytebite_code_provider_test_support::ProcessProvider;
     use std::{
         path::{Path, PathBuf},
         sync::Arc,
@@ -121,7 +121,7 @@ mod enabled {
     }
 
     fn control_dir() -> Option<PathBuf> {
-        std::env::var_os("SPHYRNA_CONTROL_DIR").map(PathBuf::from)
+        std::env::var_os("BYTEBITE_CODE_CONTROL_DIR").map(PathBuf::from)
     }
 
     /// Consume a one-shot test marker after the engine committed an accepted Send.
@@ -152,28 +152,28 @@ mod enabled {
     ) -> Option<(Arc<dyn Provider>, ProviderRegistry, PathBuf)> {
         let provider: Arc<dyn Provider>;
         let workspace = {
-            if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("fake") {
+            if std::env::var("BYTEBITE_CODE_TEST_DRIVER").as_deref() == Ok("fake") {
                 let executable = std::env::current_exe()
                     .expect("app executable")
                     .parent()
                     .unwrap()
-                    .join("sphyrna-fake-provider");
+                    .join("bytebite-code-fake-provider");
                 let mut fake = ProcessProvider::new(executable);
                 fake.scenario =
-                    std::env::var("SPHYRNA_SCENARIO").unwrap_or_else(|_| "success".into());
+                    std::env::var("BYTEBITE_CODE_SCENARIO").unwrap_or_else(|_| "success".into());
                 fake.control_dir = control_dir();
                 provider = Arc::new(fake);
-            } else if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("claude") {
-                let executable = std::env::var_os("SPHYRNA_CLAUDE_EXECUTABLE")
+            } else if std::env::var("BYTEBITE_CODE_TEST_DRIVER").as_deref() == Ok("claude") {
+                let executable = std::env::var_os("BYTEBITE_CODE_CLAUDE_EXECUTABLE")
                     .map(PathBuf::from)
                     .expect("Claude acceptance requires an explicit scripted executable");
                 provider = Arc::new(ClaudeProvider::new(executable));
             } else {
                 let mut codex =
-                    if let Some(executable) = std::env::var_os("SPHYRNA_CODEX_EXECUTABLE") {
+                    if let Some(executable) = std::env::var_os("BYTEBITE_CODE_CODEX_EXECUTABLE") {
                         CodexProvider::new(PathBuf::from(executable))
                     } else {
-                        let search = std::env::var_os("SPHYRNA_CODEX_DISCOVERY_ROOT")
+                        let search = std::env::var_os("BYTEBITE_CODE_CODEX_DISCOVERY_ROOT")
                             .map(PathBuf::from)
                             .map(|root| {
                                 ExecutableSearch::new(
@@ -185,14 +185,15 @@ mod enabled {
                             .unwrap_or_else(ExecutableSearch::environment);
                         CodexProvider::installed(search)
                     };
-                codex.trace_dir = std::env::var_os("SPHYRNA_CODEX_TRACE_DIR").map(PathBuf::from);
+                codex.trace_dir =
+                    std::env::var_os("BYTEBITE_CODE_CODEX_TRACE_DIR").map(PathBuf::from);
                 provider = Arc::new(codex);
             }
-            std::env::var_os("SPHYRNA_WORKSPACE")
+            std::env::var_os("BYTEBITE_CODE_WORKSPACE")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| workspace.to_path_buf())
         };
-        let primary = if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("claude") {
+        let primary = if std::env::var("BYTEBITE_CODE_TEST_DRIVER").as_deref() == Ok("claude") {
             "claude"
         } else {
             "default"
@@ -201,7 +202,7 @@ mod enabled {
             ProviderRegistry::new(primary, provider.clone()).expect("acceptance provider");
         // Opt-in dual-provider acceptance follows the ordinary registry and picker.
         if primary != "claude"
-            && let Some(executable) = std::env::var_os("SPHYRNA_CLAUDE_EXECUTABLE")
+            && let Some(executable) = std::env::var_os("BYTEBITE_CODE_CLAUDE_EXECUTABLE")
         {
             providers
                 .register(
@@ -210,7 +211,7 @@ mod enabled {
                 )
                 .expect("Claude acceptance provider");
         }
-        if let Some(executable) = std::env::var_os("SPHYRNA_ANTIGRAVITY_EXECUTABLE") {
+        if let Some(executable) = std::env::var_os("BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE") {
             providers
                 .register(
                     "antigravity",
@@ -218,7 +219,7 @@ mod enabled {
                 )
                 .expect("Antigravity acceptance provider");
         }
-        if let Some(executable) = std::env::var_os("SPHYRNA_OPENCODE_EXECUTABLE") {
+        if let Some(executable) = std::env::var_os("BYTEBITE_CODE_OPENCODE_EXECUTABLE") {
             providers
                 .register(
                     "opencode",
@@ -232,18 +233,18 @@ mod enabled {
     /// Acceptance runs use only the scripted driver selected by the host harness.
     pub(crate) fn scripted_executable(driver: &ProviderDriver) -> Option<PathBuf> {
         let key = match driver {
-            ProviderDriver::Codex => "SPHYRNA_CODEX_EXECUTABLE",
-            ProviderDriver::Claude => "SPHYRNA_CLAUDE_EXECUTABLE",
+            ProviderDriver::Codex => "BYTEBITE_CODE_CODEX_EXECUTABLE",
+            ProviderDriver::Claude => "BYTEBITE_CODE_CLAUDE_EXECUTABLE",
         };
         Some(std::env::var_os(key).map(PathBuf::from).unwrap_or_default())
     }
 
     pub(crate) fn data_directory() -> Option<Result<PathBuf, String>> {
         Some(
-            std::env::var_os("SPHYRNA_DATA_DIR")
+            std::env::var_os("BYTEBITE_CODE_DATA_DIR")
                 .map(PathBuf::from)
                 .ok_or_else(|| {
-                    "Acceptance build requires an isolated SPHYRNA_DATA_DIR".to_string()
+                    "Acceptance build requires an isolated BYTEBITE_CODE_DATA_DIR".to_string()
                 }),
         )
     }
@@ -308,17 +309,18 @@ mod enabled {
     /// Acceptance builds record what would be delivered instead of calling macOS, whose
     /// notification center needs an installed bundle (GEN-41). `notifications.json` in the control
     /// directory holds the permission, the requests made, every delivery, what is shown now and
-    /// the Dock badge. `SPHYRNA_NOTIFICATION_PERMISSION` sets the starting permission (default
-    /// not determined); asking grants it unless `SPHYRNA_NOTIFICATION_REQUEST` is `deny`.
+    /// the Dock badge. `BYTEBITE_CODE_NOTIFICATION_PERMISSION` sets the starting permission (default
+    /// not determined); asking grants it unless `BYTEBITE_CODE_NOTIFICATION_REQUEST` is `deny`.
     pub(crate) fn notification_sink() -> Option<Box<dyn crate::notifications::NotificationSink>> {
         use crate::notifications::Permission;
-        let permission = match std::env::var("SPHYRNA_NOTIFICATION_PERMISSION").as_deref() {
+        let permission = match std::env::var("BYTEBITE_CODE_NOTIFICATION_PERMISSION").as_deref() {
             Ok("authorized") => Permission::Authorized,
             Ok("denied") => Permission::Denied,
             Ok("unavailable") => Permission::Unavailable,
             _ => Permission::NotDetermined,
         };
-        let grant = if std::env::var("SPHYRNA_NOTIFICATION_REQUEST").as_deref() == Ok("deny") {
+        let grant = if std::env::var("BYTEBITE_CODE_NOTIFICATION_REQUEST").as_deref() == Ok("deny")
+        {
             Permission::Denied
         } else {
             Permission::Authorized
@@ -436,11 +438,11 @@ mod enabled {
         builder: tauri::Builder<tauri::Wry>,
     ) -> tauri::Builder<tauri::Wry> {
         let mut builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
-        if let Ok(name) = std::env::var("SPHYRNA_ACCEPTANCE_LAYOUT") {
+        if let Ok(name) = std::env::var("BYTEBITE_CODE_ACCEPTANCE_LAYOUT") {
             let name = serde_json::to_string(&name).unwrap();
             builder = builder.plugin(
                 tauri::plugin::Builder::<tauri::Wry>::new("acceptance-layout")
-                    .js_init_script(format!("window.__SPHYRNA_LAYOUT__ = {name};"))
+                    .js_init_script(format!("window.__BYTEBITE_CODE_LAYOUT__ = {name};"))
                     .build(),
             );
         }
@@ -472,7 +474,7 @@ mod enabled {
     }
 
     fn background() -> bool {
-        std::env::var("SPHYRNA_ACCEPTANCE_BACKGROUND").as_deref() == Ok("1")
+        std::env::var("BYTEBITE_CODE_ACCEPTANCE_BACKGROUND").as_deref() == Ok("1")
     }
 
     // Read-only process attribution for the native acceptance resource sampler.

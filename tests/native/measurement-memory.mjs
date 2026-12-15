@@ -31,7 +31,7 @@ const rss = (phase, role) => phase.resources.samples.at(-1).processes.find((proc
 const page = (browser) =>
   browser.execute(() => ({
     domNodes: document.querySelectorAll('*').length,
-    retained: window.__SPHYRNA_HISTORY_METRICS__?.()
+    retained: window.__BYTEBITE_CODE_HISTORY_METRICS__?.()
   }))
 
 function outputReady(expectedLength, expectedTail, requireLayout = false) {
@@ -157,7 +157,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
   const openings = []
   await app.measure(async () => {
     const browser = app.browser
-    if (process.env.SPHYRNA_MEASURE_TRANSLUCENCY) appearance = await applyMeasuredAppearance(app)
+    if (process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY) appearance = await applyMeasuredAppearance(app)
     await composerReady(browser)
     await browser.$('textarea[aria-label="Message"]').setValue('Measured 5 MiB output')
     await browser.$('button[aria-label="Send"]').click()

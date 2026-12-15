@@ -45,7 +45,7 @@ or enforce that restriction on arbitrary values.
 ## Defined keys
 
 - `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
-  `AppearancePreferences` value in `sphyrna-contracts` (mode, color theme, sidebar,
+  `AppearancePreferences` value in `bytebite-code-contracts` (mode, color theme, sidebar,
   conversation and composer transparency, amount, window material, motion). A missing key
   or a field that does not decode uses its default (System, Neutral, all three off, Medium,
   Frosted, Full motion), so a value from another version never blocks startup. The UI saves it
@@ -70,7 +70,7 @@ or enforce that restriction on arbitrary values.
   removed. A failed or incomplete archived read removes nothing. No secrets.
 - `sessionView` ([GEN-25](https://linear.app/gencberke/issue/GEN-25), engine
   [GEN-116](https://linear.app/gencberke/issue/GEN-116)): the typed
-  `SessionViewPreferences` value in `sphyrna-contracts`. `reasoning` accepts
+  `SessionViewPreferences` value in `bytebite-code-contracts`. `reasoning` accepts
   `hidden`, `folded` or `open`. `toolCalls` and `commandOutput` accept `folded`
   or `open`. Each field defaults to `folded` when absent or invalid, including
   when the whole value is absent or is not an object. Unknown fields do not
@@ -242,7 +242,7 @@ with missing or older fields. Native interaction and owner
 acceptance remain separate evidence.
 
 
-The provider registry owns the reserved `sphyrna.providerProfiles` row.
+The provider registry owns the reserved `bytebite-code.providerProfiles` row.
 Public settings reads omit it. Save and Clear reject that key. The typed
 [provider registry](provider-registry.md) commands atomically change its
 profile metadata and command receipt. Credentials and CLI settings stay in

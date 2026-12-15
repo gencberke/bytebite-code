@@ -34,7 +34,7 @@ The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from
   checks its loose namespace and packed-refs file for symlink redirection.
 - A private temporary Git index and object directory create a tree and its
   objects. Capture publishes loose objects and a unique hidden
-  `refs/sphyrna/checkpoints/` loose ref pointing directly to that tree, using
+  `refs/bytebite-code/checkpoints/` loose ref pointing directly to that tree, using
   Git-compatible reference locking and no-replace publication. It does not
   change the user's branch, HEAD, index or workspace files. Git hooks, external
   diff commands, text conversion and replacement objects are disabled for

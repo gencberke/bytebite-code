@@ -8,7 +8,7 @@ export default mergeConfig(appConfig, {
   },
   plugins: [
     {
-      name: 'sphyrna:cosmos-loopback',
+      name: 'bytebite-code:cosmos-loopback',
       enforce: 'post',
       // Cosmos's Vite plugin supplies 0.0.0.0 inline. Limit its renderer too.
       config: () => ({ server: { host: '127.0.0.1' } })

@@ -138,7 +138,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'deny',
-            permissionDecisionReason: `Sphyrna guard: ${reason}`
+            permissionDecisionReason: `ByteBite Code guard: ${reason}`
           }
         })
       )

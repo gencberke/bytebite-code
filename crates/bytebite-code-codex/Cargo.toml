@@ -1,0 +1,36 @@
+[package]
+name = "bytebite-code-codex"
+version.workspace = true
+edition.workspace = true
+
+[features]
+acceptance = []
+# Measurement builds only (GEN-62): records when the Turn's app-server starts.
+measure = []
+
+[dependencies]
+bytebite-code-runtime = { path = "../bytebite-code-runtime" }
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+bytebite-code-provider = { path = "../bytebite-code-provider" }
+async-trait.workspace = true
+base64 = "0.22"
+serde_json.workspace = true
+shlex = "2"
+tokio.workspace = true
+
+[dev-dependencies]
+bytebite-code-agent-endpoint = { path = "../bytebite-code-agent-endpoint" }
+bytebite-code-antigravity = { path = "../bytebite-code-antigravity" }
+bytebite-code-claude = { path = "../bytebite-code-claude" }
+bytebite-code-opencode = { path = "../bytebite-code-opencode" }
+libc = "0.2"
+bytebite-code-provider-test-support = { path = "../bytebite-code-provider-test-support" }
+bytebite-code-engine = { path = "../bytebite-code-engine", features = ["diagnostics"] }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
+
+[[test]]
+name = "measurement"
+required-features = ["measure"]

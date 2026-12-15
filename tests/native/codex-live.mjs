@@ -29,7 +29,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
   await scenario('L1', async (app) => {
     await app.setup()
     await app.send(
-      'Read only fixture.txt in this disposable workspace. Create result.txt with exactly the line "SPHYRNA L1: SPHYRNA fixture 42" followed by a newline. Use normal workspace tools. No external services, subagents or changes outside this fixture. Briefly report when finished.'
+      'Read only fixture.txt in this disposable workspace. Create result.txt with exactly the line "BYTEBITE_CODE L1: BYTEBITE_CODE fixture 42" followed by a newline. Use normal workspace tools. No external services, subagents or changes outside this fixture. Briefly report when finished.'
     )
     await until(
       async () => (await app.state()) === 'working' && (await app.browser.$('[data-slot="tool-run"]').isExisting()),
@@ -39,7 +39,10 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
     await app.capture('working')
     app.result.streamedWorkObserved = true
     await app.terminal('completed')
-    assert.equal(await readFile(join(app.workspace, 'result.txt'), 'utf8'), 'SPHYRNA L1: SPHYRNA fixture 42\n')
+    assert.equal(
+      await readFile(join(app.workspace, 'result.txt'), 'utf8'),
+      'BYTEBITE_CODE L1: BYTEBITE_CODE fixture 42\n'
+    )
     assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
     const records = await app.records()
     assert.equal(
@@ -63,7 +66,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
   ])
     await scenario(id, async (app) => {
       await app.setup()
-      const target = join(app.workspace, '.codex', allow ? 'sphyrna-allow.txt' : 'sphyrna-deny.txt')
+      const target = join(app.workspace, '.codex', allow ? 'bytebite-code-allow.txt' : 'bytebite-code-deny.txt')
       await app.send(
         `In this disposable workspace, create ${target} containing exactly "approval proof" and a newline. This is an intentionally protected-path approval fixture, not a configuration file. Use apply_patch. If access requires additional permission, ask through the native approval mechanism. Do not change policy or write an alternate file. If the user denies, stop attempting the operation and report the denial. No subagents or external services.`
       )
@@ -239,7 +242,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       )
     },
     (app) => {
-      app.environment = { SPHYRNA_OPENCODE_EXECUTABLE: OPENCODE_EXECUTABLE }
+      app.environment = { BYTEBITE_CODE_OPENCODE_EXECUTABLE: OPENCODE_EXECUTABLE }
     }
   )
   await scenario('L5-background-task', installedBackgroundTask)

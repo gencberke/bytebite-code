@@ -337,7 +337,7 @@ export async function concurrentSessionControls(app) {
       rendererHoldMs: timing.deliveredAt - timing.heldAt
     }
     await until(
-      () => browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__().pendingReads === 0),
+      () => browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__().pendingReads === 0),
       'released and current history reads settle'
     )
     state = await ready(browser, bravo)

@@ -48,7 +48,7 @@ export async function readMeasureStage(root) {
   }
   if (identity.profile !== 'release')
     throw new Error(`The stage ${root} is a ${identity.profile} build; measurements need the release profile`)
-  if (!identity.features?.['sphyrna-desktop']?.includes('measure'))
+  if (!identity.features?.['bytebite-code-desktop']?.includes('measure'))
     throw new Error(`The stage ${root} lacks the host's measure feature; build it with --measure`)
   const binaries = identity.stage?.binaries ?? []
   if (!binaries.length) throw new Error(`The identity record of ${root} lists no staged executables`)
@@ -62,7 +62,7 @@ export async function readMeasureStage(root) {
     if (createHash('sha256').update(bytes).digest('hex') !== binary.sha256)
       throw new Error(`Staged executable ${binary.staged} differs from its identity record`)
   }
-  const host = binaries.find((binary) => binary.staged.endsWith('/sphyrna-desktop'))
-  if (!host) throw new Error(`The stage ${root} has no sphyrna-desktop host`)
+  const host = binaries.find((binary) => binary.staged.endsWith('/bytebite-code-desktop'))
+  if (!host) throw new Error(`The stage ${root} has no bytebite-code-desktop host`)
   return { identity, host: host.staged }
 }

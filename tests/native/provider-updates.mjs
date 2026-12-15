@@ -38,7 +38,7 @@ async function prepare(app, { initial = 'fail', claudeManual = true, both = fals
   )
   for (const [cask, versions] of Object.entries(packages)) {
     const codexCask = cask === 'codex'
-    const binary = codexCask ? app.scriptedExecutable : join(dirname(app.binary), 'sphyrna-scripted-claude')
+    const binary = codexCask ? app.scriptedExecutable : join(dirname(app.binary), 'bytebite-code-scripted-claude')
     for (const version of codexCask || both ? [versions.installed, versions.latest] : [versions.installed]) {
       const dir = join(prefix, 'Caskroom', cask, version)
       const release = codexCask ? `codex-cli ${version}` : `${version} (Claude Code)`
@@ -60,11 +60,11 @@ async function prepare(app, { initial = 'fail', claudeManual = true, both = fals
   if (claudeManual || both) {
     app.environment = {
       ...app.environment,
-      SPHYRNA_CLAUDE_EXECUTABLE: join(prefix, 'bin', 'claude'),
-      SPHYRNA_CLAUDE_CONTROL_DIR: join(app.output, 'claude-peer'),
-      SPHYRNA_CLAUDE_SCENARIO: 'resume'
+      BYTEBITE_CODE_CLAUDE_EXECUTABLE: join(prefix, 'bin', 'claude'),
+      BYTEBITE_CODE_CLAUDE_CONTROL_DIR: join(app.output, 'claude-peer'),
+      BYTEBITE_CODE_CLAUDE_SCENARIO: 'resume'
     }
-    await mkdir(app.environment.SPHYRNA_CLAUDE_CONTROL_DIR)
+    await mkdir(app.environment.BYTEBITE_CODE_CLAUDE_CONTROL_DIR)
     if (both) return
     const manualCask = join(prefix, 'Caskroom', 'claude-code')
     await chmod(manualCask, 0o555)
@@ -288,7 +288,7 @@ export async function providerUpdateOutdated(app, capture) {
   assert.equal(await exists(join(modes.get(app), 'swapped')), false)
   assert.ok(await brewCall(app, 'upgrade', 'codex'))
   await capture('provider-updates-outdated')
-  // Sphyrna runs this installer, so a still-outdated update can be tried again (GEN-146).
+  // ByteBite Code runs this installer, so a still-outdated update can be tried again (GEN-146).
   await popover(app).$('button=Try again').click()
   await until(
     async () =>

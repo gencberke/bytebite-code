@@ -44,7 +44,7 @@ Findings that change the plan:
   treated `/compact` as ordinary model input. agy 1.5.24 handles it as a
   command (verified live, above).
 - The adapter already shows a Codex compaction as a "Context compacted" notice
-  once it completes (verified, `crates/sphyrna-codex/src/lib.rs:1672`) and
+  once it completes (verified, `crates/bytebite-code-codex/src/lib.rs:1672`) and
   starts none itself.
 
 T3 Code's rule (constants verified in `IdleCompaction.ts`; the rest reported):

@@ -235,7 +235,7 @@ function checkCodexWire(wire, expectedModes, native) {
 
 export async function runWorkModesAcceptance({ service, binary, run, only, live }) {
   assert.equal(
-    process.env.SPHYRNA_ACCEPTANCE_BACKGROUND,
+    process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND,
     '1',
     'Work mode acceptance requires a hidden background window'
   )
@@ -301,19 +301,19 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         )
         if (live) {
           await app.send(
-            'Create exactly mode-result.txt with the exact contents "SPHYRNA mode test" followed by one newline. Use the normal file writing tool, no shell, no other files, services or subagents.'
+            'Create exactly mode-result.txt with the exact contents "BYTEBITE_CODE mode test" followed by one newline. Use the normal file writing tool, no shell, no other files, services or subagents.'
           )
           await noApprovalWhileSettling(app, 2)
-          assert.equal(await readFile(join(app.workspace, 'mode-result.txt'), 'utf8'), 'SPHYRNA mode test\n')
+          assert.equal(await readFile(join(app.workspace, 'mode-result.txt'), 'utf8'), 'BYTEBITE_CODE mode test\n')
           await chooseMode(app, 'Full access')
           const protectedPath = claude
             ? join(dirname(app.workspace), `${app.workspace.split('/').at(-1)}-outside.txt`)
             : join(app.workspace, '.codex', 'mode-protected.txt')
           await app.send(
-            `Create exactly ${protectedPath} with the exact contents "SPHYRNA full access" followed by one newline. Use the normal file writing tool, no shell, no other files, services or subagents.`
+            `Create exactly ${protectedPath} with the exact contents "BYTEBITE_CODE full access" followed by one newline. Use the normal file writing tool, no shell, no other files, services or subagents.`
           )
           await noApprovalWhileSettling(app, 3)
-          assert.equal(await readFile(protectedPath, 'utf8'), 'SPHYRNA full access\n')
+          assert.equal(await readFile(protectedPath, 'utf8'), 'BYTEBITE_CODE full access\n')
         } else {
           await app.send('Continue the same conversation in full access.')
           await waitTurn(app, 2)

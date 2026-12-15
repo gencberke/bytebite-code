@@ -20,7 +20,7 @@ automatically requires a full suite; do not weaken acceptance to reduce a run.
 | Appearance | `pnpm check:ui`; affected fixture/app states in light, dark and the color themes, and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
 | UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
 | Persistence, protocol, cancellation, concurrency or recovery | Real-store/process integration for affected invariants and failures, plus native flows for user-visible effects. |
-| Workspace Changes and Git reads | The `sphyrna-checkpoint` tests, the app-level Changes source test and the `workspace-changes` native case; commands are under [current Changes](testing-native.md#current-workspace-changes). |
+| Workspace Changes and Git reads | The `bytebite-code-checkpoint` tests, the app-level Changes source test and the `workspace-changes` native case; commands are under [current Changes](testing-native.md#current-workspace-changes). |
 | Broad shared infrastructure, migration, uncertain impact or release | Broader regression justified by dependencies; use the aggregate when a smaller selection cannot establish confidence. |
 
 Select relevant format, lint, compile, contract and type checks as quality gates;
@@ -96,13 +96,13 @@ acceptance open. Record it on the [existing issue](workflows/tracking.md).
 `pnpm test:engine` keeps the full engine/contracts/provider run and doc tests.
 It also covers the input-only queue crate and the checkpoint crate, whose real-Git
 tests guard what a workspace Changes read may execute. The measurement targets
-(`sphyrna-engine::measurement`, `sphyrna-engine::measurement_store`,
-`sphyrna-codex::measurement`) compile apart with the `measure` features, so every
+(`bytebite-code-engine::measurement`, `bytebite-code-engine::measurement_store`,
+`bytebite-code-codex::measurement`) compile apart with the `measure` features, so every
 other suite keeps the production feature set. Select a smaller executed scope with:
 
 ```sh
-pnpm test:engine --suite sphyrna-engine::queue_questions
-pnpm test:engine --suite sphyrna-engine::queue_questions --test fifo_captures_selection_and_runs_in_background_after_cleanup
+pnpm test:engine --suite bytebite-code-engine::queue_questions
+pnpm test:engine --suite bytebite-code-engine::queue_questions --test fifo_captures_selection_and_runs_in_background_after_cleanup
 pnpm test:engine --test fake_question_capability_is_only_advertised_by_question_scenarios
 ```
 
@@ -139,7 +139,7 @@ test: it kills a test process whose resident memory passes 1.5 GB, and a test
 file's process after 180 s, and prints that the code under test has a loop or
 leak. The V8 heap caps alone do not stop this (a runaway reached 2.2 GB of
 resident memory under a 1 GiB heap and outlived its 30 s test timeout).
-`SPHYRNA_TEST_RSS_LIMIT_MB` and `SPHYRNA_TEST_FILE_LIMIT_S` change the limits; 0
+`BYTEBITE_CODE_TEST_RSS_LIMIT_MB` and `BYTEBITE_CODE_TEST_FILE_LIMIT_S` change the limits; 0
 turns one off. Run a single component file with
 `pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, adding
 `--test-name-pattern=<name>` for one test, so the guard is loaded.
@@ -167,7 +167,7 @@ impact table, not an automatic claim that paths determine all risks.
 | Changed area | Selected checks and dependent behavior |
 | --- | --- |
 | Contracts or generated TS | `pnpm contracts:check`, affected Rust and app tests, desktop typecheck; affected wire/provider/native flow. Serialization and migration changes also use real-store migration/rollback checks. |
-| Engine queue/admission/lifecycle | `pnpm test:engine --suite sphyrna-engine::<affected target>`, including queue/Stop/answer/retry/rollback and registry dependencies where affected; native queue/recovery or the changed journey. |
+| Engine queue/admission/lifecycle | `pnpm test:engine --suite bytebite-code-engine::<affected target>`, including queue/Stop/answer/retry/rollback and registry dependencies where affected; native queue/recovery or the changed journey. |
 | Store/index/history projection | Selected engine history/migration/recovery tests plus affected native paging/restart/Retry; do not use compile alone. |
 | Adapter or runtime | Selected adapter/runtime suite, affected engine admission/registry/order tests and deterministic native provider flow. Installed-provider evidence only when required by compatibility risk, with the models [D-63](decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) allows or the owner's word for others. |
 | UI source/controller/history | Affected `node --test tests/app/<file>.test.mjs` (on the scripted connection or history reader where ordering matters), desktop typecheck, selected assembled native flow; visible changes also use UI parity and `pnpm check:ui`. |

@@ -60,8 +60,8 @@ function summarizeProcessPhase(samples, prefix, metrics) {
 
 /** Opening and closing the test window bracket device-wide counters on the same desktop. */
 export async function idleWindow({ service, binary, root, fixtures, index }) {
-  const openSeconds = positiveInt('SPHYRNA_MEASURE_IDLE_SECONDS', 40)
-  const bracketSeconds = positiveInt('SPHYRNA_MEASURE_BRACKET_SECONDS', 16)
+  const openSeconds = positiveInt('BYTEBITE_CODE_MEASURE_IDLE_SECONDS', 40)
+  const bracketSeconds = positiveInt('BYTEBITE_CODE_MEASURE_BRACKET_SECONDS', 16)
   const workspace = await fixtures.workspace()
   const counters = await macCounters(workspace)
   const app = new MeasuredApp({ service, binary, root, fixtures, id: `idle-window-${index}`, workspace })

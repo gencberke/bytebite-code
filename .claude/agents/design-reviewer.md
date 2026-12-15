@@ -1,6 +1,6 @@
 ---
 name: design-reviewer
-description: Independent read-only UI/UX and design-parity review of a connected Sphyrna surface against its approved fixture.
+description: Independent read-only UI/UX and design-parity review of a connected ByteBite Code surface against its approved fixture.
 model: inherit
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---

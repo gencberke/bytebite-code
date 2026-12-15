@@ -5,7 +5,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>ByteBite Code Acceptance</string>
 	<key>CFBundleExecutable</key>
-	<string>sphyrna-desktop</string>
+	<string>bytebite-code-desktop</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.bytebite.code.dev</string>
 	<key>CFBundleName</key>

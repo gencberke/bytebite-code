@@ -151,7 +151,7 @@ keeps it.
    only receives the Session workspace as its working folder. OpenCode
    included: `opencode acp` starts in the worktree and opens its
    conversation there, never in the Project's folder (GEN-302 slice 8,
-   `sphyrna-opencode::engine_sessions`).
+   `bytebite-code-opencode::engine_sessions`).
 
 ## Failure modes
 
@@ -213,9 +213,9 @@ Real disposable Git repositories in temporary folders; real store; scripted prov
 | WT5 | Restart | A ready binding survives relaunch and the follow-up runs in the worktree; a missing worktree shows unavailable and refuses work; a launch interrupted while provisioning behaves as Open questions 4 decides. |
 | WT6 | Delete | Without removal the folder and branch stay. With removal a dirty worktree is removed after the dialog counted its changes and untracked files; the branch stays. A worktree another Session uses offers no removal. A locked worktree is reported kept with Git's reason. The main checkout is never offered. |
 
-Evidence lives in `crates/sphyrna-checkpoint/tests/worktrees.rs` (Git
-operations), `crates/sphyrna-engine/tests/session_worktrees.rs` (WT1–WT6 on
-the engine), `crates/sphyrna-engine/tests/provider_updates.rs` (an update
+Evidence lives in `crates/bytebite-code-checkpoint/tests/worktrees.rs` (Git
+operations), `crates/bytebite-code-engine/tests/session_worktrees.rs` (WT1–WT6 on
+the engine), `crates/bytebite-code-engine/tests/provider_updates.rs` (an update
 and a profile change while Git runs), `apps/desktop/tests/session-worktrees.test.tsx` (menu and delete
 dialog on the real controller) and native PJ7 ([testing-native](../testing-native.md#projects-and-sessions-acceptance)).
 Live (2026-12-06, PJL7): Codex on gpt-6-luna and Claude Code on Haiku 5.5, both

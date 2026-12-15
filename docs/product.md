@@ -1,6 +1,6 @@
 # Product
 
-ByteBite Code (repository name Sphyrna) is a personal desktop app for directing coding agents, intended for its owner and at most a few friends. Each user runs their own local app with their own provider subscriptions.
+ByteBite Code is a desktop app for directing coding agents. Each user runs a local copy with their own provider accounts. The first public preview is intended for people willing to try it on their own projects and share feedback.
 
 It combines three references:
 
@@ -8,7 +8,7 @@ It combines three references:
 - **Frame from Capy.** The window's layout and its layering by tone: a darker chrome around one inset panel that holds the work ([D-53](decisions.md#d-53-capys-frame-and-a-tone-based-design-system), [Capy study](design/capy-appearance-study.md)).
 - **Primitives from Orca.** Controls, density and UX rules.
 
-The look is Sphyrna's own: monochrome, with the hammerhead as its mark. The [style guide](design/STYLEGUIDE.md) states its principles and rules. It is a new implementation informed by these references, not a fork of any. The engine is written in Rust; nothing is ported line by line.
+The look is ByteBite Code's own: monochrome, with the hammerhead as its mark. The [style guide](design/STYLEGUIDE.md) states its principles and rules. It is a new implementation informed by these references, not a fork of any. The engine is written in Rust; nothing is ported line by line.
 
 ## Principles
 
@@ -23,9 +23,9 @@ The look is Sphyrna's own: monochrome, with the hammerhead as its mark. The [sty
 Decided by the owner:
 
 - Running or controlling the app across machines: remote access, tunnels, pairing, a hosted web client, a mobile client.
-- Opening a user-operated terminal inside Sphyrna.
+- Opening a user-operated terminal inside ByteBite Code.
 - Automatically sending usage information or error reports outside the machine.
-- An in-app self-update mechanism for Sphyrna.
+- An in-app self-update mechanism for ByteBite Code.
 - An in-app iOS Simulator or Android Emulator panel.
 - Editing a sent message to rerun the session from that point.
 - Exporting a session to a file.

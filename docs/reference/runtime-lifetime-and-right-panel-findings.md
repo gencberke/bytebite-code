@@ -3,7 +3,7 @@
 Research of 2026-11-24 for the consolidation of one-session work before M2
 ([GEN-245](https://linear.app/gencberke/issue/GEN-245),
 [plan](../archive/pre-m2-chat-runtime-panel-2026-12-07.md)). These are observations, not
-Sphyrna behavior and not acceptance. Four read-only investigations by GPT-6.2
+ByteBite Code behavior and not acceptance. Four read-only investigations by GPT-6.2
 Sol subagents, led by Claude Fable 5.2.
 
 Raw evidence (driver scripts, 28 JSONL transcripts, the generated Codex schema)

@@ -1,4 +1,4 @@
-use sphyrna_contracts::{ConnectionEvent, EngineEvent, EngineUpdate};
+use bytebite_code_contracts::{ConnectionEvent, EngineEvent, EngineUpdate};
 use std::time::Duration;
 use tokio::{
     sync::broadcast::{Receiver, error::RecvError},
@@ -147,7 +147,7 @@ pub(crate) async fn forward(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sphyrna_contracts::{ContentField, HistoryTextRef, HistoryTextValue};
+    use bytebite_code_contracts::{ContentField, HistoryTextRef, HistoryTextValue};
     use tokio::sync::{broadcast, mpsc};
 
     fn append(sequence: u32, fragment: String) -> EngineEvent {

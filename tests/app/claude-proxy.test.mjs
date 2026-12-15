@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 test('Claude recorder forwards EOF and original account frame while redacting its trace', () => {
-  const root = mkdtempSync(join(tmpdir(), 'sphyrna-proxy-test-'))
+  const root = mkdtempSync(join(tmpdir(), 'bytebite-code-proxy-test-'))
   try {
     const target = join(root, 'target')
     writeFileSync(
@@ -20,7 +20,7 @@ test('Claude recorder forwards EOF and original account frame while redacting it
       input,
       encoding: 'utf8',
       timeout: 5000,
-      env: { ...process.env, SPHYRNA_CLAUDE_TARGET: target, SPHYRNA_CLAUDE_TRACE: trace }
+      env: { ...process.env, BYTEBITE_CODE_CLAUDE_TARGET: target, BYTEBITE_CODE_CLAUDE_TRACE: trace }
     })
     assert.equal(run.status, 0, String(run.error ?? run.stderr))
     const forwarded = JSON.parse(run.stdout)

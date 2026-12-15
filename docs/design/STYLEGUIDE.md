@@ -1,14 +1,14 @@
-# Sphyrna UI Style Guide
+# ByteBite Code UI Style Guide
 
 Rules for every UI change. Token values live in `apps/desktop/src/styles/main.css` (canonical); this file documents roles and rules, not values.
 
-Three references, each for one thing. T3 Code decides behavior ([D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior)). Orca gives the primitives, the density and the UX rules (`orca-reference/` holds its upstream documents), but not its screen structure: Orca is organized around worktrees and terminals, Sphyrna around projects, sessions and turns. The Capy desktop app gives the window's frame and its layering by tone ([Capy appearance study](capy-appearance-study.md), [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)): a darker chrome holds the sidebar and the window bar, and one inset panel with rounded corners holds the work. Monochrome and the hammerhead are Sphyrna's own. Where a surface is decided, [surfaces](surfaces.md) records the owner's choice; this guide says how every surface is built.
+Three references, each for one thing. T3 Code decides behavior ([D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior)). Orca gives the primitives, the density and the UX rules (`orca-reference/` holds its upstream documents), but not its screen structure: Orca is organized around worktrees and terminals, ByteBite Code around projects, sessions and turns. The Capy desktop app gives the window's frame and its layering by tone ([Capy appearance study](capy-appearance-study.md), [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)): a darker chrome holds the sidebar and the window bar, and one inset panel with rounded corners holds the work. Monochrome and the hammerhead are ByteBite Code's own. Where a surface is decided, [surfaces](surfaces.md) records the owner's choice; this guide says how every surface is built.
 
 ## Principles
 
 The system exists so that the next screen already looks like the rest without anyone choosing a value. Every rule below follows from one of these; when a rule seems not to fit, go back to them.
 
-1. **The work is the content; the app recedes.** Sphyrna frames a conversation and what an agent does. The chrome is darker and quieter than the panel that holds the work, and color only marks state.
+1. **The work is the content; the app recedes.** ByteBite Code frames a conversation and what an agent does. The chrome is darker and quieter than the panel that holds the work, and color only marks state.
 2. **Tone before line.** Layers separate by a step of tone (chrome, panel, raised, inset), so the eye reads depth without counting boxes. A line appears only where tone cannot do the job ([Surfaces](#surfaces)).
 3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
 4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.

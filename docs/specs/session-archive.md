@@ -138,7 +138,7 @@ A failed write leaves the previous membership visible and retryable. A failed qu
 
 ## Differences from the reference
 
-T3 distinguishes automatic settlement from an explicit archive. GEN-45 requires automatic archive. PR merge triggers, retention and deletion are deferred. T3 sweeps every minute; Sphyrna sweeps at the next due time and at least hourly.
+T3 distinguishes automatic settlement from an explicit archive. GEN-45 requires automatic archive. PR merge triggers, retention and deletion are deferred. T3 sweeps every minute; ByteBite Code sweeps at the next due time and at least hourly.
 
 Adopted from T3 Code (D-50): the 1-to-90-day range, skipping pinned Sessions
 and Sessions with a pending Request, active run, live background work or
@@ -146,7 +146,7 @@ queued Turn start, and the strict "longer than the period" comparison.
 
 ## Verification
 
-Engine tests in `crates/sphyrna-engine/src/session_archive_tests.rs` cover
+Engine tests in `crates/bytebite-code-engine/src/session_archive_tests.rs` cover
 durable, idempotent archive and restore across restart (archiving an
 archived Session keeps it selected for reading), the blocker refusals in their
 order (deletion last), including a live background task, an armed

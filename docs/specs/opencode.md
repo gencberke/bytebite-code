@@ -423,9 +423,9 @@ Tool text is bounded as for the other adapters.
 
 On the pattern of [Antigravity](antigravity.md#acceptance-scenarios).
 
-Scripted, through real owned processes against `sphyrna-scripted-opencode`
-(`pnpm test:engine --suite sphyrna-opencode::process` and
-`--suite sphyrna-opencode::engine_sessions`):
+Scripted, through real owned processes against `bytebite-code-scripted-opencode`
+(`pnpm test:engine --suite bytebite-code-opencode::process` and
+`--suite bytebite-code-opencode::engine_sessions`):
 
 - A first Turn launches `opencode acp` without `OPENCODE_CONFIG_CONTENT` and
   reads no configuration, opens a conversation, applies the model and mode
@@ -479,22 +479,22 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   (`stopping_a_turn_ends_the_background_child_it_carries_as_stopped`). A Stop
   after a reused runtime applied the next Turn's settings and before its
   prompt reaches the runtime, which closes, and no prompt is written
-  (`sphyrna-engine`,
+  (`bytebite-code-engine`,
   `a_stop_after_the_settings_reaches_the_runtime_before_any_prompt`). A write
   dropped part way reaches the agent whole before the next frame
-  (`sphyrna-acp::dropped_write`). The runtime forgets all but the 256
-  children that ended last, never a working one (`sphyrna-opencode`,
+  (`bytebite-code-acp::dropped_write`). The runtime forgets all but the 256
+  children that ended last, never a working one (`bytebite-code-opencode`,
   `only_the_latest_ended_children_are_remembered`).
 
 - Slash menu (slice 6): the list is read from a conversation opened with no
   prompt and no setting, then closed and deleted, also when no list arrives
   in time or the read is stopped; every entry is a command, Skills included
-  (`sphyrna-opencode::process`). Through the engine, a draft's menu lists the
+  (`bytebite-code-opencode::process`). Through the engine, a draft's menu lists the
   commands before any Session, and a Session's runtime replaces them with
   the list it reports during and after a Turn
   (`the_slash_menu_lists_opencodes_commands_and_follows_its_changes`).
 
-- Agent endpoint (slice 7, `sphyrna-opencode::agent_endpoint`): the server
+- Agent endpoint (slice 7, `bytebite-code-opencode::agent_endpoint`): the server
   arrives in `session/new` in the spec's shape with a `bbc_` credential, the
   conversation's call from `opencode acp` and a child's from a process below
   it are both answered as the Session, the ten requests for the app's tools
@@ -518,7 +518,7 @@ process and completes.
 
 A Session's model report reaches the engine, and the reported efforts are
 offered for the next Turn without a recheck; learned efforts survive a
-restart and are forgotten with their model (`sphyrna-engine::provider_checks`).
+restart and are forgotten with their model (`bytebite-code-engine::provider_checks`).
 The prompt result's usage is saved as the Turn's.
 
 Live, on `opencode/deepseek-v4.1-flash-free` at `low` with OpenCode 2.4.5,

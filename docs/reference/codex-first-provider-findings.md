@@ -1,7 +1,7 @@
 # First Codex provider findings
 
 Read on 2026-11-11 during coordination. These are preparation findings, not a
-claim that a real Codex Turn has run through Sphyrna. Decisions live in D-21 to
+claim that a real Codex Turn has run through ByteBite Code. Decisions live in D-21 to
 D-23; the original boundary is in the [archived first-Codex spec](../archive/specs/first-codex-turn.md), and current behavior lives in [Codex](../specs/codex.md).
 
 ## Primary sources and local evidence
@@ -14,13 +14,13 @@ D-23; the original boundary is in the [archived first-Codex spec](../archive/spe
   fetched on the same date (redirected to
   `https://learn.chatgpt.com/docs/agent-approvals-security`). Describes sandbox,
   on-request approval behavior, user/automatic reviewers and protected paths.
-- Local `/Users/gencberke/.local/bin/codex --version`: `codex-cli 0.167.0`.
+- Local `~/.local/bin/codex --version`: `codex-cli 0.167.0`.
   `codex app-server generate-json-schema --out <temporary-directory>` succeeded
   without model work and produced 322 schema files. This is a preparation
   baseline, not a supported-version range or a permanent machine-specific path.
 - T3 Code checkout matched `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`.
   Read `docs/orchestration-v2/feature-lifecycles.md` (Approvals, Stop) and
-  `docs/internals/providers.md` (Protocol traps), alongside Sphyrna's existing
+  `docs/internals/providers.md` (Protocol traps), alongside ByteBite Code's existing
   [t3code-inventory.md](t3code-inventory.md). No upstream source was copied or modified.
 
 ## Observed protocol seam
@@ -69,7 +69,7 @@ it must not present async questions as an approval callback or claim to preserve
 their answerability across restart.
 
 These are behavioral observations, not adoption of T3 Code's services or
-execution-node structure. Existing Sphyrna Request cards already expose a subject,
+execution-node structure. Existing ByteBite Code Request cards already expose a subject,
 reason, scope, details, options and submitting state; receipt views cover
 resolved/cancelled/expired. Engine and Codex response wiring still need implementation.
 
@@ -77,7 +77,7 @@ resolved/cancelled/expired. Engine and Codex response wiring still need implemen
 
 At preparation, GUI executable/environment resolution, status/auth checks, live
 schema/runtime compatibility, effective permission enforcement, genuine approval
-delivery and owned process-tree cleanup had not been demonstrated through Sphyrna. No real
+delivery and owned process-tree cleanup had not been demonstrated through ByteBite Code. No real
 provider call or account/configuration mutation was performed in preparation.
 The spec's L scenarios are the required evidence; static schema inspection is
 not a substitute.
@@ -113,7 +113,7 @@ lines, and it labels only provider-reported completed edits as Created/Edited.
 A terminal Turn with unfinished work shows an unconfirmed operation outcome;
 command failure can remain an Item outcome while the provider recovers its Turn.
 
-The implemented seam is in [README.md](../../crates/sphyrna-codex/README.md): passive setup,
+The implemented seam is in [README.md](../../crates/bytebite-code-codex/README.md): passive setup,
 fixed policy verification, framing/control bounds, native-id correlation and
 owned process cleanup. Explicit retry repeats PATH/common macOS install-location
 discovery; work uses the successful inspection's resolved executable. The macOS

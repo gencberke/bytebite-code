@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
 import { refusal } from '../../scripts/agent-guard.mjs'
 
-const root = '/work/sphyrna-v2'
+const root = '/work/bytebite-code'
 const worktree = '/work/trees/gen-1'
 const check = (toolName, toolInput, cwd = root) =>
   refusal({ toolName, toolInput, cwd, repositoryRoot: root, isSharedCheckout: (directory) => directory === root })
@@ -72,7 +72,7 @@ test('Git follows literal shell directories and per-call options', () => {
   assert.match(bash(`cd "${root}" && git switch main`, worktree) ?? '', /shared checkout/)
   assert.equal(bash(`cd '${worktree} with spaces' && git stash`), null)
   assert.match(
-    bash(`cd "${worktree}"\ngit -c color.ui=false -C ../.. -C sphyrna-v2 reset --hard`) ?? '',
+    bash(`cd "${worktree}"\ngit -c color.ui=false -C ../.. -C bytebite-code reset --hard`) ?? '',
     /shared checkout/
   )
   assert.match(bash('git checkout main --') ?? '', /shared checkout/)

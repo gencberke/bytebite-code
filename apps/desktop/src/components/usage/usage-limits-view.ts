@@ -37,7 +37,7 @@ export type ProviderUsageView = {
   unavailable?: string
 }
 
-/** The plan limits of the providers Sphyrna runs (GEN-113, from the engine's usage limits). */
+/** The plan limits of the providers ByteBite Code runs (GEN-113, from the engine's usage limits). */
 export type UsageView = {
   providers: ProviderUsageView[]
   /** "Updated 2 min ago", or "Updating" while a read runs. */

@@ -152,7 +152,7 @@ test('Try again with two failed instances of one provider sends one request per 
   }
 })
 
-test('Try again runs a still-outdated update whose installer Sphyrna runs, not a manual one', async () => {
+test('Try again runs a still-outdated update whose installer ByteBite Code runs, not a manual one', async () => {
   const { engine, requests, close } = await open([
     update('codex-a', 'outdated', { fallbackCommand: 'brew upgrade --cask codex' }),
     update('claude', 'outdated', { manualCommand: 'npm install -g @anthropic-ai/claude-code' })

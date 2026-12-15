@@ -9,7 +9,7 @@ Two external repositories inform this project. They are read-only inputs, checke
 
 Both are MIT licensed. Anything copied or adapted is recorded in `/THIRD_PARTY_NOTICES.md`.
 
-Observations from the installed Capy Mac app and the resulting Sphyrna fixture
+Observations from the installed Capy Mac app and the resulting ByteBite Code fixture
 are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 
 ## Rules
@@ -22,13 +22,13 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 ## Files here
 
 - [t3code-inventory.md](t3code-inventory.md): every T3 Code capability with a keep / cut / later decision by the owner. Written in roadmap step 1; the decision column is filled in step 2.
-- [orca-screens.md](orca-screens.md): which Orca layout and component patterns carry which Sphyrna concept.
+- [orca-screens.md](orca-screens.md): which Orca layout and component patterns carry which ByteBite Code concept.
 - [orca-composer-findings.md](orca-composer-findings.md), [orca-timeline-findings.md](orca-timeline-findings.md): Orca detail behind the composer and timeline sections of [orca-screens.md](orca-screens.md).
 - [codex-first-provider-findings.md](codex-first-provider-findings.md): versioned CLI/schema, official-protocol preparation and native implementation observations for the first Codex slice, with the pinned T3 Code approval behavior.
 - [t3code-history-paging-findings.md](t3code-history-paging-findings.md): bounded reads, control-state separation and reference limits informing the proposed paged-history package.
 - `<reference>-<topic>-findings.md`: further findings, written as [reference-port.md](../workflows/reference-port.md) describes.
 
-- [Codex controls findings](codex-controls-findings.md): versioned question and steer protocol evidence and a bounded installed-CLI observation; not Sphyrna acceptance.
+- [Codex controls findings](codex-controls-findings.md): versioned question and steer protocol evidence and a bounded installed-CLI observation; not ByteBite Code acceptance.
 - [Codex continuation findings](codex-continuation-findings.md): protocol and application acceptance boundaries.
 - [Antigravity protocol findings](antigravity-protocol-findings.md): `agy` 1.5.20 interfaces and live ACP probes (approval, Stop, resume) behind the [Antigravity spec](../specs/antigravity.md); not acceptance.
 - [OpenCode protocol findings](opencode-protocol-findings.md): OpenCode 2.4.2 interfaces, processes and live ACP probes (permission rules, approval, question, Stop, load) behind the [OpenCode spec](../specs/opencode.md); not acceptance.
@@ -42,7 +42,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 - [Runtime lifetime, background work and right panel findings](runtime-lifetime-and-right-panel-findings.md): installed Codex and Claude behavior for a runtime that outlives its Turn, how T3 Code does the same, an audit of the client history layer, and file tree and viewer candidates; observations, not acceptance.
 
 The inventory is the deliberate exception to external-reference-only content:
-it owns the owner's Keep/Later/Cut scope decisions. Current Sphyrna visual rules
+it owns the owner's Keep/Later/Cut scope decisions. Current ByteBite Code visual rules
 live in [surface designs](../design/surfaces.md); original owner-answer provenance
 is archived. The [upstream style index](../design/orca-reference/README.md) gives
 working local links without modifying the copied upstream documents.

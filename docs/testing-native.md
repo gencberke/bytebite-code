@@ -26,7 +26,7 @@ The external provider may be the scripted fake child process. Its scenarios cont
 
 Test setup can choose a scenario and a temporary workspace. Read-only backend diagnostics may support an assertion, but cannot substitute for the required visible outcome. No API credentials, paid model calls or edits to the user's projects are needed for scripted acceptance.
 
-The remaining walking-skeleton cases, A2 (gated Stop) and A5 (renderer reload), run on the test-support fake provider (`SPHYRNA_TEST_DRIVER=fake`), not a product adapter. They are **test-adapter evidence**: the runner labels the `skeleton` suite `evidence: "test-adapter"` in `results.json` and prints it apart from the real-adapter suites. The former A1, A3, A4 and A6 are retired; their points are covered through the production Codex adapter by `C1-stream`, `C5-reported`, `C5-silent-exit` and `C6-menu`, and `--case A1`, `A3`, `A4` or `A6` exits 2 naming those replacements.
+The remaining walking-skeleton cases, A2 (gated Stop) and A5 (renderer reload), run on the test-support fake provider (`BYTEBITE_CODE_TEST_DRIVER=fake`), not a product adapter. They are **test-adapter evidence**: the runner labels the `skeleton` suite `evidence: "test-adapter"` in `results.json` and prints it apart from the real-adapter suites. The former A1, A3, A4 and A6 are retired; their points are covered through the production Codex adapter by `C1-stream`, `C5-reported`, `C5-silent-exit` and `C6-menu`, and `--case A1`, `A3`, `A4` or `A6` exits 2 naming those replacements.
 
 ## First real-provider gate
 
@@ -123,7 +123,7 @@ Use `pnpm test:native --built --ui-parity --case provider-checks-installed`
 only for an explicitly authorized installed check. This opens a disposable
 store with release lookups off, reads the installed Codex and Claude readiness
 in Providers, and checks each one in a disposable workspace. It sends no
-model prompt. `SPHYRNA_INSTALLED_CODEX` and `SPHYRNA_INSTALLED_CLAUDE` can
+model prompt. `BYTEBITE_CODE_INSTALLED_CODEX` and `BYTEBITE_CODE_INSTALLED_CLAUDE` can
 select absolute executable paths. Installed account responses are not traced.
 
 `pnpm test:native --built --ui-parity --case provider-profiles` adds a named
@@ -257,7 +257,7 @@ Quit and offline cases can run individually as `provider-update-outdated`,
 `provider-update-quit` or `provider-update-offline`. The Quit case sends macOS
 Command-Q to the acceptance host PID and observes the application's menu
 callback before releasing the blocked installer. `--codex --case C6-menu` presses
-Quit Sphyrna through the native application menu during a running Codex Turn. The focused Quit cases need a
+Quit ByteBite Code through the native application menu during a running Codex Turn. The focused Quit cases need a
 visible macOS test session and permission for native keyboard or Accessibility
 input respectively. Routine teardown uses an acceptance-only shutdown command.
 
@@ -507,7 +507,7 @@ bounded at 7s in the test-adapter skeleton suite and 10s for the Codex suites' o
 before emergency service teardown/PID cleanup, and leaked children fail the run.
 Presentation inspection waits for finite animations and paint frames, not sleeps.
 The fake protocol, frame bounds and watchdog defaults are documented in
-[README.md](../crates/sphyrna-provider-test-support/README.md).
+[README.md](../crates/bytebite-code-provider-test-support/README.md).
 
 The engine tests add controls not available in the UI: duplicate first-message
 and Stop delivery; updates buffered across the snapshot/subscription handoff;
@@ -552,7 +552,7 @@ menu inputs.
 
 `tests/native/durable-history.mjs` uses the same actual Tauri host, UI commands,
 SQLite store and external scripted Codex peer as the existing runner. Every
-scenario has an isolated `SPHYRNA_DATA_DIR` inside its disposable stage; that
+scenario has an isolated `BYTEBITE_CODE_DATA_DIR` inside its disposable stage; that
 selector exists only in acceptance builds. The normal host resolves its own
 application-local directory. C6 and C6-menu retain runtime-cleanup assertions and
 expect restored interrupted history rather than an empty relaunch.
@@ -627,14 +627,14 @@ affected visual parity, and keep unavailable required evidence explicitly open.
 
 ## References checked
 
-- T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/orchestration-v2/testing-strategy.md`: real orchestration with substitutions at external boundaries, and a few high-value integration scenarios. The local checkout matched the pin on 2026-11-11. Sphyrna does not adopt its Effect services or replay framework; real-provider transcript replay remains Later (P17).
+- T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/orchestration-v2/testing-strategy.md`: real orchestration with substitutions at external boundaries, and a few high-value integration scenarios. The local checkout matched the pin on 2026-11-11. ByteBite Code does not adopt its Effect services or replay framework; real-provider transcript replay remains Later (P17).
 - [Tauri testing](https://v2.tauri.app/develop/tests/) and [WebDriver](https://v2.tauri.app/develop/tests/webdriver/), read 2026-11-11: the documented embedded WebdriverIO route includes macOS; direct `tauri-driver` usage has different platform limits.
 - [WebdriverIO Tauri setup](https://webdriver.io/docs/desktop-testing/tauri) and [plugins](https://webdriver.io/docs/desktop-testing/tauri/plugin-setup): implementation references. Their actual compatibility must be established by the native smoke test.
 
 ## Codex ordering evidence
 
 The four Codex integration scenarios in
-`../crates/sphyrna-codex/tests/approval_lifecycle.rs` use the real engine and
+`../crates/bytebite-code-codex/tests/approval_lifecycle.rs` use the real engine and
 production adapter with an external peer. They force the following orderings
 that ordinary UI actions cannot reliably schedule:
 
@@ -699,7 +699,7 @@ feature (with acceptance) and lists it in `identity.json`. It is for GEN-62
 measurements only, never for ordinary use or evidence of behavior: it builds
 into `target/measure` and is used from its staged copy, so
 `pnpm test:native --built` never reuses it, and it needs `--stage`. With
-`SPHYRNA_MEASURE_DIR` set, the host appends epoch-stamped JSON lines to
+`BYTEBITE_CODE_MEASURE_DIR` set, the host appends epoch-stamped JSON lines to
 `events.jsonl` there (command received and durably accepted, version probe,
 provider start, Codex app-server spawn, first output, provider confirmation of
 Stop and answers, store open with or without a schema migration, engine
@@ -708,11 +708,11 @@ call site and overall, and history commit durations. The acceptance WebView
 reads and resets the same aggregates with
 `window.__TAURI_INTERNALS__.invoke('measure_take')`. Without the feature the
 engine lock is the plain mutex and nothing is recorded.
-`cargo run -p sphyrna-engine --features measure --bin sphyrna-measure-store --
+`cargo run -p bytebite-code-engine --features measure --bin bytebite-code-measure-store --
 --out <new folder> --workspace <folder>` writes a disposable store of a chosen
 size (`--sessions`, `--turns`, `--items`, `--text-bytes`, `--seed`) through the
 engine's commit path, with completed Codex Sessions on the `default` instance,
-and prints a JSON summary; launch the host with `SPHYRNA_DATA_DIR` set to that
+and prints a JSON summary; launch the host with `BYTEBITE_CODE_DATA_DIR` set to that
 folder. It refuses an existing store.
 
 ### Measurement runs
@@ -727,11 +727,11 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | Workload | Measures |
 | --- | --- |
 | `startup` | Launch to a usable window on the base, 10x-history and 10x-Session stores, and apart a start that migrates `settled-v6.sql`. The host's start, store open and engine ready come from its events. WebDriver attaches about 1.5 s after launch, usually after the window is ready. Usable is therefore the later of the first contentful paint and `renderer.connected`, a measure-build host event when `connect` returns the engine snapshot. The budget verdict uses that figure for both large stores, and the WebDriver look is recorded as an upper bound. |
-| `send` | Three sends in new Sessions. Click to durable acceptance is Sphyrna's share, split into dispatch, version probe and commit. Provider process start and first output are reported apart. |
+| `send` | Three sends in new Sessions. Click to durable acceptance is ByteBite Code's share, split into dispatch, version probe and commit. Provider process start and first output are reported apart. |
 | `navigation` | Alternating two Sessions, then visiting all 20 of the base store: click to loaded history, reads, retained cache and RSS. RSS is then watched for 60 s for its return within 10% of the start. |
 | `navigation-long` | The same navigation on the 10x-history store, 100 Turns per Session, so switching is judged on a realistic history rather than the tiny base store. |
 | `idle-window` | Samples the device every two seconds with the test window closed for 16 seconds, open on the untouched composer for 40 seconds after settling, then closed for 16 seconds. No renderer polling during the phases. GPU and battery include other apps. The open samples also contain host and WebContent counters. |
-| `short-reply` | Replays a tool-free UTF-8 Markdown answer at a fixed cadence. Records CPU time of the exact host and WebContent processes, renderer RSS, idle and settled samples, frame times and the input digest. Verifies the final Copy value and stored answer byte for byte. Set `SPHYRNA_MEASURE_REPLY` to the same local UTF-8 fixture (up to 64 KiB) for a paired comparison. The separate macOS sampler reads physical footprint, process energy where available, system thermal state and device-wide GPU utilization and battery discharge. |
+| `short-reply` | Replays a tool-free UTF-8 Markdown answer at a fixed cadence. Records CPU time of the exact host and WebContent processes, renderer RSS, idle and settled samples, frame times and the input digest. Verifies the final Copy value and stored answer byte for byte. Set `BYTEBITE_CODE_MEASURE_REPLY` to the same local UTF-8 fixture (up to 64 KiB) for a paired comparison. The separate macOS sampler reads physical footprint, process energy where available, system thermal state and device-wide GPU utilization and battery discharge. |
 | `covered-reply` | The short reply replayed under Settings. Settlement waits through four dismissal frames so the return gap can be measured separately. The first uncovered frame must already contain the settled reply’s rendered text. Reports click-to-first-frame and the longest interval across dismissal alongside whole-stream timing. |
 | `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas through the completed reply's final paragraph, its Copy control, and two subsequent frames. The working reply’s rendered character count is sampled every 250 ms so a stream that only appears at completion is visible in the record. Items in history, resident entries and drawn rows are counted apart. |
 | `scroll-back` | Opens the 2,000-item Session at its end and scrolls 600 px per frame to its first Turn, then back to the end. Each leg ends once its edge holds for 1.5 s with nothing older loading, or after 90 s, recorded as not reached. Reports each leg's time and older-page reads, frame times, drawn rows, resident history and WebContent memory. |
@@ -742,20 +742,20 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
 
 `idle-window`, `short-reply`, `covered-reply`, `stream-shape`, `navigation`, `navigation-long`, `scroll-back`, `side-panel-markdown`, `large-diff`, `memory` and selected UI parity scenarios use the fresh store’s transparency unless
-`SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `medium` (40%), `high` (60%) or `max` (80%). Then the
+`BYTEBITE_CODE_MEASURE_TRANSLUCENCY` is `off`, `medium` (40%), `high` (60%) or `max` (80%). Then the
 window chooses it in the real Settings page before sampling. The run asserts the
 page root, the shell and the native window opacity and records the result as
 `raw.appearance`; `run.json` lists the variables under `conditions`. Four
-diagnostic switches split the transparency cost. `SPHYRNA_MEASURE_BACKDROP=none`
+diagnostic switches split the transparency cost. `BYTEBITE_CODE_MEASURE_BACKDROP=none`
 adds a page style that removes every CSS `backdrop-filter`.
-`SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the measurement host keep the window
-transparent without the native material. `SPHYRNA_MEASURE_WINDOW_SHADOW=none`
+`BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL=none` makes the measurement host keep the window
+transparent without the native material. `BYTEBITE_CODE_MEASURE_WINDOW_SHADOW=none`
 makes the measurement host turn off the window's shadow; the run asserts it
 through the host's `window-shadow` marker and records `observed.windowShadow`.
-`SPHYRNA_MEASURE_WINDOW_BACKGROUND=clear` makes the host back a transparent
+`BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND=clear` makes the host back a transparent
 window with clear instead of the product's 1% fill of its background color,
 which reproduces the resting redraw cost that fill removes (GEN-228).
-`SPHYRNA_MEASURE_WINDOW_OPAQUE=true` makes the host mark the window opaque while
+`BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE=true` makes the host mark the window opaque while
 it keeps its material, which separates the window's opacity flag from what it
 draws; the run expects an opaque window marker. The four host switches exist only
 in the `measure` feature. None of these switches is a product state.
@@ -763,7 +763,7 @@ in the `measure` feature. None of these switches is a product state.
 The 5 MiB output workload also samples each fully open disclosure before closing it, so short open intervals appear in its memory measurements.
 
 For a single UI parity case, add
-`SPHYRNA_MEASURE_SURFACE_RESOURCES=1` to sample CPU, physical memory, device
+`BYTEBITE_CODE_MEASURE_SURFACE_RESOURCES=1` to sample CPU, physical memory, device
 GPU and energy during the interaction. The case's `results.json` contains the
 timestamped counters. The interval includes UI captures and fixture visits in the first window. A deliberate restart ends that sample before the host quits. The case then continues verifying the restored window.
 
@@ -775,12 +775,12 @@ M2 test machine) have limited resolution. GPU utilization also covers the device
 Host and WebContent CPU, physical memory and available process energy counters are measured by their exact process IDs.
 An unavailable reading is omitted. [SMC key reference](https://asahilinux.org/docs/hw/soc/smc/)
 
-`SPHYRNA_MEASURE_MODE` is `light` or `dark`: the window chooses that Theme in
+`BYTEBITE_CODE_MEASURE_MODE` is `light` or `dark`: the window chooses that Theme in
 the same Settings page, and the run asserts the page root's dark class, so a
 run can compare a transparency in both modes.
 
 Two more diagnostic switches change the window after the transparency.
-`SPHYRNA_MEASURE_PAGE` adds a page style: `blank` hides every element over a
+`BYTEBITE_CODE_MEASURE_PAGE` adds a page style: `blank` hides every element over a
 transparent root, `still` stops CSS animations, transitions and the caret and
 blurs the focused element, `flat` removes `will-change` and transforms,
 `opaque` paints the page root opaque, `content-opaque` paints only the
@@ -792,7 +792,7 @@ sets the root's `data-motion` to `reduced` as Settings' Motion would,
 and `nospin-still` stops the spinners, transitions and the caret but keeps the
 breathing text; the
 `short-reply` record keeps the root's `data-motion` after the stream as
-`raw.motion`. In `short-reply`, `SPHYRNA_MEASURE_FRAMES=none` skips the
+`raw.motion`. In `short-reply`, `BYTEBITE_CODE_MEASURE_FRAMES=none` skips the
 requestAnimationFrame frame recorder, so the stream runs without its rendering
 update on every frame; the run then reports no longest frame. In `covered-reply`
 the same switch keeps the stream passive and records frames only around
@@ -803,7 +803,7 @@ on the same build. It opens Settings after the whole answer is visible,
 keeps the Turn working, and checks that the text before opening, on the
 first uncovered frame and after completion matches. Compare only dismissal
 metrics between these two workloads. Streaming and wait durations differ.
-`SPHYRNA_MEASURE_WINDOW_SIZE=<width>x<height>[@<x>,<y>]` resizes or moves the
+`BYTEBITE_CODE_MEASURE_WINDOW_SIZE=<width>x<height>[@<x>,<y>]` resizes or moves the
 window through WebDriver. Every run also records `observed.windowRect` and
 `observed.rest`: animation frames, timer callbacks, DOM mutations and running
 animations during two seconds at rest, counted before sampling starts.
@@ -975,7 +975,7 @@ Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
 dump from the accepted native N2 run for subsequent messages and Codex resume, with provenance and hashes.
 
 Project creation needs the real macOS folder chooser, beyond the embedded
-WebDriver's DOM input. `SPHYRNA_MANUAL_PICKER=1 pnpm check` (or the focused native
+WebDriver's DOM input. `BYTEBITE_CODE_MANUAL_PICKER=1 pnpm check` (or the focused native
 command) opts into an actual-input handoff: same-byte executables are linked into
 a temporary copy of the existing acceptance app identity. No signing or OS
 permission change occurs. `artifacts/native/picker-request.json` identifies each
@@ -996,7 +996,7 @@ the actual visible controls.
 
 Group 2's initial Computer Use attempt failed with ScreenCaptureKit -3811. The
 2026-11-13 follow-up successfully performed all actual folder selections, and
-`SPHYRNA_MANUAL_PICKER=1 pnpm check` passed all 49 native variants. Evidence and
+`BYTEBITE_CODE_MANUAL_PICKER=1 pnpm check` passed all 49 native variants. Evidence and
 the historical unverified runs remain in [projects-and-sessions-brief.md](archive/projects-and-sessions-brief.md).
 Default runs without actual picker input still honestly report the applicable
 cases unverified; previous successful evidence is not substituted into a run.
@@ -1018,14 +1018,14 @@ pairs for the drop overlay, image preview and queued attachment. It does not
 touch the system clipboard or exercise Finder or the native picker.
 
 For native pick, drop, and paste, use the foreground
-`SPHYRNA_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-input`
+`BYTEBITE_CODE_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-input`
 handoff. The picker request file lists the action and the exact scratch file
 under `file`. Handle requests in order.
 
 1. `pick-attachment`: In the macOS chooser, press Command-Shift-G, enter the
    requested image path, and choose Open.
 2. `drop-attachment`: Reveal the requested text file in Finder and drag it
-   onto the composer in the staged Sphyrna window.
+   onto the composer in the staged ByteBite Code window.
 3. `paste-attachment`: Use only the text in the requested scratch file. Paste
    it into the acceptance composer with a native app paste that restores the
    previous clipboard, or open the scratch file as text, select all, copy,
@@ -1040,7 +1040,7 @@ prepared previews and exact provider payload, removes the three scratch
 sources after sending, and reopens their saved previews. A run without the
 foreground handoff exits 3 as unverified.
 
-Use `SPHYRNA_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-paste`
+Use `BYTEBITE_CODE_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-paste`
 to repeat only the paste handoff, sending, and saved preview after deletion of
 the scratch source. Use `--case attachments-native-pick` with the same
 foreground handoff to choose the image, send it and reopen it from saved
@@ -1117,7 +1117,7 @@ the scope of the approved baseline.
 Adjacent `--codex --case C2-file` protects the shared Pierre provider-card path.
 Use `--built` only when the recorded binary matches the current product source.
 
-Focused boundary checks are `node scripts/rust-command.mjs test -p sphyrna-checkpoint --test working_changes`, `--lib git_read::tests` on that crate,
+Focused boundary checks are `node scripts/rust-command.mjs test -p bytebite-code-checkpoint --test working_changes`, `--lib git_read::tests` on that crate,
 and `node --test tests/app/workspace-changes-source.test.mjs`. These cover
 repository/path scope, limits/process cleanup, non-UTF-8/filter/symlink behavior
 and stale delayed reads that native input cannot deterministically schedule.
@@ -1398,7 +1398,7 @@ it does not script replies, change policy or record the auth-status response.
 The runner retains screenshots, wire evidence, isolated store and exact build hash
 under `artifacts/native/`. Deterministic and installed evidence remain distinct.
 
-Set `SPHYRNA_ACCEPTANCE_BACKGROUND=1` to keep acceptance windows hidden and avoid
+Set `BYTEBITE_CODE_ACCEPTANCE_BACKGROUND=1` to keep acceptance windows hidden and avoid
 activating over the owner's work. This switch exists only in acceptance builds.
 WebKit, IPC and engine remain real; screenshots settle finite animations in
 hidden windows. Such captures do not verify physical focus, native window
@@ -1539,7 +1539,7 @@ Each case writes its fixture pairs in light and dark.
 
 ## Provider work modes
 
-`SPHYRNA_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`
+`BYTEBITE_CODE_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`
 and `--case WM-Claude` exercise the real controls with scripted external peers.
 They verify effective modes, that no Plan control shows (D-60), a Session saved
 in Plan (seeded through the engine command) surviving restart and leaving Plan
@@ -1554,7 +1554,7 @@ access write. `--live --case WML-Claude-restrictions` checks bypass refusal,
 a path deny rule and a PreToolUse hook in separate disposable workspaces.
 
 Run these jobs serially; use `CARGO_BUILD_JOBS=2` for the build. The working
-folder and Sphyrna store are disposable, but the installed provider keeps its
+folder and ByteBite Code store are disposable, but the installed provider keeps its
 normal user environment and conversation history. Native Codex test conversations
 can therefore appear in the desktop sidebar even when acceptance windows are
 hidden. These tests neither hide nor delete those provider histories.

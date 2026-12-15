@@ -88,17 +88,17 @@ export function m2Comparison(captures) {
 
 /** Three Project folders outside the owner's folders: two Projects and the projectless workspace. */
 export async function prepareM2Parity(app) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-m2-parity-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-m2-parity-')))
   app.m2Folders = {}
-  for (const name of ['sphyrna', 'ledger-api', 'scratch']) {
+  for (const name of ['bytebite-code', 'ledger-api', 'scratch']) {
     const folder = join(root, name)
     await mkdir(join(folder, '.codex'), { recursive: true })
-    await writeFile(join(folder, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    await writeFile(join(folder, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
     // The paged-history peer reads its approval subject from the Session's workspace.
     await writeFile(join(folder, 'paging-approval-command.txt'), 'deploy staging with the rotated certificates')
     app.m2Folders[name] = folder
   }
-  // ledger-api is a linked worktree on a feature branch, so its Activity cards name it; sphyrna
+  // ledger-api is a linked worktree on a feature branch, so its Activity cards name it; bytebite-code
   // stays outside Git and shows nothing. A plain checkout's branch is left to the composer.
   const git = (cwd, ...args) =>
     execFileSync(
@@ -247,7 +247,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     await app.newSession()
     const picker = browser().$('[data-slot="headline-project"]')
     const text = await picker.getText()
-    if (text.includes('sphyrna') || text.includes('ledger-api')) {
+    if (text.includes('bytebite-code') || text.includes('ledger-api')) {
       await picker.click()
       const option = await until(async () => {
         for (const row of await browser().$$('[role="option"]'))
@@ -421,7 +421,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await app.send('Check why the nightly build failed')
   await app.terminal('failed', { expand: false })
   ids.failed = (await app.identity()).session
-  for (const name of ['sphyrna', 'ledger-api']) await app.seedProject(app.m2Folders[name])
+  for (const name of ['bytebite-code', 'ledger-api']) await app.seedProject(app.m2Folders[name])
 
   // Launch 2, paged-history: settled Sessions with the gate open, then a pending approval and a working Turn.
   await relaunch('paged-history')
@@ -429,9 +429,9 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await draftInFolder()
   await app.setup()
   ids.projectless = await settle('Scratch notes on the release checklist')
-  await draftIn('sphyrna')
+  await draftIn('bytebite-code')
   ids.read = await settle('Engine IPC sketch')
-  await draftIn('sphyrna')
+  await draftIn('bytebite-code')
   ids.open = await settle('Pick a chart library')
   await draftIn('ledger-api')
   ids.pinned = await settle('Add idempotency keys to payments')
@@ -445,7 +445,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await app.approval()
   ids.approval = (await app.identity()).session
   await rm(join(app.control, 'paging-approval'))
-  await draftIn('sphyrna')
+  await draftIn('bytebite-code')
   await app.send('Design reference HTML')
   await until(async () => (await app.state()) === 'working', 'a working Turn held by the peer')
   ids.working = (await app.identity()).session

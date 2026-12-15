@@ -6,8 +6,8 @@ import subprocess
 import sys
 import threading
 
-target = os.environ['SPHYRNA_ANTIGRAVITY_TARGET']
-trace = os.environ['SPHYRNA_ANTIGRAVITY_TRACE']
+target = os.environ['BYTEBITE_CODE_ANTIGRAVITY_TARGET']
+trace = os.environ['BYTEBITE_CODE_ANTIGRAVITY_TRACE']
 
 # Only the protocol server is recorded; `--version` and `models` run untouched.
 if sys.argv[1:2] != ['acp']:

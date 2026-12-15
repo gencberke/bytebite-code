@@ -116,7 +116,7 @@ mkdirSync(draftDir, { recursive: true })
 writeFileSync(
   `${draftDir}hammerhead-foreground.svg`,
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">
-  <!-- Sphyrna icon foreground (draft): the Solid hammerhead, eyes cut out. White, for Icon Composer. -->
+  <!-- ByteBite Code icon foreground (draft): the Solid hammerhead, eyes cut out. White, for Icon Composer. -->
   <g fill="#ffffff">
 ${layers.parts.map((d) => `    <path d="${d}"/>`).join('\n')}
     <path fill-rule="evenodd" d="${layers.head}"/>
@@ -127,7 +127,7 @@ ${layers.parts.map((d) => `    <path d="${d}"/>`).join('\n')}
 writeFileSync(
   `${draftDir}hammerhead-background.svg`,
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}">
-  <!-- Sphyrna icon background (draft): near-black with a soft light from the top left. -->
+  <!-- ByteBite Code icon background (draft): near-black with a soft light from the top left. -->
   <defs>
     <radialGradient id="sheen" cx="30%" cy="10%" r="95%">
       <stop offset="0%" stop-color="#3a3a3a"/>

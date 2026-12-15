@@ -50,7 +50,7 @@ export async function scrollBack({ service, binary, root, fixtures, index }) {
   const workspace = await fixtures.workspace()
   const app = new MeasuredApp({ service, binary, root, id: `scroll-back-${index}`, workspace })
   await app.useStore(store.directory)
-  const sampler = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
+  const sampler = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
   let appearance
   let measured
   let frames

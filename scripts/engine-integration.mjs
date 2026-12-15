@@ -36,26 +36,35 @@ const targetArgs = !suite
 // Diagnostics belong only to the engine and selected packages that test it.
 const engineDiagnostics =
   !suite ||
-  suite.package === 'sphyrna-engine' ||
-  packages.find((pkg) => pkg.name === suite.package).dependencies.some((dep) => dep.name === 'sphyrna-engine')
+  suite.package === 'bytebite-code-engine' ||
+  packages.find((pkg) => pkg.name === suite.package).dependencies.some((dep) => dep.name === 'bytebite-code-engine')
 // Measurement targets (GEN-62) need the engine's and their own package's `measure`
 // feature. They compile apart, so every other suite keeps the production feature set.
 const measured = (target) => target.kind.includes('test') && !!target['required-features']?.includes('measure')
 const measureFeatures = (name) =>
   [
-    'sphyrna-engine/diagnostics',
-    'sphyrna-engine/measure',
-    ...(name === 'sphyrna-engine' ? [] : [`${name}/measure`])
+    'bytebite-code-engine/diagnostics',
+    'bytebite-code-engine/measure',
+    ...(name === 'bytebite-code-engine' ? [] : [`${name}/measure`])
   ].join(',')
 const featureArgs =
   suite && measured(suite.target)
     ? ['--features', measureFeatures(suite.package)]
     : engineDiagnostics
-      ? ['--features', 'sphyrna-engine/diagnostics']
+      ? ['--features', 'bytebite-code-engine/diagnostics']
       : []
 const build = spawnSync(
   'cargo',
-  ['build', '-p', 'sphyrna-provider-test-support', '-p', 'sphyrna-codex', '-p', 'sphyrna-runtime', '--bins'],
+  [
+    'build',
+    '-p',
+    'bytebite-code-provider-test-support',
+    '-p',
+    'bytebite-code-codex',
+    '-p',
+    'bytebite-code-runtime',
+    '--bins'
+  ],
   { stdio: 'inherit', env }
 )
 if (build.status !== 0) process.exit(build.status ?? 1)
@@ -86,12 +95,12 @@ if (!artifacts.length) throw new Error('Cargo produced no executable tests')
 const stage = await stageProcesses([
   ...artifacts.map((artifact) => artifact.executable),
   ...[
-    'sphyrna-fake-provider',
+    'bytebite-code-fake-provider',
     'bytebite-code-launcher',
-    'sphyrna-scripted-codex',
-    'sphyrna-scripted-claude',
-    'sphyrna-scripted-antigravity',
-    'sphyrna-scripted-opencode'
+    'bytebite-code-scripted-codex',
+    'bytebite-code-scripted-claude',
+    'bytebite-code-scripted-antigravity',
+    'bytebite-code-scripted-opencode'
   ].map((name) => resolve('target/debug', name))
 ])
 const output = resolve('artifacts/engine', new Date().toISOString().replaceAll(':', '-'))
@@ -135,9 +144,11 @@ try {
       ...(artifact.test ? [artifact.test, '--exact'] : []),
       '--nocapture',
       // These suites start one owned provider process per test.
-      ...(['/sphyrna-claude/Cargo.toml', '/sphyrna-antigravity/Cargo.toml', '/sphyrna-opencode/Cargo.toml'].some(
-        (manifest) => artifact.manifest_path.endsWith(manifest)
-      )
+      ...([
+        '/bytebite-code-claude/Cargo.toml',
+        '/bytebite-code-antigravity/Cargo.toml',
+        '/bytebite-code-opencode/Cargo.toml'
+      ].some((manifest) => artifact.manifest_path.endsWith(manifest))
         ? ['--test-threads=1']
         : [])
     ]
@@ -147,10 +158,10 @@ try {
       env: {
         ...env,
         TMPDIR: `${stage.temporary}/`,
-        SPHYRNA_FAKE_PROVIDER: join(stage.bin, 'sphyrna-fake-provider'),
-        SPHYRNA_TEST_CLAUDE: join(stage.bin, 'sphyrna-scripted-claude'),
-        SPHYRNA_TEST_ANTIGRAVITY: join(stage.bin, 'sphyrna-scripted-antigravity'),
-        SPHYRNA_TEST_OPENCODE: join(stage.bin, 'sphyrna-scripted-opencode')
+        BYTEBITE_CODE_FAKE_PROVIDER: join(stage.bin, 'bytebite-code-fake-provider'),
+        BYTEBITE_CODE_TEST_CLAUDE: join(stage.bin, 'bytebite-code-scripted-claude'),
+        BYTEBITE_CODE_TEST_ANTIGRAVITY: join(stage.bin, 'bytebite-code-scripted-antigravity'),
+        BYTEBITE_CODE_TEST_OPENCODE: join(stage.bin, 'bytebite-code-scripted-opencode')
       },
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024

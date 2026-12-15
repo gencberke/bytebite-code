@@ -1,20 +1,20 @@
 /**
  * The window's transparency for a measurement run (GEN-228). Without
- * `SPHYRNA_MEASURE_TRANSLUCENCY` a run keeps whatever the fresh store starts
+ * `BYTEBITE_CODE_MEASURE_TRANSLUCENCY` a run keeps whatever the fresh store starts
  * with (Off). With it, the run chooses the value through the real Settings page
  * before sampling and asserts that it reached the page root and the native
  * window. Two diagnostic switches separate the parts of the cost:
- * `SPHYRNA_MEASURE_BACKDROP=none` injects a page style that removes every CSS
- * backdrop-filter, and `SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the
+ * `BYTEBITE_CODE_MEASURE_BACKDROP=none` injects a page style that removes every CSS
+ * backdrop-filter, and `BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL=none` makes the
  * measurement host keep the window transparent without the native material.
- * `SPHYRNA_MEASURE_WINDOW_SHADOW=none` makes the measurement host turn off the
- * window's shadow, and `SPHYRNA_MEASURE_WINDOW_BACKGROUND=clear` makes it back a
+ * `BYTEBITE_CODE_MEASURE_WINDOW_SHADOW=none` makes the measurement host turn off the
+ * window's shadow, and `BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND=clear` makes it back a
  * transparent window with clear instead of the product's 1% fill of its color.
- * `SPHYRNA_MEASURE_WINDOW_OPAQUE=true` makes it mark the window opaque while it keeps
+ * `BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE=true` makes it mark the window opaque while it keeps
  * its material, which separates the window's opacity flag from what it draws.
- * `SPHYRNA_MEASURE_MODE=light|dark` chooses the app's Theme through the same
- * Settings page, so a run can compare the window in both. `SPHYRNA_MEASURE_PAGE`
- * and `SPHYRNA_MEASURE_WINDOW_SIZE` change the page or the window's size and
+ * `BYTEBITE_CODE_MEASURE_MODE=light|dark` chooses the app's Theme through the same
+ * Settings page, so a run can compare the window in both. `BYTEBITE_CODE_MEASURE_PAGE`
+ * and `BYTEBITE_CODE_MEASURE_WINDOW_SIZE` change the page or the window's size and
  * place afterwards.
  */
 import assert from 'node:assert/strict'
@@ -27,7 +27,7 @@ const MODES = { light: 'Light', dark: 'Dark' }
 const MOTIONS = { full: 'Full', reduced: 'Reduced', system: 'System' }
 
 /**
- * Diagnostic page states for `SPHYRNA_MEASURE_PAGE` (GEN-228), applied after the
+ * Diagnostic page states for `BYTEBITE_CODE_MEASURE_PAGE` (GEN-228), applied after the
  * transparency: `blank` hides every element over a transparent root, `still`
  * stops CSS animations, transitions and the caret and blurs the focused
  * element, `flat` removes `will-change` and transforms that promote layers.
@@ -57,39 +57,43 @@ const PAGE_PROBES = {
 }
 
 function requested() {
-  const translucency = process.env.SPHYRNA_MEASURE_TRANSLUCENCY
+  const translucency = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY
   if (translucency !== undefined && !Object.hasOwn(LABELS, translucency))
-    throw new Error(`SPHYRNA_MEASURE_TRANSLUCENCY must be off, medium, high or max, not '${translucency}'`)
-  for (const name of ['SPHYRNA_MEASURE_BACKDROP', 'SPHYRNA_MEASURE_WINDOW_MATERIAL', 'SPHYRNA_MEASURE_WINDOW_SHADOW']) {
+    throw new Error(`BYTEBITE_CODE_MEASURE_TRANSLUCENCY must be off, medium, high or max, not '${translucency}'`)
+  for (const name of [
+    'BYTEBITE_CODE_MEASURE_BACKDROP',
+    'BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL',
+    'BYTEBITE_CODE_MEASURE_WINDOW_SHADOW'
+  ]) {
     const value = process.env[name]
     if (value !== undefined && value !== 'none') throw new Error(`${name} accepts only 'none', not '${value}'`)
   }
-  const windowOpaque = process.env.SPHYRNA_MEASURE_WINDOW_OPAQUE
+  const windowOpaque = process.env.BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE
   if (windowOpaque !== undefined && windowOpaque !== 'true')
-    throw new Error(`SPHYRNA_MEASURE_WINDOW_OPAQUE accepts only 'true', not '${windowOpaque}'`)
-  const background = process.env.SPHYRNA_MEASURE_WINDOW_BACKGROUND
+    throw new Error(`BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE accepts only 'true', not '${windowOpaque}'`)
+  const background = process.env.BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND
   if (background !== undefined && background !== 'clear')
-    throw new Error(`SPHYRNA_MEASURE_WINDOW_BACKGROUND accepts only 'clear', not '${background}'`)
-  const mode = process.env.SPHYRNA_MEASURE_MODE
+    throw new Error(`BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND accepts only 'clear', not '${background}'`)
+  const mode = process.env.BYTEBITE_CODE_MEASURE_MODE
   if (mode !== undefined && !Object.hasOwn(MODES, mode))
-    throw new Error(`SPHYRNA_MEASURE_MODE must be light or dark, not '${mode}'`)
-  const motion = process.env.SPHYRNA_MEASURE_MOTION
+    throw new Error(`BYTEBITE_CODE_MEASURE_MODE must be light or dark, not '${mode}'`)
+  const motion = process.env.BYTEBITE_CODE_MEASURE_MOTION
   if (motion !== undefined && !Object.hasOwn(MOTIONS, motion))
-    throw new Error(`SPHYRNA_MEASURE_MOTION must be full, reduced or system, not '${motion}'`)
-  const page = process.env.SPHYRNA_MEASURE_PAGE
+    throw new Error(`BYTEBITE_CODE_MEASURE_MOTION must be full, reduced or system, not '${motion}'`)
+  const page = process.env.BYTEBITE_CODE_MEASURE_PAGE
   if (page !== undefined && !Object.hasOwn(PAGE_PROBES, page))
-    throw new Error(`SPHYRNA_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
-  const size = process.env.SPHYRNA_MEASURE_WINDOW_SIZE
+    throw new Error(`BYTEBITE_CODE_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
+  const size = process.env.BYTEBITE_CODE_MEASURE_WINDOW_SIZE
   if (size !== undefined && !/^\d+x\d+(@\d+,\d+)?$/.test(size))
-    throw new Error(`SPHYRNA_MEASURE_WINDOW_SIZE must be <width>x<height>[@<x>,<y>], not '${size}'`)
+    throw new Error(`BYTEBITE_CODE_MEASURE_WINDOW_SIZE must be <width>x<height>[@<x>,<y>], not '${size}'`)
   return {
     translucency: translucency ?? null,
     mode: mode ?? null,
     motion: motion ?? null,
     windowSize: size ?? null,
-    backdrop: process.env.SPHYRNA_MEASURE_BACKDROP ?? null,
-    windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null,
-    windowShadow: process.env.SPHYRNA_MEASURE_WINDOW_SHADOW ?? null,
+    backdrop: process.env.BYTEBITE_CODE_MEASURE_BACKDROP ?? null,
+    windowMaterial: process.env.BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL ?? null,
+    windowShadow: process.env.BYTEBITE_CODE_MEASURE_WINDOW_SHADOW ?? null,
     windowBackground: background ?? null,
     windowOpaque: windowOpaque ?? null,
     page: page ?? null
@@ -100,10 +104,10 @@ function requested() {
 export function appearanceEnvironment() {
   const { windowMaterial, windowShadow, windowBackground, windowOpaque } = requested()
   return {
-    ...(windowOpaque ? { SPHYRNA_MEASURE_WINDOW_OPAQUE: windowOpaque } : {}),
-    ...(windowMaterial ? { SPHYRNA_MEASURE_WINDOW_MATERIAL: windowMaterial } : {}),
-    ...(windowShadow ? { SPHYRNA_MEASURE_WINDOW_SHADOW: windowShadow } : {}),
-    ...(windowBackground ? { SPHYRNA_MEASURE_WINDOW_BACKGROUND: windowBackground } : {})
+    ...(windowOpaque ? { BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE: windowOpaque } : {}),
+    ...(windowMaterial ? { BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL: windowMaterial } : {}),
+    ...(windowShadow ? { BYTEBITE_CODE_MEASURE_WINDOW_SHADOW: windowShadow } : {}),
+    ...(windowBackground ? { BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND: windowBackground } : {})
   }
 }
 

@@ -22,9 +22,9 @@ import { until } from '../codex-app.mjs'
  */
 export async function armRuntimeErrorTrap(browser) {
   await browser.execute(() => {
-    if (window.__sphyrnaHolisticErrors) return
+    if (window.__bytebiteCodeHolisticErrors) return
     const errors = []
-    window.__sphyrnaHolisticErrors = errors
+    window.__bytebiteCodeHolisticErrors = errors
     window.addEventListener('error', (event) => {
       const message = event.message || String(event.error ?? 'unknown error')
       // tauri-plugin-wdio-webdriver throws "Error: stale element reference" inside its
@@ -49,7 +49,7 @@ export async function armRuntimeErrorTrap(browser) {
 
 /** Fail immediately if the frontend threw any uncaught error during the journey. */
 export async function assertNoRuntimeErrors(browser, phaseLabel) {
-  const errors = await browser.execute(() => window.__sphyrnaHolisticErrors ?? [])
+  const errors = await browser.execute(() => window.__bytebiteCodeHolisticErrors ?? [])
   assert.deepEqual(errors, [], `Uncaught frontend runtime errors during ${phaseLabel}: ${JSON.stringify(errors)}`)
 }
 

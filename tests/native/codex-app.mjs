@@ -24,12 +24,12 @@ export async function until(check, description, timeout = 15000) {
 /** Reloads the page and waits until the new document, not the replaced one, is connected. */
 export async function reloadDocument(browser) {
   await browser.execute(() => {
-    window.__sphyrnaReplacedDocument = true
+    window.__bytebiteCodeReplacedDocument = true
   })
   await browser.refresh()
   await until(
     async () =>
-      (await browser.execute(() => window.__sphyrnaReplacedDocument !== true)) &&
+      (await browser.execute(() => window.__bytebiteCodeReplacedDocument !== true)) &&
       (await browser.$('[data-engine-ready="true"]').isExisting()),
     'reloaded document connected'
   )
@@ -161,7 +161,7 @@ export function alive(pid) {
 export class CodexApp {
   constructor(service, binary, root, id, scenario, live = false) {
     Object.assign(this, { service, binary, id, scenario, live })
-    this.scriptedExecutable = join(dirname(binary), 'sphyrna-scripted-codex')
+    this.scriptedExecutable = join(dirname(binary), 'bytebite-code-scripted-codex')
     this.output = join(root, id)
     this.control = join(this.output, 'peer')
     this.trace = join(this.output, 'trace')
@@ -172,25 +172,25 @@ export class CodexApp {
     await mkdir(this.control, { recursive: true })
     await mkdir(this.trace, { recursive: true })
     if (!this.workspace && !this.managedWorkspace) {
-      this.workspace = await mkdtemp(join(tmpdir(), `sphyrna-${this.id}-`))
+      this.workspace = await mkdtemp(join(tmpdir(), `bytebite-code-${this.id}-`))
       await mkdir(join(this.workspace, '.codex'), { recursive: true })
-      await writeFile(join(this.workspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+      await writeFile(join(this.workspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
     }
     const env = {
-      SPHYRNA_CODEX_TRACE_DIR: this.trace,
-      SPHYRNA_DATA_DIR: this.dataDir,
-      SPHYRNA_CONTROL_DIR: this.control
+      BYTEBITE_CODE_CODEX_TRACE_DIR: this.trace,
+      BYTEBITE_CODE_DATA_DIR: this.dataDir,
+      BYTEBITE_CODE_CONTROL_DIR: this.control
     }
-    if (this.traceCodex === false) delete env.SPHYRNA_CODEX_TRACE_DIR
+    if (this.traceCodex === false) delete env.BYTEBITE_CODE_CODEX_TRACE_DIR
     if (!this.live)
       Object.assign(env, {
-        SPHYRNA_CODEX_EXECUTABLE: this.executable ?? this.scriptedExecutable,
-        SPHYRNA_CODEX_SCENARIO: this.scenario,
-        SPHYRNA_CODEX_CONTROL_DIR: this.control
+        BYTEBITE_CODE_CODEX_EXECUTABLE: this.executable ?? this.scriptedExecutable,
+        BYTEBITE_CODE_CODEX_SCENARIO: this.scenario,
+        BYTEBITE_CODE_CODEX_CONTROL_DIR: this.control
       })
     if (this.discoveryRoot) {
-      delete env.SPHYRNA_CODEX_EXECUTABLE
-      env.SPHYRNA_CODEX_DISCOVERY_ROOT = this.discoveryRoot
+      delete env.BYTEBITE_CODE_CODEX_EXECUTABLE
+      env.BYTEBITE_CODE_CODEX_DISCOVERY_ROOT = this.discoveryRoot
       await mkdir(join(this.discoveryRoot, 'path'), { recursive: true })
       await mkdir(join(this.discoveryRoot, 'system'), { recursive: true })
       await mkdir(join(this.discoveryRoot, 'home', '.local', 'bin'), { recursive: true })
@@ -198,11 +198,11 @@ export class CodexApp {
     Object.assign(env, this.environment)
     if (this.managedWorkspace) {
       assert.ok(
-        !Object.hasOwn(process.env, 'SPHYRNA_WORKSPACE') && !Object.hasOwn(env, 'SPHYRNA_WORKSPACE'),
+        !Object.hasOwn(process.env, 'BYTEBITE_CODE_WORKSPACE') && !Object.hasOwn(env, 'BYTEBITE_CODE_WORKSPACE'),
         'Managed launch requires the host workspace override to be absent'
       )
     } else {
-      env.SPHYRNA_WORKSPACE ??= this.workspace
+      env.BYTEBITE_CODE_WORKSPACE ??= this.workspace
     }
     this.browser = await this.service.startWdioSession(
       this.service.createTauriCapabilities(this.binary, {
@@ -220,7 +220,8 @@ export class CodexApp {
     await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     // Restore a visible run after relaunch, while respecting a deliberately hidden host.
     this.result.windowAtOpen ??= []
-    const background = (env.SPHYRNA_ACCEPTANCE_BACKGROUND ?? process.env.SPHYRNA_ACCEPTANCE_BACKGROUND) === '1'
+    const background =
+      (env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND ?? process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND) === '1'
     this.result.windowAtOpen.push(
       background
         ? { restored: false, page: await pageWindow(this.browser) }
@@ -304,7 +305,7 @@ export class CodexApp {
       const catalog = await until(
         async () => {
           const pages = (await this.records()).filter(
-            (r) => r.direction === 'in' && r.message.id?.toString().startsWith('sphyrna:models:')
+            (r) => r.direction === 'in' && r.message.id?.toString().startsWith('bytebite-code:models:')
           )
           const last = pages.at(-1)?.message
           if (last?.error) throw new Error('Codex could not read the model catalog')

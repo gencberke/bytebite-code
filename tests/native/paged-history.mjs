@@ -57,7 +57,7 @@ async function saved(app, id) {
 
 export async function historyMetrics(app, label) {
   const value = await app.browser.execute(() => ({
-    ...window.__SPHYRNA_HISTORY_METRICS__(),
+    ...window.__BYTEBITE_CODE_HISTORY_METRICS__(),
     nodes: document.querySelectorAll('[data-slot="history-scroll"] *').length,
     mountedItems: document.querySelectorAll('[data-slot="history-scroll"] [data-item-id]').length,
     top: document.querySelector('[data-slot="history-scroll"]')?.scrollTop
@@ -176,7 +176,7 @@ async function release(app) {
   })
 }
 async function finishTransport(app) {
-  app.result.layoutTrace = await app.browser.execute(() => window.__SPHYRNA_SCROLL_TRACE__)
+  app.result.layoutTrace = await app.browser.execute(() => window.__BYTEBITE_CODE_SCROLL_TRACE__)
   const result = await app.browser.execute(() => {
     const s = window.__pagedAcceptance
     s.release()
@@ -387,7 +387,7 @@ export async function historyResync(app) {
   await app.gate('interrupt-terminal')
   await until(
     async () =>
-      (await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__())).controlStatus === 'interrupted' &&
+      (await app.browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__())).controlStatus === 'interrupted' &&
       (await app.browser.$('button[aria-label="Send"]').isExisting()),
     'Stop targets current Turn while old history stays visible'
   )
@@ -439,7 +439,7 @@ export async function historyTraversal(app) {
     const boundary = () =>
       app.browser.execute(() =>
         window
-          .__SPHYRNA_HISTORY_METRICS__()
+          .__BYTEBITE_CODE_HISTORY_METRICS__()
           .displayed.collections.find((p) => p.kind === 'items:all' && p.parentId === 'turn-4')
       )
     for (let traversal = 0; traversal < 2; traversal++) {
@@ -585,7 +585,7 @@ export async function historyArchiveGap(app) {
   assert.ok(gap.dropped > 0)
   assert.equal(await field().getValue(), '', 'the new draft stays separate')
   await until(
-    async () => (await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__().pendingReads)) === 0,
+    async () => (await app.browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__().pendingReads)) === 0,
     'archive confirmation settled'
   )
   await dispatch('restoreSession')
@@ -655,7 +655,7 @@ export async function historySelection(app) {
     await app.browser.$('textarea[aria-label="Message"]').setValue('Keep this draft')
     await release(app)
     await until(
-      async () => (await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__())).pendingReads === 0,
+      async () => (await app.browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__())).pendingReads === 0,
       'retired reads settle'
     )
     assert.equal((await app.browser.$$('[data-turn-status]')).length, 0)
@@ -676,7 +676,7 @@ export async function historySelection(app) {
     )
     await release(app)
     await until(
-      async () => (await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__())).pendingReads === 0,
+      async () => (await app.browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__())).pendingReads === 0,
       'deleted Session read settles'
     )
     assert.equal((await app.browser.$$('[data-turn-status]')).length, 0)
@@ -892,7 +892,7 @@ export async function historyNestedResync(app) {
         await app.browser.$('[data-slot="session-view"] > div:last-child [data-slot="history-content"]').getText(),
         /temporarily busy/
       )
-      assert.equal(await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__().frozen), true)
+      assert.equal(await app.browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__().frozen), true)
       assert.equal(
         await app.browser.execute(
           () => window.__nestedOutput === document.querySelector('[data-slot="history-scroll"] pre.max-h-64')
@@ -920,7 +920,7 @@ export async function historyNestedResync(app) {
     await until(
       async () =>
         (await app.browser.execute(() => window.__pagedAcceptance.reads.some((r) => r.command === 'connect'))) &&
-        (await app.browser.execute(() => !window.__SPHYRNA_HISTORY_METRICS__().frozen)),
+        (await app.browser.execute(() => !window.__BYTEBITE_CODE_HISTORY_METRICS__().frozen)),
       'replacement nested view ready'
     )
     await ready(app)
@@ -1028,7 +1028,7 @@ export async function historyFilePages(app) {
   }
   // Keep the layout trace with the result: a failure here is about where the
   // reader ended up, which the range list alone does not explain.
-  app.result.filePageTrace = await app.browser.execute(() => window.__SPHYRNA_SCROLL_TRACE__)
+  app.result.filePageTrace = await app.browser.execute(() => window.__BYTEBITE_CODE_SCROLL_TRACE__)
   assert.equal((await fileRange()).present, true, 'file 180 is reachable through actual descriptor pages')
   await settledScroll(app)
   const open = app.browser.$(`${selector} button[aria-expanded]`)
@@ -1083,7 +1083,7 @@ export async function historyFilePages(app) {
       currentOffset:
         document.querySelector(selector).getBoundingClientRect().top -
         document.querySelector('[data-slot="history-scroll"]').getBoundingClientRect().top,
-      trace: window.__SPHYRNA_SCROLL_TRACE__
+      trace: window.__BYTEBITE_CODE_SCROLL_TRACE__
     }),
     selector
   )

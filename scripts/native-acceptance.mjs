@@ -181,9 +181,9 @@ if (!process.argv.includes('--runner')) {
   let failure
   try {
     await mkdir(stagedRun)
-    let host = join(stage.bin, 'sphyrna-desktop')
+    let host = join(stage.bin, 'bytebite-code-desktop')
     let pickerEnv = {}
-    if (process.env.SPHYRNA_MANUAL_PICKER === '1') {
+    if (process.env.BYTEBITE_CODE_MANUAL_PICKER === '1') {
       const bundle = join(stage.root, 'ByteBite Code Acceptance.app')
       const contents = join(bundle, 'Contents')
       const macos = join(contents, 'MacOS')
@@ -198,12 +198,16 @@ if (!process.argv.includes('--runner')) {
         if (wrappedHash !== binary.sha256) throw new Error(`Wrapped executable differs: ${binary.source}`)
         binary.wrapped = wrapped
       }
-      host = join(macos, 'sphyrna-desktop')
+      host = join(macos, 'bytebite-code-desktop')
       const request = resolve('artifacts/native/picker-request.json')
       const response = resolve('artifacts/native/picker-response.json')
       await rm(request, { force: true })
       await rm(response, { force: true })
-      pickerEnv = { SPHYRNA_PICKER_REQUEST: request, SPHYRNA_PICKER_RESPONSE: response, SPHYRNA_PICKER_BUNDLE: bundle }
+      pickerEnv = {
+        BYTEBITE_CODE_PICKER_REQUEST: request,
+        BYTEBITE_CODE_PICKER_RESPONSE: response,
+        BYTEBITE_CODE_PICKER_BUNDLE: bundle
+      }
       stage.wrapper = {
         bundle,
         infoPlist: 'tests/fixtures/native/Info.plist',
@@ -299,13 +303,13 @@ if (!process.argv.includes('--runner')) {
 const run = process.argv[process.argv.indexOf('--runner') + 1]
 const binary = process.argv.includes('--binary')
   ? resolve(process.argv[process.argv.indexOf('--binary') + 1])
-  : resolve('target/debug/sphyrna-desktop')
+  : resolve('target/debug/bytebite-code-desktop')
 const build = {
   binary,
   sha256: createHash('sha256')
     .update(await readFile(binary))
     .digest('hex'),
-  backgroundWindow: process.env.SPHYRNA_ACCEPTANCE_BACKGROUND === '1',
+  backgroundWindow: process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND === '1',
   platform: process.platform,
   arch: process.arch,
   node: process.version,
@@ -455,7 +459,7 @@ try {
       service,
       binary,
       run: directory,
-      workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-')),
+      workspaceRoot: await mkdtemp(join(tmpdir(), 'bytebite-code-native-')),
       only: selectedCase
     })
     results.push({ suite: 'skeleton', evidence: 'test-adapter', status: 'passed', results: 'skeleton/results.json' })
@@ -479,7 +483,7 @@ try {
             service,
             binary,
             run: directory,
-            workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-'))
+            workspaceRoot: await mkdtemp(join(tmpdir(), 'bytebite-code-native-'))
           })
         },
         false,
@@ -539,9 +543,9 @@ try {
         true
       )
     }
-    const requested = process.env.SPHYRNA_ACCEPTANCE_BACKGROUND
+    const requested = process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND
     for (const { name, body, hidden, evidence } of suites) {
-      if (hidden) process.env.SPHYRNA_ACCEPTANCE_BACKGROUND = '1'
+      if (hidden) process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND = '1'
       try {
         await body(join(run, name))
         results.push({ suite: name, evidence, status: 'passed', results: `${name}/results.json`, hiddenWindow: hidden })
@@ -556,8 +560,8 @@ try {
           error: String(error)
         })
       } finally {
-        if (requested === undefined) delete process.env.SPHYRNA_ACCEPTANCE_BACKGROUND
-        else process.env.SPHYRNA_ACCEPTANCE_BACKGROUND = requested
+        if (requested === undefined) delete process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND
+        else process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND = requested
       }
     }
   }

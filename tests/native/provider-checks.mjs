@@ -13,7 +13,7 @@ export async function prepareProviderChecks(app) {
   await mkdir(join(app.output, 'claude-peer'), { recursive: true })
   await mkdir(claudeHome(app), { recursive: true })
   const home = await realpath(claudeHome(app))
-  const target = join(dirname(app.binary), 'sphyrna-scripted-claude')
+  const target = join(dirname(app.binary), 'bytebite-code-scripted-claude')
   const executable = join(app.output, 'claude-check-fixture')
   // The named profile alone observes the controlled signed-out auth result.
   await writeFile(
@@ -32,9 +32,9 @@ exec ${quote(target)} "$@"
   )
   app.environment = {
     ...app.environment,
-    SPHYRNA_CLAUDE_EXECUTABLE: executable,
-    SPHYRNA_CLAUDE_CONTROL_DIR: join(app.output, 'claude-peer'),
-    SPHYRNA_CLAUDE_SCENARIO: 'resume'
+    BYTEBITE_CODE_CLAUDE_EXECUTABLE: executable,
+    BYTEBITE_CODE_CLAUDE_CONTROL_DIR: join(app.output, 'claude-peer'),
+    BYTEBITE_CODE_CLAUDE_SCENARIO: 'resume'
   }
 }
 

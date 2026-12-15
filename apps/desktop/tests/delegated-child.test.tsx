@@ -187,7 +187,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
       kind: 'tool',
       completed: true,
       work: {
-        title: textValue('child-read:title', 'Read crates/sphyrna-queue/src/lib.rs'),
+        title: textValue('child-read:title', 'Read crates/bytebite-code-queue/src/lib.rs'),
         status: 'succeeded',
         output: textValue('child-read:output', ''),
         outputDroppedBytes: 0,
@@ -255,7 +255,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
 
   // Its progress follows the child Session's latest work.
-  await act(() => changeEntry({ progress: 'Reading crates/sphyrna-queue/src/pause.rs' }))
+  await act(() => changeEntry({ progress: 'Reading crates/bytebite-code-queue/src/pause.rs' }))
   assert.match(line().textContent!, /pause\.rs/, 'the line updates with the live progress')
 
   // The child waits on an approval: its parent waits, and shows the child's own Request.
@@ -574,7 +574,7 @@ test("a refused answer to a delegated child's question shows in the parent it wa
         {
           id: 'crate',
           prompt: 'Which crate should I test?',
-          options: [{ id: 'engine', label: 'sphyrna-engine' }],
+          options: [{ id: 'engine', label: 'bytebite-code-engine' }],
           multiSelect: false,
           allowFreeText: false,
           optional: false
@@ -623,7 +623,7 @@ test("a refused answer to a delegated child's question shows in the parent it wa
         .click()
       await settle()
     })
-  await choose(/sphyrna-engine/)
+  await choose(/bytebite-code-engine/)
   await choose(/^Submit$/)
   assert.deepEqual(
     engine.dispatched

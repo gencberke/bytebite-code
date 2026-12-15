@@ -356,7 +356,7 @@ the native behaviour is the standard to match. Measured against it:
 ### Fifth round: the built flow against Codex's own subagent (verified live)
 
 Run on 2026-12-08 through the engine and the real Codex adapter with no
-app window (`crates/sphyrna-codex/tests/delegation_live.rs`, ignored
+app window (`crates/bytebite-code-codex/tests/delegation_live.rs`, ignored
 unless asked for): parent and child on Codex, GPT-6 Luna at medium, each
 child's task "Reply with exactly: `<word>`". Token counts are the parent
 Turn's, from Codex's thread counters; a first request is about 18,500

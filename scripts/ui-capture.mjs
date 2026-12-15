@@ -118,7 +118,7 @@ const measureState = `(async () => {
   return { left: left + scrollX, top: top + scrollY, right: right + scrollX, bottom: bottom + scrollY }
 })()`
 
-const profile = mkdtempSync(join(tmpdir(), 'sphyrna-ui-capture-'))
+const profile = mkdtempSync(join(tmpdir(), 'bytebite-code-ui-capture-'))
 const port = 9300 + Math.floor(Math.random() * 400)
 const chrome = spawn(
   chromePath,

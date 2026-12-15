@@ -5,11 +5,11 @@
 //! that blocks on it, so nothing polls. The assertion belongs to this process: Quit
 //! releases it, and macOS drops it if the process ends any other way. No helper process.
 
-use sphyrna_contracts::{
+use bytebite_code_contracts::{
     EngineUpdate, KEEP_AWAKE_SETTING_KEY, KeepAwakeMode, KeepAwakeState, KeepAwakeStatus,
     SessionSummary, SettingsSnapshot, TurnStatus,
 };
-use sphyrna_engine::Engine;
+use bytebite_code_engine::Engine;
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex, PoisonError},
@@ -402,7 +402,7 @@ mod iokit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sphyrna_contracts::{Setting, SettingsSnapshot};
+    use bytebite_code_contracts::{Setting, SettingsSnapshot};
     use std::{cell::RefCell, rc::Rc};
 
     /// Records what the policy asked of the system; refuses while `refuse` holds a reason.

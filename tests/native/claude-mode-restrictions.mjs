@@ -92,7 +92,11 @@ async function deniedWrite(app, target) {
 
 /** Real installed Claude, one disposable workspace and one hidden app per restriction. */
 export async function runClaudeModeRestrictions({ service, binary, run }) {
-  assert.equal(process.env.SPHYRNA_ACCEPTANCE_BACKGROUND, '1', 'live restriction tests must run in the background')
+  assert.equal(
+    process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND,
+    '1',
+    'live restriction tests must run in the background'
+  )
   const results = []
   const failures = []
   for (const id of ['bypass-disabled', 'deny-rule', 'pre-tool-hook']) {
@@ -118,7 +122,7 @@ export async function runClaudeModeRestrictions({ service, binary, run }) {
           const script = join(directory, 'deny-write.sh')
           await writeFile(
             script,
-            '#!/bin/sh\ncat >/dev/null\nprintf "called\\n" >> "$CLAUDE_PROJECT_DIR/hook-called.txt"\nprintf \'%s\\n\' \'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Sphyrna restriction test"}}\'\n'
+            '#!/bin/sh\ncat >/dev/null\nprintf "called\\n" >> "$CLAUDE_PROJECT_DIR/hook-called.txt"\nprintf \'%s\\n\' \'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"ByteBite Code restriction test"}}\'\n'
           )
           await chmod(script, 0o755)
         }

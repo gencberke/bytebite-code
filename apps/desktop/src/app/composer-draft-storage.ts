@@ -1,6 +1,7 @@
 import type { SkillSelection } from '../generated/contracts'
 
 type Drafts = Record<string, { text: string; skills?: SkillSelection[] }>
+// Keep the original on-disk keys so upgrades preserve drafts and unconfirmed sends.
 const legacyKey = 'sphyrna.composerDrafts.v1'
 const prefix = 'sphyrna.composerDraft.v2:'
 const pendingPrefix = 'sphyrna.composerPending.v1:'

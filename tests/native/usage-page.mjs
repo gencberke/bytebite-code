@@ -11,7 +11,7 @@ import { until } from './codex-app.mjs'
  * cannot be read, which makes the source partial. Claude's home is empty.
  */
 export async function seedUsageHome(app) {
-  const root = await mkdtemp(join(tmpdir(), 'sphyrna-usage-home-'))
+  const root = await mkdtemp(join(tmpdir(), 'bytebite-code-usage-home-'))
   const at = new Date(Date.now() - 3_600_000).toISOString()
   const usage = (input, cached, output) => ({
     input_tokens: input,
@@ -28,7 +28,7 @@ export async function seedUsageHome(app) {
     { timestamp: at, type: 'session_meta', payload: { id: 'usage-page-session' } },
     { timestamp: at, type: 'turn_context', payload: { model: 'gpt-6.2-sol' } },
     tokenCount(usage(50_000, 20_000, 10_000), usage(50_000, 20_000, 10_000)),
-    { timestamp: at, type: 'turn_context', payload: { model: 'gpt-sphyrna-unpriced' } },
+    { timestamp: at, type: 'turn_context', payload: { model: 'gpt-bytebite-code-unpriced' } },
     tokenCount(usage(51_000, 20_000, 10_100), usage(1_000, 0, 100))
   ]
   const day = join(root, 'codex', 'sessions', '2026', '11', '22')
@@ -112,7 +112,7 @@ export async function usagePage(app, { shot }) {
   assert.match(costText, /1 session/, 'one session')
   assert.match(costText, /1 file could not be read/, 'the partial source is named')
   assert.match(costText, /gpt-6\.2-sol/, 'the priced model is in the breakdown')
-  assert.match(costText, /gpt-sphyrna-unpriced.*Unpriced/, 'the unpriced model says so')
+  assert.match(costText, /gpt-bytebite-code-unpriced.*Unpriced/, 'the unpriced model says so')
   // Under a dollar the segments' grow factors once summed below 1 and left the bar part-filled.
   const bar = await browser.execute(() => {
     const element = document.querySelector('[data-slot="usage-page"] [role="img"][aria-label^="Cost by type"]')
@@ -135,6 +135,6 @@ export async function usagePage(app, { shot }) {
   await shot(app, 'usage-page-tokens')
   await browser.$('button[aria-label="Close settings"]').click()
   app.result.assertions.push(
-    'Settings → Usage shows Cost, Tokens and Limits over a seeded Codex home; Limits holds the Codex card (Session 58% left); Cost reads $0.16 for 1 session with gpt-6.2-sol priced, gpt-sphyrna-unpriced Unpriced and the partial source named; Tokens reads 61.1K at 7 days; Refresh reads again.'
+    'Settings → Usage shows Cost, Tokens and Limits over a seeded Codex home; Limits holds the Codex card (Session 58% left); Cost reads $0.16 for 1 session with gpt-6.2-sol priced, gpt-bytebite-code-unpriced Unpriced and the partial source named; Tokens reads 61.1K at 7 days; Refresh reads again.'
   )
 }

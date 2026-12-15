@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo 'Sphyrna: If behavior changed, check the owning doc and relevant Linear issue before handoff. Keep the owner brief focused on outcomes and decisions.'"
+            "command": "echo 'ByteBite Code: If behavior changed, check the owning doc and relevant Linear issue before handoff. Keep the owner brief focused on outcomes and decisions.'"
           }
         ]
       }

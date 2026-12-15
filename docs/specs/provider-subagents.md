@@ -390,19 +390,19 @@ governs appearance; the owner settled the flow on 2026-12-06:
 ## Differences from the reference
 
 - T3 Code makes each provider-native child a child thread that opens as its
-  own read-only conversation and appears in the thread tree. Sphyrna keeps a
+  own read-only conversation and appears in the thread tree. ByteBite Code keeps a
   provider-native child as a compact row in its parent's Turn and opens its
   detail in the right side panel, without making it a Session in the sidebar
   (decided by owner on 2026-12-06, GEN-308).
 - T3 Code reads Claude workflow members from transcript files, Claude
   background output from a private output file and Antigravity child work
-  from agy's session store. Sphyrna uses only the provider streams
+  from agy's session store. ByteBite Code uses only the provider streams
   (questions 2 and 3).
 - The Agent Client Protocol's `subagent_update` is not covered: agy 1.5.24
   does not send it. OpenCode's own child-session updates are covered
   ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 4b). T3 Code
   also shows the parent's run that OpenCode starts after a child ends; over
-  ACP that run has no prompt and no end signal, so Sphyrna does not show it
+  ACP that run has no prompt and no end signal, so ByteBite Code does not show it
   ([OpenCode](opencode.md#subagents)).
 
 ## Open questions

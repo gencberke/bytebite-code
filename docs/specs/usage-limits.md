@@ -227,7 +227,7 @@ Both visible limits views update at the reset, even between minute ticks.
 This local update does not read the provider or advance the last read time.
 The closed icon waits for resets. Hidden Settings tabs run no limits clock.
 T3 Code instead keeps the old figure and words the reset "resets now"; the
-old figure is known to be stale, so Sphyrna does not show it.
+old figure is known to be stale, so ByteBite Code does not show it.
 
 ## Invariants
 
@@ -242,23 +242,23 @@ old figure is known to be stale, so Sphyrna does not show it.
 ## Differences from the reference
 
 - T3 Code puts the plan on its provider auth label and words it on the
-  server; Sphyrna carries the raw plan and window kind and the UI words them.
-- T3 Code keeps a 5-minute capability cache for Claude probes; Sphyrna has no
+  server; ByteBite Code carries the raw plan and window kind and the UI words them.
+- T3 Code keeps a 5-minute capability cache for Claude probes; ByteBite Code has no
   cache beyond its last observed entry, and reads only on the triggers above.
 - T3 Code's client suppresses automatic usage-page refreshes for five minutes;
   that throttle belongs to the UI here when it is built.
 - Reset credits and the `/usage-limits` composer command are later.
 - T3 Code reads Antigravity's limits itself: it takes the OAuth token from a
   profile it owns, refreshes it at Google and calls two Cloud Code endpoints,
-  merging their buckets. Sphyrna uses the installed CLI's own sign-in, where
+  merging their buckets. ByteBite Code uses the installed CLI's own sign-in, where
   no such token file exists, and asks `agy usage`, which reports the same
   groups. T3 Code's fallback to per-model quotas for older accounts is not
   built, since the CLI does not print them. T3 Code names the families itself
-  ("Gemini", "Claude & GPT (shared)"); Sphyrna shows the provider's group
+  ("Gemini", "Claude & GPT (shared)"); ByteBite Code shows the provider's group
   name without its final "models".
 - T3 Code reads OpenCode Go's usage from `opencode.ai` with an API key taken
   from OpenCode's files, and reports `unsupported` for an account connected
-  through Console sign-in. Sphyrna asks OpenCode's own server, which answers
+  through Console sign-in. ByteBite Code asks OpenCode's own server, which answers
   for either.
 
 ## Open questions

@@ -332,7 +332,7 @@ task from an earlier Turn on the same attachment. Closing one attachment
 retires its RPC and request routes without closing a sibling.
 
 Codex's default unsubscribe delay retains native thread state and grants
-after the reply. Sphyrna sets `thread_unload_delay_secs` to zero at start and
+after the reply. ByteBite Code sets `thread_unload_delay_secs` to zero at start and
 resume and waits for `thread/closed` or a `notLoaded` reply before it can
 reattach. A release with known live terminals also sends the thread-scoped
 cleanup request. If the thread unloads before cleanup is confirmed, the

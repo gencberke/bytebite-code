@@ -299,7 +299,7 @@ Rules:
   commit.
 - It returns once everything is committed, not when the provider starts.
 
-As built (GEN-69 slice 3, commit only; `crates/sphyrna-engine/src/agent_delegate.rs`),
+As built (GEN-69 slice 3, commit only; `crates/bytebite-code-engine/src/agent_delegate.rs`),
 where the rules above leave a detail open:
 
 - **On the endpoint since slice 4,** once settlement and result delivery
@@ -418,7 +418,7 @@ Rules:
   ends with the reply to it. A message from anyone
   else, or the user typing in the child, is ordinary work in the child Session.
 
-As built (GEN-301 slice 2; `crates/sphyrna-engine/src/agent_messages.rs`),
+As built (GEN-301 slice 2; `crates/bytebite-code-engine/src/agent_messages.rs`),
 where the rules above leave a detail open:
 
 - **Which modes the ceiling reads.** A steer is held to the working Turn's
@@ -542,7 +542,7 @@ Rules (T3 `task_status`, `task_cancel`):
   stop (`permission_escalation_denied`). A settled task keeps its state,
   result and delivery, and the call answers that state.
 
-As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
+As built (GEN-69 slice 6; `crates/bytebite-code-engine/src/agent_tasks.rs`):
 
 - The title and a failure are cut at 500 characters; the result is cut to
   the room the result's 16 KiB leaves.
@@ -583,7 +583,7 @@ asks.
   delivers its result nor counts its Request as told. `task_wait` returns
   the result or Request at once. The caller confirms receipt of a result
   separately and can repeat the wait after a lost reply.
-- As built (`crates/sphyrna-engine/src/agent_pending.rs`, added by the
+- As built (`crates/bytebite-code-engine/src/agent_pending.rs`, added by the
   endpoint after the call's answer): read from the caller's queue in
   memory under one more hold of the engine lock; a caller with nothing
   waiting gets no field.
@@ -649,7 +649,7 @@ Rules (approvals by the owner's answer to [question 7](#open-questions),
   clears as for the user's answer: the same Request change reaches the
   parent's summary.
 
-As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
+As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_requests.rs`):
 
 - **Which option is which** is the adapter's: `ApprovalOption.kind`
   (`allowOnce` or `deny`, generated into TypeScript and saved with the
@@ -756,7 +756,7 @@ Rules:
   the child is deleted, and at the deadline. Nothing of it survives a
   restart beyond the acknowledgements it committed.
 
-As built (GEN-69; `crates/sphyrna-engine/src/agent_task_wait.rs`):
+As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_wait.rs`):
 
 - **Which Requests were told** is kept in memory per parent Session and
   pruned to the Requests still open in its running tasks' children; a
@@ -810,7 +810,7 @@ New error codes: `session_archived`, `not_steerable`, `task_not_found`,
 | settled | The child is deleted | Allowed when no Turn is active (built rule). The child entry keeps its brief and result; Open Session says the Session was deleted. Inferred; T3 Code was not traced for this case. |
 
 As built (GEN-69 slice 5; `Engine::stop_delegated_tasks` and
-`cancel_task` in `crates/sphyrna-engine/src/delegated_tasks.rs`), where the
+`cancel_task` in `crates/bytebite-code-engine/src/delegated_tasks.rs`), where the
 rules above leave a detail open:
 
 - **Which Stop.** The walk follows a Stop that moves a Session's working
@@ -904,7 +904,7 @@ a Turn a provider child's end woke does (GEN-308).
   Recovery, before any work is admitted, settles a task whose child has no
   active Turn and owes nothing, and queues any delivery still pending.
 
-As built (GEN-69 slice 4; `crates/sphyrna-engine/src/delegated_tasks.rs`),
+As built (GEN-69 slice 4; `crates/bytebite-code-engine/src/delegated_tasks.rs`),
 where the rules above leave a detail open:
 
 - **When a task settles.** After any committed change that ends a child
@@ -953,7 +953,7 @@ where the rules above leave a detail open:
   changed: the task leaves the entry, whose visible text then names the
   rest, and an entry left with none leaves the queue, in one commit. The
   queue starts its next entry if it can.
-- **Pushed** (D-79; `crates/sphyrna-engine/src/delivery_push.rs`): a
+- **Pushed** (D-79; `crates/bytebite-code-engine/src/delivery_push.rs`): a
   result still joins a delivery entry when its task settles; the push then
   steers that entry, with the steer's durable receipt
   ([steer](session-continuation.md#steer-an-active-turn)).
@@ -1074,7 +1074,7 @@ The child entry is the provider subagents entry
   an active Session (deleted or archived) is listed like any Session, since
   nothing else leads to it.
 
-As built (GEN-69 slice 7; `crates/sphyrna-engine/src/delegated_children.rs`
+As built (GEN-69 slice 7; `crates/bytebite-code-engine/src/delegated_children.rs`
 and the desktop's child-work screens), where the rules above leave a detail
 open:
 
@@ -1144,7 +1144,7 @@ open:
 T3 Code's `DelegatedTaskQuestionReactor` wakes the parent's agent when its
 child asks. The owner agreed on 2026-12-08 to the cheaper design here,
 which adds a visible queued line in the parent ("fine, no problem").
-As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
+As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
 
 - **One message per Request.** When a running task's child gains an open
   Request, approval or question, one ordinary queued agent message goes to
@@ -1328,7 +1328,7 @@ GEN-301's rules are those of `send_message` above. In addition:
 | Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
 
 Archive of a parent with running tasks, as built (GEN-69 slice 9;
-`crates/sphyrna-engine/src/session_archive.rs`, and the desktop's
+`crates/bytebite-code-engine/src/session_archive.rs`, and the desktop's
 `archive-choice.ts` and archive screens), [answer 4](#open-questions):
 
 - **Blocker.** `ArchiveSession` on a Session that runs delegated tasks is
@@ -1745,7 +1745,7 @@ The owner's idea of 2026-12-08: an agent knows it works inside ByteBite
 Code and in which role, in a few sentences, because every Session pays
 for them once in its context (a 63-word text cost 58 input tokens on
 Codex, cached after the first request). The text depends on the caller
-(`crates/sphyrna-engine/src/agent_introduction.rs`):
+(`crates/bytebite-code-engine/src/agent_introduction.rs`):
 
 - **A Session the user directs:** "You are working inside ByteBite Code,
   a desktop app in which a user directs coding agents on several
@@ -1940,7 +1940,7 @@ For delegation and messages, against T3 Code:
   and `freshContext` send modes, `t3_workflow_stop`, `t3_background_wait`,
   `request_secret`, thread links (`t3-thread://`), scheduled tasks, linked
   environments and remote delegation.
-- Sphyrna-specific: the endpoint's credential, origin check and stdin-only
+- ByteBite Code-specific: the endpoint's credential, origin check and stdin-only
   handover (below); results and messages are plain engine records with no
   context-transfer objects.
 

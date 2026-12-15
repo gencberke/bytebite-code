@@ -141,7 +141,7 @@ to the label.
 
 ## Checks
 
-- Real-Git disposable repositories (as `crates/sphyrna-checkpoint/tests/real_git.rs`):
+- Real-Git disposable repositories (as `crates/bytebite-code-checkpoint/tests/real_git.rs`):
   list order and current, a branch in a linked worktree, detached HEAD,
   switch, create, a name starting with `-`, an existing name on create, a dirty
   tree Git refuses (its message returned, files untouched), not a repository, a

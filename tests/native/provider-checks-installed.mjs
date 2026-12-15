@@ -17,8 +17,8 @@ export class InstalledProviderChecksApp extends CodexApp {
 }
 
 export async function prepareInstalledProviderChecks(app) {
-  const codex = process.env.SPHYRNA_INSTALLED_CODEX ?? join(homedir(), '.local', 'bin', 'codex')
-  const claude = process.env.SPHYRNA_INSTALLED_CLAUDE ?? '/opt/homebrew/bin/claude'
+  const codex = process.env.BYTEBITE_CODE_INSTALLED_CODEX ?? join(homedir(), '.local', 'bin', 'codex')
+  const claude = process.env.BYTEBITE_CODE_INSTALLED_CLAUDE ?? '/opt/homebrew/bin/claude'
   for (const [name, executable] of [
     ['Codex', codex],
     ['Claude', claude]
@@ -26,7 +26,7 @@ export async function prepareInstalledProviderChecks(app) {
     assert.ok(isAbsolute(executable), `Use an absolute path for installed ${name}`)
     await access(executable, constants.X_OK)
   }
-  app.environment = { SPHYRNA_CODEX_EXECUTABLE: codex, SPHYRNA_CLAUDE_EXECUTABLE: claude }
+  app.environment = { BYTEBITE_CODE_CODEX_EXECUTABLE: codex, BYTEBITE_CODE_CLAUDE_EXECUTABLE: claude }
   // Seed only the disposable acceptance store so startup performs availability checks
   // without asking the installed package managers about new releases.
   const schema = await readFile(new URL('../fixtures/paged-history/settled-v6.sql', import.meta.url), 'utf8')

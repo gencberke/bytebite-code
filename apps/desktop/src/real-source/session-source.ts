@@ -218,7 +218,9 @@ export function createRealSessionSource(): SessionSource & {
           // A snapshot without a change is the first of a connection.
           if (!change) notifications.connected(snapshot)
           fixtureFolder ??= Boolean(
-            import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.draft?.workspace && !snapshot.draft.projectId
+            import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE === '1' &&
+            snapshot.draft?.workspace &&
+            !snapshot.draft.projectId
           )
           providers.update(snapshot)
           // Publish only after the observer has adopted the corresponding Session snapshot.

@@ -1,9 +1,9 @@
-use sphyrna_antigravity::AntigravityProvider;
-use sphyrna_antigravity::ExecutableSearch as AntigravityExecutableSearch;
-use sphyrna_claude::ClaudeProvider;
-use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
-use sphyrna_codex::{CodexProvider, ExecutableSearch};
-use sphyrna_contracts::{
+use bytebite_code_antigravity::AntigravityProvider;
+use bytebite_code_antigravity::ExecutableSearch as AntigravityExecutableSearch;
+use bytebite_code_claude::ClaudeProvider;
+use bytebite_code_claude::ExecutableSearch as ClaudeExecutableSearch;
+use bytebite_code_codex::{CodexProvider, ExecutableSearch};
+use bytebite_code_contracts::{
     ArchivedSessionPage, ArchivedSessionQuery, BackgroundTaskOutput, BackgroundTasksSnapshot,
     Command, CommandReceipt, ConnectionEvent, EditorOpenRequest, EditorOpenResult,
     HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
@@ -11,16 +11,16 @@ use sphyrna_contracts::{
     HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, LocalErrorLogSnapshot,
     SessionControl, SettingsSnapshot, Snapshot, TurnOverview, UsageHistory, UsageHistoryQuery,
 };
-use sphyrna_contracts::{
+use bytebite_code_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
     ReadWorkspaceFileRequest, SessionDeletionPreview, SwitchBranchRequest,
     WorkspaceChangesSnapshot, WorkspaceCheckoutEntry, WorkspaceDirectoryPage, WorkspaceFileRead,
     WorktreeList,
 };
-use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
-use sphyrna_opencode::ExecutableSearch as OpenCodeExecutableSearch;
-use sphyrna_opencode::OpenCodeProvider;
-use sphyrna_provider::Provider;
+use bytebite_code_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
+use bytebite_code_opencode::ExecutableSearch as OpenCodeExecutableSearch;
+use bytebite_code_opencode::OpenCodeProvider;
+use bytebite_code_provider::Provider;
 use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
@@ -68,7 +68,7 @@ async fn dispatch(
     command: Command,
 ) -> Result<CommandReceipt, String> {
     #[cfg(feature = "measure")]
-    sphyrna_engine::measurement::command_received(&command);
+    bytebite_code_engine::measurement::command_received(&command);
     #[cfg(feature = "acceptance")]
     let send_message = matches!(command, Command::SendMessage { .. });
     let engine = engine.inner().clone();
@@ -104,7 +104,7 @@ async fn open_editor(
 ) -> Result<EditorOpenResult, String> {
     let engine = engine.inner().clone();
     let result = async {
-        let search_path = sphyrna_runtime::provider_path().await;
+        let search_path = bytebite_code_runtime::provider_path().await;
         let launch = background_worker::run("Editor launch preparation failed", move || {
             editor::prepare(&engine, &request, search_path)
         })
@@ -485,7 +485,7 @@ async fn connect(
 }
 
 #[cfg(target_os = "macos")]
-const QUIT_MENU_ITEM: &str = "quit-sphyrna";
+const QUIT_MENU_ITEM: &str = "quit-bytebite-code";
 
 #[cfg(target_os = "macos")]
 fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -519,7 +519,7 @@ fn main() {
     #[cfg(feature = "measure")]
     measurement::host_started();
     if !acceptance::ENABLED {
-        sphyrna_runtime::prepare_provider_path();
+        bytebite_code_runtime::prepare_provider_path();
     }
     acceptance::install_panic_hook();
     // An empty initial workspace selects a managed Session under app-local data.
@@ -718,9 +718,10 @@ fn main() {
                         log.record(LocalError::HostOperation);
                     }
                     #[cfg(feature = "measure")]
-                    let _ =
-                        tauri::async_runtime::spawn_blocking(sphyrna_engine::measurement::finish)
-                            .await;
+                    let _ = tauri::async_runtime::spawn_blocking(
+                        bytebite_code_engine::measurement::finish,
+                    )
+                    .await;
                     if let Some(log) = errors {
                         let _ = tauri::async_runtime::spawn_blocking(move || log.flush()).await;
                     }

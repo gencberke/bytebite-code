@@ -1,0 +1,12 @@
+[package]
+name = "bytebite-code-checkpoint"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+libc = "0.2"
+rustix = { version = "1.1.6", features = ["fs"] }
+sha2 = "0.10"
+tempfile = "3"
+uuid.workspace = true

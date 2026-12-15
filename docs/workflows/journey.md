@@ -93,7 +93,7 @@ linked from the reference index:
 | Behavior (T3 Code) | Entities, states, transitions, ordering, edge cases, failure and recovery behavior; commit and paths read. |
 | Presentation (Orca, inside Capy's frame) | Components and interaction details; layout within the frame the [style guide](../design/STYLEGUIDE.md) sets; paths or screenshots used. |
 | Provider constraints | Per provider: supported, unsupported, unknown. Each marked observed, read or inferred. |
-| Sphyrna today | Existing code, contracts, composites and fixtures; gaps. |
+| ByteBite Code today | Existing code, contracts, composites and fixtures; gaps. |
 | Proposed read model and actions | What the UI needs from a source for this journey. |
 | Open choices | Each with one recommendation and its reason. |
 

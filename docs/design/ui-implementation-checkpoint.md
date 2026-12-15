@@ -8,6 +8,10 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Product name ([GEN-325](https://linear.app/gencberke/issue/GEN-325)).**
+The idle composer and its demo say “Message ByteBite Code”. Review the
+`app-shell/app-shell:settledSession` sample alongside a completed native Turn.
+
 **CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**
 The Update all actions in `settings/provider-management:updateAll` and
 `status-bar/status-bar:updateAvailable` await owner review.

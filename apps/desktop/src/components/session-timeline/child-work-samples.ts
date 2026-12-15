@@ -8,7 +8,7 @@ import type { AssistantMessageView, ToolRunView, TurnBarView, UserMessageView } 
 const ping = {
   id: 'ping',
   title: 'Ping',
-  brief: 'Run `cargo test -p sphyrna-queue` and report which tests fail, with the first assertion of each.'
+  brief: 'Run `cargo test -p bytebite-code-queue` and report which tests fail, with the first assertion of each.'
 } as const
 
 // Claude Code: an Explore agent; its frames name the launching call.
@@ -53,14 +53,14 @@ export const childWork = {
     ...ping,
     state: 'running',
     elapsedLabel: '1m 40s',
-    progress: 'Running cargo test -p sphyrna-engine'
+    progress: 'Running cargo test -p bytebite-code-engine'
   },
   pingLongNarrow: {
     ...ping,
     title: 'Check every restart path of the queue against the spec and list the ones without a test',
     state: 'running',
     elapsedLabel: '2m 4s',
-    progress: 'Reading crates/sphyrna-queue/tests/restart_after_pause_with_held_head.rs'
+    progress: 'Reading crates/bytebite-code-queue/tests/restart_after_pause_with_held_head.rs'
   },
   exploreRunning: {
     ...explore,
@@ -127,7 +127,7 @@ export const childWork = {
     title: 'Review the queue change',
     state: 'running',
     elapsedLabel: '2m 15s',
-    progress: 'Reading crates/sphyrna-queue/src/pause.rs',
+    progress: 'Reading crates/bytebite-code-queue/src/pause.rs',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
     model: 'claude-opus-5-5',
     effortLabel: 'High'
@@ -138,7 +138,7 @@ export const childWork = {
     title: 'Review the pause and resume change for missed restart cases',
     state: 'running',
     elapsedLabel: '2m 15s',
-    progress: 'Reading crates/sphyrna-queue/src/pause_and_resume_after_restart.rs'
+    progress: 'Reading crates/bytebite-code-queue/src/pause_and_resume_after_restart.rs'
   }
 } satisfies Record<string, ChildWorkView>
 
@@ -152,9 +152,9 @@ export const pingActivity = {
         id: 'test',
         kind: 'command',
         verb: 'Running',
-        target: 'cargo test -p sphyrna-queue',
+        target: 'cargo test -p bytebite-code-queue',
         status: 'running',
-        command: 'cargo test -p sphyrna-queue'
+        command: 'cargo test -p bytebite-code-queue'
       }
     ]
   },
@@ -166,9 +166,9 @@ export const pingActivity = {
         id: 'test',
         kind: 'command',
         verb: 'Waiting to run',
-        target: 'cargo test -p sphyrna-queue',
+        target: 'cargo test -p bytebite-code-queue',
         status: 'running',
-        command: 'cargo test -p sphyrna-queue'
+        command: 'cargo test -p bytebite-code-queue'
       }
     ]
   },
@@ -180,11 +180,11 @@ export const pingActivity = {
         id: 'test',
         kind: 'command',
         verb: 'Ran',
-        target: 'cargo test -p sphyrna-queue',
+        target: 'cargo test -p bytebite-code-queue',
         status: 'failed',
         exitCode: 101,
         durationLabel: '41s',
-        command: 'cargo test -p sphyrna-queue',
+        command: 'cargo test -p bytebite-code-queue',
         output:
           'test pause_holds_head ... FAILED\ntest resume_after_restart ... FAILED\n\ntest result: FAILED. 14 passed; 2 failed'
       }
@@ -221,14 +221,14 @@ export const reviewActivity: ToolRunView = {
   summary: 'Read 1 file, reading a file',
   live: true,
   calls: [
-    { id: 'v1', kind: 'read', verb: 'Read', target: 'crates/sphyrna-queue/src/lib.rs', status: 'succeeded' },
-    { id: 'v2', kind: 'read', verb: 'Reading', target: 'crates/sphyrna-queue/src/pause.rs', status: 'running' }
+    { id: 'v1', kind: 'read', verb: 'Read', target: 'crates/bytebite-code-queue/src/lib.rs', status: 'succeeded' },
+    { id: 'v2', kind: 'read', verb: 'Reading', target: 'crates/bytebite-code-queue/src/pause.rs', status: 'running' }
   ]
 }
 
 /** Ping's second round, after the parent sent it new work. */
 export const pingFollowUp = {
-  input: 'Now run `cargo test -p sphyrna-engine` the same way.',
+  input: 'Now run `cargo test -p bytebite-code-engine` the same way.',
   run: {
     summary: 'Running a command',
     live: true,
@@ -237,9 +237,9 @@ export const pingFollowUp = {
         id: 'engine-test',
         kind: 'command',
         verb: 'Running',
-        target: 'cargo test -p sphyrna-engine',
+        target: 'cargo test -p bytebite-code-engine',
         status: 'running',
-        command: 'cargo test -p sphyrna-engine'
+        command: 'cargo test -p bytebite-code-engine'
       }
     ]
   } satisfies ToolRunView
@@ -254,7 +254,7 @@ export const researcherActivity = {
     summary: 'Listed 1 folder, reading a file',
     live: true,
     calls: [
-      { id: 'l1', kind: 'list', verb: 'Listed', target: 'crates/sphyrna-queue/tests', status: 'succeeded' },
+      { id: 'l1', kind: 'list', verb: 'Listed', target: 'crates/bytebite-code-queue/tests', status: 'succeeded' },
       { id: 'r1', kind: 'read', verb: 'Reading', target: 'tests/pause.rs', status: 'running' }
     ]
   },
@@ -262,7 +262,7 @@ export const researcherActivity = {
     summary: 'Listed 1 folder, read 2 files',
     live: false,
     calls: [
-      { id: 'l1', kind: 'list', verb: 'Listed', target: 'crates/sphyrna-queue/tests', status: 'succeeded' },
+      { id: 'l1', kind: 'list', verb: 'Listed', target: 'crates/bytebite-code-queue/tests', status: 'succeeded' },
       { id: 'r1', kind: 'read', verb: 'Read', target: 'tests/pause.rs', status: 'succeeded' },
       { id: 'r2', kind: 'read', verb: 'Read', target: 'tests/restart.rs', status: 'succeeded' }
     ]
@@ -271,7 +271,7 @@ export const researcherActivity = {
 
 export const childApproval: ApprovalRequestView = {
   title: 'Run this command?',
-  subject: 'cargo test -p sphyrna-queue',
+  subject: 'cargo test -p bytebite-code-queue',
   subjectIsCommand: true,
   options: [
     { id: 'accept', label: 'Run once' },
@@ -486,7 +486,7 @@ export const childEvents = {
     ...eventsChild,
     state: 'running',
     elapsedLabel: '2m 40s',
-    progress: 'Reading crates/sphyrna-queue/src/resume.rs'
+    progress: 'Reading crates/bytebite-code-queue/src/resume.rs'
   } satisfies ChildWorkView,
   completed: {
     ...eventsChild,
@@ -506,22 +506,22 @@ export const childEvents = {
     summary: 'Read 2 files',
     live: false,
     calls: [
-      { id: 'e1', kind: 'read', verb: 'Read', target: 'crates/sphyrna-queue/tests/restart.rs', status: 'succeeded' },
-      { id: 'e2', kind: 'read', verb: 'Read', target: 'crates/sphyrna-queue/src/pause.rs', status: 'succeeded' }
+      { id: 'e1', kind: 'read', verb: 'Read', target: 'crates/bytebite-code-queue/tests/restart.rs', status: 'succeeded' },
+      { id: 'e2', kind: 'read', verb: 'Read', target: 'crates/bytebite-code-queue/src/pause.rs', status: 'succeeded' }
     ]
   } satisfies ToolRunView,
   editRun: {
     summary: 'Edited 1 file, ran 1 command',
     live: false,
     calls: [
-      { id: 'e3', kind: 'edit', verb: 'Edited', target: 'crates/sphyrna-queue/tests/restart.rs', status: 'succeeded' },
-      { id: 'e4', kind: 'command', verb: 'Ran', target: 'cargo test -p sphyrna-queue restart', status: 'succeeded' }
+      { id: 'e3', kind: 'edit', verb: 'Edited', target: 'crates/bytebite-code-queue/tests/restart.rs', status: 'succeeded' },
+      { id: 'e4', kind: 'command', verb: 'Ran', target: 'cargo test -p bytebite-code-queue restart', status: 'succeeded' }
     ]
   } satisfies ToolRunView,
   testRun: {
     summary: 'Ran 1 command',
     live: false,
-    calls: [{ id: 'e5', kind: 'command', verb: 'Ran', target: 'cargo test -p sphyrna-queue', status: 'succeeded' }]
+    calls: [{ id: 'e5', kind: 'command', verb: 'Ran', target: 'cargo test -p bytebite-code-queue', status: 'succeeded' }]
   } satisfies ToolRunView,
   answer: {
     text: 'The restart test passes now. The review found two missed cases: a held head after a restart, and a resume while the queue is empty. Its notes are in docs/review.md.',

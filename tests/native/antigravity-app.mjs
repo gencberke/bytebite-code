@@ -28,25 +28,27 @@ export class AntigravityApp extends CodexApp {
   constructor(service, binary, run, id, scenario, live = false) {
     super(service, binary, run, id, scenario, live)
     this.environment = {
-      SPHYRNA_CODEX_EXECUTABLE: this.scriptedExecutable,
-      SPHYRNA_CODEX_SCENARIO: 'ordinary',
-      SPHYRNA_ANTIGRAVITY_EXECUTABLE: join(this.output, 'antigravity-proxy'),
-      SPHYRNA_ANTIGRAVITY_TARGET: live ? installedAntigravity() : join(dirname(binary), 'sphyrna-scripted-antigravity'),
-      SPHYRNA_ANTIGRAVITY_TRACE: join(this.trace, 'antigravity.jsonl'),
-      SPHYRNA_ANTIGRAVITY_SCENARIO: scenario,
-      SPHYRNA_ANTIGRAVITY_CONTROL_DIR: this.control
+      BYTEBITE_CODE_CODEX_EXECUTABLE: this.scriptedExecutable,
+      BYTEBITE_CODE_CODEX_SCENARIO: 'ordinary',
+      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(this.output, 'antigravity-proxy'),
+      BYTEBITE_CODE_ANTIGRAVITY_TARGET: live
+        ? installedAntigravity()
+        : join(dirname(binary), 'bytebite-code-scripted-antigravity'),
+      BYTEBITE_CODE_ANTIGRAVITY_TRACE: join(this.trace, 'antigravity.jsonl'),
+      BYTEBITE_CODE_ANTIGRAVITY_SCENARIO: scenario,
+      BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR: this.control
     }
   }
   async open() {
     await mkdir(this.output, { recursive: true })
-    await copyFile('tests/native/antigravity-proxy.py', this.environment.SPHYRNA_ANTIGRAVITY_EXECUTABLE)
-    await chmod(this.environment.SPHYRNA_ANTIGRAVITY_EXECUTABLE, 0o755)
+    await copyFile('tests/native/antigravity-proxy.py', this.environment.BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE)
+    await chmod(this.environment.BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE, 0o755)
     if (this.live && !this.workspace) {
       // The runner's temporary directory is also the app's: the installed CLI may
       // treat files there differently from a project folder, so a live workspace
       // sits outside it.
-      this.workspace = await mkdtemp(`/private/tmp/sphyrna-antigravity-${this.id}-`)
-      await writeFile(join(this.workspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+      this.workspace = await mkdtemp(`/private/tmp/bytebite-code-antigravity-${this.id}-`)
+      await writeFile(join(this.workspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
     }
     await super.open()
   }

@@ -312,7 +312,7 @@ stored headers without this optional field remain readable.
 | Hosted tool input and redacted thinking | Accept hosted tool JSON deltas and ignore redacted thinking deltas. Neither creates a partial text Item. |
 | Hosted calls in assistant snapshots | A supported `server_tool_use` opens a tool Item for advisor, web search or fetch, tool search, or code execution (including shell and text editor). Its first matching typed result updates the same Item by child, id and tool family. Replays and mismatches leave it alone. Client tools and approvals have separate identities. A typed error or a nonzero execution exit fails the call independently of the Turn. Show the exit code when reported. Hosted and client Bash show the first command line as the target and preserve the literal command, including outer whitespace, when expanded. A hosted shell stores the command once in its title. Only readable arguments and results belong in the transcript. Opaque payloads and signatures stay out. |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
-| An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
+| An errored tool result for a tool use whose approval the user denied in ByteBite Code | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
 | Tool use of `Bash`, `Read`, `WebFetch`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `LS`, `Grep`, `Glob`, `WebSearch` or an `mcp__server__tool` | The tool Item carries an action (GEN-212): command, read, edit, list, search, web or MCP, with its file (relative to the workspace), pattern, URL, query or `server.tool` as target. Run summaries count HTTP(S) reads as web pages, separately from files and searches. `Bash` keeps its full command as the title and its `description` as the action's intent, which the timeline shows in place of verb and target. Other tools keep their name and no action. |
 | Successful `Write` result with a matching structured `tool_use_result` of type `create` | The tool Item's action becomes create and the row reads "Created" with its existing file target. `Write` uses the edit action whenever the result leaves creation unconfirmed. |
@@ -425,7 +425,7 @@ labels.
 
 ## Acceptance scenarios
 
-A deterministic external peer, `sphyrna-scripted-claude`, exercises the
+A deterministic external peer, `bytebite-code-scripted-claude`, exercises the
 production adapter through a real process. The adapter and engine suites cover
 fragmented and oversized lines, `initialize` success and verification failures,
 partial plus complete text, tool results, approvals and questions, Stop during
@@ -445,11 +445,11 @@ owned-process cleanup are recorded in the [journey evidence](../journeys.md#gen-
 
 ## Differences from the reference
 
-- T3 Code drives Claude Code through the TypeScript Agent SDK in Node. Sphyrna
+- T3 Code drives Claude Code through the TypeScript Agent SDK in Node. ByteBite Code
   speaks the same stdio protocol directly from Rust (D-1); a Node SDK sidecar
   is the fallback, not the plan.
 - Both apply model and effort changes to the live runtime. T3 replaces the
-  runtime for permission changes. Sphyrna can apply them live when the launch
+  runtime for permission changes. ByteBite Code can apply them live when the launch
   tool restrictions stay the same. T3 also supports steering, rollback via a
   resume point, and fork.
 - Session-scoped approval suggestions are not offered in the first slice.
@@ -466,10 +466,10 @@ Given on 2026-11-15 in the coordinating session; recorded as D-44.
 3. **Runtime modes:** Manual (default), Accept edits and Plan in the first
    slice; shared Full access with GEN-19 after the open evidence above; no Auto,
    Don't ask or persistent always-allow rules in M1.
-4. **Sign-in:** Sphyrna uses the existing terminal sign-in (here a claude.ai
+4. **Sign-in:** ByteBite Code uses the existing terminal sign-in (here a claude.ai
    subscription) for personal use and offers no login of its own. Anthropic's
    Agent SDK terms restrict third-party products offering claude.ai login;
-   distributing Sphyrna to others waits until the owner has checked them.
+   distributing ByteBite Code to others waits until the owner has checked them.
 5. **Model list:** exactly as `initialize` reports it, resolved id recorded per
    Turn, no bundled manifest.
 6. **Version policy:** D-54 defines [provider compatibility ranges](provider-checks.md#version-compatibility).

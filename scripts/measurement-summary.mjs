@@ -16,7 +16,7 @@ export const BUDGETS = [
     ]
   },
   {
-    what: "Sphyrna's own share of a send",
+    what: "ByteBite Code's own share of a send",
     limit: 300,
     unit: 'ms',
     measured: [/^send\.\d+\.ownShareMs$/],

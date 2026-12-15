@@ -16,7 +16,7 @@ source.
 Show, for a chosen period, how many tokens the Codex and Claude Code
 providers used on this machine and what that would have cost through each
 provider's API at public list prices. The numbers come from the providers' own
-session history files, so they include work done outside Sphyrna. The cost is
+session history files, so they include work done outside ByteBite Code. The cost is
 an **estimate of API-equivalent cost, never a bill**: subscriptions, plan
 limits and discounts are not modelled. Plan allowance windows are
 [usage limits](usage-limits.md); one Turn's tokens and context are
@@ -139,7 +139,7 @@ charged twice.
 
 A built-in table of public per-million-token USD list prices (standard tier)
 for current OpenAI GPT and Anthropic Claude models, in
-`crates/sphyrna-engine/src/usage_pricing.rs`, dated 2026-11-22:
+`crates/bytebite-code-engine/src/usage_pricing.rs`, dated 2026-11-22:
 
 - OpenAI rates from the OpenAI API pricing page. Cache write is the 30-minute
   write; a request whose input including cached tokens exceeds 272K uses the
@@ -210,16 +210,16 @@ itself is unavailable.
 
 ## Differences from the reference
 
-- T3 Code downloads LiteLLM's price list and caches it for a day; Sphyrna uses
+- T3 Code downloads LiteLLM's price list and caches it for a day; ByteBite Code uses
   the built-in table above and never fetches prices (owner brief for GEN-209).
 - T3 Code persists its scan cache with resume offsets and keeps the usage of
-  deleted transcripts for 92 days. Sphyrna's cache lives in memory for the run,
+  deleted transcripts for 92 days. ByteBite Code's cache lives in memory for the run,
   re-parses a changed file from the start and forgets deleted files.
 - T3 Code's file filter allows 36 hours of slack around a UTC day start because
-  its window is given in days; Sphyrna computes the exact local start and
+  its window is given in days; ByteBite Code computes the exact local start and
   allows one hour.
-- T3 Code also reads `.jsonl.zst` snapshots; Sphyrna reads `.jsonl` only.
-- T3 Code prices every Claude cache write at LiteLLM's 5-minute rate; Sphyrna
+- T3 Code also reads `.jsonl.zst` snapshots; ByteBite Code reads `.jsonl` only.
+- T3 Code prices every Claude cache write at LiteLLM's 5-minute rate; ByteBite Code
   prices the 1-hour part at the 1-hour rate (GEN-230).
 
 ## Open questions

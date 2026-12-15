@@ -120,7 +120,7 @@ export function PanelTabs({
                       start: (transfer) => {
                         dragging.current = tab.id
                         transfer.effectAllowed = 'move'
-                        transfer.setData('application/x-sphyrna-panel-tab', tab.id)
+                        transfer.setData('application/x-bytebite-code-panel-tab', tab.id)
                       },
                       end: () => {
                         dragging.current = null

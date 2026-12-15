@@ -13,7 +13,7 @@
 
 /**
  * Permanent, dynamic performance case registry.
- * Each case maps directly onto `scripts/native-measure.mjs` + `SPHYRNA_MEASURE_*`.
+ * Each case maps directly onto `scripts/native-measure.mjs` + `BYTEBITE_CODE_MEASURE_*`.
  */
 export const MATRIX_CASES = [
   // ── Appearance & Window Material Ablations ────────────────────────────────
@@ -22,7 +22,7 @@ export const MATRIX_CASES = [
     group: 'appearance',
     tags: ['idle', 'gpu', 'baseline'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'off', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Opaque baseline window at rest with default Full motion',
     enabled: true
   },
@@ -31,7 +31,7 @@ export const MATRIX_CASES = [
     group: 'appearance',
     tags: ['idle', 'gpu', 'translucency'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: '40% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
@@ -40,7 +40,7 @@ export const MATRIX_CASES = [
     group: 'appearance',
     tags: ['idle', 'gpu', 'translucency'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'high', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'high', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: '60% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
@@ -49,7 +49,7 @@ export const MATRIX_CASES = [
     group: 'appearance',
     tags: ['idle', 'gpu', 'translucency'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'max', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'max', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: '80% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
@@ -59,9 +59,9 @@ export const MATRIX_CASES = [
     tags: ['idle', 'gpu', 'translucency', 'ablation'],
     workload: 'idle-window',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_BACKDROP: 'none'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_BACKDROP: 'none'
     },
     description: '40% translucent with Full motion and CSS backdrop-filter stripped (isolates composer blur)',
     enabled: true
@@ -73,7 +73,7 @@ export const MATRIX_CASES = [
     group: 'markdown',
     tags: ['markdown', 'memory', 'idle-runtime', 'side-panel'],
     workload: 'side-panel-markdown',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'off', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Attached idle Codex runtime + large Markdown source/preview/scroll/focus/close in Off mode',
     enabled: true
   },
@@ -82,14 +82,14 @@ export const MATRIX_CASES = [
     group: 'markdown',
     tags: ['markdown', 'memory', 'translucency', 'side-panel'],
     workload: 'side-panel-markdown',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Attached idle Codex runtime + large Markdown source/preview/scroll/focus/close at 40% transparency',
     enabled: true
   },
 
   // ── Active Motion, Working Animations & Streaming Ablations ───────────────
   // Measures real Spinner + text-breathe continuous working animations (8 s)
-  // followed by a 10 s paced streaming reply with SPHYRNA_MEASURE_FRAMES=none
+  // followed by a 10 s paced streaming reply with BYTEBITE_CODE_MEASURE_FRAMES=none
   // so no artificial rAF recorder distorts GPU/CPU on translucent surfaces.
   {
     id: 'motion-off-full',
@@ -97,10 +97,10 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'baseline'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'off',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'off',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none'
     },
     description: 'Opaque window during active working animations (8 s) and 10 s streaming with Full motion',
     enabled: true
@@ -111,10 +111,10 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none'
     },
     description:
       '40% translucent (NSVisualEffectView) window during working animations (8 s) and streaming with Full motion',
@@ -126,10 +126,10 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
-      SPHYRNA_MEASURE_MOTION: 'reduced',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium',
+      BYTEBITE_CODE_MEASURE_MOTION: 'reduced',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none'
     },
     description:
       '40% translucent window during working (8 s) and streaming with Reduced motion (isolates animation cost)',
@@ -145,11 +145,11 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency', 'ablation'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none',
-      SPHYRNA_MEASURE_BACKDROP: 'none'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none',
+      BYTEBITE_CODE_MEASURE_BACKDROP: 'none'
     },
     description: '40% translucent while working and streaming, CSS backdrop-filter stripped (composer blur cost)',
     enabled: true
@@ -160,11 +160,11 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency', 'ablation'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none',
-      SPHYRNA_MEASURE_PAGE: 'nomask'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none',
+      BYTEBITE_CODE_MEASURE_PAGE: 'nomask'
     },
     description: '40% translucent while working and streaming, every mask-image removed (scroller fade cost)',
     enabled: true
@@ -175,11 +175,11 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency', 'ablation'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none',
-      SPHYRNA_MEASURE_PAGE: 'content-opaque'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none',
+      BYTEBITE_CODE_MEASURE_PAGE: 'content-opaque'
     },
     description: '40% translucent while working and streaming, conversation panel painted opaque',
     enabled: true
@@ -190,10 +190,10 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'max',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none'
+      BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'max',
+      BYTEBITE_CODE_MEASURE_MOTION: 'full',
+      BYTEBITE_CODE_MEASURE_WORKING_SECONDS: '8',
+      BYTEBITE_CODE_MEASURE_FRAMES: 'none'
     },
     description: '80% translucent while working and streaming with Full motion (the most see-through setting)',
     enabled: true
@@ -203,7 +203,7 @@ export const MATRIX_CASES = [
     group: 'translucency',
     tags: ['idle', 'gpu', 'translucency', 'ocean'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'reduced' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'reduced' },
     description:
       '40% translucent at rest with Reduced motion (the ocean scene stills; compare idle-translucent-40-full)',
     enabled: true
@@ -215,7 +215,7 @@ export const MATRIX_CASES = [
     group: 'core',
     tags: ['streaming', 'cpu', 'baseline'],
     workload: 'short-reply',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'off', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Short streamed reply CPU, RSS and frame cadence in Off mode',
     enabled: true
   },
@@ -224,7 +224,7 @@ export const MATRIX_CASES = [
     group: 'core',
     tags: ['streaming', 'cpu', 'translucency'],
     workload: 'short-reply',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Short streamed reply CPU, RSS and frame cadence at 40% transparency',
     enabled: true
   },
@@ -233,7 +233,7 @@ export const MATRIX_CASES = [
     group: 'core',
     tags: ['memory', 'timeline'],
     workload: 'memory',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'off', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: '5 MiB command output open/close 5x and 60 s memory return',
     enabled: true
   },
@@ -243,7 +243,7 @@ export const MATRIX_CASES = [
     group: 'core',
     tags: ['streaming', 'cpu', 'translucency'],
     workload: 'covered-reply',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Short reply streaming under open Settings at 40% (blurred dialog over a moving transcript)',
     enabled: true
   },
@@ -252,7 +252,7 @@ export const MATRIX_CASES = [
     group: 'core',
     tags: ['navigation', 'memory', 'translucency'],
     workload: 'navigation-long',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Session switching on the 10x-history store at 40%: click to history, reads, cache and RSS',
     enabled: true
   },
@@ -261,7 +261,7 @@ export const MATRIX_CASES = [
     group: 'core',
     tags: ['timeline', 'memory', 'translucency'],
     workload: 'scroll-back',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    env: { BYTEBITE_CODE_MEASURE_TRANSLUCENCY: 'medium', BYTEBITE_CODE_MEASURE_MOTION: 'full' },
     description: 'Scroll a 2,000-item Session to its first Turn and back at 40%: frames, page reads, resident history',
     enabled: true
   }
@@ -401,7 +401,7 @@ export function detectDesktopNoise(psOutput, { cpuThreshold = 25 } = {}) {
     const base = command.split('/').at(-1) ?? command
     if (/^(replayd|screencapture|SkyComputerUseService)$/i.test(base)) {
       contaminants.push({ pid, cpu, name: base })
-    } else if (cpu >= cpuThreshold && !/^(WindowServer|kernel_task|sphyrna-desktop|ByteBite Code)$/i.test(base)) {
+    } else if (cpu >= cpuThreshold && !/^(WindowServer|kernel_task|bytebite-code-desktop|ByteBite Code)$/i.test(base)) {
       heavy.push({ pid, cpu, name: base })
     }
   }

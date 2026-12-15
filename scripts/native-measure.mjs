@@ -62,16 +62,16 @@ const generatorArguments = [
   'build',
   '--release',
   '-p',
-  'sphyrna-engine',
+  'bytebite-code-engine',
   '--features',
   'measure',
   '--bin',
-  'sphyrna-measure-store'
+  'bytebite-code-measure-store'
 ]
 console.log('Building the generated-store tool')
 const build = spawnSync('cargo', generatorArguments, { stdio: 'inherit', env })
 if (build.status !== 0) process.exit(build.status ?? 1)
-const generator = resolve('target/measure/release/sphyrna-measure-store')
+const generator = resolve('target/measure/release/bytebite-code-measure-store')
 const sha256 = async (path) =>
   createHash('sha256')
     .update(await readFile(path))
@@ -80,7 +80,7 @@ const sha256 = async (path) =>
 const run = resolve('artifacts/measure', new Date().toISOString().replaceAll(':', '-'))
 await mkdir(run, { recursive: true })
 // Short private paths: the runtime's Unix sockets must fit macOS limits.
-const scratch = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : '/tmp', 'sphyrna-measure-'))
+const scratch = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : '/tmp', 'bytebite-code-measure-'))
 await mkdir(join(scratch, 'tmp'))
 process.env.TMPDIR = `${join(scratch, 'tmp')}/`
 
@@ -111,7 +111,7 @@ const fixtures = {
   async workspace(name = 'workspace') {
     const folder = join(scratch, name)
     await mkdir(join(folder, '.codex'), { recursive: true })
-    await writeFile(join(folder, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    await writeFile(join(folder, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
     return folder
   },
   async store(name) {
@@ -142,21 +142,21 @@ const record = {
   // Measurement-only window conditions (GEN-228); each workload asserts and records what applied.
   conditions: Object.fromEntries(
     [
-      'SPHYRNA_MEASURE_TRANSLUCENCY',
-      'SPHYRNA_MEASURE_MODE',
-      'SPHYRNA_MEASURE_MOTION',
-      'SPHYRNA_MEASURE_BACKDROP',
-      'SPHYRNA_MEASURE_WINDOW_MATERIAL',
-      'SPHYRNA_MEASURE_WINDOW_SHADOW',
-      'SPHYRNA_MEASURE_WINDOW_BACKGROUND',
-      'SPHYRNA_MEASURE_WINDOW_OPAQUE',
-      'SPHYRNA_MEASURE_PAGE',
-      'SPHYRNA_MEASURE_FRAMES',
-      'SPHYRNA_MEASURE_WINDOW_SIZE',
-      'SPHYRNA_MEASURE_REPLY',
-      'SPHYRNA_MEASURE_IDLE_SECONDS',
-      'SPHYRNA_MEASURE_BRACKET_SECONDS',
-      'SPHYRNA_MEASURE_WORKING_SECONDS'
+      'BYTEBITE_CODE_MEASURE_TRANSLUCENCY',
+      'BYTEBITE_CODE_MEASURE_MODE',
+      'BYTEBITE_CODE_MEASURE_MOTION',
+      'BYTEBITE_CODE_MEASURE_BACKDROP',
+      'BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL',
+      'BYTEBITE_CODE_MEASURE_WINDOW_SHADOW',
+      'BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND',
+      'BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE',
+      'BYTEBITE_CODE_MEASURE_PAGE',
+      'BYTEBITE_CODE_MEASURE_FRAMES',
+      'BYTEBITE_CODE_MEASURE_WINDOW_SIZE',
+      'BYTEBITE_CODE_MEASURE_REPLY',
+      'BYTEBITE_CODE_MEASURE_IDLE_SECONDS',
+      'BYTEBITE_CODE_MEASURE_BRACKET_SECONDS',
+      'BYTEBITE_CODE_MEASURE_WORKING_SECONDS'
     ]
       .filter((name) => process.env[name] !== undefined)
       .map((name) => [name, process.env[name]])

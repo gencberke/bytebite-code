@@ -2,9 +2,9 @@
 //! every attachment opened afterwards receives its address, answered by the
 //! engine, and closed as soon as Quit begins.
 use async_trait::async_trait;
-use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
-use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
-use sphyrna_engine::{AcceptedCredential, Engine, ErrorLog, LocalError};
+use bytebite_code_agent_endpoint::{AgentCallHandler, AgentEndpoint};
+use bytebite_code_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
+use bytebite_code_engine::{AcceptedCredential, Engine, ErrorLog, LocalError};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ impl AgentCallHandler for EngineCalls {
     async fn pending(
         &self,
         caller: &AcceptedCredential,
-    ) -> Option<sphyrna_contracts::agent_calls::AgentPending> {
+    ) -> Option<bytebite_code_contracts::agent_calls::AgentPending> {
         self.0.agent_pending(caller).await
     }
 }

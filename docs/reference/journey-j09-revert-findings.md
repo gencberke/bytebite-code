@@ -5,7 +5,7 @@ Research date: 2026-11-14. **Read** means inspected, **observed** means run duri
 this investigation, **inferred** means a conclusion or recommendation. No files
 were restored, provider called or implementation authorized by this dossier.
 
-Sources: Sphyrna `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
+Sources: ByteBite Code `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
 T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`;
 Orca `668089d638c0b72ddf43384696438f61b3b72193`. Both reference checkouts
 matched their pins; reference paths are relative to the checkout.
@@ -20,7 +20,7 @@ that document differ, the concrete implementation is recorded separately.
 - **Read:** C3 in [inventory](t3code-inventory.md) and J09 in
   [the plan](../archive/mock-first-m1-run.md) make exact restoration to before a
   selected Turn conditional on the owner accepting its cost and feasibility.
-  It must coordinate workspace, provider conversation and Sphyrna history, back
+  It must coordinate workspace, provider conversation and ByteBite Code history, back
   up affected current files first, and leave files/conversation unchanged on
   backup failure. Agent-assisted undo is an ordinary Turn, not exact Revert.
 - **Read:** C1's Git baseline/checkpoint and P1's provider rollback are
@@ -34,7 +34,7 @@ that document differ, the concrete implementation is recorded separately.
   `docs/orchestration-v2/feature-lifecycles.md` outlines restoring workspace,
   provider rewind, history reconciliation and stale later checkpoints, but is
   not a proof of atomic recovery across those systems.
-- **Read:** Sphyrna `apps/desktop/src/components/changes-panel/changes-panel.tsx`
+- **Read:** ByteBite Code `apps/desktop/src/components/changes-panel/changes-panel.tsx`
   offers a Revert action for a revertible selected Turn, and
   `revert-dialog.tsx` confirms return to before that Turn. The current fixture
   copy says later changes are discarded; it does not explain backups or recovery
@@ -52,7 +52,7 @@ that document differ, the concrete implementation is recorded separately.
 - **Read:** T3 overview's capability rule above prohibits pretending a provider
   rollback exists. [Session continuation](../specs/session-continuation.md)
   records Codex's schema exposes `thread/revert`; exposure is not proof that
-  exact cross-system recovery is implemented in Sphyrna.
+  exact cross-system recovery is implemented in ByteBite Code.
 - **Read:** [Claude protocol findings](claude-protocol-findings.md) records the
   SDK's `resumeSessionAt` and T3's stored resume-head approach, alongside the
   separate `rewindFiles()` limitation. **Inferred:** Claude exact conversation
@@ -60,10 +60,10 @@ that document differ, the concrete implementation is recorded separately.
   or indeterminate rollback cannot satisfy exact Revert merely by starting a
   fresh conversation with a summary.
 
-## Sphyrna today
+## ByteBite Code today
 
 - **Read:** [the plan](../archive/mock-first-m1-run.md) records no checkpoint/Git
-  implementation; `crates/sphyrna-provider/src/lib.rs` has no rollback action.
+  implementation; `crates/bytebite-code-provider/src/lib.rs` has no rollback action.
   The Revert control/dialog are fixture-only; exact effects and backups lack a
   spec. [Engine reuse findings](engine-reuse-findings.md) records the prior
   synthetic Git cost probe and its limitations.
@@ -110,19 +110,19 @@ that document differ, the concrete implementation is recorded separately.
   lifecycle document's target outline lists file restore before provider rollback;
   the source code establishes the inspected implementation order. No pre-restore
   backup is visible in that service's inspected `execute` path; this is not proof
-  about every possible surrounding service or an acceptable Sphyrna design.
+  about every possible surrounding service or an acceptable ByteBite Code design.
 - **Read:** `CheckpointRestoreSafety.ts` rejects restoring into a shared or
   overlapping workspace, with a narrow exception for an idle side chat lacking
   file/command/dynamic-tool Items. `GitVcsDriver.ts` restores `--worktree` and
   `--staged`, runs `git clean -fd` for untracked non-ignored files, and resets
   the index. A clean failure may occur after earlier file changes. T3's precise
-  index policy is reference behavior, not an agreed guarantee for Sphyrna.
+  index policy is reference behavior, not an agreed guarantee for ByteBite Code.
 - **Read:** The Claude adapter's `rollbackThread` closes the live query and,
   for a retained point, returns a resume-head reference for later use; fork calls
   the SDK's native fork API. The official [file-checkpoint guide](https://code.claude.com/docs/en/agent-sdk/file-checkpointing)
   states `rewindFiles()` does not rewind conversation and misses most Bash and
   subagent changes. **Inferred:** those mechanisms do not by themselves prove
-  an exact coordinated Sphyrna Revert or a recoverable later resume.
+  an exact coordinated ByteBite Code Revert or a recoverable later resume.
 - **Inferred:** Feasibility assessment must decide whether backup/recovery also
   preserves or explicitly discloses staged/index state, as well as file bytes,
   modes, renames, symlinks, ignored/untracked data, concurrent edits and failures

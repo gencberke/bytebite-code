@@ -129,7 +129,7 @@ continues when the next feature needs it; unneeded restructuring does not gate M
 ### Queue decision boundary
 
 GEN-60 extracts enqueue, remove, pause, resume and queued-head preparation into
-`sphyrna-queue`; editing a waiting entry (GEN-293) decides there too. It
+`bytebite-code-queue`; editing a waiting entry (GEN-293) decides there too. It
 receives queue/Turn/catalog values and caller-generated IDs and time, returning queue-only changes, a Result receipt outcome and a Kick
 intention. It receives neither a Session state object nor the engine/store/provider.
 The crate depends only on contracts; its own `no_std` + `alloc` code cannot
@@ -162,8 +162,8 @@ Track new structure work with the delivery package that needs it.
 | Check import boundaries in lint | Done. `eslint.config.mjs` rejects the UI import boundaries (components reach neither Tauri, contracts, stores, source ports, the real source nor screens; stores and controllers in `app/` reach no components, apart from the composition root `main.tsx`); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
 | Settings and providers own their state | Done. Settings and diagnostics subscribe through their own sources. Appearance, side panels and the settings form are views of one settings store, which reads once at startup and on resync and applies each settings event once. The timeline follows committed display choices. Provider presentation subscribes directly and admission reads the provider source synchronously. Installer progress publishes through the provider source. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Done. The composer flow (`app/composer-flow.ts`) owns drafts, send feedback and attachment intake. Selection and the ordering of first-message receipts remain in the controller until GEN-175. | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
-| Provider interface without test providers | Done. `sphyrna-provider` holds only the interface; the fake provider and the scripted Claude peer live in `sphyrna-provider-test-support`, the scripted Codex peer is a binary of `sphyrna-codex`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
-| Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
+| Provider interface without test providers | Done. `bytebite-code-provider` holds only the interface; the fake provider and the scripted Claude peer live in `bytebite-code-provider-test-support`, the scripted Codex peer is a binary of `bytebite-code-codex`; Codex and Claude use `bytebite-code-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
+| Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `bytebite-code-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | The release baseline and paired streaming measurements are recorded. Use the [measurement guide](testing-native.md#measurement-runs) for the build and workload details. The issue tracks remaining measurement and budget decisions | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
 | Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the controller stays the one owner of selection, configure and history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of ten screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
@@ -239,7 +239,7 @@ then the validated coalition and boot-session UUID before the private launcher
 executes a provider. It receives its environment and prepares the child first.
 Once the launcher signals readiness, the host grants execution with one
 nonblocking socket write under the engine state lock. Quit or a storage fault
-that wins this ordering prevents a new grant. `sphyrna-runtime` supplies this
+that wins this ordering prevents a new grant. `bytebite-code-runtime` supplies this
 boundary to both Codex and Claude for setup probes, inspection and Turn runtimes.
 The gated launcher and the older launcher require different executable fields in
 their bootstrap messages. A mixed host and launcher pair rejects the message
@@ -371,16 +371,16 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 
 | Crate               | Holds                                                                                          | May depend on            |
 | ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
-| `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
-| `sphyrna-provider`  | The adapter trait, capabilities and adapter event vocabulary. | contracts |
-| `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
-| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; what agents ask through the agent endpoint and delegated tasks; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup and the resource readout's process reads) |
-| `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
-| `sphyrna-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
-| `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
-| `sphyrna-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the definitions of its eleven tools, with GEN-301's and GEN-69's. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
-| `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations, and what the ACP adapters share above the wire (prompt blocks, streamed replies, tool call items, Request bookkeeping). It names no agent. | contracts, provider, runtime |
-| adapter crates | `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity` and `sphyrna-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `sphyrna-acp` (GEN-302). | contracts, provider, runtime |
+| `bytebite-code-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
+| `bytebite-code-provider`  | The adapter trait, capabilities and adapter event vocabulary. | contracts |
+| `bytebite-code-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
+| `bytebite-code-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; what agents ask through the agent endpoint and delegated tasks; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup and the resource readout's process reads) |
+| `bytebite-code-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
+| `bytebite-code-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
+| `bytebite-code-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
+| `bytebite-code-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the definitions of its eleven tools, with GEN-301's and GEN-69's. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
+| `bytebite-code-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations, and what the ACP adapters share above the wire (prompt blocks, streamed replies, tool call items, Request bookkeeping). It names no agent. | contracts, provider, runtime |
+| adapter crates | `bytebite-code-codex`, `bytebite-code-claude`, `bytebite-code-antigravity` and `bytebite-code-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `bytebite-code-acp` (GEN-302). | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
 Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude, Antigravity and OpenCode adapters and supplies the
@@ -415,7 +415,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
 | `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
-| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, the origin check against the runtime's root process and the processes below it (`sphyrna-runtime`'s `connection_owner`), the first origin refusal per credential for the local error log, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
+| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, the origin check against the runtime's root process and the processes below it (`bytebite-code-runtime`'s `connection_owner`), the first origin refusal per credential for the local error log, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
 | `agent_calls` | The endpoint's gate (`Engine::accept_agent_credential`, the origin lookup on a blocking thread) and `Engine::agent_call`, the one entry for every answer: the attachment-generation check under the lock on a blocking thread, `capabilities`, `read_session`, `wait` and `stop_session` (the user's Stop command), and handing the other tools to their modules. `wait` holds only an event subscription and a timer between its reads | sessions, runtimes, provider checks, closing, store | nothing |
 | `agent_session_start` | `start_session`: its own admission with explicit inputs, inheriting and never widening the caller's settings, the version check off the lock, and the Session, first Turn, creator and receipt committed only while the caller's Turn still works; `delegate` starts its child through it | providers, provider checks | nothing; proposes changes |
 | `agent_messages` | `send_message`: steered, started or queued in one hold of the lock with the ceiling and receipt, the sender recorded on the Item or queued entry; a message from a parent to its settled child starts a new delegated task | sessions, running tasks, recovery state, deletion reservations, closing, the updating gate, store | nothing; proposes changes |
@@ -473,14 +473,14 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `workspace_files` | Bounded read-only workspace tree and file reads for the side panel, outside the lock, with each Session's first folder identity | sessions, epoch | nothing; its own read permits and identities |
 | `local_errors` | The classified local error log | nothing | its own log file |
 | `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
-| `bin/sphyrna-measure-store` | Builds generated stores for the measurement workloads | measurement store generator | generated store files |
+| `bin/bytebite-code-measure-store` | Builds generated stores for the measurement workloads | measurement store generator | generated store files |
 
 ### Other crate module maps
 
 One line per source module, read from its code. Each crate's `lib.rs` holds
 its public entry and the modules listed after it.
 
-**`sphyrna-contracts`** (types shared by engine and UI; TypeScript is generated from them)
+**`bytebite-code-contracts`** (types shared by engine and UI; TypeScript is generated from them)
 
 | Module | Owns |
 | --- | --- |
@@ -501,7 +501,7 @@ its public entry and the modules listed after it.
 | `local_errors` | The local error log snapshot |
 | `bin/generate-contracts` | Writes or checks `apps/desktop/src/generated/contracts.ts` |
 
-**`sphyrna-provider`** (the provider interface, no implementations)
+**`bytebite-code-provider`** (the provider interface, no implementations)
 
 | Module | Owns |
 | --- | --- |
@@ -517,7 +517,7 @@ its public entry and the modules listed after it.
 | `attached_input` | The text block every adapter sends for an attached document |
 | `usage_history` | A provider's session history source, its line parser and usage records |
 
-**`sphyrna-runtime`** (owned provider processes and their discovery)
+**`bytebite-code-runtime`** (owned provider processes and their discovery)
 
 | Module | Owns |
 | --- | --- |
@@ -533,7 +533,7 @@ its public entry and the modules listed after it.
 | `sign_in` | Running a sign-in command as an owned job until it exits, is canceled or times out |
 | `bin/bytebite-code-launcher` | The launcher binary for owned jobs |
 
-**`sphyrna-codex`** (the Codex adapter, `CodexProvider`)
+**`bytebite-code-codex`** (the Codex adapter, `CodexProvider`)
 
 | Module | Owns |
 | --- | --- |
@@ -555,9 +555,9 @@ its public entry and the modules listed after it.
 | `usage_history` | Token use from Codex rollouts under `sessions` |
 | `attached_input` | Codex's content for attachments |
 | `measurement` | Measurement builds only: the app-server start line |
-| `bin/sphyrna-scripted-codex` (with `bin/scripted_codex`) | A scripted Codex peer for tests |
+| `bin/bytebite-code-scripted-codex` (with `bin/scripted_codex`) | A scripted Codex peer for tests |
 
-**`sphyrna-claude`** (the Claude Code adapter, `ClaudeProvider`)
+**`bytebite-code-claude`** (the Claude Code adapter, `ClaudeProvider`)
 
 | Module | Owns |
 | --- | --- |
@@ -577,7 +577,7 @@ its public entry and the modules listed after it.
 | `usage_history` | Token use from Claude Code transcripts under `projects` |
 | `attached_input` | Claude's content blocks for attachments |
 
-**`sphyrna-agent-endpoint`** (the agent endpoint; no Sessions)
+**`bytebite-code-agent-endpoint`** (the agent endpoint; no Sessions)
 
 | Module | Owns |
 | --- | --- |
@@ -586,7 +586,7 @@ its public entry and the modules listed after it.
 | `request_checks` | `Host`, `Origin`, path, method and body-size refusals, the bearer credential and the `401` |
 | `mcp_protocol` | JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`, notifications, and the definitions of the eleven tools |
 
-**`sphyrna-acp`** (the Agent Client Protocol client; no agent's names)
+**`bytebite-code-acp`** (the Agent Client Protocol client; no agent's names)
 
 | Module | Owns |
 | --- | --- |
@@ -602,7 +602,7 @@ its public entry and the modules listed after it.
 | `streams` | Reply and reasoning chunks as streamed items |
 | `prompt_blocks` | Prompt content blocks for text and attachments |
 
-**`sphyrna-antigravity`** (the Antigravity adapter, `AntigravityProvider`)
+**`bytebite-code-antigravity`** (the Antigravity adapter, `AntigravityProvider`)
 
 | Module | Owns |
 | --- | --- |
@@ -614,7 +614,7 @@ its public entry and the modules listed after it.
 | `permission_mode` | The app's permission modes and Antigravity's `mode` setting |
 | `compatibility` | Antigravity's version policy |
 
-**`sphyrna-opencode`** (the OpenCode adapter, `OpenCodeProvider`)
+**`bytebite-code-opencode`** (the OpenCode adapter, `OpenCodeProvider`)
 
 | Module | Owns |
 | --- | --- |
@@ -629,7 +629,7 @@ its public entry and the modules listed after it.
 | `command_catalog` | The slash menu's list: read from a conversation opened with no prompt and then removed, and passed on as a runtime's conversation reports it (slice 6) |
 | `compatibility` | OpenCode's version policy and reading `opencode --version` |
 
-**`sphyrna-provider-test-support`** (test providers)
+**`bytebite-code-provider-test-support`** (test providers)
 
 | Module | Owns |
 | --- | --- |
@@ -637,12 +637,12 @@ its public entry and the modules listed after it.
 | `agent_endpoint` | A scripted peer's real HTTP MCP call to the agent endpoint with the header it was given |
 | `process` | `ProcessProvider`, a provider that runs a peer process |
 | `liveness` | Shared process-liveness probes for test assertions |
-| `bin/sphyrna-fake-provider` | The scripted fake provider |
-| `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
-| `bin/sphyrna-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
-| `bin/sphyrna-scripted-opencode` | A scripted OpenCode peer for tests: `--version`, `--standalone models` and the ACP server |
+| `bin/bytebite-code-fake-provider` | The scripted fake provider |
+| `bin/bytebite-code-scripted-claude` | A scripted Claude peer for tests |
+| `bin/bytebite-code-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
+| `bin/bytebite-code-scripted-opencode` | A scripted OpenCode peer for tests: `--version`, `--standalone models` and the ACP server |
 
-**`sphyrna-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
+**`bytebite-code-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
 
 | Module | Owns |
 | --- | --- |
@@ -660,7 +660,7 @@ its public entry and the modules listed after it.
 | `checkout` | Fast checkout inspection (branch, detached HEAD, linked worktree) from `.git` metadata without a subprocess |
 | `workspace_tree` | Descriptor-relative access to a saved workspace for the Files tree and viewer |
 
-**`sphyrna-queue`** has one module, `lib.rs`: queue proposals from explicit
+**`bytebite-code-queue`** has one module, `lib.rs`: queue proposals from explicit
 values; the engine owns observation, commit and execution.
 
 **`apps/desktop/src-tauri/src`** (the Tauri host)

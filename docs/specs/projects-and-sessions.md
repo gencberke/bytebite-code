@@ -69,7 +69,7 @@ title prompt. Claude uses print mode with an empty tool list,
 strict empty MCP settings, hooks and slash commands disabled, no settings
 layers, and no Session persistence. A provider error, unusable selection,
 invalid response, or deadline leaves the fallback title. A failed title job
-adds a classified entry to the [local error log](local-error-log.md). Sphyrna
+adds a classified entry to the [local error log](local-error-log.md). ByteBite Code
 never substitutes another title provider.
 
 An explicit rename wins even when the user enters the current title. Deleting
@@ -82,7 +82,7 @@ Sources: D-39 and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 (`ThreadTitleRegenerationService.ts`, `CodexTextGeneration.ts`,
 `ClaudeTextGeneration.ts`). T3 Code supplies the separate title-job pattern.
 The configuration-layer isolation and explicit unavailability reasons are
-Sphyrna's implementation for [GEN-135](https://linear.app/gencberke/issue/GEN-135).
+ByteBite Code's implementation for [GEN-135](https://linear.app/gencberke/issue/GEN-135).
 Codex execution flags follow the
 [0.167.0 CLI source](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/exec/src/cli.rs).
 
@@ -116,7 +116,7 @@ below. Two Projects never share a workspace root.
 | Session | Pin or unpin | A pinned Session appears in the Pinned section at the top, without its Project shown, and not in its group. |
 | Session not selected | Its Turn settles or a Request appears | It becomes unread. |
 | Session | Select it, or mark read or unread | Unread is cleared or set. |
-| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from Sphyrna for good. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
+| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from ByteBite Code for good. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
 | Session, Turn active | Delete | Refused; stop the Turn first. |
 | Project | Remove, after confirmation | Only the Project record is removed. Its Sessions stay, in the same folder, as Sessions without a Project. Nothing on disk changes. |
 | Project whose folder is missing | Launch or select | Its Sessions stay listed and readable. Starting or continuing work there is refused with the folder named. |
@@ -124,7 +124,7 @@ below. Two Projects never share a workspace root.
 ## Managed workspaces
 
 The desktop host uses the `scratch` subdirectory of its application-local data
-directory (on macOS, `~/Library/Application Support/dev.sphyrna.desktop/scratch`).
+directory (on macOS, `~/Library/Application Support/dev.bytebite.code/scratch`).
 The data directory must be outside a Git repository. Each managed workspace is
 a new plain directory named for the current UTC date, up to five lowercase
 ASCII words from the first message (at most 48 characters), and a short Session
@@ -135,7 +135,7 @@ before starting the Turn. Repeated delivery of an accepted command returns the
 same Session and workspace. Later sends, including after restart, use that
 stored path and the original provider conversation. Existing Session paths and
 Projects require no migration. Deleting a Session keeps its managed folder and
-files, even after restart. If a folder disappears outside Sphyrna, its Session
+files, even after restart. If a folder disappears outside ByteBite Code, its Session
 history remains readable and sending fails with the saved path.
 
 An allocation failure refuses the first send and names the folder involved. An
@@ -185,7 +185,7 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 
 ## Failure modes
 
-- **Folder removed or renamed outside Sphyrna:** nothing is repaired automatically. History is readable; work is refused with the reason.
+- **Folder removed or renamed outside ByteBite Code:** nothing is repaired automatically. History is readable; work is refused with the reason.
 - **Write failure:** as in the foundation; the list keeps the last committed state.
 - **Loss during a list operation:** the operation is either fully stored or absent.
 
@@ -230,7 +230,7 @@ a Project are first-class and can be promoted.
 
 None. Owner answers of 2026-11-13, already applied above:
 
-1. Deleting a Session removes its Sphyrna history permanently, leaves files and the provider's conversation alone, and is refused while a Turn is active.
+1. Deleting a Session removes its ByteBite Code history permanently, leaves files and the provider's conversation alone, and is refused while a Turn is active.
 2. Removing a Project removes only its record; its Sessions become Sessions without a Project.
 3. Unread is part of this package.
 4. Promotion attaches every Session without a Project that uses the folder.

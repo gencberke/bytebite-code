@@ -4,9 +4,10 @@ type Width = { initial: number; min: number; max: number }
 
 // Fixtures stay at their specified sizes. Native test runs opt in with an isolated name.
 function layoutKey() {
-  if (import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1') {
-    return (window as Window & { __SPHYRNA_LAYOUT__?: string }).__SPHYRNA_LAYOUT__
+  if (import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE === '1') {
+    return (window as Window & { __BYTEBITE_CODE_LAYOUT__?: string }).__BYTEBITE_CODE_LAYOUT__
   }
+  // Existing installations store panel widths under this key.
   return 'sphyrna.windowLayout.v1'
 }
 

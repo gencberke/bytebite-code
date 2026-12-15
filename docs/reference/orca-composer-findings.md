@@ -1,6 +1,6 @@
 # Orca composer findings
 
-Detail behind the composer sections of [orca-screens.md](orca-screens.md), condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Current [Sphyrna surface designs](../design/surfaces.md) override reference observations here.
+Detail behind the composer sections of [orca-screens.md](orca-screens.md), condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Current [ByteBite Code surface designs](../design/surfaces.md) override reference observations here.
 
 ## Composer
 - Files: NC/composer/NativeChatComposerPane.tsx, editor/NativeChatComposerField.tsx (markup), editor/NativeChatPromptEditor.tsx (TipTap), editor/use-native-chat-composer-keydown.ts, controls/NativeChatComposerActions.tsx, controls/NativeChatComposerToolbar.tsx, submit/native-chat-composer-send-state.ts, controls/native-chat-composer-placeholder.ts.
@@ -17,9 +17,9 @@ Detail behind the composer sections of [orca-screens.md](orca-screens.md), conde
 - Skip: NativeChatComposerWorkspace.tsx, NativeChatComposerBranchPicker.tsx, PTY send, goal chip, /resume, side chat.
 
 ## Controls
-- No provider/account picker in composer; provider fixed at launch; accounts in status bar (status-bar/CodexSwitcherMenu.tsx, ClaudeSwitcherMenu.tsx, AccountSwitchRowItem.tsx, ProviderAccountChatButton.tsx). Sphyrna provider instance display needs own design.
+- No provider/account picker in composer; provider fixed at launch; accounts in status bar (status-bar/CodexSwitcherMenu.tsx, ClaudeSwitcherMenu.tsx, AccountSwitchRowItem.tsx, ProviderAccountChatButton.tsx). ByteBite Code provider instance display needs own design.
 - Model+options pill NC/session/options/controls/NativeChatSessionOptionPickers.tsx: ghost xs Popover trigger max-w-64: model (chat-foreground) + " · High · Fast" (faint) + ChevronDown size-3; compact SlidersHorizontal. Popover side=top align=end w-96: Command search (NativeChatModelCombobox.tsx) list max 233px, label + text-xs desc + reserved check slot; option rows below border-t (NativeChatSessionOptionRows.tsx): select -> ToggleGroup segmented xs (Min/Med/XHigh; choosing effort closes), boolean -> Switch row, fast -> Toggle chip Zap. Disappearing rows stay disabled until close (no layout shift).
-- Unavailable: rendered disabled + text-xs muted reason line or tooltip; closed set "Set when the session starts." / "Available after the session starts."; pending value busy. Options = provider-neutral descriptors (id, kind, settable, disabledReason, valueSource). Fits Sphyrna D-6/D-9.
+- Unavailable: rendered disabled + text-xs muted reason line or tooltip; closed set "Set when the session starts." / "Available after the session starts."; pending value busy. Options = provider-neutral descriptors (id, kind, settable, disabledReason, valueSource). Fits ByteBite Code D-6/D-9.
 - Permission NC/session/options/controls/NativeChatPermissionModePicker.tsx: DropdownMenu radio, ghost xs max-w-40 icon+label+chevron; menu w-72 side=top align=start; items icon+label+text-xs desc: Ask for approval (Hand), Accept edits (FilePenLine), Approve for me (ShieldCheck), Full access (ShieldAlert, text-status-warning). Provider-specific descriptions (native-chat-permission-mode-labels.ts). Not locked during turn.
 - Plan NC/composer/controls/NativeChatComposerPlanChip.tsx + NativeChatComposerModeChip.tsx: chip only while active, secondary xs PencilRuler "Plan", hover icon -> X "Exit plan mode". Entry likely /plan (unverified).
 - Context ring NC/usage/NativeChatContextUsageRing.tsx: 16px SVG ring in size-7 rounded-md button; destructive when critical; popover w-72: "Context", used/window tabular, Progress h-1.5, categories %. Absent until usage reported. Fixture exists.
@@ -39,7 +39,7 @@ Detail behind the composer sections of [orca-screens.md](orca-screens.md), conde
 - agent/AgentLaunchPromptComposer.tsx: rounded-xl border-foreground/10 bg-background dark:bg-foreground/[0.04], one line -> 6 lines; "Add a prompt (optional)…".
 
 ## Cautions
-- Orca primitives break Sphyrna rules: ui/popover.tsx arbitrary shadow + backdrop-blur; ui/dropdown-menu.tsx + ui/menu-surface.ts rounded-[11px], text-[13px]/[12px]; ui/command.tsx text-[12px]/[13px]; button chip text-[10px]. Map to tokens.
+- Orca primitives break ByteBite Code rules: ui/popover.tsx arbitrary shadow + backdrop-blur; ui/dropdown-menu.tsx + ui/menu-surface.ts rounded-[11px], text-[13px]/[12px]; ui/command.tsx text-[12px]/[13px]; button chip text-[10px]. Map to tokens.
 - Button sizes: xs h-6, sm h-8, icon-xs size-6, icon-sm size-8, pill h-8 rounded-full, pointer-coarse variants.
 
 ## Screenshot needs (composer)

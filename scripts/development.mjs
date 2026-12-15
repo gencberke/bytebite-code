@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const launcher = spawnSync('cargo', ['build', '-p', 'sphyrna-runtime', '--bin', 'bytebite-code-launcher'], {
+const launcher = spawnSync('cargo', ['build', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'], {
   stdio: 'inherit',
   env
 })

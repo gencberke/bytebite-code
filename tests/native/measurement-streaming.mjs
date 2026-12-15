@@ -84,7 +84,9 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
     let frames
     let phase
     let appearance
-    const sampler = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(await fixtures.workspace()) : undefined
+    const sampler = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY
+      ? await macCounters(await fixtures.workspace())
+      : undefined
     await app.measure(async () => {
       if (sampler) appearance = await applyMeasuredAppearance(app)
       await app.browser.$('[data-session-row-id] [role="button"]').click()

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Permanent, dynamic performance & ablation matrix runner for Sphyrna.
+ * Permanent, dynamic performance & ablation matrix runner for ByteBite Code.
  *
  * Wraps `scripts/native-measure.mjs` so every case runs on the real staged
  * release measurement build, checks desktop noise upfront, executes selected
@@ -77,10 +77,10 @@ if (options.dryRun) {
     const env = {
       ...entry.env,
       ...(options.idleSeconds && entry.workload === 'idle-window'
-        ? { SPHYRNA_MEASURE_IDLE_SECONDS: String(options.idleSeconds) }
+        ? { BYTEBITE_CODE_MEASURE_IDLE_SECONDS: String(options.idleSeconds) }
         : {}),
       ...(options.bracketSeconds && entry.workload === 'idle-window'
-        ? { SPHYRNA_MEASURE_BRACKET_SECONDS: String(options.bracketSeconds) }
+        ? { BYTEBITE_CODE_MEASURE_BRACKET_SECONDS: String(options.bracketSeconds) }
         : {})
     }
     console.log(`- ${entry.id} -> workload=${entry.workload} env=${JSON.stringify(env)}`)
@@ -164,10 +164,10 @@ for (const entry of options.selected) {
     ...baseEnv,
     ...entry.env,
     ...(options.idleSeconds && entry.workload === 'idle-window'
-      ? { SPHYRNA_MEASURE_IDLE_SECONDS: String(options.idleSeconds) }
+      ? { BYTEBITE_CODE_MEASURE_IDLE_SECONDS: String(options.idleSeconds) }
       : {}),
     ...(options.bracketSeconds && entry.workload === 'idle-window'
-      ? { SPHYRNA_MEASURE_BRACKET_SECONDS: String(options.bracketSeconds) }
+      ? { BYTEBITE_CODE_MEASURE_BRACKET_SECONDS: String(options.bracketSeconds) }
       : {})
   }
   const started = Date.now()

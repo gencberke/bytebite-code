@@ -37,7 +37,7 @@ export function checkRustBoundaries(metadata) {
     byName.set(pkg.name, pkg)
     byPath.set(path, pkg)
   }
-  for (const name of ['sphyrna-engine', 'sphyrna-codex', 'sphyrna-claude']) {
+  for (const name of ['bytebite-code-engine', 'bytebite-code-codex', 'bytebite-code-claude']) {
     if (!byName.has(name)) throw new Error(`Required workspace package missing: ${name}`)
   }
   const graph = new Map()
@@ -65,11 +65,15 @@ export function checkRustBoundaries(metadata) {
     graph.set(pkg.name, edges)
   }
   const adapters = new Set(
-    ['sphyrna-codex', 'sphyrna-claude', 'sphyrna-antigravity', 'sphyrna-opencode', 'sphyrna-acp'].filter((name) =>
-      byName.has(name)
-    )
+    [
+      'bytebite-code-codex',
+      'bytebite-code-claude',
+      'bytebite-code-antigravity',
+      'bytebite-code-opencode',
+      'bytebite-code-acp'
+    ].filter((name) => byName.has(name))
   )
-  const engineRoots = ['sphyrna-engine', 'sphyrna-queue'].filter((name) => byName.has(name))
+  const engineRoots = ['bytebite-code-engine', 'bytebite-code-queue'].filter((name) => byName.has(name))
   const violations = []
   function traverse(root, forbidden) {
     const seen = new Set([root])
@@ -89,20 +93,20 @@ export function checkRustBoundaries(metadata) {
   for (const root of engineRoots) {
     traverse(
       root,
-      (name) => adapters.has(name) || name === 'sphyrna-desktop' || name === 'tauri' || name.startsWith('tauri-')
+      (name) => adapters.has(name) || name === 'bytebite-code-desktop' || name === 'tauri' || name.startsWith('tauri-')
     )
   }
   for (const root of adapters) traverse(root, (name) => engineRoots.includes(name))
   // The agent endpoint is a door into the engine that the host wires up; the
   // two never depend on each other, and the endpoint reaches no adapter or UI.
-  const endpoint = 'sphyrna-agent-endpoint'
+  const endpoint = 'bytebite-code-agent-endpoint'
   if (byName.has(endpoint)) {
     traverse(
       endpoint,
       (name) =>
         engineRoots.includes(name) ||
         adapters.has(name) ||
-        name === 'sphyrna-desktop' ||
+        name === 'bytebite-code-desktop' ||
         name === 'tauri' ||
         name.startsWith('tauri-')
     )

@@ -115,13 +115,13 @@ test('holistic scripts are judged by their code, not by comments or strings that
       join(root, 'tests/native/journey.mjs'),
       [
         '// Never write row.innerHTML = markup here: drive the visible controls.',
-        "const hint = 'window.__SPHYRNA_TEST_BYPASS__ is forbidden'",
+        "const hint = 'window.__BYTEBITE_CODE_TEST_BYPASS__ is forbidden'",
         'export const run = () => hint'
       ].join('\n')
     )
     writeFileSync(
       join(root, 'tests/native/steps/markup.mjs'),
-      "export const fake = (row) => {\n  row['innerHTML'] = '<b>done</b>'\n  return window.__SPHYRNA_TEST_BYPASS__\n}\n"
+      "export const fake = (row) => {\n  row['innerHTML'] = '<b>done</b>'\n  return window.__BYTEBITE_CODE_TEST_BYPASS__\n}\n"
     )
     const journey = { ...HOLISTIC_JOURNEYS[0], domainsCovered: [], entry: 'tests/native/journey.mjs' }
     const audit = auditDomainManifest({ root, domains: [], journeys: [journey], matrixCases: [] })

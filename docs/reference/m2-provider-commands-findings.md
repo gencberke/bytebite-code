@@ -41,7 +41,7 @@ Verified details:
   `boost`, and seven of the user's own Skills such as `obsidian-cli` and
   `find-skills`. So Skills arrive in the same list as commands. The ACP client
   maps the update to an ignored kind today
-  (`crates/sphyrna-acp/src/session_update.rs`). The prompt `/compact` was
+  (`crates/bytebite-code-acp/src/session_update.rs`). The prompt `/compact` was
   handled as a command in a live Turn on Gemini 4 Hydrogen: it returned no
   text and the history was replaced.
 

@@ -39,10 +39,10 @@ function ArchiveSidebar({ tray, initiallyOpen }: { tray: boolean; initiallyOpen:
           </IconButton>
         }
       >
-        <ProjectGroup project={projects.sphyrna} onNewSession={() => undefined}>
+        <ProjectGroup project={projects.bytebiteCode} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.engineIpc} />
           <SessionRow underProject session={sessions.backpressure} />
-          {restoredRows(projects.sphyrna.id)}
+          {restoredRows(projects.bytebiteCode.id)}
         </ProjectGroup>
         <ProjectGroup project={projects.ledger} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.idempotency} current />

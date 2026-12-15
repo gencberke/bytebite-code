@@ -38,7 +38,7 @@ Secret input and other provider-specific types are outside the scope of this spe
 Codex and Claude Code emit live question Requests that wait for an answer. T3 Code permits
 dismissal only for a question answered by a separate message. For a live
 question it offers Answer or Stop. Codex's separate async message question in
-T3 is outside Sphyrna's currently supported adapter forms.
+T3 is outside ByteBite Code's currently supported adapter forms.
 
 For a request with several questions, the timeline identifies the group by
 its question count and the child name when present. The tray identifies the

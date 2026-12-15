@@ -752,12 +752,12 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
         } else if (id === 'CL1') {
           const chatTag = 'AMBER-62'
           await app.send(
-            `Remember the chat tag ${chatTag}. Do not write the tag to any file. Read fixture.txt in this disposable workspace, then use Write to create result.txt with exactly "SPHYRNA Claude: SPHYRNA fixture 42" and a newline. Ask for any required permission normally. No external services, subagents or files outside this workspace. Report briefly.`
+            `Remember the chat tag ${chatTag}. Do not write the tag to any file. Read fixture.txt in this disposable workspace, then use Write to create result.txt with exactly "BYTEBITE_CODE Claude: BYTEBITE_CODE fixture 42" and a newline. Ask for any required permission normally. No external services, subagents or files outside this workspace. Report briefly.`
           )
           await answerApprovals(app, 'completed')
           assert.equal(
             await readFile(join(app.workspace, 'result.txt'), 'utf8'),
-            'SPHYRNA Claude: SPHYRNA fixture 42\n'
+            'BYTEBITE_CODE Claude: BYTEBITE_CODE fixture 42\n'
           )
           await showChanges(app.browser)
           const changes = app.browser.$('[data-slot="changes-panel"]')

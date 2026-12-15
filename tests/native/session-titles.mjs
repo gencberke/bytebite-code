@@ -206,7 +206,7 @@ export async function scriptedTitles(app, capture) {
 }
 
 async function installedExecutable(provider) {
-  const override = process.env[`SPHYRNA_INSTALLED_${provider.toUpperCase()}`]
+  const override = process.env[`BYTEBITE_CODE_INSTALLED_${provider.toUpperCase()}`]
   if (override) return override
   return execFileSync('/usr/bin/which', [provider], {
     encoding: 'utf8',
@@ -231,10 +231,10 @@ export async function runInstalledTitles({ service, binary, run, only }) {
   await chmod(wrapper, 0o755)
   app.environment = {
     ...app.environment,
-    [codex ? 'SPHYRNA_CODEX_EXECUTABLE' : 'SPHYRNA_CLAUDE_EXECUTABLE']: wrapper,
-    SPHYRNA_TITLE_PROVIDER: only,
-    SPHYRNA_TITLE_TARGET: installed,
-    SPHYRNA_TITLE_EVIDENCE: evidence
+    [codex ? 'BYTEBITE_CODE_CODEX_EXECUTABLE' : 'BYTEBITE_CODE_CLAUDE_EXECUTABLE']: wrapper,
+    BYTEBITE_CODE_TITLE_PROVIDER: only,
+    BYTEBITE_CODE_TITLE_TARGET: installed,
+    BYTEBITE_CODE_TITLE_EVIDENCE: evidence
   }
   try {
     await app.run(async () => {

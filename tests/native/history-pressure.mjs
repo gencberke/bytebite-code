@@ -248,7 +248,7 @@ export async function historyPressure(app) {
       async () =>
         app.browser.execute(
           (id, size) => {
-            const output = window.__SPHYRNA_HISTORY_METRICS__().displayed?.activeOutputs.find((o) => o.id === id)
+            const output = window.__BYTEBITE_CODE_HISTORY_METRICS__().displayed?.activeOutputs.find((o) => o.id === id)
             return output?.byteLength === String(size)
           },
           ids.b,
@@ -344,7 +344,7 @@ export async function historyPressure(app) {
         await app.browser.execute(
           () =>
             window.__pagedAcceptance.reads.some((r) => r.command === 'connect') &&
-            !window.__SPHYRNA_HISTORY_METRICS__().frozen
+            !window.__BYTEBITE_CODE_HISTORY_METRICS__().frozen
         ),
       'real replacement renderer reconnected',
       90000
@@ -393,7 +393,7 @@ export async function historyPressure(app) {
       async () =>
         await app.browser.execute((id) => {
           const output = window
-            .__SPHYRNA_HISTORY_METRICS__()
+            .__BYTEBITE_CODE_HISTORY_METRICS__()
             .displayed?.activeOutputs.find((output) => output.id === id)
           return output?.byteLength === '8388608' && output.droppedBytes === 524288
         }, ids.b),

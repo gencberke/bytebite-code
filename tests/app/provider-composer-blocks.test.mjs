@@ -16,7 +16,7 @@ test('a draft provider refusal cannot block a saved Session on another ready ins
     await f.controller.select('s1')
     await settle()
     const first = f.controller.read().control.latestTurn
-    // The launch draft switches to a Claude instance whose version Sphyrna cannot run.
+    // The launch draft switches to a Claude instance whose version ByteBite Code cannot run.
     const reason = 'Claude Code 0.1.0 is incompatible with ByteBite Code.'
     const broken = providerCheck('claude-default', 'Claude')
     broken.availability.compatibility = { status: 'broken', message: reason }

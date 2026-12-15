@@ -72,7 +72,7 @@ const list: BranchListView = {
     { name: 'main', current: true },
     { name: 'feature/picker', current: false },
     { name: 'fix/focus', current: false },
-    { name: 'release', current: false, worktree: 'sphyrna-release' }
+    { name: 'release', current: false, worktree: 'bytebite-code-release' }
   ]
 }
 
@@ -144,7 +144,7 @@ test('the branch picker filters, offers to create a new name and picks from the 
       assert.equal(picker.search(), null)
       await picker.open()
       assert.equal(window.document.activeElement, picker.search(), 'the search field takes focus')
-      assert.deepEqual(picker.optionTexts(), ['main', 'feature/picker', 'fix/focus', 'releasesphyrna-release'])
+      assert.deepEqual(picker.optionTexts(), ['main', 'feature/picker', 'fix/focus', 'releasebytebite-code-release'])
       const locked = picker.options()[3]!
       assert.equal(locked.getAttribute('aria-disabled'), 'true', 'a branch in another worktree cannot be picked')
 

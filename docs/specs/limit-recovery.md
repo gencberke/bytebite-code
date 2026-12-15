@@ -253,7 +253,7 @@ at reset, the automatic continuation and the Limited row, light and dark.
 - Snooze (`snoozeLimitedThreads`, Snooze until reset, Wake now) is not part of
   O16 and is left out.
 - T3 Code's ChatGPT-sharing codes, their partner wording and "Copy request for
-  admin" belong to its managed ChatGPT connection, which Sphyrna does not have.
+  admin" belong to its managed ChatGPT connection, which ByteBite Code does not have.
 - T3 Code shows the limit in a banner above the composer. Placement follows the
   approved design (D-50 leaves appearance to it).
 - T3 Code's adapters also add a Claude notice when a window is first rejected

@@ -87,7 +87,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       const passive = await jsonLines(join(app.control, 'peer.jsonl'))
       // Absence of a start means something only if the peer journaled the passive reads it did receive.
       assert.ok(
-        passive.some((r) => r.stage === 'received' && r.value.id === 'sphyrna:config'),
+        passive.some((r) => r.stage === 'received' && r.value.id === 'bytebite-code:config'),
         'the peer journal recorded the passive config read'
       )
       assert.equal(
@@ -95,7 +95,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         false
       )
       const sizes = passive
-        .filter((r) => r.stage === 'sent' && ['sphyrna:config', 'sphyrna:models:0'].includes(r.value.id))
+        .filter((r) => r.stage === 'sent' && ['bytebite-code:config', 'bytebite-code:models:0'].includes(r.value.id))
         .map((r) => ({ id: r.value.id, bytes: Buffer.byteLength(JSON.stringify(r.value)) }))
       assert.ok(sizes.length >= 2 && sizes.every((r) => r.bytes > 128 * 1024))
       app.result.passiveResponseSizes = sizes
@@ -719,7 +719,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       app.result.assertions.push('Window frame, hidden sidebar and both panel widths survive Quit and relaunch.')
     },
     (app) => {
-      app.environment = { SPHYRNA_ACCEPTANCE_LAYOUT: `Layout-${Date.now()}` }
+      app.environment = { BYTEBITE_CODE_ACCEPTANCE_LAYOUT: `Layout-${Date.now()}` }
     }
   )
   // GEN-76: closing the last window keeps work running (the default), the Dock reopens it and Dock Quit

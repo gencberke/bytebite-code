@@ -159,7 +159,7 @@ accepts them). When the message starts, is steered or is removed meanwhile,
 also while a save of it awaits its receipt whatever that receipt says, the edit ends; changed text joins the Session's draft
 (after a blank line when the draft has text) and the composer says
 "Queued message is no longer queued. The edited text is in the draft." T3 Code
-discards the edit when the thread draft is not empty; Sphyrna keeps it.
+discards the edit when the thread draft is not empty; ByteBite Code keeps it.
 
 Historical native checks with the scripted provider covered FIFO, Stop, restart,
 failure and explicit Resume. The [assembled mode integration](../journeys.md#assembled-mode-integration--2026-11-16)

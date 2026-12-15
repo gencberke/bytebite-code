@@ -326,6 +326,234 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
+name = "bytebite-code-acp"
+version = "0.2.16"
+dependencies = [
+ "base64 0.22.1",
+ "bytebite-code-contracts",
+ "bytebite-code-provider",
+ "bytebite-code-runtime",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-agent-endpoint"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "bytebite-code-contracts",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-antigravity"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "bytebite-code-acp",
+ "bytebite-code-agent-endpoint",
+ "bytebite-code-contracts",
+ "bytebite-code-engine",
+ "bytebite-code-provider",
+ "bytebite-code-runtime",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "bytebite-code-checkpoint"
+version = "0.2.16"
+dependencies = [
+ "bytebite-code-contracts",
+ "libc",
+ "rustix",
+ "sha2 0.10.9",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "bytebite-code-claude"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytebite-code-agent-endpoint",
+ "bytebite-code-contracts",
+ "bytebite-code-engine",
+ "bytebite-code-provider",
+ "bytebite-code-runtime",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "bytebite-code-codex"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytebite-code-agent-endpoint",
+ "bytebite-code-antigravity",
+ "bytebite-code-claude",
+ "bytebite-code-contracts",
+ "bytebite-code-engine",
+ "bytebite-code-opencode",
+ "bytebite-code-provider",
+ "bytebite-code-provider-test-support",
+ "bytebite-code-runtime",
+ "libc",
+ "rusqlite",
+ "serde_json",
+ "shlex",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-contracts"
+version = "0.2.16"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ts-rs",
+]
+
+[[package]]
+name = "bytebite-code-desktop"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "block2",
+ "bytebite-code-agent-endpoint",
+ "bytebite-code-antigravity",
+ "bytebite-code-claude",
+ "bytebite-code-codex",
+ "bytebite-code-contracts",
+ "bytebite-code-engine",
+ "bytebite-code-opencode",
+ "bytebite-code-provider",
+ "bytebite-code-provider-test-support",
+ "bytebite-code-runtime",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-user-notifications",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-wdio-webdriver",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-engine"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytebite-code-checkpoint",
+ "bytebite-code-claude",
+ "bytebite-code-contracts",
+ "bytebite-code-provider",
+ "bytebite-code-provider-test-support",
+ "bytebite-code-queue",
+ "bytebite-code-runtime",
+ "chrono",
+ "getrandom 0.3.4",
+ "image",
+ "libc",
+ "lopdf",
+ "quick-xml",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "bytebite-code-opencode"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "bytebite-code-acp",
+ "bytebite-code-agent-endpoint",
+ "bytebite-code-contracts",
+ "bytebite-code-engine",
+ "bytebite-code-provider",
+ "bytebite-code-runtime",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-provider"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "bytebite-code-contracts",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-provider-test-support"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "bytebite-code-contracts",
+ "bytebite-code-provider",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "bytebite-code-queue"
+version = "0.2.16"
+dependencies = [
+ "bytebite-code-contracts",
+]
+
+[[package]]
+name = "bytebite-code-runtime"
+version = "0.2.16"
+dependencies = [
+ "async-trait",
+ "bytebite-code-provider",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3666,234 +3894,6 @@ dependencies = [
  "gobject-sys 0.18.0",
  "libc",
  "system-deps 6.2.2",
-]
-
-[[package]]
-name = "sphyrna-acp"
-version = "0.2.16"
-dependencies = [
- "base64 0.22.1",
- "serde_json",
- "sphyrna-contracts",
- "sphyrna-provider",
- "sphyrna-runtime",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-agent-endpoint"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "serde_json",
- "sphyrna-contracts",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-antigravity"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "serde_json",
- "sphyrna-acp",
- "sphyrna-agent-endpoint",
- "sphyrna-contracts",
- "sphyrna-engine",
- "sphyrna-provider",
- "sphyrna-runtime",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "sphyrna-checkpoint"
-version = "0.2.16"
-dependencies = [
- "libc",
- "rustix",
- "sha2 0.10.9",
- "sphyrna-contracts",
- "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "sphyrna-claude"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "rusqlite",
- "serde",
- "serde_json",
- "sphyrna-agent-endpoint",
- "sphyrna-contracts",
- "sphyrna-engine",
- "sphyrna-provider",
- "sphyrna-runtime",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "sphyrna-codex"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "libc",
- "rusqlite",
- "serde_json",
- "shlex",
- "sphyrna-agent-endpoint",
- "sphyrna-antigravity",
- "sphyrna-claude",
- "sphyrna-contracts",
- "sphyrna-engine",
- "sphyrna-opencode",
- "sphyrna-provider",
- "sphyrna-provider-test-support",
- "sphyrna-runtime",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-contracts"
-version = "0.2.16"
-dependencies = [
- "serde",
- "serde_json",
- "ts-rs",
-]
-
-[[package]]
-name = "sphyrna-desktop"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "block2",
- "libc",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-user-notifications",
- "serde",
- "serde_json",
- "sphyrna-agent-endpoint",
- "sphyrna-antigravity",
- "sphyrna-claude",
- "sphyrna-codex",
- "sphyrna-contracts",
- "sphyrna-engine",
- "sphyrna-opencode",
- "sphyrna-provider",
- "sphyrna-provider-test-support",
- "sphyrna-runtime",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-wdio-webdriver",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-engine"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "getrandom 0.3.4",
- "image",
- "libc",
- "lopdf",
- "quick-xml",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sphyrna-checkpoint",
- "sphyrna-claude",
- "sphyrna-contracts",
- "sphyrna-provider",
- "sphyrna-provider-test-support",
- "sphyrna-queue",
- "sphyrna-runtime",
- "tempfile",
- "tokio",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "sphyrna-opencode"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "rusqlite",
- "serde_json",
- "sphyrna-acp",
- "sphyrna-agent-endpoint",
- "sphyrna-contracts",
- "sphyrna-engine",
- "sphyrna-provider",
- "sphyrna-runtime",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-provider"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "chrono",
- "serde",
- "serde_json",
- "sphyrna-contracts",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-provider-test-support"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "serde",
- "serde_json",
- "sphyrna-contracts",
- "sphyrna-provider",
- "tokio",
-]
-
-[[package]]
-name = "sphyrna-queue"
-version = "0.2.16"
-dependencies = [
- "sphyrna-contracts",
-]
-
-[[package]]
-name = "sphyrna-runtime"
-version = "0.2.16"
-dependencies = [
- "async-trait",
- "libc",
- "serde",
- "serde_json",
- "sphyrna-provider",
- "tempfile",
- "tokio",
 ]
 
 [[package]]

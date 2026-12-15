@@ -14,9 +14,9 @@ export class OpenCodeApp extends CodexApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
-      SPHYRNA_OPENCODE_EXECUTABLE: join(dirname(binary), 'sphyrna-scripted-opencode'),
-      SPHYRNA_OPENCODE_SCENARIO: 'subagent-stop-question',
-      SPHYRNA_OPENCODE_CONTROL_DIR: this.control
+      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-opencode'),
+      BYTEBITE_CODE_OPENCODE_SCENARIO: 'subagent-stop-question',
+      BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
     }
   }
   launches() {

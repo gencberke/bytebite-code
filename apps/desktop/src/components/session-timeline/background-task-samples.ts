@@ -16,7 +16,7 @@ const devOutput = [
 const failedOutput = [
   '4:58:31 PM [vite] Internal server error: Failed to resolve import "./limits" from "src/pty/reader.ts".',
   '  Plugin: vite:import-analysis',
-  '  File: /Users/dev/sphyrna/apps/desktop/src/pty/reader.ts:3:24',
+  '  File: /Users/dev/bytebite-code/apps/desktop/src/pty/reader.ts:3:24',
   ' ELIFECYCLE  Command failed with exit code 1.'
 ].join('\n')
 

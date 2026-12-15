@@ -1,0 +1,1033 @@
+use crate::{
+    AttachedRuntime,
+    request::{self, Normalized, Pending},
+    steering::{self, PushedPrompt},
+    subagent::{self, Subagents},
+};
+use bytebite_code_acp::{
+    Connection, Incoming, PromptWrite, SessionUpdate, Streams, ToolCalls, elicitation_cancelled,
+    elicitation_declined, form_elicitation, permission_cancelled, permission_request,
+    permission_selected, prompt_blocks, session_update, tool_item,
+};
+use bytebite_code_contracts::{
+    ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
+    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
+};
+use bytebite_code_provider::{
+    ProviderControl, TurnEnd, TurnRequest,
+    execution::PromptReadiness,
+    protocol::{Outcome, ProviderEvent},
+    turn_usage,
+};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc,
+    time::{self, Instant},
+};
+
+/// How long a stopped prompt may take to report `cancelled`. The probes saw
+/// up to 3 seconds.
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+/// Frames already written still drain for this long after the process exits.
+const EXIT_DRAIN: Duration = Duration::from_secs(1);
+const QUESTION_PREFIX: &str = "interaction_";
+/// The tool Antigravity asks its questions with (observed with 1.5.20).
+const QUESTION_TOOL: &str = "ask_question";
+/// The tool Antigravity updates its step checklist with (observed with 1.5.25).
+const STEPS_TOOL: &str = "update_steps";
+
+pub(crate) async fn run_turn(
+    attached: &mut AttachedRuntime,
+    request: &TurnRequest,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Option<TurnEnd>, String> {
+    let settings = attached.settings_for(&request.model_selection, request.work_modes.as_ref())?;
+    if attached.applied.as_ref() != Some(&settings) {
+        return Err("Antigravity settings were not acknowledged before this Turn".into());
+    }
+    let session = attached
+        .session
+        .clone()
+        .ok_or("Antigravity has no open conversation")?;
+    attached.connection.leave_idle().await?;
+    let text = crate::command_catalog::prompt_text(&request.text, &request.skills);
+    let blocks = prompt_blocks(&text, &request.attachments);
+    let prompt = match attached
+        .connection
+        .prompt(&session, blocks, attached.prompt_guard.as_ref())
+        .await?
+    {
+        PromptWrite::Sent(id) => id,
+        PromptWrite::Held(PromptReadiness::Stopped) => {
+            return Ok(Some(Outcome::Interrupted.into()));
+        }
+        // A stale attachment can still own pinned work. The engine closes it
+        // when quiet and excludes it from admission for future prompts.
+        PromptWrite::Held(_) => {
+            return Ok(Some(
+                Outcome::Failed {
+                    message:
+                        "The provider changed before this Turn could start. Send the message again."
+                            .into(),
+                    detail: None,
+                    limit: None,
+                }
+                .into(),
+            ));
+        }
+    };
+    let _ = events.send(ProviderEvent::ModelResolved {
+        model: settings.model.clone(),
+    });
+    if std::mem::take(&mut attached.fresh) {
+        let _ = events.send(ProviderEvent::ConversationConfirmed {
+            reference: session.clone(),
+        });
+    }
+    let mut turn = Turn {
+        session: &session,
+        workspace: &attached.launch.workspace,
+        full_access: settings.mode.answers_approvals(),
+        agent_tools: attached.launch.agent_endpoint.is_some(),
+        events,
+        streams: Streams::default(),
+        tools: ToolCalls::default(),
+        pending: HashMap::new(),
+        seen: HashSet::new(),
+        submitted: HashMap::new(),
+        denied: HashSet::new(),
+        question_tools: HashSet::new(),
+        steps_tools: HashSet::new(),
+        last_tasks: None,
+        produced: false,
+        reported_lists: Default::default(),
+        subagents: Subagents::default(),
+        stopping: false,
+        compaction: request.compaction,
+        steering_ready: false,
+        pushed: None,
+        counted_usage: None,
+    };
+    let end = turn.read(&mut attached.connection, prompt, controls).await;
+    turn.settle_open_tools(&end);
+    // agy reports no child's end: each ends with this Turn, before its terminal (GEN-68).
+    let completed = matches!(&end, Ok(Some(end)) if matches!(end.outcome, Outcome::Completed));
+    for event in turn.subagents.finish(completed) {
+        let _ = events.send(event);
+    }
+    end
+}
+
+/// The state of one running prompt.
+struct Turn<'a> {
+    session: &'a str,
+    workspace: &'a Path,
+    full_access: bool,
+    /// Whether this runtime's conversation has the app's agent endpoint,
+    /// whose own tools never ask (GEN-300).
+    agent_tools: bool,
+    events: &'a mpsc::UnboundedSender<ProviderEvent>,
+    streams: Streams,
+    tools: ToolCalls,
+    /// Requests shown to the user and not yet answered, by app reference.
+    pending: HashMap<String, Pending>,
+    seen: HashSet<String>,
+    /// Answered requests the agent has not yet acted on, with their tool call.
+    submitted: HashMap<String, String>,
+    /// Tool calls the user denied.
+    denied: HashSet<String>,
+    /// Tool calls that asked a question and must not appear as tool work.
+    question_tools: HashSet<String>,
+    /// Tool calls that updated the model's step checklist and map to Turn tasks.
+    steps_tools: HashSet<String>,
+    /// Most recent task list published for this Turn, to avoid duplicate updates.
+    last_tasks: Option<TurnTasks>,
+    /// Whether the agent replied or worked at all.
+    produced: bool,
+    /// The provider's list as the Turn reports it, latest first.
+    reported_lists: bytebite_code_provider::catalog_reports::CatalogReports,
+    /// The children this Turn launched (GEN-68).
+    subagents: Subagents,
+    /// Whether Stop was sent. Antigravity still reports the calls it ends
+    /// after the cancel, before its result (observed).
+    stopping: bool,
+    /// A compaction Turn (GEN-73): agy reports nothing of its own for
+    /// `/compact`, so a prompt that ends without a reply compacted.
+    compaction: bool,
+    /// Whether `SteeringReady` was sent: the prompt was seen running.
+    steering_ready: bool,
+    /// A prompt written into this Turn that the agent has not yet taken or
+    /// refused (D-79).
+    pushed: Option<PushedPrompt>,
+    /// The usage of the prompts this Turn has run under so far; each
+    /// prompt's result counts only its own part (observed).
+    counted_usage: Option<TurnUsage>,
+}
+
+enum Event {
+    Control(Option<ProviderControl>),
+    Frame(Result<Incoming, String>),
+    StopDeadline,
+    PushDeadline,
+    Monitor,
+    ExitDeadline,
+}
+
+async fn at(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+impl Turn<'_> {
+    async fn read(
+        &mut self,
+        connection: &mut Connection,
+        // The prompt the Turn runs under: its response ends the Turn. A
+        // pushed prompt the agent takes replaces it.
+        mut prompt: u64,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    ) -> Result<Option<TurnEnd>, String> {
+        let mut stop_deadline = None;
+        // The original may have ended naturally just before a rejected push.
+        let mut original = None;
+        // A descendant can keep the agent's output open after the agent exits,
+        // so end of output alone may never arrive. Watch the process too.
+        let mut monitor = time::interval(Duration::from_millis(200));
+        let mut exit_deadline = None;
+        loop {
+            let push_deadline = self.pushed.as_ref().and_then(PushedPrompt::deadline);
+            let event = tokio::select! {
+                biased;
+                // Controls stay read while stopping, so Quit is not held up
+                // by the Stop limit.
+                control = controls.recv() => Event::Control(control),
+                _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
+                _ = at(push_deadline), if push_deadline.is_some() => Event::PushDeadline,
+                frame = connection.read() => Event::Frame(frame),
+                _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
+                _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
+            };
+            match event {
+                Event::Monitor => {
+                    if connection.root_exited() {
+                        exit_deadline = Some(Instant::now() + EXIT_DRAIN);
+                    }
+                }
+                Event::ExitDeadline if self.stopping => {
+                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                }
+                Event::ExitDeadline => return Err("Antigravity ended without a result".into()),
+                // The agent did not confirm the stop; its process tree is ended.
+                Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
+                Event::PushDeadline => {
+                    if let Some(pushed) = &mut self.pushed {
+                        pushed.expire(self.events);
+                    }
+                }
+                Event::Control(control) => match control {
+                    Some(ProviderControl::Shutdown) | None => return Ok(None),
+                    // Stop was sent and answered every open request; nothing
+                    // is answered after it.
+                    Some(
+                        ProviderControl::Interrupt
+                        | ProviderControl::Answer { .. }
+                        | ProviderControl::AnswerQuestion { .. },
+                    ) if self.stopping => {}
+                    Some(ProviderControl::Interrupt) => {
+                        self.stopping = true;
+                        stop_deadline = Some(Instant::now() + STOP_LIMIT);
+                        if connection.cancel(self.session).await.is_err() {
+                            return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                        }
+                        // A cancelled prompt answers its open requests as cancelled, never allowed.
+                        for (_, request) in self.pending.drain() {
+                            if connection
+                                .respond(&request.native_id, request.cancelled())
+                                .await
+                                .is_err()
+                            {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
+                        }
+                    }
+                    Some(ProviderControl::Steer {
+                        command_id,
+                        text,
+                        skills,
+                        permit,
+                        ..
+                    }) => {
+                        if !self.steering_ready || self.stopping || self.pushed.is_some() {
+                            steering::reject(
+                                self.events,
+                                command_id,
+                                "Antigravity cannot take input into this Turn now",
+                            );
+                        } else {
+                            let text = crate::command_catalog::prompt_text(&text, &skills);
+                            self.pushed = steering::send(
+                                connection,
+                                self.events,
+                                self.session,
+                                command_id,
+                                prompt_blocks(&text, &[]),
+                                permit,
+                            )
+                            .await?;
+                        }
+                    }
+                    Some(ProviderControl::Answer {
+                        reference,
+                        option_id,
+                        permit,
+                    }) => {
+                        if permit.is_live()
+                            && let Some(request) = self.pending.get(&reference)
+                        {
+                            let option = request.approval(&option_id)?.to_owned();
+                            // Claim where the write begins; a Stop recorded first
+                            // keeps the request pending and nothing is written.
+                            if permit.try_submit() {
+                                connection
+                                    .respond(&request.native_id, permission_selected(&option))
+                                    .await?;
+                                self.answered(reference, option_id == "deny");
+                            }
+                        }
+                    }
+                    Some(ProviderControl::AnswerQuestion {
+                        reference,
+                        answers,
+                        permit,
+                    }) => {
+                        if permit.is_live()
+                            && let Some(request) = self.pending.get(&reference)
+                        {
+                            let response = request.answer(&answers)?;
+                            if permit.try_submit() {
+                                connection.respond(&request.native_id, response).await?;
+                                self.answered(reference, false);
+                            }
+                        }
+                    }
+                },
+                Event::Frame(Err(_)) if self.stopping => {
+                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                }
+                Event::Frame(Err(error)) => return Err(error),
+                Event::Frame(Ok(Incoming::Response {
+                    id,
+                    result: Ok(result),
+                })) if id == prompt
+                    && original.is_none()
+                    && let Some(pushed) = &self.pushed
+                    && result["stopReason"] == "end_turn" =>
+                {
+                    original = Some(result);
+                    prompt = pushed.request();
+                }
+                Event::Frame(Ok(Incoming::Response { id, mut result })) if id == prompt => {
+                    if let Some(first) = original.take()
+                        && let Some(pushed) = self.pushed.take()
+                    {
+                        if result
+                            .as_ref()
+                            .is_ok_and(|value| value["stopReason"] == "end_turn")
+                        {
+                            pushed.confirm(self.events);
+                        } else {
+                            pushed.unconfirmed(&result, self.events);
+                        }
+                        if result.is_err() && !self.stopping {
+                            result = Ok(first);
+                        } else {
+                            self.count_usage(prompt_usage(&first["usage"]));
+                        }
+                    }
+                    // A child's request still open when the prompt ends has no one left to
+                    // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
+                    for (_, request) in self.pending.drain() {
+                        let _ = connection
+                            .respond(&request.native_id, request.cancelled())
+                            .await;
+                    }
+                    return self.finish(result).map(Some);
+                }
+                // The pushed prompt answered while the Turn's own still
+                // runs: the agent refused it, and the Turn goes on as it was.
+                Event::Frame(Ok(Incoming::Response { id, result }))
+                    if self
+                        .pushed
+                        .as_ref()
+                        .is_some_and(|pushed| pushed.request() == id) =>
+                {
+                    if let Some(pushed) = self.pushed.take() {
+                        pushed.unconfirmed(&result, self.events);
+                    }
+                }
+                // A reply to an earlier exchange; nothing waits for it.
+                Event::Frame(Ok(Incoming::Response { .. })) => {}
+                Event::Frame(Ok(Incoming::Notification { method, params })) => {
+                    // Updates after a Stop still settle the calls it ended.
+                    if method == "session/update" {
+                        self.ready_to_steer();
+                        self.update(&params)?;
+                    }
+                }
+                Event::Frame(Ok(Incoming::Request { id, method, params })) => {
+                    match method.as_str() {
+                        "session/request_permission" if self.stopping => {
+                            if connection
+                                .respond(&id, permission_cancelled())
+                                .await
+                                .is_err()
+                            {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
+                        }
+                        "session/request_permission" => {
+                            self.permission(connection, &id, &params).await?;
+                        }
+                        "elicitation/create" if self.stopping => {
+                            if connection
+                                .respond(&id, elicitation_cancelled())
+                                .await
+                                .is_err()
+                            {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
+                        }
+                        "elicitation/create" => self.form(connection, &id, &params).await?,
+                        _ if self.stopping => {
+                            if connection.reject_method(&id).await.is_err() {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
+                        }
+                        _ => connection.reject_method(&id).await?,
+                    }
+                }
+            }
+        }
+    }
+
+    fn answered(&mut self, reference: String, denied: bool) {
+        if let Some(request) = self.pending.remove(&reference) {
+            if denied {
+                self.denied.insert(request.tool_call_id.clone());
+            }
+            self.submitted
+                .insert(reference.clone(), request.tool_call_id);
+        }
+        let _ = self
+            .events
+            .send(ProviderEvent::ResponseSubmitted { reference });
+    }
+
+    fn update(&mut self, params: &Value) -> Result<(), String> {
+        let (session, update) =
+            session_update(params).map_err(|problem| format!("Antigravity protocol: {problem}"))?;
+        if session != self.session {
+            return Ok(());
+        }
+        match update {
+            SessionUpdate::MessageChunk { text, message_id } => {
+                self.produced |= !text.is_empty();
+                self.streams
+                    .chunk(ItemKind::AssistantMessage, message_id, text, self.events);
+            }
+            SessionUpdate::ThoughtChunk { text, message_id } => {
+                self.streams
+                    .chunk(ItemKind::Reasoning, message_id, text, self.events);
+            }
+            SessionUpdate::ToolCall { id, fields } => {
+                // The agent moving a call on shows it received the answer.
+                self.submitted.retain(|reference, tool_call_id| {
+                    if tool_call_id.as_str() != id {
+                        return true;
+                    }
+                    let _ = self.events.send(ProviderEvent::RequestResolved {
+                        reference: reference.clone(),
+                    });
+                    false
+                });
+                // A question is a Request, not work. Keep its id so later partial
+                // updates that omit `name` stay hidden too.
+                if fields["name"] == QUESTION_TOOL {
+                    self.question_tools.insert(id.into());
+                }
+                // `update_steps` carries the model's step checklist as a tool call
+                // rather than an ACP `plan` update; map it to Turn tasks and keep it
+                // out of the work timeline.
+                if fields["name"] == STEPS_TOOL {
+                    self.steps_tools.insert(id.into());
+                }
+                // A launch carrying a child's prefix is that child's own child.
+                let parent = (fields["name"] == subagent::LAUNCH_TOOL
+                    && !self.subagents.launched(id))
+                .then(|| self.subagents.owner(id))
+                .flatten()
+                .map(|(child, recorded)| {
+                    if let Some(event) = recorded {
+                        let _ = self.events.send(event);
+                    }
+                    child
+                });
+                if self.steps_tools.contains(id) {
+                    if let Some(tasks) = tasks_from_steps_tool(fields) {
+                        self.emit_tasks(tasks);
+                    }
+                } else if let Some(launched) = self.subagents.launch(id, fields, parent.clone()) {
+                    // A child's own launch, like any call of a child, leaves the parent's
+                    // streaming reply open (Gemini round 2, partial #15).
+                    if parent.is_none() {
+                        self.streams.finish(self.events);
+                    }
+                    self.produced = true;
+                    for event in launched {
+                        let _ = self.events.send(event);
+                    }
+                } else if !id.starts_with(QUESTION_PREFIX) && !self.question_tools.contains(id) {
+                    self.tool_call(id, fields);
+                }
+            }
+            SessionUpdate::Plan(entries) => {
+                let steps = entries
+                    .iter()
+                    .filter(|entry| !entry.content.trim().is_empty())
+                    .take(TurnTasks::MAX_STEPS)
+                    .enumerate()
+                    .map(|(index, entry)| TurnTask {
+                        id: format!("step-{index}"),
+                        text: entry.content[..entry.content.floor_char_boundary(512)].into(),
+                        status: match entry.status {
+                            "completed" | "done" => TaskStatus::Completed,
+                            "in_progress" => TaskStatus::InProgress,
+                            _ => TaskStatus::Pending,
+                        },
+                    })
+                    .collect();
+                self.emit_tasks(TurnTasks {
+                    explanation: None,
+                    steps,
+                });
+            }
+            SessionUpdate::Usage { used, size } => {
+                let tokens = |count: u64| count.min(u32::MAX as u64) as u32;
+                let _ = self.events.send(ProviderEvent::UsageUpdated {
+                    usage: None,
+                    context: Some(TurnContextUsage {
+                        used_tokens: tokens(used),
+                        max_tokens: Some(tokens(size)),
+                    }),
+                });
+            }
+            SessionUpdate::AvailableCommands(_) => {
+                crate::command_catalog::report(
+                    params,
+                    self.workspace,
+                    self.events,
+                    &self.reported_lists,
+                );
+            }
+            SessionUpdate::Other(_) => {}
+        }
+        Ok(())
+    }
+
+    fn emit_tasks(&mut self, tasks: TurnTasks) {
+        if !tasks.is_valid() || self.last_tasks.as_ref() == Some(&tasks) {
+            return;
+        }
+        self.last_tasks = Some(tasks.clone());
+        let _ = self.events.send(ProviderEvent::TasksUpdated { tasks });
+    }
+
+    /// The child a call belongs to, sending the child's record first if it
+    /// is new here.
+    fn call_owner(&mut self, id: &str) -> Option<String> {
+        self.subagents.owner(id).map(|(child, recorded)| {
+            if let Some(event) = recorded {
+                let _ = self.events.send(event);
+            }
+            child
+        })
+    }
+
+    fn send_for(&self, child: Option<String>, event: ProviderEvent) {
+        let _ = self.events.send(match child {
+            Some(child) => ProviderEvent::Child {
+                child,
+                event: Box::new(event),
+            },
+            None => event,
+        });
+    }
+
+    fn tool_call(&mut self, id: &str, fields: &Value) {
+        let child = self.call_owner(id);
+        self.produced = true;
+        // A repeated update changes nothing, so it leaves an open reply open.
+        if self.tools.repeats(id, fields) {
+            return;
+        }
+        // A child's call does not end the parent's streaming message or thought.
+        if child.is_none() {
+            self.streams.finish(self.events);
+        }
+        let call = self.tools.merge(id, fields);
+        let (item_kind, text, mut work) =
+            tool_item::item(call.fields(), self.workspace, self.denied.contains(id));
+        // A call Antigravity fails after Stop was interrupted, as T3 Code
+        // shows it.
+        if self.stopping && work.status == WorkStatus::Failed {
+            work.status = WorkStatus::Interrupted;
+        }
+        let completed = call.ended();
+        let event = ProviderEvent::ItemUpdated {
+            completed,
+            reference: id.into(),
+            item_kind,
+            text,
+            work: Some(work),
+        };
+        self.send_for(child, event);
+        if completed {
+            self.tools.remove(id);
+        }
+    }
+
+    /// A Turn that ends leaves no call running. One Antigravity never ended
+    /// is interrupted when the Turn was, as T3 Code shows it, and otherwise
+    /// unconfirmed, since nothing reported its result; a denied one stays
+    /// declined. A shutdown leaves them to startup recovery.
+    fn settle_open_tools(&mut self, end: &Result<Option<TurnEnd>, String>) {
+        let status = match end {
+            Ok(Some(TurnEnd {
+                outcome: Outcome::Interrupted,
+                ..
+            })) => WorkStatus::Interrupted,
+            Ok(Some(_)) | Err(_) => WorkStatus::Unconfirmed,
+            Ok(None) => return,
+        };
+        for (id, call) in self.tools.take_open() {
+            let child = self.call_owner(&id);
+            let denied = self.denied.contains(&id);
+            let (item_kind, text, mut work) =
+                tool_item::item(call.fields(), self.workspace, denied);
+            work.status = if denied { WorkStatus::Declined } else { status };
+            let event = ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: id,
+                item_kind,
+                text,
+                work: Some(work),
+            };
+            self.send_for(child, event);
+        }
+    }
+
+    async fn permission(
+        &mut self,
+        connection: &mut Connection,
+        id: &Value,
+        params: &Value,
+    ) -> Result<(), String> {
+        let request = permission_request(params)
+            .map_err(|problem| format!("Antigravity protocol: {problem}"))?;
+        let reference = request::reference(id);
+        if !self.seen.insert(reference.clone()) {
+            return Err("Duplicate Antigravity request id".into());
+        }
+        if request.session != self.session {
+            return connection.refuse(id).await;
+        }
+        match request::normalize(id, &request, self.full_access, self.agent_tools)? {
+            Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
+            Normalized::Ask(pending, event) => {
+                // The approval points at its tool call, so that item comes first.
+                if !pending.is_question() {
+                    self.tool_call(&request.tool_call_id, &request.tool_call);
+                }
+                self.pending.insert(reference, pending);
+                // A call carrying a child's prefix asks for that child.
+                let event = match self.subagents.owner(&request.tool_call_id) {
+                    Some((child, recorded)) => {
+                        // A question has no tool call before it: the child may be new here.
+                        if let Some(recorded) = recorded {
+                            let _ = self.events.send(recorded);
+                        }
+                        ProviderEvent::Child { child, event }
+                    }
+                    None => *event,
+                };
+                let _ = self.events.send(event);
+                Ok(())
+            }
+        }
+    }
+
+    /// A form the agent asks the user to fill: Antigravity's questions.
+    async fn form(
+        &mut self,
+        connection: &mut Connection,
+        id: &Value,
+        params: &Value,
+    ) -> Result<(), String> {
+        let reference = request::reference(id);
+        if !self.seen.insert(reference.clone()) {
+            return Err("Duplicate Antigravity request id".into());
+        }
+        // A form this app cannot show is declined; the agent asks in the chat.
+        let Ok(form) = form_elicitation(params) else {
+            return connection.respond(id, elicitation_declined()).await;
+        };
+        if form.session.as_deref() != Some(self.session) {
+            return connection.refuse(id).await;
+        }
+        match request::form(id, &form) {
+            Some((pending, event)) => {
+                self.streams.finish(self.events);
+                self.produced = true;
+                self.pending.insert(reference, pending);
+                let _ = self.events.send(event);
+                Ok(())
+            }
+            None => connection.respond(id, elicitation_declined()).await,
+        }
+    }
+
+    fn finish(
+        &mut self,
+        result: Result<Value, bytebite_code_acp::RpcError>,
+    ) -> Result<TurnEnd, String> {
+        let result = match result {
+            Ok(result) => result,
+            Err(_) if self.stopping => return Ok(Outcome::Interrupted.into()),
+            Err(error) => {
+                let message = match error.message.trim() {
+                    "" => format!("Antigravity failed this Turn (code {})", error.code),
+                    message => message.to_owned(),
+                };
+                return Ok(Outcome::Failed {
+                    message,
+                    detail: None,
+                    limit: None,
+                }
+                .into());
+            }
+        };
+        let reason = result["stopReason"]
+            .as_str()
+            .ok_or("Antigravity protocol: prompt result has no stop reason")?;
+        if reason == "cancelled" {
+            return Ok(Outcome::Interrupted.into());
+        }
+        self.streams.finish(self.events);
+        // The agent reports an exhausted quota only as a refusal, as T3 Code
+        // reads it. The protocol carries no reset, so Resume stays manual (GEN-72).
+        if reason == "refusal" {
+            return Ok(Outcome::Failed {
+                message: "You have reached your Antigravity quota for this period.".into(),
+                detail: None,
+                limit: Some(bytebite_code_contracts::TurnLimit::default()),
+            }
+            .into());
+        }
+        if self.compaction {
+            return Ok(self.compaction_end(reason));
+        }
+        let notice = match reason {
+            "end_turn" if self.produced => None,
+            "end_turn" => Some("Antigravity completed without a reply.".to_owned()),
+            "max_tokens" => Some("Antigravity stopped at the model's output limit.".to_owned()),
+            "max_turn_requests" => {
+                Some("Antigravity stopped at its limit of model requests for one Turn.".to_owned())
+            }
+            other => Some(format!("Antigravity stopped: {other}")),
+        };
+        if let Some(text) = notice {
+            let _ = self.events.send(ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: "antigravity-result".into(),
+                item_kind: ItemKind::Notice,
+                text,
+                work: None,
+            });
+        }
+        // An answer the agent never referred to again is settled by its result.
+        for (reference, _) in self.submitted.drain() {
+            let _ = self
+                .events
+                .send(ProviderEvent::RequestResolved { reference });
+        }
+        self.count_usage(prompt_usage(&result["usage"]));
+        Ok(TurnEnd {
+            cessation_confirmed: true,
+            outcome: Outcome::Completed,
+            usage: self.counted_usage.take(),
+            retain_runtime: true,
+        })
+    }
+
+    /// Add one prompt's usage to the Turn's. A prompt that ended before any
+    /// model request of its own states none, and that part is counted in the
+    /// prompt that took over (observed), so a missing one adds nothing.
+    fn count_usage(&mut self, usage: Option<TurnUsage>) {
+        self.counted_usage = match (self.counted_usage.take(), usage) {
+            (Some(counted), Some(usage)) => turn_usage::summed(Some(counted), Some(usage)),
+            (counted, usage) => counted.or(usage),
+        };
+    }
+
+    /// The first update shows the prompt running: from here a second prompt
+    /// steers it (D-79). Nothing steers into a compaction.
+    fn ready_to_steer(&mut self) {
+        if !self.steering_ready && !self.stopping && !self.compaction {
+            self.steering_ready = true;
+            let _ = self.events.send(ProviderEvent::SteeringReady);
+        }
+    }
+}
+
+impl Turn<'_> {
+    /// A compaction's end, inferred as T3 Code cannot: `end_turn` without a
+    /// reply compacted (verified live with agy 1.5.24); a reply means the
+    /// agent read `/compact` as ordinary input, as older agy did.
+    fn compaction_end(&self, reason: &str) -> TurnEnd {
+        let message = match reason {
+            "end_turn" if !self.produced => {
+                let _ = self.events.send(ProviderEvent::Compacted {
+                    tokens_before: None,
+                    tokens_after: None,
+                });
+                return Outcome::Completed.into();
+            }
+            "end_turn" => "Antigravity did not compact the conversation.".to_owned(),
+            other => format!("Antigravity stopped: {other}"),
+        };
+        Outcome::Failed {
+            message,
+            detail: Some(format!("stopReason: {reason}")),
+            limit: None,
+        }
+        .into()
+    }
+}
+
+/// The prompt result's usage as Turn usage. Antigravity counts in Gemini's
+/// way: input leaves out cached reads and output leaves out thinking (read
+/// from T3 Code). Turn usage counts both inside their totals.
+fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
+    let count = |name: &str| {
+        usage[name]
+            .as_u64()
+            .map(|count| count.min(u32::MAX as u64) as u32)
+    };
+    let cached = count("cachedReadTokens");
+    let thought = count("thoughtTokens");
+    let input = count("inputTokens")?.saturating_add(cached.unwrap_or(0));
+    let output = count("outputTokens")?.saturating_add(thought.unwrap_or(0));
+    let usage = TurnUsage {
+        counts: TokenCounts {
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            cached_input_tokens: cached,
+            cache_creation_input_tokens: count("cachedWriteTokens")
+                .map(|written| written.min(input - cached.unwrap_or(0))),
+            reasoning_output_tokens: thought,
+        },
+        source: TurnUsageSource::AntigravityPromptResult,
+        coverage: TurnUsageCoverage::Complete,
+        scope: TurnUsageScope::MainAgent,
+    };
+    usage.is_valid().then_some(usage)
+}
+
+fn tasks_from_steps_tool(fields: &Value) -> Option<TurnTasks> {
+    let raw_steps = fields["rawInput"]["steps"]
+        .as_array()
+        .or_else(|| fields["args"]["steps"].as_array())?;
+    let steps: Vec<TurnTask> = raw_steps
+        .iter()
+        .filter_map(|step| {
+            let text = step["title"]
+                .as_str()
+                .or_else(|| step["content"].as_str())
+                .filter(|text| !text.trim().is_empty())?;
+            let status = match step["status"].as_str().unwrap_or("pending") {
+                "done" | "completed" => TaskStatus::Completed,
+                "in_progress" => TaskStatus::InProgress,
+                _ => TaskStatus::Pending,
+            };
+            Some((text, status))
+        })
+        .take(TurnTasks::MAX_STEPS)
+        .enumerate()
+        .map(|(index, (text, status))| TurnTask {
+            id: format!("step-{index}"),
+            text: text[..text.floor_char_boundary(512)].into(),
+            status,
+        })
+        .collect();
+    if steps.is_empty() {
+        return None;
+    }
+    Some(TurnTasks {
+        explanation: None,
+        steps,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn prompt_usage_counts_cached_and_thinking_tokens_inside_their_totals() {
+        let usage = prompt_usage(&json!({
+            "inputTokens": 100, "outputTokens": 20, "cachedReadTokens": 400,
+            "cachedWriteTokens": 30, "thoughtTokens": 50, "totalTokens": 600
+        }))
+        .unwrap();
+        assert_eq!(
+            usage.counts,
+            TokenCounts {
+                input_tokens: Some(500),
+                output_tokens: Some(70),
+                cached_input_tokens: Some(400),
+                cache_creation_input_tokens: Some(30),
+                reasoning_output_tokens: Some(50),
+            }
+        );
+        assert_eq!(prompt_usage(&json!(null)), None);
+    }
+
+    #[test]
+    fn update_steps_tool_calls_emit_tasks_updated_and_stay_out_of_work_items() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let workspace = Path::new("/tmp/workspace");
+        let mut turn = Turn {
+            session: "sess-1",
+            workspace,
+            full_access: false,
+            agent_tools: false,
+            events: &events,
+            streams: Streams::default(),
+            tools: ToolCalls::default(),
+            pending: HashMap::new(),
+            seen: HashSet::new(),
+            submitted: HashMap::new(),
+            denied: HashSet::new(),
+            question_tools: HashSet::new(),
+            steps_tools: HashSet::new(),
+            last_tasks: None,
+            produced: false,
+            reported_lists: Default::default(),
+            subagents: Subagents::default(),
+            stopping: false,
+            compaction: false,
+            steering_ready: false,
+            pushed: None,
+            counted_usage: None,
+        };
+
+        // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.
+        turn.update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_1",
+                "name": "update_steps",
+                "status": "in_progress",
+                "kind": "other",
+                "title": "Run update_steps",
+                "rawInput": {
+                    "steps": [
+                        {"status": "done", "title": "Initialize task setup"},
+                        {"status": "in_progress", "title": "Process main step"},
+                        {"status": "pending", "title": "Finalize output"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+        // Partial completion update omitting `name` must neither duplicate tasks nor emit a tool item.
+        turn.update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call_1",
+                "status": "completed",
+                "rawInput": {
+                    "steps": [
+                        {"status": "done", "title": "Initialize task setup"},
+                        {"status": "in_progress", "title": "Process main step"},
+                        {"status": "pending", "title": "Finalize output"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+        // Subsequent call using `args` fallback advances step 2 to done.
+        turn.update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_2",
+                "name": "update_steps",
+                "status": "in_progress",
+                "args": {
+                    "steps": [
+                        {"status": "done", "title": "Initialize task setup"},
+                        {"status": "done", "title": "Process main step"},
+                        {"status": "in_progress", "title": "Finalize output"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+
+        drop(events);
+        let mut updates = vec![];
+        while let Some(event) = received.blocking_recv() {
+            match event {
+                ProviderEvent::TasksUpdated { tasks } => updates.push(tasks),
+                other => panic!("unexpected event for update_steps: {other:?}"),
+            }
+        }
+        assert_eq!(updates.len(), 2);
+        assert_eq!(
+            updates[0]
+                .steps
+                .iter()
+                .map(|step| (step.text.as_str(), step.status))
+                .collect::<Vec<_>>(),
+            [
+                ("Initialize task setup", TaskStatus::Completed),
+                ("Process main step", TaskStatus::InProgress),
+                ("Finalize output", TaskStatus::Pending),
+            ]
+        );
+        assert_eq!(
+            updates[1]
+                .steps
+                .iter()
+                .map(|step| (step.text.as_str(), step.status))
+                .collect::<Vec<_>>(),
+            [
+                ("Initialize task setup", TaskStatus::Completed),
+                ("Process main step", TaskStatus::Completed),
+                ("Finalize output", TaskStatus::InProgress),
+            ]
+        );
+    }
+}

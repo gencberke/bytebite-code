@@ -262,7 +262,7 @@ without a result, load replay and a missing conversation on load. For input
 into a running Turn it covers a prompt the agent takes (the command runs
 on, both prompts' usage is counted, the pushed prompt's response ends the
 Turn), one it refuses, and a Stop after one. The headless live suite
-(`cargo test -p sphyrna-codex --test delegation_live -- --ignored`) runs a
+(`cargo test -p bytebite-code-codex --test delegation_live -- --ignored`) runs a
 Codex child's result into a real Antigravity Turn.
 
 Live acceptance needs the owner's word for the model (D-63 covers only Claude
@@ -286,15 +286,15 @@ updates follow [provider updates](provider-checks.md#provider-updates).
 ## Differences from the reference
 
 - T3 Code installs and signs in to its own managed Antigravity runtime (P5,
-  Later). Sphyrna uses the user's installed `agy` and its existing sign-in.
+  Later). ByteBite Code uses the user's installed `agy` and its existing sign-in.
 - T3 Code builds its ACP client from the published ACP schema in TypeScript.
-  Sphyrna writes the client in Rust (D-1).
+  ByteBite Code writes the client in Rust (D-1).
 - T3 Code at the pinned commit reads questions from `interaction_` permission
   requests with one choice and no free text. The installed `agy` 1.5.20 asks
   through form elicitation, with several questions, multiple choice and an
-  own-words answer, so Sphyrna answers forms.
+  own-words answer, so ByteBite Code answers forms.
 - T3 Code at the pin sends Antigravity nothing during a running prompt.
-  Sphyrna sends the user's steer and the app's own input as a second prompt
+  ByteBite Code sends the user's steer and the app's own input as a second prompt
   (D-79, D-83).
 
 ## Open questions

@@ -10,6 +10,7 @@ The linked entries carry the decision, its status and any later corrections.
 
 | For work on | Start with |
 | --- | --- |
+| Name, license and public preview | [ByteBite Code (D-84)](#d-84-bytebite-code-and-the-public-preview) |
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code), [OpenCode in Full access only (D-76)](#d-76-opencode-offers-only-full-access-and-stop-closes-its-process), [no Compact/Keep choice (D-78)](#d-78-no-compact-or-keep-choice-on-the-composer) |
@@ -1893,3 +1894,21 @@ advertises no steering still queue, and the row says why
 Where a provider or state has no native route, or one steer still waits to
 be read, a steer queue of the app's own is a possible second step with its
 own scope ([GEN-322](https://linear.app/gencberke/issue/GEN-322)).
+
+## D-84: ByteBite Code and the public preview
+
+Status: accepted
+
+2026-12-15 · Owner, [GEN-325](https://linear.app/gencberke/issue/GEN-325).
+Extending [D-58](#d-58-the-app-ships-as-bytebite-code-first-release-010),
+use ByteBite Code in the app and documentation, `bytebite-code` in package
+and executable names, and `BYTEBITE_CODE` in test environment variables.
+Keep existing application identifiers and storage keys so upgrades retain
+user data. Historical records and captured migration fixtures keep their
+original names.
+
+Use the existing repository and the MIT license for the project's own
+work. Keep the repository private until the Windows port is ready and the
+owner approves publication. Review the history, local paths, agent permissions
+and [Claude Code distribution decision](#d-44-claude-code-integration-modes-and-sign-in)
+before changing visibility.

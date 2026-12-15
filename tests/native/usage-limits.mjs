@@ -92,12 +92,12 @@ export class UsageProvidersApp extends CodexApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
-      SPHYRNA_ANTIGRAVITY_EXECUTABLE: join(dirname(binary), 'sphyrna-scripted-antigravity'),
-      SPHYRNA_ANTIGRAVITY_SCENARIO: 'text',
-      SPHYRNA_ANTIGRAVITY_CONTROL_DIR: this.control,
-      SPHYRNA_OPENCODE_EXECUTABLE: join(dirname(binary), 'sphyrna-scripted-opencode'),
-      SPHYRNA_OPENCODE_SCENARIO: 'text',
-      SPHYRNA_OPENCODE_CONTROL_DIR: this.control
+      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-antigravity'),
+      BYTEBITE_CODE_ANTIGRAVITY_SCENARIO: 'text',
+      BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR: this.control,
+      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-opencode'),
+      BYTEBITE_CODE_OPENCODE_SCENARIO: 'text',
+      BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
     }
   }
 }

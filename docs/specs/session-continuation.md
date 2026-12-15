@@ -15,7 +15,7 @@ verifies the effective policy on resume; resume itself can start MCP servers.
 
 ## Purpose
 
-Let a Session take further messages, and let it continue after Sphyrna restarts,
+Let a Session take further messages, and let it continue after ByteBite Code restarts,
 by using the provider's own conversation. Written for Codex; the
 [Claude Code](claude-code.md) adapter resumes its stored conversation reference
 with `--resume` under the same rules. It also covers the two
@@ -127,7 +127,7 @@ resubmitted. The active Turn and [accepted queue entries](queued-messages-draft.
 keep their own selections.
 
 T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` separates the next-model
-command from a run's captured selection. Sphyrna's Codex adapter sends the
+command from a run's captured selection. ByteBite Code's Codex adapter sends the
 requested choices on every Turn and on thread resume when needed. A live
 Claude attachment applies changed model, effort and permission settings and
 waits for their acknowledgements before sending the prompt. If a change is
@@ -217,7 +217,7 @@ ownership token, and a way to end a runtime from its token alone.
 1. A follow-up sends one provider Turn on the live attachment or resumes the stored conversation before sending it on a fresh attachment. It never starts a new conversation, and never sends earlier Items as input.
 2. The reference is only ever used with the provider instance that produced it.
 3. A message is accepted once: a repeated command id returns its receipt and starts nothing, also across restart.
-4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.
+4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in ByteBite Code's history.
 5. At most one runtime works on a conversation. A runtime left by a lost application run is ended by the application before another can start for any Session of this store; runtimes that belong to another store or another application are never touched.
 6. A session-scoped approval is labelled "Allow for this turn". The Codex adapter closes the attachment after it submits a native session grant so the next Turn starts without the earlier grant.
 7. Version compatibility follows D-54. Only a known-broken version blocks on version alone. See [provider checks](provider-checks.md#version-compatibility).
@@ -229,7 +229,7 @@ ownership token, and a way to end a runtime from its token alone.
 - **Loss between provider confirmation and the stored reference:** the Session is recovered without a reference and is not continuable. The provider's orphaned conversation is left alone.
 - **Loss during a follow-up:** the Turn is interrupted on recovery; the leftover runtime is ended at launch; the Session stays continuable. What the provider recorded for the cut-off turn is the provider's own state. The installed 0.167.0 resumed the interrupted Turn and completed a subsequent Turn in the direct protocol probe; application-owned cleanup is separately required by LT2.
 - **Reaping fails:** work is refused with the reason and history stays readable; the record is kept for the next attempt.
-- **Provider history and Sphyrna history differ:** a Turn that failed before reaching the provider exists only in Sphyrna. That is stated in the failed Turn's message, not hidden.
+- **Provider history and ByteBite Code history differ:** a Turn that failed before reaching the provider exists only in ByteBite Code. That is stated in the failed Turn's message, not hidden.
 
 ## Acceptance
 
@@ -260,7 +260,7 @@ Real provider, explicit and bounded:
 
 ## Differences from the reference
 
-T3 Code can inject history into a new provider conversation. Sphyrna continues only the confirmed conversation. Runtime lifetime differences are recorded in the [runtime specification](provider-runtime-lifetime.md#differences-from-the-reference).
+T3 Code can inject history into a new provider conversation. ByteBite Code continues only the confirmed conversation. Runtime lifetime differences are recorded in the [runtime specification](provider-runtime-lifetime.md#differences-from-the-reference).
 
 ## Open questions
 

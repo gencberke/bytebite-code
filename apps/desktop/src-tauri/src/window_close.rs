@@ -3,8 +3,8 @@
 //! on, closing the last window on macOS only hides it and the same engine keeps working. Explicit
 //! Quit, and a close with the preference off, take the one awaited shutdown path in `main`.
 
-use sphyrna_contracts::SettingsSnapshot;
-use sphyrna_engine::{Engine, ErrorLog, LocalError};
+use bytebite_code_contracts::SettingsSnapshot;
+use bytebite_code_engine::{Engine, ErrorLog, LocalError};
 use std::sync::atomic::{AtomicU8, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 
@@ -238,7 +238,7 @@ pub(crate) fn route_terminate_to_quit(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sphyrna_contracts::Setting;
+    use bytebite_code_contracts::Setting;
 
     fn saved(settings: Vec<Setting>) -> Result<SettingsSnapshot, String> {
         Ok(SettingsSnapshot {

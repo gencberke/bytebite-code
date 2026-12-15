@@ -34,9 +34,9 @@ test('unknown, merged, repeated or out-of-range arguments are refused by name', 
 })
 
 function stage(identity, binaryBytes = 'host') {
-  const root = mkdtempSync(join(tmpdir(), 'sphyrna-measure-stage-'))
+  const root = mkdtempSync(join(tmpdir(), 'bytebite-code-measure-stage-'))
   mkdirSync(join(root, 'bin'))
-  const staged = join(root, 'bin', 'sphyrna-desktop')
+  const staged = join(root, 'bin', 'bytebite-code-desktop')
   writeFileSync(staged, binaryBytes)
   const sha256 = createHash('sha256').update('host').digest('hex')
   writeFileSync(join(root, 'identity.json'), JSON.stringify({ stage: { binaries: [{ staged, sha256 }] }, ...identity }))
@@ -44,15 +44,15 @@ function stage(identity, binaryBytes = 'host') {
 }
 
 test('only a staged release build with the measure feature and matching hashes is used', async () => {
-  const measured = { profile: 'release', features: { 'sphyrna-desktop': ['acceptance', 'measure'] } }
+  const measured = { profile: 'release', features: { 'bytebite-code-desktop': ['acceptance', 'measure'] } }
   const roots = [
     stage(measured),
     stage({ ...measured, profile: 'debug' }),
-    stage({ ...measured, features: { 'sphyrna-desktop': ['acceptance'] } }),
+    stage({ ...measured, features: { 'bytebite-code-desktop': ['acceptance'] } }),
     stage(measured, 'rebuilt host')
   ]
   try {
-    assert.equal((await readMeasureStage(roots[0])).host, join(roots[0], 'bin', 'sphyrna-desktop'))
+    assert.equal((await readMeasureStage(roots[0])).host, join(roots[0], 'bin', 'bytebite-code-desktop'))
     await assert.rejects(readMeasureStage(roots[1]), /debug build; measurements need the release profile/)
     await assert.rejects(readMeasureStage(roots[2]), /lacks the host's measure feature/)
     await assert.rejects(readMeasureStage(roots[3]), /differs from its identity record/)
@@ -103,7 +103,7 @@ test('the summary gives median and range per budget, leaves failed runs out and 
 })
 
 test('the runner refuses a merged argument before it reads any stage', () => {
-  const directory = mkdtempSync(join(tmpdir(), 'sphyrna-measure-arguments-'))
+  const directory = mkdtempSync(join(tmpdir(), 'bytebite-code-measure-arguments-'))
   try {
     const result = spawnSync(process.execPath, [resolve('scripts/native-measure.mjs'), '--workload startup'], {
       cwd: directory,

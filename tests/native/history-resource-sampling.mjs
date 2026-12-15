@@ -54,7 +54,7 @@ export async function withHistoryResources(app, body, sampleCounters, { firstWin
     const pinned = processIdentities.get(browser)
     if (pinned) assert.deepEqual(observed, pinned, 'native process identity changed within the WebDriver session')
     else processIdentities.set(browser, observed)
-    const cache = await browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__?.())
+    const cache = await browser.execute(() => window.__BYTEBITE_CODE_HISTORY_METRICS__?.())
     const counters = sampleCounters ? await sampleCounters(identity) : undefined
     samples.push({
       elapsedMs: performance.now() - start,

@@ -19,7 +19,7 @@ export function commitWorkspaceBaseline(workspace) {
   runGit(workspace, ['add', '.'])
   runGit(workspace, [
     '-c',
-    'user.name=Sphyrna native fixture',
+    'user.name=ByteBite Code native fixture',
     '-c',
     'user.email=test@example.invalid',
     '-c',
@@ -131,7 +131,7 @@ async function expectStagedRows(app, path, expected) {
 }
 
 async function applyCopiedPatches(app) {
-  const applied = await mkdtemp(join(tmpdir(), 'sphyrna-patch-copy-'))
+  const applied = await mkdtemp(join(tmpdir(), 'bytebite-code-patch-copy-'))
   try {
     runGit(applied, ['init', '-q'])
     await writeReplacementBaseline(applied)
@@ -238,7 +238,7 @@ async function captureTypeChangeFixture(app) {
 export async function workspaceChanges(app) {
   await app.setup()
   git(app, 'init', '-q')
-  git(app, 'config', 'user.name', 'Sphyrna native fixture')
+  git(app, 'config', 'user.name', 'ByteBite Code native fixture')
   git(app, 'config', 'user.email', 'test@example.invalid')
   await writeFile(join(app.workspace, '.gitignore'), '.codex/\nignored.txt\n')
   await writeFile(join(app.workspace, 'same.txt'), 'original\n')
@@ -385,7 +385,7 @@ export async function workspaceChanges(app) {
   const originalWorkspace = app.workspace
   const otherWorkspace = originalWorkspace + '-other'
   await mkdir(otherWorkspace)
-  await writeFile(join(otherWorkspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  await writeFile(join(otherWorkspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   await app.browser.$('button[aria-label="Close side panel"]').click()
   await app.newSession()
   await app.seedProject(otherWorkspace)

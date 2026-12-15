@@ -1,6 +1,6 @@
 # Third-party notices
 
-ByteBite Code (code name Sphyrna) contains material derived from the projects below, and ships the Geist typeface. The packaged app carries this file in its resources. Keep this file current whenever code, styles or documents are copied or adapted from another project.
+ByteBite Code contains material derived from the projects below, and ships the Geist typeface. The packaged app carries this file in its resources. Keep this file current whenever code, styles or documents are copied or adapted from another project.
 
 ## Orca
 
@@ -144,35 +144,35 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 - License: MIT, Copyright (c) 2026 T3 Tools Inc.
 - Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. These behavioral documents are independently written; the A3 rendering adaptation is listed separately below.
 - History paging was also investigated for the independently written `docs/reference/t3code-history-paging-findings.md`, `docs/specs/paged-history.md` and `docs/paged-history-contract.md`; no source or document text was copied, and T3's transport/service layout and oversized-row exception are not adopted.
-- Queue decision separation was investigated for GEN-60 in `docs/reference/journey-j04-work-control-findings.md`. The input-only policy examples and plan/commit/effect separation informed the independently written `sphyrna-queue` boundary; no T3 implementation or document text was copied, and its event log/outbox and queue exceptions are not adopted.
-- The managed workspace naming convention in `crates/sphyrna-engine/src/managed_workspace.rs` follows `apps/server/src/project/ManagedProjectFolders.ts`. The Rust implementation is independently written.
+- Queue decision separation was investigated for GEN-60 in `docs/reference/journey-j04-work-control-findings.md`. The input-only policy examples and plan/commit/effect separation informed the independently written `bytebite-code-queue` boundary; no T3 implementation or document text was copied, and its event log/outbox and queue exceptions are not adopted.
+- The managed workspace naming convention in `crates/bytebite-code-engine/src/managed_workspace.rs` follows `apps/server/src/project/ManagedProjectFolders.ts`. The Rust implementation is independently written.
 - MCP approvals follow `apps/server/src/provider/CodexMcpElicitation.ts` and the
   elicitation handlers in `CodexAdapterV2.ts` and `ClaudeAdapterV2.ts`. The Rust
   adapters independently implement form consent and protocol-native declines.
   Permanent grants are outside M1.
-- MCP tool and web search projection in `crates/sphyrna-codex/src/tool_activity.rs` follows the item lifecycle and selection of presented fields in `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` and `packages/shared/src/toolOutput.ts`. The Rust projection is independently written for bounded textual display.
-- Provider update ownership, release caching and post-update verification follow the behavior in `packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts` and `apps/server/src/provider/providerMaintenanceRunner.ts`. Claude Code update channel precedence follows `apps/server/src/provider/Drivers/ClaudeMaintenance.ts`. Sphyrna independently resolves the local installation and checks its package manager or vendor release metadata.
+- MCP tool and web search projection in `crates/bytebite-code-codex/src/tool_activity.rs` follows the item lifecycle and selection of presented fields in `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` and `packages/shared/src/toolOutput.ts`. The Rust projection is independently written for bounded textual display.
+- Provider update ownership, release caching and post-update verification follow the behavior in `packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts` and `apps/server/src/provider/providerMaintenanceRunner.ts`. Claude Code update channel precedence follows `apps/server/src/provider/Drivers/ClaudeMaintenance.ts`. ByteBite Code independently resolves the local installation and checks its package manager or vendor release metadata.
 - Provider compatibility follows T3 Code's version-range behavior in
-  `apps/server/src/provider/providerCompatibility.ts`. Sphyrna defines its own
+  `apps/server/src/provider/providerCompatibility.ts`. ByteBite Code defines its own
   compatibility floors and known-broken releases under D-54.
-- Claude prompt result correlation, outcome classification and reply recovery, and Codex metadata-only resume follow `ClaudeAdapterV2.ts` and `CodexAdapterV2.ts` at the pinned revision. Sphyrna independently implements the rules in its Rust protocol adapters.
-- The Antigravity adapter in `crates/sphyrna-antigravity/` follows `apps/server/src/provider/acp/AntigravityProtocol.ts`, `AntigravityAcpSupport.ts` and `packages/provider-acp/src/server/adapter.ts` at the pinned revision for: questions arriving as permission requests whose tool call id starts with `interaction_`, Full access staying in the native `default` mode with the adapter answering allow once, the fields a command is read from, and prompt usage counted in Gemini's way. The ACP client in `crates/sphyrna-acp/` and the adapter are independently written in Rust; no T3 source is copied.
-- Antigravity and OpenCode plan usage limits in `crates/sphyrna-antigravity/src/usage_limits.rs` and `crates/sphyrna-opencode/src/usage_limits.rs` follow `apps/server/src/provider/antigravityUsageLimits.ts` and `packages/provider-opencode/src/server/usageLimits.ts` at the pinned revision for what a window means: the window kinds and lengths, an untouched Antigravity window naming no reset, and the OpenCode Go window ids. The Rust readers are independently written and ask each CLI's own usage command; T3's credential reading and web requests are not adopted.
+- Claude prompt result correlation, outcome classification and reply recovery, and Codex metadata-only resume follow `ClaudeAdapterV2.ts` and `CodexAdapterV2.ts` at the pinned revision. ByteBite Code independently implements the rules in its Rust protocol adapters.
+- The Antigravity adapter in `crates/bytebite-code-antigravity/` follows `apps/server/src/provider/acp/AntigravityProtocol.ts`, `AntigravityAcpSupport.ts` and `packages/provider-acp/src/server/adapter.ts` at the pinned revision for: questions arriving as permission requests whose tool call id starts with `interaction_`, Full access staying in the native `default` mode with the adapter answering allow once, the fields a command is read from, and prompt usage counted in Gemini's way. The ACP client in `crates/bytebite-code-acp/` and the adapter are independently written in Rust; no T3 source is copied.
+- Antigravity and OpenCode plan usage limits in `crates/bytebite-code-antigravity/src/usage_limits.rs` and `crates/bytebite-code-opencode/src/usage_limits.rs` follow `apps/server/src/provider/antigravityUsageLimits.ts` and `packages/provider-opencode/src/server/usageLimits.ts` at the pinned revision for what a window means: the window kinds and lengths, an untouched Antigravity window naming no reset, and the OpenCode Go window ids. The Rust readers are independently written and ask each CLI's own usage command; T3's credential reading and web requests are not adopted.
 - The latest-Turn sidebar preview uses the attention precedence of the
-  T3 Code sidebar. Sphyrna combines it with the owner's approved second line
+  T3 Code sidebar. ByteBite Code combines it with the owner's approved second line
   and its own durable preview projection. The Codex command approval uses
   the comparable T3 Code choices and the wording approved in GEN-139.
 - Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/archive/mock-first-m1-run.md`; no source or document text was copied.
 
-- `apps/desktop/src/assets/provider-marks/opencode.svg` is OpenCode's mark from `apps/marketing/public/harnesses/opencode-dark.svg` at the pinned revision (GEN-302), drawn in one color as the other provider marks are: the shapes are unchanged, the frame takes the text color and the inner block, a darker tone in the source, 30% of it; the viewBox is squared and the size, mask and clip attributes were removed. The mark itself is a trademark of OpenCode's makers. It is used only to name the provider in this personal app.
+- `apps/desktop/src/assets/provider-marks/opencode.svg` is OpenCode's mark from `apps/marketing/public/harnesses/opencode-dark.svg` at the pinned revision (GEN-302), drawn in one color as the other provider marks are: the shapes are unchanged, the frame takes the text color and the inner block, a darker tone in the source, 30% of it; the viewBox is squared and the size, mask and clip attributes were removed. The mark itself is a trademark of OpenCode's makers. It is used only to name the provider in ByteBite Code.
 
-- Bounded provider stderr and the end-of-stream drain budget in `crates/sphyrna-runtime/src/stderr_tail.rs` follow the policy in `packages/effect-codex-app-server/src/_internal/stdio.ts`. The Rust implementation and launcher transport are independently written.
+- Bounded provider stderr and the end-of-stream drain budget in `crates/bytebite-code-runtime/src/stderr_tail.rs` follow the policy in `packages/effect-codex-app-server/src/_internal/stdio.ts`. The Rust implementation and launcher transport are independently written.
 
 ## OpenAI Codex protocol
 
 - Source: [openai/codex](https://github.com/openai/codex), installed `codex-cli 0.167.0` stable app-server schema generated on 2026-11-12. Upstream [license](https://github.com/openai/codex/blob/main/LICENSE): Apache-2.0, checked on the same date.
-- `crates/sphyrna-codex/` independently implements the stdio protocol and scripted peer using that schema's field names, enum variants and payload shapes. No upstream implementation or full SDK is copied. Ignored versioned schema snapshots and their hashes remain review evidence under `artifacts/codex/protocol-0.167.0/`.
-- The native folder picker uses the standard `tauri-plugin-dialog` dependency (MIT/Apache-2.0), retaining its package licenses; no plugin implementation is copied into Sphyrna.
+- `crates/bytebite-code-codex/` independently implements the stdio protocol and scripted peer using that schema's field names, enum variants and payload shapes. No upstream implementation or full SDK is copied. Ignored versioned schema snapshots and their hashes remain review evidence under `artifacts/codex/protocol-0.167.0/`.
+- The native folder picker uses the standard `tauri-plugin-dialog` dependency (MIT/Apache-2.0), retaining its package licenses; no plugin implementation is copied into ByteBite Code.
 
 - A3 `apps/desktop/src/components/session-timeline/file-change-patch.ts` adapts the visible-row offset compaction from `apps/web/src/lib/diffRendering.ts:132` (`compactPartialHunkOffsets`) at the same pinned T3 revision. It keeps source line coordinates intact while normalizing the public Pierre partial-patch render indices. No T3 runtime, store or local Pierre patch is imported. Its MIT notice follows.
 
@@ -204,12 +204,12 @@ SOFTWARE.
 
 - Dependency: `@pierre/diffs@1.6.4`, Apache-2.0, Copyright 2025 Pierre Computer Company.
 - Upstream: [Pierre Diffs](https://diffs.com/); [versioned license](https://unpkg.com/@pierre/diffs@1.6.4/LICENSE.md).
-- Used through its public root and React APIs in `apps/desktop/src/components/session-timeline/file-change-diff.tsx` for file-card rendering and local row virtualization. Sphyrna supplies token styling and a presentation-model adapter; no library fork/internal import or T3 package patch is shipped. The dependency retains its upstream license material.
-- The file viewer's `--syntax-*` colors in `apps/desktop/src/styles/main.css` adapt hues from the `pierre-light` and `pierre-dark` themes of `@pierre/theme@2.0.0` (Apache-2.0, Copyright 2025 Pierre Computer Company; a dependency of `@pierre/diffs`), darkened or lightened for contrast on Sphyrna's editor surface. The scope mapping in `apps/desktop/src/components/files-panel/file-code-view.tsx` is Sphyrna's own.
+- Used through its public root and React APIs in `apps/desktop/src/components/session-timeline/file-change-diff.tsx` for file-card rendering and local row virtualization. ByteBite Code supplies token styling and a presentation-model adapter; no library fork/internal import or T3 package patch is shipped. The dependency retains its upstream license material.
+- The file viewer's `--syntax-*` colors in `apps/desktop/src/styles/main.css` adapt hues from the `pierre-light` and `pierre-dark` themes of `@pierre/theme@2.0.0` (Apache-2.0, Copyright 2025 Pierre Computer Company; a dependency of `@pierre/diffs`), darkened or lightened for contrast on ByteBite Code's editor surface. The scope mapping in `apps/desktop/src/components/files-panel/file-code-view.tsx` is ByteBite Code's own.
 
 ## Apple macOS process interfaces
 
-- `crates/sphyrna-codex/src/runtime_job.rs` independently declares Rust FFI layouts/constants for process unique identity, resource-coalition membership and audit-token signalling. References checked on 2026-11-12: Apple's [process-info declarations](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h), [process-info and signal implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c), [process identity lookup](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c), [fork inheritance](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c) and [coalitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/coalition.c).
+- `crates/bytebite-code-codex/src/runtime_job.rs` independently declares Rust FFI layouts/constants for process unique identity, resource-coalition membership and audit-token signalling. References checked on 2026-11-12: Apple's [process-info declarations](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h), [process-info and signal implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c), [process identity lookup](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c), [fork inheritance](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c) and [coalitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/coalition.c).
 - Those Apple sources carry their Apple copyright notices and [Apple Public Source License 2.0](https://opensource.apple.com/apsl/) terms. No Apple kernel function implementation is copied. The referenced ABI sizes, field offsets and numeric flavors are expressed independently in Rust; fetched reference text and hashes are retained as ignored correction-review evidence.
 
 ## shadcn/ui
@@ -251,7 +251,7 @@ SOFTWARE.
 - License: MIT, Copyright (c) 2023 LobeHub
 - Used in:
   - `apps/desktop/src/assets/provider-marks/antigravity.svg`, `claude.svg` and `openai.svg` (from the same names under `icons/`); the `width`, `height` and `style` attributes were removed.
-- The marks themselves are trademarks of Google, Anthropic and OpenAI. They are used only to name each provider in this personal app.
+- The marks themselves are trademarks of Google, Anthropic and OpenAI. They are used only to name each provider in ByteBite Code.
 
 ```
 MIT License
@@ -341,12 +341,12 @@ SOFTWARE.
 
 ## SQLite storage dependencies and interfaces
 
-- `crates/sphyrna-engine/` uses pinned rusqlite 0.41.1 (MIT) and its bundled libsqlite3-sys 0.39.1 / SQLite 3.54.1. Package license material remains with the dependencies; no rusqlite or SQLite implementation is copied into Sphyrna. Local primary API/source references were checked on 2026-11-12 for transactions, busy timeout, journaling and SQLite's POSIX lock-byte range.
+- `crates/bytebite-code-engine/` uses pinned rusqlite 0.41.1 (MIT) and its bundled libsqlite3-sys 0.39.1 / SQLite 3.54.1. Package license material remains with the dependencies; no rusqlite or SQLite implementation is copied into ByteBite Code. Local primary API/source references were checked on 2026-11-12 for transactions, busy timeout, journaling and SQLite's POSIX lock-byte range.
 - Lifetime ownership independently calls libc's open-file-description locking API (`F_OFD_SETLK`) using the installed macOS SDK declarations and libc constants. No platform implementation is copied. The crash fixture independently uses Python's standard plist/subprocess interfaces to release only its own launchd jobs.
 
 ## Vercel UI guidance
 
-- [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines/tree/434b7f91364665f2f733b310ec54809bf8f37937) at `434b7f91364665f2f733b310ec54809bf8f37937` informed the Sphyrna-specific review checks in `docs/workflows/ui-review.md` and the short entry in `AGENTS.md`. Upstream is MIT licensed, Copyright (c) 2025 Vercel Labs. Its license follows.
+- [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines/tree/434b7f91364665f2f733b310ec54809bf8f37937) at `434b7f91364665f2f733b310ec54809bf8f37937` informed the ByteBite Code-specific review checks in `docs/workflows/ui-review.md` and the short entry in `AGENTS.md`. Upstream is MIT licensed, Copyright (c) 2025 Vercel Labs. Its license follows.
 - [React Composition Patterns and React Best Practices](https://github.com/vercel-labs/agent-skills/tree/1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62/skills) at `1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62` informed the project-specific composition and profiling prompts; both skill metadata files identify Vercel as author and specify MIT. No upstream skill files or implementation code are installed or vendored.
 
 ```text

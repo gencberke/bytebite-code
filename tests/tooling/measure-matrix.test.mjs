@@ -46,7 +46,7 @@ test('measure-matrix parses groups, tags, case lists, dry-run, list and compare 
 })
 
 test('detectDesktopNoise flags screen capture, Computer Use and heavy unrelated processes', () => {
-  const clean = detectDesktopNoise('100 12.0 /System/Library/WindowServer\n200 1.2 /usr/bin/sphyrna-desktop\n')
+  const clean = detectDesktopNoise('100 12.0 /System/Library/WindowServer\n200 1.2 /usr/bin/bytebite-code-desktop\n')
   assert.equal(clean.clean, true)
 
   const noisy = detectDesktopNoise(

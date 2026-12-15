@@ -1,4 +1,4 @@
-# Sphyrna
+# ByteBite Code
 
 ByteBite Code is a personal desktop app for directing coding agents: T3 Code behavior, a monochrome
 look in Capy's frame built on Orca's primitives, Rust engine. New implementation, not a fork. This is the shared entry

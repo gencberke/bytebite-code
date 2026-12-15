@@ -1,7 +1,7 @@
 import { projects, providers } from '@/components/session-list/session-list-samples'
 import type { LaunchLocationView, ProviderInstanceView } from './new-session-view'
 
-export const projectList = [projects.sphyrna, projects.ledger, projects.thesis]
+export const projectList = [projects.bytebiteCode, projects.ledger, projects.thesis]
 
 export const instances: ProviderInstanceView[] = [
   { id: 'claude', provider: providers.claude },

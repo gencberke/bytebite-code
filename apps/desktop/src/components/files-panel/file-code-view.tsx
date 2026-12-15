@@ -11,7 +11,7 @@ const syntax = (foreground: string, scope: string[]) => ({ scope, settings: { fo
  * code foreground; comments a step back. Every color is a token, so light and dark follow the
  * app's theme and the code stays readable on the editor surface and on a highlighted line.
  */
-export const codeTheme = 'sphyrna-syntax'
+export const codeTheme = 'bytebite-code-syntax'
 registerCustomTheme(
   codeTheme,
   async () => ({

@@ -63,7 +63,7 @@ async function waitFor(check, what, timeout = 15_000) {
   }
 }
 
-const profile = mkdtempSync(join(tmpdir(), 'sphyrna-ocean-cost-'))
+const profile = mkdtempSync(join(tmpdir(), 'bytebite-code-ocean-cost-'))
 const port = 9300 + Math.floor(Math.random() * 400)
 const chrome = spawn(
   chromePath,

@@ -32,7 +32,7 @@ by one session or several (D-36). Summary-only
 startup and indexed receipt lookup are included prerequisites, not a separate
 full-detail lazy-loading release. Disk retention, automatic deletion, history
 search, provider context compaction, new providers and conversation controls are
-excluded. Paging Sphyrna history never changes what the provider receives on resume.
+excluded. Paging ByteBite Code history never changes what the provider receives on resume.
 
 The [paged-history contract](paged-history-contract.md) defines the wire and
 ownership boundaries. The [historical paging brief](../archive/paged-history-brief.md)

@@ -7,9 +7,9 @@ import subprocess
 import sys
 import threading
 
-provider = os.environ["SPHYRNA_TITLE_PROVIDER"]
-target = os.environ["SPHYRNA_TITLE_TARGET"]
-evidence = os.environ["SPHYRNA_TITLE_EVIDENCE"]
+provider = os.environ["BYTEBITE_CODE_TITLE_PROVIDER"]
+target = os.environ["BYTEBITE_CODE_TITLE_TARGET"]
+evidence = os.environ["BYTEBITE_CODE_TITLE_EVIDENCE"]
 args = sys.argv[1:]
 
 

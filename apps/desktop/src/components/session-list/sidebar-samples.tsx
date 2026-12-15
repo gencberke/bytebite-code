@@ -33,7 +33,7 @@ export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolea
           </IconButton>
         }
       >
-        <ProjectGroup project={projects.sphyrna} onNewSession={() => undefined}>
+        <ProjectGroup project={projects.bytebiteCode} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.designReference} />
           <SessionRow underProject session={sessions.engineIpc} />
           <SessionRow underProject session={sessions.backpressure} />

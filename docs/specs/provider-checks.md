@@ -90,9 +90,9 @@ identity across runs.
 
 ## Version compatibility
 
-Sphyrna uses the range behavior of T3 Code, compared at `bbdc7dc`
+ByteBite Code uses the range behavior of T3 Code, compared at `bbdc7dc`
 ([D-54](../decisions.md#d-54-provider-versions-follow-t3-code)).
-The app ships the ranges with the adapters. The owner chose Sphyrna's tested
+The app ships the ranges with the adapters. The owner chose ByteBite Code's tested
 releases as the floors: Codex 0.167.0 and Claude Code 2.1.311.
 
 | Version | Result |

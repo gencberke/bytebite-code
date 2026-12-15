@@ -385,12 +385,12 @@ async function settledTurns(app, count) {
 }
 
 async function folders(names) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-parity-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-parity-')))
   const paths = {}
   for (const name of names) {
     paths[name] = join(root, name)
     await mkdir(join(paths[name], '.codex'), { recursive: true })
-    await writeFile(join(paths[name], 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    await writeFile(join(paths[name], 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   }
   return paths
 }
@@ -419,7 +419,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   const attachmentInput = attachmentInputCases.get(only)
   if (
     attachmentInput &&
-    (process.env.SPHYRNA_MANUAL_PICKER !== '1' || process.env.SPHYRNA_ACCEPTANCE_BACKGROUND === '1')
+    (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1' || process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND === '1')
   ) {
     const error = 'Physical attachment intake requires the foreground manual picker handoff.'
     await writeFile(join(run, 'results.json'), JSON.stringify([{ id: only, status: 'unverified', error }], null, 2))
@@ -448,9 +448,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await app.run(async () => {
         await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
         app.result.viewport = await app.browser.execute(() => ({ width: innerWidth, height: innerHeight }))
-        if (process.env.SPHYRNA_MEASURE_TRANSLUCENCY)
+        if (process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY)
           app.result.appearanceCondition = await applyMeasuredAppearance(app)
-        if (process.env.SPHYRNA_MEASURE_SURFACE_RESOURCES === '1') {
+        if (process.env.BYTEBITE_CODE_MEASURE_SURFACE_RESOURCES === '1') {
           await withHistoryResources(app, body, await macCounters(app.control), { firstWindow: true })
         } else {
           await body(app)
@@ -544,8 +544,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await settledTurns(app, 1)
     await rm(join(app.control, 'continue'))
     await app.newSession()
-    for (const name of ['sphyrna', 'ledger-api']) await app.seedProject(join(app.workspace, '..', name))
-    await app.chooseProject('sphyrna')
+    for (const name of ['bytebite-code', 'ledger-api']) await app.seedProject(join(app.workspace, '..', name))
+    await app.chooseProject('bytebite-code')
     await ready(app)
     assert.equal(await app.browser.$('button=Connection details').isExisting(), false)
     await shot(app, 'launch-project')
@@ -558,7 +558,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     const design = await start(app, 'Design reference HTML')
     await app.partial()
     const sidebarRow = app.browser.$(`[data-session-row-id="${design}"]`)
-    await until(async () => (await sidebarRow.getText()).includes('Codex peer is working.'), 'live sidebar reply')
+    await until(async () => (await sidebarRow.getAttribute('data-session-state')) === 'working', 'live sidebar state')
     await shot(app, 'working')
     // UI-3/J04: drafting stays editable and Stop keeps the composer send slot.
     assert.equal(await message(app).getProperty('readOnly'), false, 'message box is editable while a Turn works')
@@ -572,17 +572,20 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     app.result.assertions.push('UI-3/J04: draft typed while working; Stop stays in the composer')
     await app.gate('continue')
     await app.terminal('completed', { expand: false })
-    await until(async () => (await sidebarRow.getText()).includes('Codex peer finished.'), 'settled sidebar reply')
+    await until(
+      async () => (await sidebarRow.getAttribute('data-session-state')) === 'completed',
+      'settled sidebar state'
+    )
     await shot(app, 'settled-folded')
     await openTurns(app)
     await shot(app, 'settled-expanded')
     await app.expandWork()
     await shot(app, 'settled-runs-open')
 
-    await projectTarget(app, 'sphyrna')
+    await projectTarget(app, 'bytebite-code')
     const engine = await start(app, 'Engine IPC sketch')
     await settledTurns(app, 1)
-    await projectTarget(app, 'sphyrna')
+    await projectTarget(app, 'bytebite-code')
     const chart = await start(app, 'Pick a chart library')
     await settledTurns(app, 1)
     await projectTarget(app, 'ledger-api')
@@ -625,7 +628,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await openMenu(app, `[data-session-row-id="${engine}"] button[aria-label="Session actions: Engine IPC sketch"]`)
     await shot(app, 'row-menu', { keepFocus: true })
     await app.browser.keys('Escape')
-    await openMenu(app, 'button[aria-label="Project actions: sphyrna"]')
+    await openMenu(app, 'button[aria-label="Project actions: bytebite-code"]')
     await shot(app, 'project-menu', { keepFocus: true })
     await app.browser.keys('Escape')
     // D-55: the current Session tab's "···" holds the row's actions.
@@ -638,7 +641,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
   }
   await scenario('main', 'ordinary', main, async (app) => {
-    const paths = await folders(['sphyrna', 'ledger-api', 'scratch'])
+    const paths = await folders(['bytebite-code', 'ledger-api', 'scratch'])
     app.workspace = paths.scratch
   })
 
@@ -1184,7 +1187,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await captureFixtures(app, 'broken-version')
       },
       (app) => {
-        app.environment = { ...app.environment, SPHYRNA_CODEX_COMPATIBILITY_FIXTURE: 'broken-version' }
+        app.environment = { ...app.environment, BYTEBITE_CODE_CODEX_COMPATIBILITY_FIXTURE: 'broken-version' }
       }
     )
   await scenario('mcp-approval', 'mcp-approval-string', async (app) => {

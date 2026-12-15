@@ -27,27 +27,27 @@ test('invalid or incomplete CLI selectors cannot silently run the aggregate', ()
 test('suite selection rejects ambiguous target names and resolves a qualified target or package library', () => {
   const packages = [
     {
-      name: 'sphyrna-codex',
+      name: 'bytebite-code-codex',
       targets: [
         { name: 'process', kind: ['test'], test: true },
-        { name: 'sphyrna_codex', kind: ['lib'], test: true }
+        { name: 'bytebite_code_codex', kind: ['lib'], test: true }
       ]
     },
-    { name: 'sphyrna-claude', targets: [{ name: 'process', kind: ['test'], test: true }] }
+    { name: 'bytebite-code-claude', targets: [{ name: 'process', kind: ['test'], test: true }] }
   ]
-  assert.throws(() => resolveEngineSuite(packages, 'process'), /Ambiguous.*sphyrna-codex::process/s)
+  assert.throws(() => resolveEngineSuite(packages, 'process'), /Ambiguous.*bytebite-code-codex::process/s)
   assert.throws(() => resolveEngineSuite(packages, 'missing'), /Unknown engine suite/)
-  assert.equal(resolveEngineSuite(packages, 'sphyrna-claude::process').package, 'sphyrna-claude')
-  assert.equal(resolveEngineSuite(packages, 'sphyrna-codex').target.kind[0], 'lib')
+  assert.equal(resolveEngineSuite(packages, 'bytebite-code-claude::process').package, 'bytebite-code-claude')
+  assert.equal(resolveEngineSuite(packages, 'bytebite-code-codex').target.kind[0], 'lib')
 })
 
 test('test discovery requires one exact or module-qualified match instead of a zero-test or substring pass', () => {
   const suites = [
     {
-      id: 'sphyrna-engine::sphyrna_engine',
+      id: 'bytebite-code-engine::bytebite_code_engine',
       tests: listedEngineTests('queue::shutdown: test\nqueue::shutdown_later: test\n\n2 tests, 0 benchmarks\n')
     },
-    { id: 'sphyrna-runtime::sphyrna_runtime', tests: ['runtime::shutdown'] }
+    { id: 'bytebite-code-runtime::bytebite_code_runtime', tests: ['runtime::shutdown'] }
   ]
   assert.throws(() => selectEngineTest(suites, 'shutdown'), /Ambiguous engine test/)
   assert.throws(() => selectEngineTest(suites, 'shut'), /Unknown engine test/)

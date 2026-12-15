@@ -56,17 +56,17 @@ slice 7. The owner's answers and the lead's decisions are under
 
 | Piece | Location |
 | --- | --- |
-| ACP client: JSON-RPC over newline-delimited stdio, `Connection::spawn`, `call`, idle fencing, cleanup | `crates/sphyrna-acp/src/connection.rs` |
-| `initialize`, `session/new`, `session/load`, `session/set_config_option`, `session/prompt`, `session/cancel`, `ConfigOption` | `crates/sphyrna-acp/src/session.rs` |
-| `session/update` parsing, `ToolCalls` | `crates/sphyrna-acp/src/session_update.rs` |
-| Permission request and answers; form elicitation and answers | `crates/sphyrna-acp/src/permission.rs`, `elicitation.rs` |
-| The process: owned job, launcher, environment, probes | `crates/sphyrna-runtime/src/lib.rs` (`Job::spawn*`, `spawn_mode`), `probe.rs`, `executable_search.rs` |
-| Antigravity provider, checks, attached runtime, settings application | `crates/sphyrna-antigravity/src/lib.rs` |
-| Antigravity Turn loop: prompt, Stop, answers, items, usage | `crates/sphyrna-antigravity/src/turn.rs` |
-| Request bookkeeping, question forms (`q1`/`_other`), approvals | `crates/sphyrna-antigravity/src/request.rs` |
+| ACP client: JSON-RPC over newline-delimited stdio, `Connection::spawn`, `call`, idle fencing, cleanup | `crates/bytebite-code-acp/src/connection.rs` |
+| `initialize`, `session/new`, `session/load`, `session/set_config_option`, `session/prompt`, `session/cancel`, `ConfigOption` | `crates/bytebite-code-acp/src/session.rs` |
+| `session/update` parsing, `ToolCalls` | `crates/bytebite-code-acp/src/session_update.rs` |
+| Permission request and answers; form elicitation and answers | `crates/bytebite-code-acp/src/permission.rs`, `elicitation.rs` |
+| The process: owned job, launcher, environment, probes | `crates/bytebite-code-runtime/src/lib.rs` (`Job::spawn*`, `spawn_mode`), `probe.rs`, `executable_search.rs` |
+| Antigravity provider, checks, attached runtime, settings application | `crates/bytebite-code-antigravity/src/lib.rs` |
+| Antigravity Turn loop: prompt, Stop, answers, items, usage | `crates/bytebite-code-antigravity/src/turn.rs` |
+| Request bookkeeping, question forms (`q1`/`_other`), approvals | `crates/bytebite-code-antigravity/src/request.rs` |
 | Tool call → Item, edit diffs, prompt blocks, modes, version floor | `tool_item.rs`, `edit_patch.rs`, `attached_input.rs`, `permission_mode.rs`, `compatibility.rs` in the same crate |
-| Slash menu read through a throwaway conversation | `crates/sphyrna-antigravity/src/command_catalog.rs` |
-| Scripted ACP peer (`--version`, `models`, `acp`) | `crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-antigravity.rs` |
+| Slash menu read through a throwaway conversation | `crates/bytebite-code-antigravity/src/command_catalog.rs` |
+| Scripted ACP peer (`--version`, `models`, `acp`) | `crates/bytebite-code-provider-test-support/src/bin/bytebite-code-scripted-antigravity.rs` |
 
 So the provider-neutral client is the wire layer only. The Turn loop, Request
 bookkeeping and question form mapping are inside the Antigravity crate, not in
@@ -75,7 +75,7 @@ the client the spec's Structure section describes (correction in the spec).
 ### What the client needs
 
 The spec names one addition, `$/cancel_request`. Reading the client shows
-three, all in `sphyrna-acp` and `sphyrna-runtime`:
+three, all in `bytebite-code-acp` and `bytebite-code-runtime`:
 
 1. **Withdrawn requests.** `decode` already accepts `$/cancel_request` as an
    ordinary notification, so nothing fails today; the missing part is its
@@ -83,7 +83,7 @@ three, all in `sphyrna-acp` and `sphyrna-runtime`:
    returning the withdrawn request id (exactly as the agent sent it), or an
    error for a malformed withdrawal, beside `permission_request` and
    `form_elicitation`; the caller matches the method. Files:
-   `crates/sphyrna-acp/src/cancel_request.rs` (new), `crates/sphyrna-acp/src/lib.rs`.
+   `crates/bytebite-code-acp/src/cancel_request.rs` (new), `crates/bytebite-code-acp/src/lib.rs`.
 2. **A setting acknowledged by the following update.** `set_config_option`
    requires the reply to report the requested value and `call` drops every
    notification meanwhile. OpenCode once reported a new effort only in the
@@ -93,7 +93,7 @@ three, all in `sphyrna-acp` and `sphyrna-runtime`:
    reply may be left over from an earlier change and confirms nothing;
    anything else is refused as today. Antigravity keeps
    its behavior because its reply already reports the value. File:
-   `crates/sphyrna-acp/src/session.rs`.
+   `crates/bytebite-code-acp/src/session.rs`.
 3. **A launch environment value.** `Connection::spawn` and `Job::spawn` take
    only `home_environment: Option<(&str, &Path)>`, a directory that must exist.
    `OPENCODE_CONFIG_CONTENT` is a JSON string. Add one entry point that also
@@ -101,8 +101,8 @@ three, all in `sphyrna-acp` and `sphyrna-runtime`:
    existing callers (Codex, Claude Code, Antigravity) do not change. A name or
    value the launcher cannot set, or one replacing the checked home variable,
    is refused before launch. Files:
-   `crates/sphyrna-runtime/src/lib.rs` (`spawn_mode` and the non-macOS stub),
-   `crates/sphyrna-acp/src/connection.rs`.
+   `crates/bytebite-code-runtime/src/lib.rs` (`spawn_mode` and the non-macOS stub),
+   `crates/bytebite-code-acp/src/connection.rs`.
 
 All three are on `main` (slice 1).
 
@@ -116,20 +116,20 @@ GEN-300 slice 2 adds the HTTP `mcpServers` form to `new_session` and
 
 | Layer | Codex, Claude Code, Antigravity | OpenCode follows |
 | --- | --- | --- |
-| Instance and registry | `apps/desktop/src-tauri/src/main.rs` registers `default` (Codex), `claude` and `antigravity` in the `ProviderRegistry`; named profiles exist only for `ProviderDriver::{Codex, Claude}` (`named_provider.rs`, `sphyrna-contracts` `ProviderDriver`) | Register `opencode` like `antigravity`; no driver, no profiles |
-| Scripted launch | `apps/desktop/src-tauri/src/acceptance.rs` reads `SPHYRNA_ANTIGRAVITY_EXECUTABLE` | Add `SPHYRNA_OPENCODE_EXECUTABLE` |
-| Checks | `Provider::inspect` runs `--version` and `models` through `sphyrna_runtime::probe`; the engine runs and caches them in `crates/sphyrna-engine/src/provider_checks.rs` | Same trait methods; engine unchanged |
-| Model list and selection | `ProviderAvailability.models: Vec<ModelInfo {id, label, efforts, default_effort, is_default}>`; `crates/sphyrna-engine/src/draft.rs::select` requires the chosen effort to be in `efforts`; `model_memory.rs` recalls the last choice | `select` must accept a model with no efforts (effort `None`); learned efforts merged in (slice 5) |
+| Instance and registry | `apps/desktop/src-tauri/src/main.rs` registers `default` (Codex), `claude` and `antigravity` in the `ProviderRegistry`; named profiles exist only for `ProviderDriver::{Codex, Claude}` (`named_provider.rs`, `bytebite-code-contracts` `ProviderDriver`) | Register `opencode` like `antigravity`; no driver, no profiles |
+| Scripted launch | `apps/desktop/src-tauri/src/acceptance.rs` reads `BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE` | Add `BYTEBITE_CODE_OPENCODE_EXECUTABLE` |
+| Checks | `Provider::inspect` runs `--version` and `models` through `bytebite_code_runtime::probe`; the engine runs and caches them in `crates/bytebite-code-engine/src/provider_checks.rs` | Same trait methods; engine unchanged |
+| Model list and selection | `ProviderAvailability.models: Vec<ModelInfo {id, label, efforts, default_effort, is_default}>`; `crates/bytebite-code-engine/src/draft.rs::select` requires the chosen effort to be in `efforts`; `model_memory.rs` recalls the last choice | `select` must accept a model with no efforts (effort `None`); learned efforts merged in (slice 5) |
 | Modes | `Provider::work_mode_catalog` and `runtime_reuse_key` in the adapter | Same, Manual / Accept edits / Full access, Plan as interaction mode |
 | Name and capabilities | `ProviderDescriptor.name` ("Antigravity") is the provider string the UI keys on | "OpenCode" |
 | UI provider unions and marks | `apps/desktop/src/app-source/provider-source.ts` (`ProviderDriver`), `real-source/provider-source.ts` (profiles, missing-check prefixes, fallback command), `screens/provider-mapping.ts` (mark id), `components/session-list/session-list-view.ts` (`ProviderMarkId`), `components/session-list/provider-mark.tsx` and `assets/provider-marks/*.svg`, `components/settings/provider-management-view.ts`, `screens/settings-mapping.ts` (`providerOrder`), `screens/onboarding-mapping.ts` and `components/onboarding/onboarding-wording.ts` | Add `OpenCode` to each |
-| Usage source | `sphyrna-contracts/src/turn_progress.rs` `TurnUsageSource::AntigravityPromptResult` | Add `OpenCodePromptResult` |
+| Usage source | `bytebite-code-contracts/src/turn_progress.rs` `TurnUsageSource::AntigravityPromptResult` | Add `OpenCodePromptResult` |
 | Native tooling | `scripts/native-arguments.mjs`, `scripts/native-acceptance.mjs`, `scripts/process-staging.mjs`, `scripts/engine-integration.mjs`, `scripts/rust-boundaries.mjs`, `tests/tooling/native-arguments.test.mjs`, `tests/native/antigravity-*.mjs` | Add the OpenCode peer, suite flag and cases |
 
 ### Files the build adds or changes
 
-New crate `crates/sphyrna-opencode` (production deps `sphyrna-acp`,
-`sphyrna-contracts`, `sphyrna-provider`, `sphyrna-runtime`; dev deps as
+New crate `crates/bytebite-code-opencode` (production deps `bytebite-code-acp`,
+`bytebite-code-contracts`, `bytebite-code-provider`, `bytebite-code-runtime`; dev deps as
 Antigravity's):
 
 - `src/lib.rs`: `OpenCodeProvider`, executable search (`opencode` on `PATH` and
@@ -148,18 +148,18 @@ Antigravity's):
 
 Changed elsewhere:
 
-- `crates/sphyrna-acp/src/{lib.rs, session.rs, connection.rs}`, new
+- `crates/bytebite-code-acp/src/{lib.rs, session.rs, connection.rs}`, new
   `cancel_request.rs` (slice 1, on `main`); if slice 4 extracts shared parts, new
-  `crates/sphyrna-acp/src/{request.rs, prompt_blocks.rs}` moved from
-  `sphyrna-antigravity` with the key prefix and own-words suffix as
-  parameters, and `crates/sphyrna-antigravity/src/lib.rs` re-exporting them.
-- `crates/sphyrna-runtime/src/lib.rs` (environment values; slice 1, on `main`).
-- `crates/sphyrna-provider/src/protocol.rs` (`ProviderEvent::ModelOptionsReported`).
-- `crates/sphyrna-engine/src/{draft.rs, provider_ingest.rs, provider_checks.rs, model_memory.rs}`
+  `crates/bytebite-code-acp/src/{request.rs, prompt_blocks.rs}` moved from
+  `bytebite-code-antigravity` with the key prefix and own-words suffix as
+  parameters, and `crates/bytebite-code-antigravity/src/lib.rs` re-exporting them.
+- `crates/bytebite-code-runtime/src/lib.rs` (environment values; slice 1, on `main`).
+- `crates/bytebite-code-provider/src/protocol.rs` (`ProviderEvent::ModelOptionsReported`).
+- `crates/bytebite-code-engine/src/{draft.rs, provider_ingest.rs, provider_checks.rs, model_memory.rs}`
   and new `reported_model_options.rs` (settings key, no schema change).
-- `crates/sphyrna-contracts/src/turn_progress.rs`; regenerated
+- `crates/bytebite-code-contracts/src/turn_progress.rs`; regenerated
   `apps/desktop/src/generated/contracts.ts`.
-- `crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-opencode.rs` (new).
+- `crates/bytebite-code-provider-test-support/src/bin/bytebite-code-scripted-opencode.rs` (new).
 - `apps/desktop/src-tauri/{Cargo.toml, src/main.rs, src/acceptance.rs}`, root `Cargo.lock`.
 - The UI files in the table above, plus `assets/provider-marks/opencode.svg`
   once the owner approves a mark.
@@ -180,16 +180,16 @@ windows: run only the named ones, after saying so.
 1. **Client additions** (on `main` since 2026-12-07, with its review findings
    fixed). The three additions
    in [What the client needs](#what-the-client-needs). Tests: in
-   `sphyrna-acp`, a `$/cancel_request` id kept as sent (number and string)
+   `bytebite-code-acp`, a `$/cancel_request` id kept as sent (number and string)
    and a malformed one reported; `tests/setting_update.rs` driving
    `set_config_option_with_update` through a shell peer (reply applies, stale
    reply then update applies, an agent request refused meanwhile, an update
    before the reply and repeated replies do not apply, an error reply named);
    `tests/launch_environment.rs`, two values arriving as given, one replacing
-   the inherited `HOME`; in `sphyrna-runtime`, unusable values refused before
-   launch. Checks: `pnpm test:engine --suite sphyrna-acp`, `--suite
-   sphyrna-acp::setting_update`, `--suite sphyrna-acp::launch_environment`,
-   `--suite sphyrna-runtime`, `--suite sphyrna-antigravity::process`
+   the inherited `HOME`; in `bytebite-code-runtime`, unusable values refused before
+   launch. Checks: `pnpm test:engine --suite bytebite-code-acp`, `--suite
+   bytebite-code-acp::setting_update`, `--suite bytebite-code-acp::launch_environment`,
+   `--suite bytebite-code-runtime`, `--suite bytebite-code-antigravity::process`
    (Antigravity unchanged), `pnpm check:rust-boundaries`.
 2. **Provider, checks and registration** (on `main` since 2026-12-07; the
    production registration waits for slice 3, see below). New crate with executable
@@ -198,17 +198,17 @@ windows: run only the named ones, after saying so.
    error until slice 4. Scripted peer answers `--version` and `models`.
    `draft::select` accepts a model with no efforts. Registration in `main.rs`
    and `acceptance.rs`. Checks: `pnpm test:engine --suite
-   sphyrna-opencode::process` (checks read version and models without a
+   bytebite-code-opencode::process` (checks read version and models without a
    conversation; missing executable names the folders; an older version
-   warns), `pnpm test:engine --suite sphyrna-engine::provider_checks` and
-   `sphyrna-engine::model_memory` for a model with no efforts.
+   warns), `pnpm test:engine --suite bytebite-code-engine::provider_checks` and
+   `bytebite-code-engine::model_memory` for a model with no efforts.
 
-   Built: `crates/sphyrna-opencode` (`lib.rs`, `catalog.rs`,
-   `compatibility.rs`; no `sphyrna-acp` dependency until slice 4), the peer
-   `sphyrna-scripted-opencode` (it refuses plain `models`), `draft::select`
+   Built: `crates/bytebite-code-opencode` (`lib.rs`, `catalog.rs`,
+   `compatibility.rs`; no `bytebite-code-acp` dependency until slice 4), the peer
+   `bytebite-code-scripted-opencode` (it refuses plain `models`), `draft::select`
    and the agent endpoint's `start_session` choosing a model without efforts
    with no effort and refusing a named one, and the registration in
-   `acceptance.rs` behind `SPHYRNA_OPENCODE_EXECUTABLE`. Not registered in
+   `acceptance.rs` behind `BYTEBITE_CODE_OPENCODE_EXECUTABLE`. Not registered in
    `main.rs`: the UI drops a provider kind it has no row for
    (`real-source/provider-source.ts` `instance()` returns nothing for it), so
    OpenCode would be checked at every launch without being shown, while the
@@ -255,15 +255,15 @@ windows: run only the named ones, after saying so.
    `q0`…/`_custom`, the `question` tool hidden; Stop sending `session/cancel`
    and writing no answer to requests OpenCode withdraws; a `$/cancel_request`
    without Stop closing its Request as withdrawn. Checks: `pnpm test:engine
-   --suite sphyrna-opencode::process` with the scripted peer cases below,
-   `pnpm test:engine --suite sphyrna-opencode::engine_sessions` (a Session
+   --suite bytebite-code-opencode::process` with the scripted peer cases below,
+   `pnpm test:engine --suite bytebite-code-opencode::engine_sessions` (a Session
    keeps its runtime between Turns and reopens its conversation), and
-   `sphyrna-antigravity::process` again if shared code moved.
+   `bytebite-code-antigravity::process` again if shared code moved.
 
    Built (2026-12-07). Shared or copied: the lead chose the smallest change
    that leaves Antigravity's behaviour and tests untouched, sharing only what
-   both adapters would otherwise carry twice. `sphyrna-acp` gained, moved
-   unchanged from `sphyrna-antigravity`, `request.rs` (Request bookkeeping,
+   both adapters would otherwise carry twice. `bytebite-code-acp` gained, moved
+   unchanged from `bytebite-code-antigravity`, `request.rs` (Request bookkeeping,
    choice questions and form mapping; `RequestWording` names the agent and
    the own-words suffix, `_other` or `_custom`), `tool_item.rs` and
    `edit_patch.rs`, `streams.rs` (streamed replies) and `prompt_blocks.rs`;
@@ -286,9 +286,9 @@ windows: run only the named ones, after saying so.
    model offering none is refused before the prompt. The agent endpoint's
    grant, if the engine passes one, is withdrawn until slice 7.
 
-   Checks (2026-12-07): `pnpm test:engine --suite sphyrna-opencode::process`
-   (22 passed), `--suite sphyrna-opencode::engine_sessions` (4 passed),
-   `--suite sphyrna-opencode::sphyrna_opencode` (4), `--suite sphyrna-acp`
+   Checks (2026-12-07): `pnpm test:engine --suite bytebite-code-opencode::process`
+   (22 passed), `--suite bytebite-code-opencode::engine_sessions` (4 passed),
+   `--suite bytebite-code-opencode::bytebite_code_opencode` (4), `--suite bytebite-code-acp`
    (23), Antigravity's `process` (28), `engine_sessions` (2),
    `agent_endpoint` (4) and unit tests (15), all passing; `pnpm
    check:rust-boundaries`. Each new behaviour's test was seen failing with
@@ -306,7 +306,7 @@ windows: run only the named ones, after saying so.
    cases for a child created, running, completed, failed and interrupted by
    Stop; a child's tool call, text and approval attributed to the child; a
    child of a child; updates without the opt-in ignored; then
-   `sphyrna-opencode::engine_sessions` for the subagent list and a child's
+   `bytebite-code-opencode::engine_sessions` for the subagent list and a child's
    own work across a restart, and the GEN-68 UI test
    `pnpm --dir apps/desktop test:file tests/history-child-work.test.tsx`
    only if the UI changes (it should not). Native: a scripted OC5 subagent
@@ -315,7 +315,7 @@ windows: run only the named ones, after saying so.
    Built (2026-12-07), after the live probe (see
    [Subagents on OpenCode](#subagents-on-opencode)). The probe changed the
    shape: OpenCode 2.4.5 runs every child in the background, the prompt ends
-   while it works and Stop does not end it. `sphyrna-acp` gained, additively,
+   while it works and Stop does not end it. `bytebite-code-acp` gained, additively,
    `initialize_with_meta` (the opt-in; Antigravity's `initialize` unchanged)
    and `leave_idle_observing` / `wait_for_exit_observing`, which hand
    notifications to the caller. The OpenCode crate adds `subagent.rs`
@@ -331,13 +331,13 @@ windows: run only the named ones, after saying so.
    background channel, reads between Turns (`wait_for_activity`) and passes
    child reports through `BackgroundChannel::emit_subagent`; without a
    channel it drains unread as before. No engine, contract or UI change.
-   Checks: `sphyrna-opencode::process` (34; the three subagent cases and the
+   Checks: `bytebite-code-opencode::process` (34; the three subagent cases and the
    opt-in assertion failed on the old adapter, and the subagent case also
-   with only the plain-update guard removed), `sphyrna-opencode::engine_sessions`
+   with only the plain-update guard removed), `bytebite-code-opencode::engine_sessions`
    (10; the three subagent cases failed on the old adapter, and the
    between-Turns case also with only the between-Turn reader removed),
-   `sphyrna-opencode::sphyrna_opencode` (9), `sphyrna-acp` (23),
-   `sphyrna-antigravity::process` (30), `pnpm check:rust-boundaries`; live
+   `bytebite-code-opencode::bytebite_code_opencode` (9), `bytebite-code-acp` (23),
+   `bytebite-code-antigravity::process` (30), `pnpm check:rust-boundaries`; live
    OL6 once (spec, Acceptance scenarios). Not done: OC5 (native, not run
    here); `history-child-work.test.tsx` not needed (no UI change). Open
    points for the lead are under [Subagents on OpenCode](#subagents-on-opencode).
@@ -348,7 +348,7 @@ windows: run only the named ones, after saying so.
    instance's model list on every check and immediately. Model labels from
    the same report replace the bare ids. Assumption: learned values survive a
    restart and are dropped for a model `opencode models` no longer lists.
-   Checks: `pnpm test:engine --suite sphyrna-engine::provider_checks`
+   Checks: `pnpm test:engine --suite bytebite-code-engine::provider_checks`
    (learned effort appears without a recheck, survives restart, drops with
    the model), adapter process case for the event.
 
@@ -368,10 +368,10 @@ windows: run only the named ones, after saying so.
    Session that would teach the engine the free model's efforts runs at
    `default`, which the owner's rule forbids, so the live store is seeded
    with those efforts through the engine's own setting and OpenCode's real
-   report replaces them (seen live). Checks: `sphyrna-engine::provider_checks`
+   report replaces them (seen live). Checks: `bytebite-code-engine::provider_checks`
    (11; the new case failed with the immediate merge removed and, separately,
-   with the check-time merge removed), `sphyrna-opencode::process` (the
-   report case failed without the send), `sphyrna-opencode::engine_sessions`
+   with the check-time merge removed), `bytebite-code-opencode::process` (the
+   report case failed without the send), `bytebite-code-opencode::engine_sessions`
    (a follow-up runs at the learned `low`), unit tests; live OL1/OL2 and OL4
    rerun once each (spec, Acceptance scenarios).
 6. **Slash menu commands.** `lists_commands` and `read_command_catalog` as
@@ -381,7 +381,7 @@ windows: run only the named ones, after saying so.
    conversation in OpenCode's list (observed today); running Turns report the
    list as they change. Skills: none (slash menu spec); see the
    [risks](#risks-and-unknowns). Checks: process cases as Antigravity's three
-   command-list cases; `pnpm test:engine --suite sphyrna-opencode::process` for the read; `pnpm --dir apps/desktop test:file tests/slash-menu.test.tsx`
+   command-list cases; `pnpm test:engine --suite bytebite-code-opencode::process` for the read; `pnpm --dir apps/desktop test:file tests/slash-menu.test.tsx`
    only if the UI changes (it should not).
 
    Built (2026-12-07). The 2.4.5 bundle settled what the list holds: the
@@ -397,10 +397,10 @@ windows: run only the named ones, after saying so.
    included, since nothing marks them; no name hidden), and a runtime passes
    on every list its conversation reports: while settings are applied (the
    list after `session/new`), during a Turn and between Turns. No engine,
-   contract or UI change. Checks: `sphyrna-opencode::process` (the read
+   contract or UI change. Checks: `bytebite-code-opencode::process` (the read
    removes its conversation and sends no prompt; nothing listed in time and
    a stopped read still remove it; a runtime reports the opening list and a
-   Turn's change), `sphyrna-opencode::engine_sessions`
+   Turn's change), `bytebite-code-opencode::engine_sessions`
    (`the_slash_menu_lists_opencodes_commands_and_follows_its_changes`: the
    draft's menu through the engine, then the list a runtime reports between
    Turns), and the unit test in `command_catalog.rs`. A no-prompt probe of
@@ -439,13 +439,13 @@ windows: run only the named ones, after saying so.
    Full access policy already answers any request with Allow once and no
    Request, so no tool-name match was added; OpenCode's own base policy asks
    for none. Scrubbing needed nothing new (the shared ACP client and the
-   stderr tail). Checks: `sphyrna-opencode::agent_endpoint` (five cases: the
+   stderr tail). Checks: `bytebite-code-opencode::agent_endpoint` (five cases: the
    conversation and a child, from a process below the root, answered as the
    Session with the ten tool requests each answered once and no Request; a
    cold resume's new credential and none on reuse; an echoed credential
    redacted; a refused entry; a Stop with a child working refusing the
    closing process and the next load getting a new credential), each failing
-   on the previous adapter; `sphyrna-engine`'s
+   on the previous adapter; `bytebite-code-engine`'s
    `a_target_offering_only_full_access_takes_only_a_full_access_caller`
    (coverage, passed on the existing ceiling); `process` and
    `engine_sessions` unchanged. Live once (spec, Acceptance scenarios): 0
@@ -457,7 +457,7 @@ windows: run only the named ones, after saying so.
 
    | Capability | On OpenCode | Evidence |
    | --- | --- | --- |
-   | Worktrees (GEN-74) | Works: provider-neutral; the worktree is the `cwd` | one `sphyrna-opencode::engine_sessions` case in a worktree (engine suites use fake providers, adapter crates hold the engine-plus-peer cases) |
+   | Worktrees (GEN-74) | Works: provider-neutral; the worktree is the `cwd` | one `bytebite-code-opencode::engine_sessions` case in a worktree (engine suites use fake providers, adapter crates hold the engine-plus-peer cases) |
    | Notifications (GEN-41) | Works: driven by Requests and Turn ends | covered by engine notifications cases with any provider; one native check optional |
    | Usage-limit resume (GEN-72) | Unavailable for now: a failed prompt carries the provider's HTTP `status` and `retryAfterMs` (read from the 2.4.2 source), but no quota error was observed, so none is classified as a limit and no Resume is offered | spec line in `limit-recovery.md`; OL7 later if a quota error can be produced |
    | Slash menu (GEN-75) | Works (slice 6): commands, `compact` and Skills, all as command rows; no Skill pills | slice 6 |
@@ -474,7 +474,7 @@ windows: run only the named ones, after saying so.
      [session worktrees](../specs/session-worktrees.md#invariants)
      (invariant 9). New case
      `a_session_in_a_new_worktree_runs_opencode_in_the_worktree` in
-     `sphyrna-opencode::engine_sessions`: a Project in Git, a new worktree
+     `bytebite-code-opencode::engine_sessions`: a Project in Git, a new worktree
      from `main`, one Turn on the scripted peer; `opencode acp` is started
      in the worktree (its folder recorded by the test's wrapper), and
      `session/new` names it as `cwd`, not the Project's folder. Passed
@@ -539,7 +539,7 @@ windows: run only the named ones, after saying so.
    another process (OC2). It checks both the answer frame and saved receipt.
    OC1, OC3 and OC4 still assume a permission mode excluded by D-76.
 
-### Scripted peer cases (`sphyrna-scripted-opencode`)
+### Scripted peer cases (`bytebite-code-scripted-opencode`)
 
 As Antigravity's, plus OpenCode's own: fragmented lines; number request ids;
 an approval allowed once and one denied (prompt ends `cancelled`, Turn
@@ -608,7 +608,7 @@ Still open (needs prompts):
 Other risks:
 
 - **The spec presumed more shared code.** Slice 4 either extracts Request and
-  form handling into `sphyrna-acp` or copies it; both are workable, the copy
+  form handling into `bytebite-code-acp` or copies it; both are workable, the copy
   leaves debt.
 - **A user's own `OPENCODE_CONFIG_CONTENT`** in the app's environment would
   be replaced by the app's value. Rare; the adapter could merge the user's
@@ -754,10 +754,10 @@ this section.
 **What the build needs** (slice 4b, on GEN-68's `ProviderEvent::Subagent` and
 `ProviderEvent::Child`, both on `main`):
 
-1. A fourth client addition in `crates/sphyrna-acp/src/session.rs`: let
+1. A fourth client addition in `crates/bytebite-code-acp/src/session.rs`: let
    `initialize` carry extra client capability `_meta` (an additive method or
    parameter; Antigravity unchanged). The adapter opts in.
-2. In `crates/sphyrna-opencode/src/subagent.rs` (new), parsing of
+2. In `crates/bytebite-code-opencode/src/subagent.rs` (new), parsing of
    `opencode/session/child_update` in the Turn loop: `created` → a
    `SubagentEvent` with `reference = childSessionId`, `parent =
    parentSessionId` when it is not the root, `title`; later statuses → its
@@ -978,7 +978,7 @@ Questions A and B are decided (see
   fixed with a test that failed before each behaviour fix: every line the
   ACP client writes reaches the agent whole even when its caller is dropped,
   so a refusal between Turns is never torn or lost
-  (`sphyrna-acp::dropped_write`); the wait between Turns reads one frame at a
+  (`bytebite-code-acp::dropped_write`); the wait between Turns reads one frame at a
   time and keeps one exit timer for the runtime's life; a Stop after a reused
   runtime applied the next Turn's settings and before its prompt reaches the
   runtime, which ends open children and closes; every task carrying a child
@@ -1026,7 +1026,7 @@ Questions A and B are decided (see
   ACP Turn loops now reading updates after Stop.
 - **Slice 4 state:** `review required`. Built and checked on 2026-12-07 (see
   slice 4); no independent review yet. Points for the reviewer: the code
-  moved into `sphyrna-acp` (Antigravity's suites passed unchanged), Stop
+  moved into `bytebite-code-acp` (Antigravity's suites passed unchanged), Stop
   writing nothing to open requests and answering only requests still open at
   the prompt's end, and the launch value per mode.
 - **Slice 1 state:** `review required` for the fixes made after the review of

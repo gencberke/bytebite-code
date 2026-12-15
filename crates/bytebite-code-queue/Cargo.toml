@@ -1,0 +1,7 @@
+[package]
+name = "bytebite-code-queue"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }

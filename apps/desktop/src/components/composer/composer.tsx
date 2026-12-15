@@ -84,7 +84,7 @@ function messageHint(turn: ComposerTurnState, mode: SendMode) {
   if (mode === 'queue' && turn === 'working') return 'Queue a message'
   if (turn === 'stopping') return 'Queue a message, then choose Resume'
   if (mode === 'steer') return 'Steer the current turn'
-  return 'Message ByteBite'
+  return 'Message ByteBite Code'
 }
 
 /**
