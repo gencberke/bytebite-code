@@ -285,10 +285,31 @@ impl TestEndpoint {
         }
     }
 
+    /// The next connection, within a limit: a holder that never connects
+    /// fails its test here, not at the test run's own limit.
+    fn accept(&self) -> (std::net::TcpStream, SocketAddr) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        self.listener.set_nonblocking(true).unwrap();
+        let accepted = loop {
+            match self.listener.accept() {
+                Ok(accepted) => break accepted,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline, "no connection came");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        // An accepted end can inherit the listener's mode.
+        self.listener.set_nonblocking(false).unwrap();
+        accepted.0.set_nonblocking(false).unwrap();
+        accepted
+    }
+
     /// The client address of a new connection this process holds open.
     pub(super) fn connect(&self) -> SocketAddr {
         let stream = std::net::TcpStream::connect(self.listener.local_addr().unwrap()).unwrap();
-        let (accepted, client) = self.listener.accept().unwrap();
+        let (accepted, client) = self.accept();
         self.open.lock().unwrap().push((stream, accepted));
         client
     }
@@ -316,7 +337,7 @@ impl TestEndpoint {
             .ok()
             .flatten()
             .expect("the holder's pid");
-        let (accepted, client) = self.listener.accept().unwrap();
+        let (accepted, client) = self.accept();
         // Taken first: waiting closes a child's input, which the holder shares.
         let input = starter.stdin.take();
         starter.wait().unwrap();
@@ -337,7 +358,7 @@ impl TestEndpoint {
         &self,
     ) -> (SocketAddr, std::process::Child, std::net::TcpStream) {
         let child = connection_holder(self.listener.local_addr().unwrap().port(), false);
-        let (accepted, client) = self.listener.accept().unwrap();
+        let (accepted, client) = self.accept();
         (client, child, accepted)
     }
 }

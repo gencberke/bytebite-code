@@ -1,19 +1,32 @@
 //! Which process holds a loopback TCP connection (GEN-300): the agent endpoint
 //! accepts a credential only on a connection its runtime's root process, or
-//! a process the root started, holds. It reads descriptors as `lsof` does,
-//! through `proc_pidinfo` and `proc_pidfdinfo`, which need no privilege for
-//! the user's own processes. Only the root and the processes below it are
-//! inspected, never the whole process table: the root first, which holds the
-//! connection unless the provider runs behind a wrapper, then its children
-//! and theirs, at most [`DESCENDANT_DEPTH`] levels and
-//! [`PROCESSES_INSPECTED`] processes. Each costs two calls to size and read
-//! its descriptor list plus one call per socket until the connection is
-//! found, newest first. A process is listed for its children (one kernel
-//! scan of the process table) only while the budget has room, for no more
-//! children than that room, and each child listed costs one identity read,
-//! so a refusal that walks the whole budget makes at most 64 descriptor
-//! reads, 63 listings and 63 identity reads. These are blocking system
-//! calls: callers on an async runtime run a lookup on a blocking thread.
+//! a process the root started, holds. Both platforms walk down from the root
+//! with the same bounds, at most [`DESCENDANT_DEPTH`] levels and
+//! [`PROCESSES_INSPECTED`] processes, and name every process by its PID with
+//! a unique ID, so a later process reusing a PID is never taken for it. They
+//! differ in how they learn who holds the connection:
+//!
+//! - macOS reads each inspected process's descriptors as `lsof` does, through
+//!   `proc_pidinfo` and `proc_pidfdinfo`, which need no privilege for the
+//!   user's own processes, and a child counts only when the kernel records
+//!   that exact parent (by unique ID) for it. Only the root and the processes
+//!   below it are inspected, never the whole process table: the root first,
+//!   which holds the connection unless the provider runs behind a wrapper,
+//!   then its children and theirs. Each costs two calls to size and read its
+//!   descriptor list plus one call per socket until the connection is found,
+//!   newest first. A process is listed for its children (one kernel scan of
+//!   the process table) only while the budget has room, for no more children
+//!   than that room, and each child listed costs one identity read, so a
+//!   refusal that walks the whole budget makes at most 64 descriptor reads,
+//!   63 listings and 63 identity reads.
+//! - Windows reads the system's TCP table, which names the process that
+//!   opened the connection and when, then looks for that process below the
+//!   root. Windows records only a parent's PID, so a child counts when that
+//!   PID names the parent while it still runs and the child was created no
+//!   earlier than it. See the Windows module for what this admits.
+//!
+//! These are blocking system calls: callers on an async runtime run a lookup
+//! on a blocking thread.
 use sphyrna_provider::RootProcess;
 use std::net::SocketAddr;
 
@@ -32,9 +45,11 @@ pub fn running_process(pid: u32) -> Option<RootProcess> {
 
 /// Whether `root`, and not a later process reusing its PID, or a process
 /// below it holds the TCP connection whose local end is `client` and whose
-/// remote end is `server`. Every process trusted is named by its unique ID,
-/// checked before and after its descriptors are read, and a child counts
-/// only when the kernel records that exact parent for it. IPv4 only,
+/// remote end is `server`. Every process trusted is named by its unique ID
+/// (its creation time on Windows), checked before and after the connection
+/// is looked up. A child counts on macOS only when the kernel records that
+/// exact parent for it; on Windows when its recorded parent PID names the
+/// parent while it runs and the child is no older than it. IPv4 only,
 /// including IPv4 on a dual-stack socket.
 pub fn holds_connection(root: RootProcess, client: SocketAddr, server: SocketAddr) -> bool {
     match (client, server) {
@@ -316,8 +331,8 @@ mod imp {
 /// the root with the same walk and bounds as on macOS. A process is its PID
 /// with its creation time, and Windows records only a parent's PID, which a
 /// later process can reuse, so a child counts only when that PID names the
-/// parent right now, the parent still running, and the child is younger
-/// than it.
+/// parent right now, the parent still running, and the child was created no
+/// earlier than it.
 ///
 /// What this accepts that macOS would not: the table names the process that
 /// opened the socket, not every process holding it, so a connection a
@@ -327,6 +342,13 @@ mod imp {
 /// process that has exited, held on by another, and a descendant whose
 /// parent in the chain has exited (on macOS it is adopted by launchd and is
 /// not found either).
+///
+/// A limit, not solved here: a process of the same user that can open the
+/// provider's process can start a process that records the provider as its
+/// parent (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`), or duplicate the
+/// provider's open socket, and then passes this check. The check keeps out
+/// processes that cannot open the provider's process: those of other users,
+/// and sandboxed or low-integrity ones.
 #[cfg(windows)]
 mod imp {
     use super::RootProcess;
@@ -350,6 +372,8 @@ mod imp {
 
     const AF_INET: u32 = 2;
     const AF_INET6: u32 = 23;
+    /// `MIB_TCP_STATE_ESTAB`.
+    const ESTABLISHED: u32 = 5;
 
     pub(super) fn running_process(pid: u32) -> Option<RootProcess> {
         let process = open_process(pid).ok()??;
@@ -388,11 +412,19 @@ mod imp {
                     // The table: a u32 count, then the rows, aligned for them.
                     let count = buffer[0] as u32 as usize;
                     let offset = size_of::<u32>().next_multiple_of(align_of::<Row>());
-                    if offset + count * size_of::<Row>() > given as usize {
+                    // Bounded by the buffer itself too, whatever size the
+                    // call reports.
+                    let written = (given as usize).min(buffer.len() * size_of::<u64>());
+                    if count
+                        .checked_mul(size_of::<Row>())
+                        .and_then(|rows| rows.checked_add(offset))
+                        .is_none_or(|end| end > written)
+                    {
                         return None;
                     }
-                    // SAFETY: the call wrote `count` rows of this class after
-                    // the count, within the bytes it reported.
+                    // SAFETY: `count` rows of this class after the count lie
+                    // within `buffer`, checked just above; every bit pattern
+                    // is a valid row of plain integers.
                     let rows = unsafe {
                         std::slice::from_raw_parts(
                             buffer.as_ptr().cast::<u8>().add(offset).cast::<Row>(),
@@ -412,32 +444,88 @@ mod imp {
         u16::from_be(raw as u16)
     }
 
+    /// One row of a TCP table as the decision reads it.
+    #[derive(Clone, Copy)]
+    pub(super) struct Row {
+        pub(super) client: SocketAddrV4,
+        pub(super) server: SocketAddrV4,
+        pub(super) pid: u32,
+        /// When the connection was opened, in 100 ns units since 1601.
+        pub(super) opened: i64,
+        pub(super) state: u32,
+    }
+
     /// The process that opened the connection from `client` to `server`,
-    /// and when the connection was opened (100 ns units since 1601), found
-    /// in the IPv4 table or, for a dual-stack socket, the IPv6 one.
+    /// and when: the first row of an established connection with that
+    /// exact four-tuple and an owner. A row with no owner (PID 0) or in any
+    /// other state, such as one an earlier connection with the same tuple
+    /// left behind, is passed over.
+    pub(super) fn opener(
+        rows: impl IntoIterator<Item = Row>,
+        client: SocketAddrV4,
+        server: SocketAddrV4,
+    ) -> Option<(u32, i64)> {
+        rows.into_iter()
+            .find(|row| {
+                row.client == client
+                    && row.server == server
+                    && row.pid != 0
+                    && row.state == ESTABLISHED
+            })
+            .map(|row| (row.pid, row.opened))
+    }
+
+    /// The process that opened the connection from `client` to `server`,
+    /// and when, found in the IPv4 table or, for a dual-stack socket, the
+    /// IPv6 one.
     fn connection(client: SocketAddrV4, server: SocketAddrV4) -> Option<(u32, i64)> {
         let address = |raw: u32| Ipv4Addr::from(raw.to_ne_bytes());
-        let found = table::<MIB_TCPROW_OWNER_MODULE>(AF_INET)?
+        let rows = table::<MIB_TCPROW_OWNER_MODULE>(AF_INET)?
             .into_iter()
-            .find(|row| {
+            .map(|row| Row {
+                client: SocketAddrV4::new(address(row.dwLocalAddr), port(row.dwLocalPort)),
+                server: SocketAddrV4::new(address(row.dwRemoteAddr), port(row.dwRemotePort)),
+                pid: row.dwOwningPid,
+                opened: row.liCreateTimestamp,
+                state: row.dwState,
+            });
+        if let Some(found) = opener(rows, client, server) {
+            return Some(found);
+        }
+        let mapped = |raw: [u8; 16]| std::net::Ipv6Addr::from(raw).to_ipv4_mapped();
+        let rows = table::<MIB_TCP6ROW_OWNER_MODULE>(AF_INET6)?
+            .into_iter()
+            .filter_map(|row| {
+                Some(Row {
+                    client: SocketAddrV4::new(mapped(row.ucLocalAddr)?, port(row.dwLocalPort)),
+                    server: SocketAddrV4::new(mapped(row.ucRemoteAddr)?, port(row.dwRemotePort)),
+                    pid: row.dwOwningPid,
+                    opened: row.liCreateTimestamp,
+                    state: row.dwState,
+                })
+            });
+        opener(rows, client, server)
+    }
+
+    /// Which table lists the connection, for a test to report.
+    #[cfg(test)]
+    pub(super) fn table_of(
+        client: std::net::SocketAddr,
+        server: std::net::SocketAddr,
+    ) -> &'static str {
+        let (std::net::SocketAddr::V4(client), std::net::SocketAddr::V4(server)) = (client, server)
+        else {
+            return "no";
+        };
+        let address = |raw: u32| Ipv4Addr::from(raw.to_ne_bytes());
+        let in_v4 = table::<MIB_TCPROW_OWNER_MODULE>(AF_INET).is_some_and(|rows| {
+            rows.iter().any(|row| {
                 SocketAddrV4::new(address(row.dwLocalAddr), port(row.dwLocalPort)) == client
                     && SocketAddrV4::new(address(row.dwRemoteAddr), port(row.dwRemotePort))
                         == server
             })
-            .map(|row| (row.dwOwningPid, row.liCreateTimestamp));
-        if found.is_some() {
-            return found;
-        }
-        let mapped = |raw: [u8; 16]| std::net::Ipv6Addr::from(raw).to_ipv4_mapped();
-        table::<MIB_TCP6ROW_OWNER_MODULE>(AF_INET6)?
-            .into_iter()
-            .find(|row| {
-                mapped(row.ucLocalAddr) == Some(*client.ip())
-                    && port(row.dwLocalPort) == client.port()
-                    && mapped(row.ucRemoteAddr) == Some(*server.ip())
-                    && port(row.dwRemotePort) == server.port()
-            })
-            .map(|row| (row.dwOwningPid, row.liCreateTimestamp))
+        });
+        if in_v4 { "IPv4" } else { "IPv6" }
     }
 
     /// Every process with the PID of its parent, as recorded at its start.
@@ -464,11 +552,10 @@ mod imp {
         Some(processes)
     }
 
-    /// The running children of `parent`, at most `limit`: processes whose
-    /// recorded parent PID names `parent` while it still runs as itself,
-    /// and that are younger than it. A process whose parent exited before
-    /// its PID was reused is older than the reuser, so it is not taken.
-    fn children(
+    /// The running processes whose recorded parent PID names `parent`
+    /// while it still runs as itself, at most `limit` of them, whatever
+    /// their age; [`accepts`] keeps those no older than `parent`.
+    fn recorded_children(
         parent: RootProcess,
         limit: usize,
         processes: &mut Option<Option<Vec<(u32, u32)>>>,
@@ -483,9 +570,55 @@ mod imp {
             .iter()
             .filter(|(pid, recorded)| *recorded == parent.pid && *pid != parent.pid)
             .filter_map(|(pid, _)| running_process(*pid))
-            .filter(|child| child.unique_id > parent.unique_id)
             .take(limit)
             .collect()
+    }
+
+    /// Whether `owner`, as it runs now, opened a connection opened at
+    /// `opened`. A process created after the connection was opened did not
+    /// open it: the PID of the process that did has been reused. Creation
+    /// times are precise 100 ns values, not steps of a coarser clock, and an
+    /// owner created at the very instant counts, which admits only an opener
+    /// that exited and a process reusing its PID created within that one
+    /// 100 ns step.
+    pub(super) fn opened_by(owner: RootProcess, opened: i64) -> bool {
+        i64::try_from(owner.unique_id).is_ok_and(|created| created <= opened)
+    }
+
+    /// Whether `child`, whose recorded parent PID names `parent`, is
+    /// `parent`'s child. A process whose parent exited before its PID was
+    /// reused is older than the reuser, so it is not. A child created at the
+    /// same instant counts, so a launcher's child is never refused for
+    /// sharing its creation time; that admits only a predecessor that exited,
+    /// its PID reused and the child created all within one 100 ns step.
+    pub(super) fn descends_from(parent: RootProcess, child: RootProcess) -> bool {
+        child.unique_id >= parent.unique_id
+    }
+
+    /// The whole decision apart from the system calls that gather its facts:
+    /// whether `owner`, which opened a connection at `opened`, is `root` or a
+    /// process below it. `recorded_children(parent, limit)` lists at most
+    /// `limit` running processes whose recorded parent PID names `parent`
+    /// while it runs. An older process listed takes a place of `limit`
+    /// before it is dropped, so a parent with more listed processes than the
+    /// budget's room can hide a younger one: the answer is then a refusal.
+    pub(super) fn accepts(
+        root: RootProcess,
+        owner: RootProcess,
+        opened: i64,
+        mut recorded_children: impl FnMut(RootProcess, usize) -> Vec<RootProcess>,
+    ) -> bool {
+        opened_by(owner, opened)
+            && super::walk(
+                root,
+                |process| process == owner,
+                |parent, limit| {
+                    recorded_children(parent, limit)
+                        .into_iter()
+                        .filter(|child| descends_from(parent, *child))
+                        .collect()
+                },
+            )
     }
 
     pub(super) fn holds_connection(
@@ -499,20 +632,10 @@ mod imp {
         let Some(owner) = running_process(pid) else {
             return false;
         };
-        // A process created after the connection was opened did not open
-        // it: the PID of the process that did has been reused.
-        let Ok(created) = i64::try_from(owner.unique_id) else {
-            return false;
-        };
-        if created > opened {
-            return false;
-        }
         let mut processes = None;
-        super::walk(
-            root,
-            |process| process == owner,
-            |parent, limit| children(parent, limit, &mut processes),
-        )
+        accepts(root, owner, opened, |parent, limit| {
+            recorded_children(parent, limit, &mut processes)
+        })
             // Checked again after the walk, as on macOS: the connection and
             // the process that opened it are still the ones found.
             && connection(client, server).is_some_and(|(again, _)| again == pid)
@@ -534,74 +657,11 @@ mod imp {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
+/// The bounds of the shared walk, which every platform's lookup uses; no
+/// system call.
+#[cfg(test)]
+mod walk_tests {
     use super::*;
-    use std::io::Read;
-    use std::net::{TcpListener, TcpStream};
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    /// A process outside this one's tree holding a connection to `port`:
-    /// started by a shell that exits at once, so launchd adopts it.
-    fn detached_connection(port: u16) -> u32 {
-        let output = Command::new("/bin/sh")
-            .args([
-                "-c",
-                &format!("/usr/bin/nc -d 127.0.0.1 {port} >/dev/null 2>&1 & echo $!"),
-            ])
-            .output()
-            .unwrap();
-        String::from_utf8(output.stdout)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap()
-    }
-
-    fn end(pid: u32) {
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
-    }
-
-    #[test]
-    fn a_process_holds_its_own_connection_and_not_another_process_connection() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let server = listener.local_addr().unwrap();
-        let own = running_process(std::process::id()).unwrap();
-
-        let stream = TcpStream::connect(server).unwrap();
-        let (_accepted, client) = listener.accept().unwrap();
-        assert_eq!(stream.local_addr().unwrap(), client);
-        let started = Instant::now();
-        assert!(holds_connection(own, client, server));
-        eprintln!("one lookup took {:?}", started.elapsed());
-        // The same local end towards another server is a different connection.
-        let elsewhere = SocketAddr::from(([127, 0, 0, 1], server.port().wrapping_add(1)));
-        assert!(!holds_connection(own, client, elsewhere));
-        // A process reusing the PID is not the named process.
-        let replaced = RootProcess {
-            unique_id: own.unique_id + 1,
-            ..own
-        };
-        assert!(!holds_connection(replaced, client, server));
-
-        // A connection a process outside this one's tree opened is not ours,
-        // and is that one's.
-        let outsider = detached_connection(server.port());
-        let (mut accepted, from_outsider) = listener.accept().unwrap();
-        let started = Instant::now();
-        assert!(!holds_connection(own, from_outsider, server));
-        eprintln!(
-            "a refusal walking this process's tree took {:?}",
-            started.elapsed()
-        );
-        let other = running_process(outsider).unwrap();
-        assert!(holds_connection(other, from_outsider, server));
-        assert!(!holds_connection(other, client, server));
-        end(outsider);
-        let _ = accepted.read(&mut [0; 1]);
-        assert!(!holds_connection(other, from_outsider, server));
-    }
 
     /// The budget bounds what a refusal lists, not only what it inspects: a
     /// root with 20 children of 10 children each, none holding the
@@ -697,6 +757,76 @@ mod tests {
         assert!(inspected <= PROCESSES_INSPECTED, "{inspected}");
         assert!(listings < PROCESSES_INSPECTED, "{listings}");
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    /// A process outside this one's tree holding a connection to `port`:
+    /// started by a shell that exits at once, so launchd adopts it.
+    fn detached_connection(port: u16) -> u32 {
+        let output = Command::new("/bin/sh")
+            .args([
+                "-c",
+                &format!("/usr/bin/nc -d 127.0.0.1 {port} >/dev/null 2>&1 & echo $!"),
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    fn end(pid: u32) {
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+
+    #[test]
+    fn a_process_holds_its_own_connection_and_not_another_process_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = listener.local_addr().unwrap();
+        let own = running_process(std::process::id()).unwrap();
+
+        let stream = TcpStream::connect(server).unwrap();
+        let (_accepted, client) = listener.accept().unwrap();
+        assert_eq!(stream.local_addr().unwrap(), client);
+        let started = Instant::now();
+        assert!(holds_connection(own, client, server));
+        eprintln!("one lookup took {:?}", started.elapsed());
+        // The same local end towards another server is a different connection.
+        let elsewhere = SocketAddr::from(([127, 0, 0, 1], server.port().wrapping_add(1)));
+        assert!(!holds_connection(own, client, elsewhere));
+        // A process reusing the PID is not the named process.
+        let replaced = RootProcess {
+            unique_id: own.unique_id + 1,
+            ..own
+        };
+        assert!(!holds_connection(replaced, client, server));
+
+        // A connection a process outside this one's tree opened is not ours,
+        // and is that one's.
+        let outsider = detached_connection(server.port());
+        let (mut accepted, from_outsider) = listener.accept().unwrap();
+        let started = Instant::now();
+        assert!(!holds_connection(own, from_outsider, server));
+        eprintln!(
+            "a refusal walking this process's tree took {:?}",
+            started.elapsed()
+        );
+        let other = running_process(outsider).unwrap();
+        assert!(holds_connection(other, from_outsider, server));
+        assert!(!holds_connection(other, client, server));
+        end(outsider);
+        let _ = accepted.read(&mut [0; 1]);
+        assert!(!holds_connection(other, from_outsider, server));
+    }
 
     /// A provider started through a wrapper that does not `exec` it, such as
     /// an npm shim or a shell script, holds its connection below the root.
@@ -753,5 +883,168 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::{RootProcess, holds_connection, imp, running_process};
+    use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+
+    fn process(pid: u32, created: u64) -> RootProcess {
+        RootProcess {
+            pid,
+            unique_id: created,
+        }
+    }
+
+    fn row(port: u16, pid: u32, state: u32) -> imp::Row {
+        imp::Row {
+            client: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+            server: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9000),
+            pid,
+            opened: 500,
+            state,
+        }
+    }
+
+    /// A row with no owner, or one in another state than established (here
+    /// time-wait, 11), with the same four-tuple as the live connection does
+    /// not hide the live connection's row.
+    #[test]
+    fn a_row_without_an_owner_or_not_established_is_passed_over() {
+        let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 50_000);
+        let server = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9000);
+        let rows = [
+            row(50_001, 7, 5),
+            row(50_000, 0, 5),
+            row(50_000, 8, 11),
+            row(50_000, 9, 5),
+        ];
+        assert_eq!(imp::opener(rows, client, server), Some((9, 500)));
+        assert_eq!(imp::opener(rows[..3].to_vec(), client, server), None);
+    }
+
+    /// The process the table names is taken only if it existed when the
+    /// connection was opened; at the very instant counts.
+    #[test]
+    fn an_owner_created_after_the_connection_did_not_open_it() {
+        let root = process(1, 100);
+        let owner = process(2, 200);
+        let listing = |parent: RootProcess, limit: usize| -> Vec<RootProcess> {
+            if parent.pid == 1 { vec![owner] } else { vec![] }
+                .into_iter()
+                .take(limit)
+                .collect()
+        };
+        assert!(imp::accepts(root, owner, 250, listing));
+        assert!(imp::accepts(root, owner, 200, listing));
+        assert!(!imp::accepts(root, owner, 199, listing));
+        // The root itself, by the same rule.
+        assert!(imp::accepts(root, root, 100, listing));
+        assert!(!imp::accepts(root, root, 99, listing));
+    }
+
+    /// A process whose recorded parent PID names the parent is its child
+    /// only if it is no older than the parent: an older one is the orphan of
+    /// a predecessor whose PID the parent reused. A launcher's child created
+    /// at the same instant is its child.
+    #[test]
+    fn a_child_older_than_its_parent_is_not_its_child() {
+        let root = process(1, 100);
+        let wrapper = |created| process(2, created);
+        let holder = process(3, 300);
+        let listing = |wrapper: RootProcess| {
+            move |parent: RootProcess, limit: usize| -> Vec<RootProcess> {
+                match parent.pid {
+                    1 => vec![wrapper],
+                    2 => vec![holder],
+                    _ => vec![],
+                }
+                .into_iter()
+                .take(limit)
+                .collect()
+            }
+        };
+        assert!(imp::accepts(root, holder, 400, listing(wrapper(150))));
+        assert!(imp::accepts(root, holder, 400, listing(wrapper(100))));
+        assert!(!imp::accepts(root, holder, 400, listing(wrapper(99))));
+        // Below an older wrapper too, the holder is not reached.
+        let older_holder = process(3, 120);
+        let listing = |parent: RootProcess, limit: usize| -> Vec<RootProcess> {
+            match parent.pid {
+                1 => vec![wrapper(150)],
+                2 => vec![older_holder],
+                _ => vec![],
+            }
+            .into_iter()
+            .take(limit)
+            .collect()
+        };
+        assert!(!imp::accepts(root, older_holder, 400, listing));
+    }
+
+    /// A client that is an IPv6 socket accepting IPv4 too (dual-stack),
+    /// connected to the IPv4 listener through its v4-mapped address, is the
+    /// IPv4 connection the listener sees, and is this process's.
+    #[test]
+    fn a_dual_stack_client_is_found_as_its_ipv4_connection() {
+        use std::os::windows::io::FromRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{
+            AF_INET6, IN6_ADDR, IN6_ADDR_0, INVALID_SOCKET, IPPROTO_IPV6, IPPROTO_TCP, IPV6_V6ONLY,
+            SOCK_STREAM, SOCKADDR, SOCKADDR_IN6, connect, setsockopt, socket,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = listener.local_addr().unwrap();
+        // SAFETY: plain call; the result is checked. The listener above has
+        // started Winsock for this process.
+        let raw = unsafe { socket(i32::from(AF_INET6), SOCK_STREAM, IPPROTO_TCP) };
+        assert_ne!(raw, INVALID_SOCKET);
+        // SAFETY: `raw` is a new socket nothing else owns; the stream closes it.
+        let stream = unsafe { TcpStream::from_raw_socket(raw as u64) };
+        let off: i32 = 0;
+        // SAFETY: `raw` is live; the option value is a 4-byte integer.
+        let set = unsafe {
+            setsockopt(
+                raw,
+                IPPROTO_IPV6,
+                IPV6_V6ONLY,
+                (&off as *const i32).cast(),
+                size_of::<i32>() as i32,
+            )
+        };
+        assert_eq!(set, 0);
+        let address = SOCKADDR_IN6 {
+            sin6_family: AF_INET6,
+            sin6_port: server.port().to_be(),
+            sin6_addr: IN6_ADDR {
+                u: IN6_ADDR_0 {
+                    Byte: Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets(),
+                },
+            },
+            ..Default::default()
+        };
+        // SAFETY: `raw` is live; `address` is a complete SOCKADDR_IN6 of the
+        // size given.
+        let connected = unsafe {
+            connect(
+                raw,
+                (&address as *const SOCKADDR_IN6).cast::<SOCKADDR>(),
+                size_of::<SOCKADDR_IN6>() as i32,
+            )
+        };
+        assert_eq!(connected, 0);
+        let (_accepted, client) = listener.accept().unwrap();
+        // The client's own end is IPv6; the listener sees IPv4.
+        assert!(stream.local_addr().unwrap().is_ipv6());
+        assert!(matches!(client, SocketAddr::V4(_)), "{client}");
+        let own = running_process(std::process::id()).unwrap();
+        assert!(holds_connection(own, client, server));
+        let elsewhere = SocketAddr::from(([127, 0, 0, 1], server.port().wrapping_add(1)));
+        assert!(!holds_connection(own, client, elsewhere));
+        eprintln!(
+            "dual-stack client listed in the {} table",
+            imp::table_of(client, server)
+        );
     }
 }

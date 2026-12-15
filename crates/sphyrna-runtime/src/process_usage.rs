@@ -387,9 +387,12 @@ mod windows {
     }
 
     /// One pass: every running member of each owned job in `coalitions`,
-    /// and the process `extra`. A member that ends before it is opened is
-    /// left out; one that cannot be opened or read is counted in `unread`.
-    /// A job whose members cannot be listed fails the pass.
+    /// and the process `extra`. A member listed that ends before it is
+    /// read, or cannot be opened or read, is counted in `unread`: the
+    /// listing proves it was owned, and macOS likewise counts an owned
+    /// process that ends mid-pass. Only a process whose ownership is unknown
+    /// is left out uncounted, as `extra` when it is gone. A job whose
+    /// members cannot be listed fails the pass.
     pub fn read_owned(coalitions: &HashSet<u64>, extra: Option<u32>) -> io::Result<ProcessPass> {
         let mut pass = ProcessPass::default();
         for coalition in coalitions {
@@ -398,10 +401,12 @@ mod windows {
             };
             for pid in process_ids(&job)? {
                 match open_process(pid) {
-                    Ok(None) => continue,
+                    Ok(None) => pass.unread += 1,
                     Ok(Some(process)) => {
-                        // A PID that exited, or was reused, after the listing.
+                        // A member that exited, or whose PID was reused,
+                        // after the listing.
                         if exited(&process) || !in_job(&process, &job).unwrap_or(false) {
+                            pass.unread += 1;
                             continue;
                         }
                         match read(pid, &process, *coalition) {

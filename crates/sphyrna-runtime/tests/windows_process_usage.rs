@@ -92,16 +92,26 @@ async fn the_processes_of_an_owned_job_are_read_and_nothing_else() {
     assert!(reading.footprint < 1 << 30, "{reading:?}");
     assert!(reading_of(&first.readings, foreign.0.id()).is_none());
 
-    // A busy process's CPU time grows, and never faster than the time it has
-    // run: one busy thread, with room for the clock's coarser steps.
-    let deadline = Instant::now() + LIMIT;
+    // A busy process's CPU time grows with the time it runs, and never
+    // faster: one busy thread, with room for the clock's coarser steps. The
+    // lower bound ties the reading to wall time: half a second of CPU within
+    // `BUSY_LIMIT`, a fortieth of what one busy thread spends then. That
+    // leaves the busy child room to be starved by other work (it inherits
+    // this process's priority, idle under the checks' load), and still fails
+    // a reading a hundred times too low, which would need 50 seconds.
+    const BUSY_LIMIT: Duration = Duration::from_secs(20);
+    let deadline = Instant::now() + BUSY_LIMIT;
     let later = loop {
         let pass = read_owned(&owned, None).unwrap();
         let later = reading_of(&pass.readings, job.root.pid).expect("still read");
-        if later.cpu_ns >= reading.cpu_ns + 50_000_000 {
+        if later.cpu_ns >= reading.cpu_ns + 500_000_000 {
             break later;
         }
-        assert!(Instant::now() < deadline, "the CPU time did not grow");
+        assert!(
+            Instant::now() < deadline,
+            "{} ns of CPU in {BUSY_LIMIT:?} of a busy loop",
+            later.cpu_ns - reading.cpu_ns
+        );
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
     let lifetime_ns = (now_ticks() - later.unique_id) * 100;
