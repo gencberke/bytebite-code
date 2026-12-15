@@ -91,6 +91,14 @@ pub fn start_suspended(start: Start<'_>) -> io::Result<Suspended> {
         ));
     }
     let inherited: [HANDLE; 3] = stdio.map(|handle| handle.as_raw_handle());
+    // The system refuses a handle listed twice with an error that names nothing.
+    if inherited[0] == inherited[1] || inherited[0] == inherited[2] || inherited[1] == inherited[2]
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the three standard handles must be three different handles",
+        ));
+    }
     let jobs: [HANDLE; 1] = [job.as_raw_handle()];
     let mut attributes = AttributeList::new(2)?;
     attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &inherited)?;
@@ -299,7 +307,8 @@ mod tests {
     use crate::{Environment, command_line, create_job, null_device, pipe, terminate_job};
     use std::{os::windows::io::AsRawHandle, path::PathBuf};
     use windows_sys::Win32::{
-        Foundation::ERROR_BROKEN_PIPE, System::JobObjects::IsProcessInJob,
+        Foundation::{ERROR_BROKEN_PIPE, GetHandleInformation},
+        System::JobObjects::IsProcessInJob,
         System::Pipes::PeekNamedPipe,
     };
 
@@ -403,21 +412,74 @@ mod tests {
     #[test]
     fn only_a_native_executable_named_by_its_full_path_is_started() {
         let job = create_job(None).unwrap();
-        let null = null_device(false).unwrap();
+        let handles = [
+            null_device(false).unwrap(),
+            null_device(true).unwrap(),
+            null_device(true).unwrap(),
+        ];
         for application in ["C:\\Windows\\System32\\x.cmd", "sort.exe", "C:\\a.exe."] {
             let refused = start_suspended(Start {
                 application: Path::new(application),
                 command_line: command_line(OsStr::new(application), []).unwrap(),
                 environment: &[0, 0],
                 directory: &std::env::temp_dir(),
-                stdio: [&null, &null, &null],
+                stdio: [&handles[0], &handles[1], &handles[2]],
                 job: &job,
             });
+            // Refused by this crate, before the system is asked: no system code.
             assert_eq!(
-                refused.err().map(|error| error.kind()),
-                Some(io::ErrorKind::InvalidInput),
+                refused
+                    .err()
+                    .map(|error| (error.kind(), error.raw_os_error())),
+                Some((io::ErrorKind::InvalidInput, None)),
                 "{application}"
             );
+        }
+    }
+
+    #[test]
+    fn one_handle_in_two_standard_slots_is_refused_by_name() {
+        let job = create_job(None).unwrap();
+        let input = null_device(false).unwrap();
+        let output = null_device(true).unwrap();
+        let program = sort();
+        let refused = start_suspended(Start {
+            application: &program,
+            command_line: command_line(program.as_os_str(), []).unwrap(),
+            environment: &Environment::inherited().block().unwrap(),
+            directory: &std::env::temp_dir(),
+            stdio: [&input, &output, &output],
+            job: &job,
+        });
+        let error = refused.err().expect("refused");
+        assert_eq!(error.raw_os_error(), None);
+        assert!(error.to_string().contains("different handles"), "{error}");
+    }
+
+    #[test]
+    fn the_listed_handles_are_not_inheritable_once_the_child_exists() {
+        let job = create_job(None).unwrap();
+        let (input, _writer) = pipe().unwrap();
+        let output = null_device(true).unwrap();
+        let error = null_device(true).unwrap();
+        let program = sort();
+        let _started = start_suspended(Start {
+            application: &program,
+            command_line: command_line(program.as_os_str(), []).unwrap(),
+            environment: &Environment::inherited().block().unwrap(),
+            directory: &std::env::temp_dir(),
+            stdio: [&input, &output, &error],
+            job: &job,
+        })
+        .unwrap();
+        for handle in [&input, &output, &error] {
+            let mut flags = 0;
+            // SAFETY: a live handle and a writable flags value.
+            assert_ne!(
+                unsafe { GetHandleInformation(handle.as_raw_handle(), &mut flags) },
+                0
+            );
+            assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
         }
     }
 }

@@ -40,8 +40,10 @@ pub fn create_job(name: Option<&OsStr>) -> io::Result<OwnedHandle> {
     if raw.is_null() {
         return Err(io::Error::last_os_error());
     }
+    // Only a name can already exist; an unnamed job's success is not
+    // promised to reset the thread's last error.
     // SAFETY: no call since `CreateJobObjectW` has changed the last error.
-    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let existed = name.is_some() && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     // SAFETY: a non-null result is a new handle that nothing else owns.
     let job = unsafe { OwnedHandle::from_raw_handle(raw) };
     if existed {
