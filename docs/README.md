@@ -35,6 +35,8 @@ file, not every document in a category.
 | Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | How an agent makes an application code change | [Implementing a change](workflows/implementation.md) |
+| Cross-platform development and deferred checks | [Platform maintenance](workflows/platform-maintenance.md) |
+| Versioning, packaging, publication and recovery | [Release checklist](workflows/release.md) |
 | Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
 | How design, engine and the real app meet | [Separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks) |
 | Design principles, visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [Capy study](design/capy-appearance-study.md) for the frame, [engine needs](design/engine-needs.md) |

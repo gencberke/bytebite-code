@@ -7,10 +7,9 @@ old chats, private notes and Obsidian are not prerequisites.
 
 ## Start
 
-Read this file and [status](docs/status.md), then what the table at the end
-names for your task. The [map](docs/README.md) is a lookup index, not a reading
-list. Inspect the source and dirty paths before editing; earlier acceptance
-does not verify today's checkout.
+Read this file, [status](docs/status.md) and the relevant [task guidance](#read-when).
+Inspect current source and dirty paths. Previous acceptance covers its own build.
+Use the [map](docs/README.md) for lookup.
 
 ## Core rules
 
@@ -51,11 +50,14 @@ authority.
   implementation. Rerun only for changed inputs, a failure or a concrete risk.
 - Never spend live provider quota to look for a runaway loop.
 
-**Checks.** `pnpm check --quick` is the everyday check and the one a commit
-needs: it opens no windows and runs only the steps your uncommitted paths can
-affect. Native cases open windows over the owner's work: run the few cases of
-the flow you changed and say so first; the full native run or full
-`pnpm check` needs the owner's word or the owner saying they are away. Test
+**Platforms.** Consider macOS, Windows and future Linux support on every OS.
+Keep shared code portable. Daily macOS work can proceed while recorded
+Windows gaps wait for the next Windows release.
+
+**Checks.** Run `pnpm check --quick` before committing. It selects affected
+checks without opening windows. Only open test windows when necessary
+and announce focused cases first. Full native runs and full `pnpm check`
+require owner approval or the owner saying they are away. Test
 processes are capped (4 GiB heap, and `tests/runaway-guard.mjs` kills one above
 1.5 GB or a file after 180 s). A kill means a loop to find in the code, never
 a limit to lift or a run to repeat. Run one UI test file with
@@ -91,6 +93,8 @@ option when a decision matters, and show comparable pictures for UI.
 | Prepare unattended work (Night Shift) | [Preparing a Night Shift](docs/working-agreement.md#preparing-a-night-shift). |
 | Plan or audit a user journey | [Product design](docs/workflows/ui-review.md#product-design) and [whole-app audit](docs/workflows/ui-review.md#whole-app-audit) |
 | Assess reliability, performance or subscription usage | [QA](docs/testing.md#quality-assurance) and the affected domain spec |
+| Change code, dependencies, tooling or tests | [Platform maintenance](docs/workflows/platform-maintenance.md) |
+| Package, release, hotfix or rollback | [Platform catch-up](docs/workflows/platform-maintenance.md#catch-up-before-a-release) and [release checklist](docs/workflows/release.md) |
 | Edit application code | [Implementing a change](docs/workflows/implementation.md), then the domain guidance below. |
 | Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
