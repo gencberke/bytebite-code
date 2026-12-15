@@ -128,8 +128,11 @@ changes yet says so in the no-Git presentation, without Retry
 External changes are revalidated on request, on reopen, on a Session switch and
 when the window regains focus while a panel or the inspector reads Changes, at
 most once per ten seconds for focus and switches, rather than continuously
-watched or polled. Configured clean/process filters (including an unused global filter)
-make this first preview unavailable; normal Session work remains usable. Very
+watched or polled. Configured clean/process filters make this first preview unavailable:
+on macOS any definition, including an unused global one; on Windows a
+definition in the repository's own config, or one in system or global config
+that a listed path's attributes request. The private context defines no
+filter, so none ever runs. Normal Session work remains usable. Very
 large files/patches are listed without a line body or Copy action. These are
 explicit initial limits, not complete Git UI support.
 
