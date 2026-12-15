@@ -105,6 +105,11 @@ export const CONFINED_LATER = [
     reason: 'forgets a deleted Session’s workspace read identity only on Unix; belongs to pinned workspace access'
   },
   {
+    file: 'crates/sphyrna-engine/src/session_worktrees.rs',
+    reason:
+      'tells a draft that worktrees are unavailable off Unix, with a Windows test of it; belongs to pinned workspace access, as one answer of the checkpoint crate’s worktrees module'
+  },
+  {
     file: 'crates/sphyrna-engine/src/workspace_files.rs',
     reason: 'the Files browser reads only on Unix; belongs to pinned workspace access'
   }

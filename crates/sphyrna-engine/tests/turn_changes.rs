@@ -1,6 +1,7 @@
 // Turn changes need Turn checkpoints, which need the Unix file APIs; Windows has
-// no checkpoint store until W4, so every Turn there settles `CaptureFailed`.
-#![cfg(unix)]
+// no checkpoint store until W4, so its Turns say their workspace is unsupported.
+// The in-process peer runs everywhere; the measuring tests are Unix-only.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use async_trait::async_trait;
 use sphyrna_contracts::{
     BackgroundTaskKind, BranchSwitchOutcome, BranchTarget, Command, EngineUpdate, HistoryWindow,
@@ -281,6 +282,7 @@ fn measured(
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn git_turns_measure_net_changes_and_survive_a_cold_history_read() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -326,6 +328,7 @@ async fn git_turns_measure_net_changes_and_survive_a_cold_history_read() {
     assert_eq!(page.entries[0].changes, Some(added_summary));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_non_git_turn_settles_without_a_measurement() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -340,6 +343,30 @@ async fn a_non_git_turn_settles_without_a_measurement() {
     h.engine.shutdown().await;
 }
 
+/// Where no checkpoint store opens, the Turn says why rather than that capture failed.
+#[cfg(not(unix))]
+#[tokio::test]
+async fn a_git_turn_without_turn_checkpoints_says_its_workspace_is_unsupported() {
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    let mut h = Harness::new(true);
+    let (session, started) = h.start("no checkpoints here").await;
+    let expected = TurnChanges::Unavailable {
+        reason: TurnChangesUnavailableReason::UnsupportedWorkspace,
+    };
+    assert_eq!(finish(&h.engine, &session, started).await, expected);
+    let page = h
+        .engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(
+        page.entries[0].changes,
+        Some(expected),
+        "saved as published"
+    );
+    h.engine.shutdown().await;
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn shared_worktree_admission_invalidates_both_turns_in_either_finish_order() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -375,6 +402,7 @@ fn ended_task(request_continuation: bool) -> ProviderEvent {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_older_background_writer_omits_the_measurement_and_the_queued_continuation_gets_a_baseline()
  {
@@ -417,6 +445,7 @@ async fn an_older_background_writer_omits_the_measurement_and_the_queued_continu
     h.engine.shutdown().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn autonomous_continuations_have_no_baseline_and_invalidate_a_proven_closed_overlap() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -492,6 +521,7 @@ async fn autonomous_continuations_have_no_baseline_and_invalidate_a_proven_close
     h.engine.shutdown().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn linked_worktrees_measure_independently_while_both_turns_run() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -544,6 +574,7 @@ async fn linked_worktrees_measure_independently_while_both_turns_run() {
     h.engine.shutdown().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_task_linked_to_the_turn_can_finish_before_the_terminal_boundary() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -582,6 +613,7 @@ async fn a_task_linked_to_the_turn_can_finish_before_the_terminal_boundary() {
     h.engine.shutdown().await;
 }
 
+#[cfg(unix)]
 #[cfg(unix)]
 #[tokio::test]
 async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes() {
@@ -654,6 +686,7 @@ async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes(
 }
 
 #[cfg(unix)]
+#[cfg(unix)]
 #[tokio::test]
 async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repository_root() {
     use std::os::unix::fs::PermissionsExt;
@@ -702,6 +735,7 @@ async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repositor
     h.engine.shutdown().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_branch_switch_under_an_open_window_is_not_measured_as_the_turns_edits() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -787,6 +821,7 @@ fn session_switch(session_id: &str, branch: &str, create: bool) -> SwitchBranchR
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_switch_that_changes_nothing_keeps_the_open_window_measured() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -836,11 +871,13 @@ async fn a_switch_that_changes_nothing_keeps_the_open_window_measured() {
 /// and restores `PATH` when dropped. Safe only while no other test runs:
 /// every test in this file holds `CHECKPOINT_TESTS`. A `/bin/sh` wrapper with
 /// mode bits and a `:`-joined `PATH`; Windows needs a native wrapper.
+#[cfg(unix)]
 struct LoggedGit {
     path: Option<std::ffi::OsString>,
     log: PathBuf,
 }
 
+#[cfg(unix)]
 impl LoggedGit {
     fn install(directory: &Path) -> Self {
         let real = Git::new("sh")
@@ -884,6 +921,7 @@ impl LoggedGit {
     }
 }
 
+#[cfg(unix)]
 impl Drop for LoggedGit {
     fn drop(&mut self) {
         // SAFETY: as in `install`.
@@ -896,6 +934,7 @@ impl Drop for LoggedGit {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;

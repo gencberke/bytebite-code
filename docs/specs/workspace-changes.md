@@ -121,7 +121,9 @@ Omit the aggregate line count when some entries have unknown/limited counts.
 Unavailable file counts are also omitted from the disclosure's accessible text;
 unknown counts must not be announced as zero.
 Loading, clean, no Git, unavailable, error/retry and partial/binary/large/conflict
-states use the existing composites and tokens.
+states use the existing composites and tokens. A platform that cannot read
+changes yet says so in the no-Git presentation, without Retry
+(`PlatformUnavailable`; see [platforms](../platforms.md)).
 
 External changes are revalidated on request, on reopen, on a Session switch and
 when the window regains focus while a panel or the inspector reads Changes, at

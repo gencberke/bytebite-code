@@ -175,35 +175,37 @@ export function WorkspacePicker({
         onFocusOutside={stayOpen}
       >
         {checkoutItem}
-        <DropdownMenuSub open={subOpen} onOpenChange={(open) => setSubOpen(pinSubmenu || open)}>
-          <DropdownMenuSubTrigger
-            className="items-start py-1.5 [&>svg:last-child]:mt-0.5"
-            // A click picks the new worktree from the current branch; the submenu refines it.
-            onClick={() => {
-              if (choice.kind !== 'new-worktree') onChoiceChange({ kind: 'new-worktree', baseBranch: git.branch })
-            }}
-          >
-            <FolderGit2Icon className="mt-0.5" />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span>New worktree</span>
-              <span className="text-xs text-muted-foreground">
-                A separate folder on a new branch from {choice.kind === 'new-worktree' ? choice.baseBranch : git.branch}
-                .
-              </span>
-            </span>
-            <SelectedMark selected={choice.kind === 'new-worktree'} />
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-64 p-0" onFocusOutside={stayOpen}>
-            <BaseBranchList
-              git={git}
-              selected={choice.kind === 'new-worktree' ? choice.baseBranch : undefined}
-              onSelect={(baseBranch) => {
-                onChoiceChange({ kind: 'new-worktree', baseBranch })
-                if (!pinSubmenu) setOpen(false)
+        {git.newWorktreeUnavailable ? null : (
+          <DropdownMenuSub open={subOpen} onOpenChange={(open) => setSubOpen(pinSubmenu || open)}>
+            <DropdownMenuSubTrigger
+              className="items-start py-1.5 [&>svg:last-child]:mt-0.5"
+              // A click picks the new worktree from the current branch; the submenu refines it.
+              onClick={() => {
+                if (choice.kind !== 'new-worktree') onChoiceChange({ kind: 'new-worktree', baseBranch: git.branch })
               }}
-            />
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+            >
+              <FolderGit2Icon className="mt-0.5" />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span>New worktree</span>
+                <span className="text-xs text-muted-foreground">
+                  A separate folder on a new branch from{' '}
+                  {choice.kind === 'new-worktree' ? choice.baseBranch : git.branch}.
+                </span>
+              </span>
+              <SelectedMark selected={choice.kind === 'new-worktree'} />
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-64 p-0" onFocusOutside={stayOpen}>
+              <BaseBranchList
+                git={git}
+                selected={choice.kind === 'new-worktree' ? choice.baseBranch : undefined}
+                onSelect={(baseBranch) => {
+                  onChoiceChange({ kind: 'new-worktree', baseBranch })
+                  if (!pinSubmenu) setOpen(false)
+                }}
+              />
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        )}
         {git.worktrees.length > 0 ? (
           <>
             <DropdownMenuSeparator />

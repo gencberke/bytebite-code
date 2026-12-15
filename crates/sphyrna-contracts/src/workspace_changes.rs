@@ -53,6 +53,11 @@ pub enum WorkspaceChangesData {
     Unavailable {
         message: String,
     },
+    /// This platform cannot read a workspace's changes yet; reading again
+    /// gives the same answer.
+    PlatformUnavailable {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

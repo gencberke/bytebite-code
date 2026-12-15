@@ -19,3 +19,5 @@ export type ChangesState =
   | { kind: 'error'; message: string }
   | { kind: 'no-git' }
   | { kind: 'unavailable'; message: string }
+  /** This platform cannot read changes yet: said as plainly as No Git, with nothing to retry. */
+  | { kind: 'platform-unavailable'; message: string }

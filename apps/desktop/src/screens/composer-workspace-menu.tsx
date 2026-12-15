@@ -77,15 +77,17 @@ export function ComposerWorkspaceMenu({
     [worktrees]
   )
   const chosenPath = choice?.kind === 'existingWorktree' ? choice.path : undefined
+  const newWorktreeUnavailable = Boolean(setup.worktreesUnavailable)
   const git = useMemo((): GitCheckoutView => {
     // The chosen worktree stays nameable before the list is read, or if it left the list.
     const unlisted = chosenPath !== undefined && !listed.some((worktree) => worktree.id === chosenPath)
     return {
       branch: current,
       branches,
-      worktrees: unlisted ? [{ id: chosenPath, name: folderName(chosenPath), branch: '' }, ...listed] : listed
+      worktrees: unlisted ? [{ id: chosenPath, name: folderName(chosenPath), branch: '' }, ...listed] : listed,
+      newWorktreeUnavailable
     }
-  }, [current, branches, listed, chosenPath])
+  }, [current, branches, listed, chosenPath, newWorktreeUnavailable])
   const pending = branchState.draftChoice
   return (
     <>

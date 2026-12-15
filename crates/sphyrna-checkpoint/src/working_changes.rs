@@ -11,8 +11,8 @@ pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> 
     #[cfg(not(unix))]
     {
         let _ = workspace;
-        Ok(WorkspaceChangesData::Unavailable {
-            message: "Workspace previews require Unix file APIs".into(),
+        Ok(WorkspaceChangesData::PlatformUnavailable {
+            message: "Workspace changes are not available on Windows yet.".into(),
         })
     }
 }
@@ -975,6 +975,27 @@ mod current {
                 "{result:?}"
             );
             assert_eq!(std::fs::read(root.join("tracked")).unwrap(), b"later\n");
+        }
+    }
+}
+
+#[cfg(all(test, not(unix)))]
+mod platform_tests {
+    use super::*;
+
+    /// The panel shows this as unavailable on the platform, without a failure or Retry.
+    #[test]
+    fn every_read_answers_that_the_platform_cannot_read_changes_yet() {
+        let workspace = tempfile::tempdir().unwrap();
+        let expected = WorkspaceChangesData::PlatformUnavailable {
+            message: "Workspace changes are not available on Windows yet.".into(),
+        };
+        for read in [
+            read_workspace_changes,
+            read_saved_session_workspace_changes,
+            read_saved_session_workspace_change_counts,
+        ] {
+            assert_eq!(read(workspace.path()).unwrap(), expected);
         }
     }
 }

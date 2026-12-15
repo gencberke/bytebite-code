@@ -474,6 +474,52 @@ test('the New session headline chooses an existing or a new worktree, and the dr
   }
 })
 
+test('where the platform cannot make worktrees, the New session headline offers none', async () => {
+  const reason = 'Worktrees are not available on Windows yet.'
+  const screen = await mountScreen((engine) => {
+    engine.snapshot = {
+      ...engine.snapshot,
+      projects: [project],
+      draft: {
+        ...engine.snapshot.draft!,
+        workspace: project.root,
+        projectId: project.id,
+        checkout: { label: 'main', isWorktree: false, detached: false },
+        worktreesUnavailable: reason
+      }
+    }
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    // As the engine answers there: no list, with the same reason.
+    engine.handlers.set('read_worktrees', () => ({ worktrees: [], checkoutBranch: null, unavailable: reason }))
+    engine.handlers.set('read_branches', () => ({
+      workspace: project.root,
+      current: 'main',
+      branches: [{ name: 'main', current: true, worktree: null }],
+      unavailable: null
+    }))
+  })
+  const { document, window } = screen
+  try {
+    const trigger = document.querySelector<HTMLButtonElement>('[data-slot="headline-workspace"]')
+    assert.ok(trigger, 'the headline still names the checkout')
+    await screen.act(() =>
+      trigger.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+    )
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].map(
+      (item) => item.textContent ?? ''
+    )
+    assert.ok(
+      items.some((text) => text.startsWith('Current checkout')),
+      'Current checkout is still offered'
+    )
+    assert.ok(!items.some((text) => text.includes('worktree')), `no worktree is offered: ${JSON.stringify(items)}`)
+    assert.ok(!document.body.textContent?.includes('New worktree'))
+    assert.equal(screen.engine.dispatched.filter((command) => command.kind === 'chooseDraftWorkspace').length, 0)
+  } finally {
+    await screen.close()
+  }
+})
+
 test('Session details read the checkout of a new worktree once Git has made it', async () => {
   const screen = await mountScreen((engine) => {
     engine.snapshot = { ...engine.snapshot, projects: [project] }

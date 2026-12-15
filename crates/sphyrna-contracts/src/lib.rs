@@ -1719,6 +1719,11 @@ pub struct DraftState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub launch_workspace: Option<String>,
+    /// Why this platform cannot put a new Session in a worktree; absent
+    /// where it can. New session then offers no worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktrees_unavailable: Option<String>,
     pub provider_instance: String,
     pub project_id: Option<String>,
     pub workspace: String,

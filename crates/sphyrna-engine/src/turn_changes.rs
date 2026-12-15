@@ -1,7 +1,7 @@
 //! Checkpoint windows are ordered under the engine lock. Git work runs on bounded workers.
 use super::{Engine, Inner, State, history_canonical};
 use sphyrna_checkpoint::{
-    CheckpointError, GitRepository, TurnCheckpoint, TurnCheckpointBudget,
+    CheckpointError, GitRepository, TurnCheckpoint, TurnCheckpointBudget, TurnCheckpointStore,
     compare_turn_checkpoints_with_budget,
 };
 use sphyrna_contracts::{
@@ -235,6 +235,15 @@ fn capture_reason(error: CheckpointError) -> Reason {
     }
 }
 
+/// Opens the store beside the history store. Without one every Turn keeps the
+/// reason: a platform without Turn checkpoints is an unsupported workspace,
+/// not a failed capture.
+pub(super) fn open_checkpoint_store(
+    directory: Option<&Path>,
+) -> Result<TurnCheckpointStore, Reason> {
+    TurnCheckpointStore::open(directory.ok_or(Reason::CaptureFailed)?).map_err(capture_reason)
+}
+
 impl Engine {
     pub(super) fn register_turn_changes(
         &self,
@@ -390,12 +399,13 @@ impl Engine {
                 window.discovering = false;
                 return;
             }
-            let Some(store) = store else {
-                window.discovering = false;
-                window
-                    .outcome
-                    .get_or_insert_with(|| unavailable(Reason::CaptureFailed));
-                return;
+            let store = match store {
+                Ok(store) => store,
+                Err(reason) => {
+                    window.discovering = false;
+                    window.outcome.get_or_insert_with(|| unavailable(reason));
+                    return;
+                }
             };
             let attempt = super::id();
             window.attempt = Some(Attempt {

@@ -719,6 +719,7 @@ export const DOMAINS = [
       'apps/desktop/tests/changed-file-counts.test.tsx',
       'apps/desktop/tests/changed-file-diff.test.tsx',
       'apps/desktop/tests/changes-diff-mount.test.tsx',
+      'apps/desktop/tests/changes-panel-states.test.tsx',
       'apps/desktop/tests/turn-changes-line.test.tsx',
       'apps/desktop/tests/branch-picker.test.tsx',
       'apps/desktop/tests/branch-flow.test.tsx',

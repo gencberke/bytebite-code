@@ -155,6 +155,9 @@ keeps it.
 
 ## Failure modes
 
+- **The platform cannot make worktrees:** the draft carries
+  `worktreesUnavailable`; New session offers no worktree and the engine refuses
+  a worktree choice with that reason ([platforms](../platforms.md)).
 - **Base vanished before Send:** the first message is refused ("Branch <base>
   no longer exists. Pick another base.") and the draft stays.
 - **Base vanished after acceptance:** Git refuses; handled as provisioning failure.

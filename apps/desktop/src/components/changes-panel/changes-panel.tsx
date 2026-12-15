@@ -90,9 +90,9 @@ export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branc
                 </Button>
               ) : null}
             </PanelMessage>
-          ) : state.kind === 'no-git' ? (
+          ) : state.kind === 'no-git' || state.kind === 'platform-unavailable' ? (
             <div className="flex flex-col items-start gap-3 px-3 py-4 text-xs text-muted-foreground">
-              <p>This folder is not a Git repository.</p>
+              <p>{state.kind === 'no-git' ? 'This folder is not a Git repository.' : state.message}</p>
             </div>
           ) : files.length === 0 ? (
             <PanelMessage>No changes to display</PanelMessage>

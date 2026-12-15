@@ -8,6 +8,7 @@ export function workspaceChangesView(state: WorkspaceChangesState | undefined): 
   const data = state?.snapshot?.data
   if (!data) return { kind: 'loading' }
   if (data.kind === 'noGit') return { kind: 'no-git' }
+  if (data.kind === 'platformUnavailable') return { kind: 'platform-unavailable', message: data.message }
   if (data.kind !== 'ready') return data
   return {
     kind: 'ready',

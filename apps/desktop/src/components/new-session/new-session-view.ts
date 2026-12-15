@@ -24,6 +24,8 @@ export type GitCheckoutView = {
   branches: string[]
   /** Worktrees that already exist for this repository, which a session can use (G2). */
   worktrees: { id: string; name: string; branch: string }[]
+  /** This platform cannot make worktrees, so New worktree is not offered. */
+  newWorktreeUnavailable?: boolean
 }
 
 /** In a Git folder: work in the checkout itself, in a new worktree, or in an existing one (G2). */

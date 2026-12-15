@@ -144,8 +144,11 @@ pub mod worktrees {
 
     pub const WORKTREE_BRANCH_PREFIX: &str = "bytebite";
 
+    /// Why a Session cannot work in a worktree here.
+    pub const UNAVAILABLE: &str = "Worktrees are not available on Windows yet.";
+
     fn unavailable<T>() -> Result<T, String> {
-        Err("Worktrees are not available on this platform yet.".into())
+        Err(UNAVAILABLE.into())
     }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,7 +287,7 @@ pub mod worktrees {
         _stop: &AtomicBool,
     ) -> Result<(), CreateFailure> {
         Err(CreateFailure {
-            message: "Worktrees are not available on this platform yet.".into(),
+            message: UNAVAILABLE.into(),
             branch_created: false,
             git_running: false,
         })
@@ -306,7 +309,7 @@ pub mod worktrees {
 
     fn left(plan: &NewWorktree) -> Discard {
         Discard::Left(format!(
-            "{} was left as it is: worktrees are not available on this platform yet.",
+            "{} was left as it is: worktrees are not available on Windows yet.",
             plan.folder.display()
         ))
     }

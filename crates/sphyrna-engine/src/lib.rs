@@ -520,7 +520,11 @@ struct Inner {
     workspace_reads: workspace_files::WorkspaceReads,
     /// Agent endpoint credentials, behind their own lock (GEN-300).
     agent_credentials: Arc<agent_credentials::CredentialIndex>,
-    turn_checkpoint_store: Option<sphyrna_checkpoint::TurnCheckpointStore>,
+    /// The store, or why a Turn has no checkpoints without it.
+    turn_checkpoint_store: Result<
+        sphyrna_checkpoint::TurnCheckpointStore,
+        sphyrna_contracts::TurnChangesUnavailableReason,
+    >,
     state: measurement::EngineLock<State>,
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -926,6 +930,7 @@ impl Engine {
             checkout: draft::checkout_for(&workspace_text),
             workspace_choice: None,
             launch_workspace: None,
+            worktrees_unavailable: session_worktrees::platform_unavailable(),
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
             workspace: workspace_text,
@@ -1063,12 +1068,13 @@ impl Engine {
         });
         let recover_runtimes =
             (!owned.is_empty() && state.store.is_some()).then(|| state.providers.clone());
-        let turn_checkpoint_store = state
-            .store
-            .as_ref()
-            .filter(|_| state.storage.is_some())
-            .and_then(|store| store.path.parent())
-            .and_then(|directory| sphyrna_checkpoint::TurnCheckpointStore::open(directory).ok());
+        let turn_checkpoint_store = turn_changes::open_checkpoint_store(
+            state
+                .store
+                .as_ref()
+                .filter(|_| state.storage.is_some())
+                .and_then(|store| store.path.parent()),
+        );
         let engine = Self(Arc::new(Inner {
             workspace_reads: workspace_files::WorkspaceReads::default(),
             agent_credentials: Arc::default(),

@@ -295,7 +295,12 @@ workspaceChoice?: WorkspaceChoice,
  * The folder the first message works in when it is not `workspace`:
  * inside the chosen existing worktree. The slash menu lists its Skills.
  */
-launchWorkspace?: string, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
+launchWorkspace?: string,
+/**
+ * Why this platform cannot put a new Session in a worktree; absent
+ * where it can. New session then offers no worktree.
+ */
+worktreesUnavailable?: string, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 
 export type FileChange = { path: string, change: string, diff: string, };
 
@@ -793,7 +798,7 @@ export type WorkspacePatchAvailability = "ready" | "binary" | "large" | "conflic
 
 export type WorkspaceFileChange = { path: string, layer: WorkspaceChangeLayer, change: WorkspaceChangeKind, additions: number, deletions: number, availability: WorkspacePatchAvailability, patch: string | null, message: string | null, };
 
-export type WorkspaceChangesData = { "kind": "ready", files: Array<WorkspaceFileChange>, truncated: boolean, } | { "kind": "noGit" } | { "kind": "unavailable", message: string, };
+export type WorkspaceChangesData = { "kind": "ready", files: Array<WorkspaceFileChange>, truncated: boolean, } | { "kind": "noGit" } | { "kind": "unavailable", message: string, } | { "kind": "platformUnavailable", message: string, };
 
 export type WorkspaceCheckout = { label: string, isWorktree: boolean, detached: boolean, };
 

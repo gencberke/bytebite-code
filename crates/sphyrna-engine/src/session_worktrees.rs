@@ -37,6 +37,19 @@ const UNFINISHED: &str = "Another Session has not finished creating this worktre
 pub(super) const CLEANING_UP_WORKTREE: &str =
     "This Session is still cleaning up its worktree. Try again in a moment.";
 
+/// Why this platform cannot put a Session in a worktree, where it cannot
+/// (pinned workspace access, docs/plans/windows-phase.md seam 8).
+pub(super) fn platform_unavailable() -> Option<String> {
+    #[cfg(unix)]
+    {
+        None
+    }
+    #[cfg(not(unix))]
+    {
+        Some(worktrees::UNAVAILABLE.into())
+    }
+}
+
 /// What the draft's choice resolved to, read before the engine lock.
 #[derive(Clone, Debug)]
 pub(super) enum LaunchCheckout {
@@ -981,6 +994,12 @@ impl Engine {
             );
             return;
         }
+        if choice != WorkspaceChoice::Checkout
+            && let Some(reason) = &draft.worktrees_unavailable
+        {
+            receipt.error = Some(reason.clone());
+            return;
+        }
         let project_checkout = || reads.checkout(&draft.workspace);
         match &choice {
             WorkspaceChoice::Checkout => {
@@ -1230,4 +1249,87 @@ fn git_detail(error: &str) -> Option<String> {
     }
     let detail = line[..end].trim_end();
     (!detail.is_empty()).then(|| detail.to_owned())
+}
+
+#[cfg(all(test, not(unix)))]
+mod platform_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use sphyrna_contracts::Command;
+    use sphyrna_provider::{
+        Provider, ProviderDescriptor, ProviderRuntime, protocol::ProviderEvent,
+    };
+
+    /// Needs setup, so the engine keeps a New session draft.
+    struct DraftPeer;
+
+    #[async_trait]
+    impl Provider for DraftPeer {
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(Self)
+        }
+
+        fn descriptor(&self) -> ProviderDescriptor {
+            ProviderDescriptor {
+                name: "Peer".into(),
+                requires_setup: true,
+                runtime_mode: "test".into(),
+                capabilities: Default::default(),
+            }
+        }
+
+        async fn open_runtime(
+            &self,
+            _: RuntimeLaunch,
+            _: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+            Err("no Turn runs here".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_git_draft_offers_no_worktree_where_the_platform_has_none_and_refuses_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let workspace = directory.path().join("project");
+        std::fs::create_dir(&workspace).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&workspace)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let workspace = path_spelling::canonical(&workspace).unwrap();
+        let engine = Engine::open(
+            workspace.clone(),
+            Arc::new(DraftPeer),
+            directory.path().join("store"),
+        );
+        let draft = engine.subscribe().snapshot.draft.unwrap();
+        assert!(draft.checkout.is_some(), "a Git folder has a checkout");
+        assert_eq!(
+            draft.worktrees_unavailable.as_deref(),
+            Some("Worktrees are not available on Windows yet.")
+        );
+        for choice in [
+            WorkspaceChoice::NewWorktree {
+                base: "main".into(),
+            },
+            WorkspaceChoice::ExistingWorktree {
+                path: workspace.to_string_lossy().into_owned(),
+            },
+        ] {
+            let receipt = engine.dispatch(Command::ChooseDraftWorkspace {
+                command_id: id(),
+                choice,
+                expected_draft_revision: draft.work_mode_revision.clone(),
+            });
+            assert!(!receipt.accepted, "{receipt:?}");
+            assert_eq!(receipt.error, draft.worktrees_unavailable);
+        }
+        assert_eq!(
+            engine.subscribe().snapshot.draft.unwrap().workspace_choice,
+            None
+        );
+        engine.shutdown().await;
+    }
 }
