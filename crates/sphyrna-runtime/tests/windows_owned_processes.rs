@@ -33,8 +33,9 @@ use windows_sys::Win32::{
         },
         Threading::{
             CREATE_NO_WINDOW, GetExitCodeProcess, GetProcessTimes, OpenProcess, OpenThread,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, ResumeThread, SuspendThread,
-            THREAD_SUSPEND_RESUME, WaitForSingleObject,
+            PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            QueryFullProcessImageNameW, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME,
+            WaitForSingleObject,
         },
     },
 };
@@ -1100,4 +1101,95 @@ async fn a_member_that_cannot_be_opened_is_skipped_and_still_ended() {
     assert_eq!(grandchild.exit_code(), TERMINATED);
     assert!(records.is_empty());
     drop(input);
+}
+
+/// The path of the program the running process `watched` was started from.
+fn image(watched: &Watched) -> PathBuf {
+    let mut name = vec![0u16; 32_768];
+    let mut size = name.len() as u32;
+    // SAFETY: `handle` is live with limited query access; `name` holds
+    // `size` units.
+    let read = unsafe {
+        QueryFullProcessImageNameW(
+            watched.handle.as_raw_handle(),
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    assert_ne!(read, 0, "the image name");
+    PathBuf::from(String::from_utf16(&name[..size as usize]).unwrap())
+}
+
+/// A provider installed by npm as a Node script is started as `node.exe` on
+/// the script, as npm's shim starts it, never through the shim. The fixture,
+/// copied in as the `node.exe` beside the shim's folder, stands in for Node:
+/// it gets the script first and the provider's arguments after it in order,
+/// it is the job's root, and what it starts is owned and ends with the job.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_node_script_runs_as_node_on_the_script_and_is_owned() {
+    let root = tempfile::tempdir().unwrap();
+    let prefix = root.path().join("npm prefix");
+    let script = prefix.join("node_modules\\@scope\\provider\\bin\\provider.js");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "#!/usr/bin/env node\n").unwrap();
+    let node = prefix.join("node.exe");
+    std::fs::copy(fixture(), &node).unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+
+    let given = ["two words", "quote\"inside", "", "trailing\\"];
+    let arguments: Vec<&str> = std::iter::once("argv").chain(given).collect();
+    let (mut job, _, mut output) = Job::spawn_probe(
+        &script,
+        workspace.path(),
+        &arguments,
+        None,
+        None,
+        ProcessPolicy::default(),
+    )
+    .await
+    .unwrap();
+    let mut bytes = Vec::new();
+    timeout(LIMIT, output.read_to_end(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(job.version_status().unwrap().success);
+    job.cleanup_async().await.unwrap();
+    let received: Vec<String> = serde_json::from_slice(&bytes).unwrap();
+    let expected: Vec<&str> = [script.to_str().unwrap()]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .collect();
+    assert_eq!(received, expected);
+
+    let records = Arc::new(Records::default());
+    let (mut job, input, output) = Job::spawn(
+        &script,
+        workspace.path(),
+        &["tree"],
+        Some(records.clone()),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut lines = BufReader::new(output).lines();
+    let pid: u32 = line(&mut lines)
+        .await
+        .and_then(|line| line.strip_prefix("grandchild ")?.parse().ok())
+        .expect("the grandchild's pid");
+    let started = Watched::open(job.root.pid, Some(job.root.unique_id)).expect("the root runs");
+    assert_eq!(
+        image(&started).canonicalize().unwrap(),
+        node.canonicalize().unwrap(),
+        "Node is the job's root"
+    );
+    let grandchild = Watched::open(pid, None).expect("the grandchild runs");
+    assert!(job.members().unwrap().iter().any(|m| m.pid == pid));
+    drop(input);
+    assert!(started.exited_within(LIMIT));
+    assert!(!grandchild.exited_within(Duration::ZERO));
+    job.cleanup_async().await.unwrap();
+    assert!(grandchild.exited_within(Duration::ZERO), "owned by the job");
+    assert!(records.is_empty());
 }

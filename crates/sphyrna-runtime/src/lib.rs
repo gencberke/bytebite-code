@@ -4,6 +4,8 @@ pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 mod connection_owner;
 mod executable_search;
 mod jsonl_transport;
+#[cfg(windows)]
+mod node_script;
 mod probe;
 mod process_policy;
 pub mod process_usage;

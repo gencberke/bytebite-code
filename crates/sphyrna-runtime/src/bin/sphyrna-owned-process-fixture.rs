@@ -10,13 +10,17 @@ use std::{
 };
 
 fn main() {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let argument = |index: usize| arguments.get(index).map_or("", String::as_str);
+    let received: Vec<String> = std::env::args().skip(1).collect();
+    let first = received.first().map_or("", String::as_str);
     // Copied in as `node.exe` and given npm's entry script first, it answers
     // as npm does to what the installation detection asks.
-    if argument(0).ends_with("npm-cli.js") {
-        return npm(&arguments[1..]);
+    if first.ends_with("npm-cli.js") {
+        return npm(&received[1..]);
     }
+    // Copied in as `node.exe` and given any other script first, as Node is,
+    // it runs the mode that follows the script.
+    let arguments = &received[usize::from(first.ends_with(".js"))..];
+    let argument = |index: usize| arguments.get(index).map_or("", String::as_str);
     match argument(0) {
         // Write the marker (when given) as the first thing it does, then
         // answer each input line until the input ends.
@@ -45,6 +49,8 @@ fn main() {
         "cwd" => write(&std::env::current_dir().unwrap().to_string_lossy()),
         // The arguments after the mode, as received.
         "args" => write(&serde_json::to_string(&arguments[1..]).unwrap()),
+        // Every argument it received, a script before the mode included.
+        "argv" => write(&serde_json::to_string(&received).unwrap()),
         // Every variable whose name matches the argument without case.
         "env" => {
             let wanted = argument(1).to_uppercase();

@@ -734,7 +734,7 @@ fn npm_bin_folder(prefix: &Path) -> PathBuf {
 /// - npm is a `.cmd` shim that runs `node.exe` on
 ///   `node_modules\npm\bin\npm-cli.js` beside it, so it is started as that
 ///   `node.exe` with that script. `node.exe` is the one beside the shim, else
-///   the first in PATH, as the shim itself chooses.
+///   the first in PATH, as the shim itself chooses (`node_script`).
 /// - Any other shim (pnpm or yarn through corepack or npm, a file named
 ///   `npm.cmd` that does not run npm's script) is not started: its
 ///   installation reports a manual update.
@@ -805,14 +805,7 @@ mod windows_npm {
         if !names_script || !script.is_file() {
             return None;
         }
-        let node = Some(folder.join("node.exe"))
-            .into_iter()
-            .chain(
-                bins.iter()
-                    .filter(|path| path.is_absolute())
-                    .map(|bin| bin.join("node.exe")),
-            )
-            .find(|candidate| candidate.is_file())?;
+        let node = crate::node_script::node_for_shim(Some(folder), bins)?;
         Some(Tool {
             executable: node,
             leading: vec![script.to_str()?.to_owned()],

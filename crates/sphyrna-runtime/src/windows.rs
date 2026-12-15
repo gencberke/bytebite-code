@@ -35,6 +35,10 @@
 //!   terminated at once even when it has an exit grace.
 //! - Transport: the provider's stdin, stdout and stderr are pipes whose far
 //!   end only it holds; it inherits exactly those three handles.
+//! - Only a native executable is started, never `cmd.exe` or a batch file. A
+//!   provider installed as a Node script is started as `node.exe` on that
+//!   script, as npm's shim would start it: Node is the root, and what the
+//!   script starts is its descendant on the same three handles.
 //! - A live process locks its working folder: the workspace cannot be renamed
 //!   or deleted while a runtime works in it.
 //! - Paths reach the provider in their plain spelling (`C:\…`), never in the
@@ -428,13 +432,19 @@ impl Job {
         policy: ProcessPolicy,
     ) -> Result<(Self, Input, Output), String> {
         check_launch_values(home_environment, values)?;
-        check_executable(executable)?;
-        let command_line = command_line(executable, arguments)?;
+        let path_environment = provider_path().await;
+        let (program, script) = program(executable, path_environment.as_deref())?;
+        check_executable(&program)?;
+        let arguments: Vec<&str> = script
+            .iter()
+            .map(String::as_str)
+            .chain(arguments.iter().copied())
+            .collect();
+        let command_line = command_line(&program, &arguments)?;
         let directory = wide_path(
             &path_spelling::plain(workspace.to_path_buf()),
             "working folder",
         )?;
-        let path_environment = provider_path().await;
         let environment = environment_block(
             policy.withheld_environment,
             path_environment,
@@ -473,14 +483,14 @@ impl Job {
         let name = job_name();
         let job_handle = create_job(&name)?;
         let launch = create_suspended(
-            executable,
+            &program,
             command_line,
             &environment,
             &directory,
             &job_handle,
             [&child_input, &child_output, &child_error],
         )
-        .map_err(|e| format!("Could not start {}: {e}", executable.display()))?;
+        .map_err(|e| format!("Could not start {}: {e}", program.display()))?;
         // The provider has its own copies; ours would keep its input open
         // and its output from ending.
         drop((child_input, child_output, child_error));
@@ -756,14 +766,39 @@ fn check_launch_values(
     Ok(())
 }
 
-/// Only a native executable named by its full path is started. `CreateProcessW`
-/// runs a batch file through `cmd.exe`, which reparses its arguments, so
-/// anything but `.exe` is refused rather than run. The check is an allow-list
-/// on the name as Win32 will read it: a NUL would cut the name short, and
-/// Win32 drops a final dot or space, so `tool.cmd.` would run `tool.cmd`.
-/// A bare name would be looked up in the app's own folder and the current
-/// folder first.
-fn check_executable(executable: &Path) -> Result<(), String> {
+/// What is started for `executable`: the executable itself, or, for a Node
+/// script, `node.exe` with the script's plain path as its first argument, as
+/// npm's shim starts it (`node_script`). `node.exe` is looked up in `path`,
+/// the PATH the provider gets. Node is then the job's root and the provider
+/// its child, owned like any descendant, on the same standard handles.
+fn program(executable: &Path, path: Option<&OsStr>) -> Result<(PathBuf, Option<String>), String> {
+    if !crate::node_script::is_script(executable) {
+        return Ok((executable.to_path_buf(), None));
+    }
+    check_name(executable)?;
+    let script = path_spelling::plain(executable.to_path_buf());
+    let path: Vec<PathBuf> = path
+        .map(|path| std::env::split_paths(path).collect())
+        .unwrap_or_default();
+    let node = crate::node_script::node_for_script(&script, &path).ok_or_else(|| {
+        format!(
+            "{} is a Node script and Node.js was not found beside its npm shim or in PATH. \
+             Install Node.js and retry.",
+            script.display()
+        )
+    })?;
+    let script = script
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "The provider script path is not valid text".to_string())?;
+    Ok((node, Some(script)))
+}
+
+/// A file the provider start names must be a full path, as Win32 reads it: a
+/// NUL would cut the name short, Win32 drops a final dot or space, so
+/// `tool.cmd.` would run `tool.cmd`, and a bare name would be looked up in
+/// the app's own folder and the current folder first.
+fn check_name(executable: &Path) -> Result<(), String> {
     let name = executable.as_os_str().encode_wide().collect::<Vec<u16>>();
     if name.contains(&0) {
         return Err("The provider executable path contains a NUL character".into());
@@ -783,6 +818,15 @@ fn check_executable(executable: &Path) -> Result<(), String> {
             executable.display()
         ));
     }
+    Ok(())
+}
+
+/// Only a native executable named by its full path is started. `CreateProcessW`
+/// runs a batch file through `cmd.exe`, which reparses its arguments, so
+/// anything but `.exe` is refused rather than run. The check is an allow-list
+/// on the name as Win32 will read it (`check_name`).
+fn check_executable(executable: &Path) -> Result<(), String> {
+    check_name(executable)?;
     let extension = executable.extension().and_then(OsStr::to_str);
     if extension.is_some_and(|extension| extension.eq_ignore_ascii_case("exe")) {
         return Ok(());

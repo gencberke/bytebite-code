@@ -112,3 +112,152 @@ async fn an_npm_install_is_recognized_read_and_updated_through_node_and_npms_scr
         ]
     );
 }
+
+/// The file name of the program the process `pid` runs, if it can be read.
+fn image_name(pid: u32) -> Option<String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    // SAFETY: plain call; a null result is checked.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: a non-null result is a new handle that nothing else owns.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut name = vec![0u16; 32_768];
+    let mut size = name.len() as u32;
+    // SAFETY: `process` is live with limited query access; `name` holds `size` units.
+    let read = unsafe {
+        QueryFullProcessImageNameW(
+            process.as_raw_handle(),
+            PROCESS_NAME_WIN32,
+            name.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    (read != 0).then(|| {
+        let path = PathBuf::from(String::from_utf16_lossy(&name[..size as usize]));
+        path.file_name().unwrap().to_string_lossy().into_owned()
+    })
+}
+
+/// By hand, on a machine with Codex installed by npm, and spending no model
+/// quota: the executable search finds it, its version is read through an
+/// owned probe, npm is recognized as its installer, and `codex app-server`
+/// answers `initialize` over its pipes and ends when its input closes. Its
+/// home is a fresh folder, so nothing of the user's Codex is read or written.
+/// Run: `cargo test -p sphyrna-runtime --test windows_provider_installation
+/// -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "by hand: runs the Codex installed on this machine"]
+async fn the_installed_codex_from_npm_starts_through_node() {
+    use sphyrna_runtime::{ExecutableSearch, Job, ProviderExecutable};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let codex = ProviderExecutable {
+        binary: "codex",
+        product: "Codex",
+        home_folders: &[".local/bin", ".cargo/bin", "bin"],
+        names_searched_folders: false,
+    };
+    let executable = ExecutableSearch::environment()
+        .resolve(&codex)
+        .await
+        .unwrap();
+    println!("executable: {}", executable.display());
+    let folder = tempfile::tempdir().unwrap();
+    let home = sphyrna_contracts::path_spelling::canonical(folder.path()).unwrap();
+    let home_environment = Some(("CODEX_HOME", home.as_path()));
+    let (success, version) = sphyrna_runtime::probe(
+        &executable,
+        &home,
+        &["--version"],
+        None,
+        home_environment,
+        |_| "the version probe failed".into(),
+        |output| Ok((output.success, output.bytes)),
+    )
+    .await
+    .unwrap();
+    println!(
+        "version probe: success {success}, {:?}",
+        String::from_utf8_lossy(&version).trim()
+    );
+    assert!(success);
+    let registry: Arc<dyn RuntimeRegistry> = Arc::new(Registry);
+    let installation = timeout(LIMIT, resolve(Cli::Codex, &executable, registry.clone()))
+        .await
+        .unwrap()
+        .expect("npm owns the install");
+    println!(
+        "update command: {} (can update: {})",
+        installation.command(),
+        installation.can_update()
+    );
+    println!(
+        "latest: {:?}",
+        timeout(LIMIT, installation.latest(true, registry))
+            .await
+            .unwrap()
+    );
+
+    let (mut job, mut input, output) = Job::spawn(
+        &executable,
+        &home,
+        &["app-server", "--stdio"],
+        None,
+        home_environment,
+    )
+    .await
+    .unwrap();
+    let mut lines = BufReader::new(output).lines();
+    input
+        .write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"bytebite-code-hand-check\",\"title\":\"ByteBite Code\",\"version\":\"0\"},\"capabilities\":{\"experimentalApi\":false}}}\n")
+        .await
+        .unwrap();
+    let answer = timeout(LIMIT, lines.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("an answer to initialize");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let keys: Vec<&String> = answer["result"]
+        .as_object()
+        .map(|result| result.keys().collect())
+        .unwrap_or_default();
+    println!(
+        "initialize: id {}, result fields {keys:?}, error {}",
+        answer["id"], answer["error"]
+    );
+    assert_eq!(answer["id"], 1);
+    assert!(answer["result"].is_object());
+    let members: Vec<String> = job
+        .members()
+        .unwrap()
+        .iter()
+        .map(|member| {
+            let name = image_name(member.pid).unwrap_or_else(|| "?".into());
+            if member.pid == job.root.pid {
+                format!("{name} (root)")
+            } else {
+                name
+            }
+        })
+        .collect();
+    println!("job members: {members:?}");
+    input.shutdown().await.unwrap();
+    let mut rest = Vec::new();
+    timeout(LIMIT, lines.into_inner().read_to_end(&mut rest))
+        .await
+        .expect("the output ends once the input closes")
+        .unwrap();
+    let status = job.version_status().unwrap();
+    println!(
+        "after closing input: root exited {}, exit success {}",
+        job.root_exited(),
+        status.success
+    );
+    job.cleanup_async().await.unwrap();
+}

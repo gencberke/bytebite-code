@@ -1,8 +1,11 @@
 //! Finding a provider's CLI (platform seam 4). On Windows a folder is
 //! searched for `<binary>.exe`, then `<binary>.cmd`, never for the
 //! extensionless shell script npm puts beside them; an npm `.cmd` shim is
-//! resolved to the executable it runs, since an owned process never goes
-//! through `cmd.exe`.
+//! resolved to what it runs, since an owned process never goes through
+//! `cmd.exe`: a native executable, or a Node script, which the owned process
+//! start runs with `node.exe` as the shim would (`node_script`). The script
+//! is then the provider's executable, as on macOS, where npm's link to it
+//! resolves to the same script.
 use sphyrna_contracts::path_spelling;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +55,8 @@ impl ExecutableSearch {
                 .map(|path| std::env::split_paths(&path).collect())
                 .unwrap_or_default(),
         };
+        // Where an npm shim looks for `node` after its own folder.
+        let path = paths.clone();
         if let Some(home) = &self.home {
             paths.extend(executable.home_folders.iter().map(|folder| {
                 folder
@@ -86,7 +91,7 @@ impl ExecutableSearch {
                     .join(", ");
                 format!("{missing} Searched: {searched}.")
             })?;
-        launchable(found, product)
+        launchable(found, product, &path)
     }
 }
 
@@ -156,18 +161,18 @@ fn candidates(folder: &Path, binary: &str) -> Vec<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn launchable(found: PathBuf, product: &str) -> Result<PathBuf, String> {
+fn launchable(found: PathBuf, product: &str, _path: &[PathBuf]) -> Result<PathBuf, String> {
     path_spelling::canonical(found)
         .map_err(|e| format!("{product} install path is unavailable: {e}"))
 }
 
 #[cfg(windows)]
-fn launchable(found: PathBuf, product: &str) -> Result<PathBuf, String> {
+fn launchable(found: PathBuf, product: &str, path: &[PathBuf]) -> Result<PathBuf, String> {
     let shim = found
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("cmd"));
     let executable = if shim {
-        shim_target(&found, product)?
+        shim_target(&found, product, path)?
     } else {
         found
     };
@@ -175,13 +180,15 @@ fn launchable(found: PathBuf, product: &str) -> Result<PathBuf, String> {
         .map_err(|e| format!("{product} install path is unavailable: {e}"))
 }
 
-/// The executable an npm `.cmd` shim runs. npm writes the target as a quoted
-/// path under `%dp0%`, the shim's own folder: a native executable for a
-/// package that ships one (Claude Code's `bin\claude.exe`), or a JavaScript
-/// file it runs through `node`, which cannot be started without that shim
-/// yet.
+/// What an npm `.cmd` shim runs. npm writes the target as a quoted path
+/// under `%dp0%`, the shim's own folder: a native executable for a package
+/// that ships one (Claude Code's `bin\claude.exe`), or, for a package whose
+/// command is a Node script (Codex's `bin\codex.js`), that script, which the
+/// shim runs with `%dp0%\node.exe` when it exists, else `node` from PATH.
+/// The script is returned only when that `node.exe` exists now, so a missing
+/// Node.js is reported here rather than when the provider starts.
 #[cfg(windows)]
-fn shim_target(shim: &Path, product: &str) -> Result<PathBuf, String> {
+fn shim_target(shim: &Path, product: &str, path: &[PathBuf]) -> Result<PathBuf, String> {
     use std::io::Read;
     const SHIM_LIMIT: u64 = 64 * 1024;
     let unusable = || {
@@ -212,11 +219,34 @@ fn shim_target(shim: &Path, product: &str) -> Result<PathBuf, String> {
                     .any(|wanted| extension.eq_ignore_ascii_case(wanted))
             })
     };
-    if targets
+    let missing = |target: &Path| {
+        format!(
+            "{product}'s shim {} runs {}, which is missing. Reinstall {product} and retry setup.",
+            shim.display(),
+            target.display()
+        )
+    };
+    let mut scripts = targets
         .iter()
-        .any(|target| has_extension(target, &["js", "cjs", "mjs"]))
-    {
-        return Err(unusable());
+        .filter(|target| crate::node_script::is_script(target));
+    if let Some(script) = scripts.next() {
+        // npm's shim for a Node script names the `node.exe` it prefers,
+        // `%dp0%\node.exe`, and that one script.
+        if scripts.any(|other| other != script) || !targets.contains(&folder.join("node.exe")) {
+            return Err(unusable());
+        }
+        if !script.is_file() {
+            return Err(missing(script));
+        }
+        // The `node.exe` the owned process start will choose for it.
+        if crate::node_script::node_for_script(script, path).is_none() {
+            return Err(format!(
+                "{product} is installed as a Node script ({}) and Node.js was not found \
+                 beside its shim or in PATH. Install Node.js and retry setup.",
+                script.display()
+            ));
+        }
+        return Ok(script.clone());
     }
     let executable = targets
         .into_iter()
@@ -228,11 +258,7 @@ fn shim_target(shim: &Path, product: &str) -> Result<PathBuf, String> {
         })
         .ok_or_else(unusable)?;
     if !executable.is_file() {
-        return Err(format!(
-            "{product}'s shim {} runs {}, which is missing. Reinstall {product} and retry setup.",
-            shim.display(),
-            executable.display()
-        ));
+        return Err(missing(&executable));
     }
     Ok(executable)
 }
@@ -322,8 +348,9 @@ mod tests {
 
         /// The shim npm writes for Claude Code, from a real install.
         const NATIVE_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
-        /// The shim npm writes for a package that is a Node script.
-        const SCRIPT_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@scope\\provider\\bin\\provider.js\" %*\r\n";
+        /// The shim npm writes for Codex, a Node script, from a real install
+        /// (Codex 0.177.4).
+        const SCRIPT_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n";
 
         fn search(folder: &Path) -> ExecutableSearch {
             ExecutableSearch::new(vec![folder.to_path_buf()], None, vec![])
@@ -364,10 +391,59 @@ mod tests {
             assert!(!verbatim(&found), "{}", found.display());
         }
 
+        /// A Node script's shim resolves to the script once both it and
+        /// `node.exe` exist; the owned process start runs it with that Node.
         #[tokio::test]
-        async fn a_shim_that_runs_a_script_is_refused_with_a_reason() {
+        async fn a_node_script_shim_resolves_to_its_script_when_node_is_found() {
             let root = tempfile::tempdir().unwrap();
-            std::fs::write(root.path().join("provider.cmd"), SCRIPT_SHIM).unwrap();
+            let prefix = root.path().join("npm");
+            let nodejs = root.path().join("nodejs");
+            std::fs::create_dir_all(&prefix).unwrap();
+            std::fs::create_dir_all(&nodejs).unwrap();
+            std::fs::write(prefix.join("provider.cmd"), SCRIPT_SHIM).unwrap();
+            let search =
+                || ExecutableSearch::new(vec![prefix.clone(), nodejs.clone()], None, vec![]);
+            let script = prefix.join("node_modules\\@openai\\codex\\bin\\codex.js");
+            let missing = search().resolve(&CLI).await.unwrap_err();
+            assert!(
+                missing.contains("which is missing") && missing.contains("codex.js"),
+                "{missing}"
+            );
+            std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+            std::fs::write(&script, b"#!/usr/bin/env node\n").unwrap();
+            let no_node = search().resolve(&CLI).await.unwrap_err();
+            assert!(
+                no_node.starts_with("Provider is installed as a Node script (")
+                    && no_node.contains("Node.js was not found"),
+                "{no_node}"
+            );
+            // Node from PATH, as the shim runs `node` without one beside it.
+            std::fs::write(nodejs.join("node.exe"), b"").unwrap();
+            let found = search().resolve(&CLI).await.unwrap();
+            assert!(same_file(&found, &script), "{}", found.display());
+            assert!(!verbatim(&found), "{}", found.display());
+            // Node beside the shim, and none in PATH.
+            std::fs::remove_file(nodejs.join("node.exe")).unwrap();
+            std::fs::write(prefix.join("node.exe"), b"").unwrap();
+            let found = search().resolve(&CLI).await.unwrap();
+            assert!(same_file(&found, &script), "{}", found.display());
+        }
+
+        #[tokio::test]
+        async fn a_shim_that_runs_neither_is_refused_with_a_reason() {
+            let root = tempfile::tempdir().unwrap();
+            let script = root
+                .path()
+                .join("node_modules\\@openai\\codex\\bin\\codex.js");
+            std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+            std::fs::write(&script, b"").unwrap();
+            std::fs::write(root.path().join("node.exe"), b"").unwrap();
+            // A script run by something other than npm's own choice of Node.
+            std::fs::write(
+                root.path().join("provider.cmd"),
+                "@echo off\r\n\"%dp0%\\tools\\runner.exe\" \"%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+            )
+            .unwrap();
             let error = search(root.path()).resolve(&CLI).await.unwrap_err();
             assert!(error.contains("script shim"), "{error}");
             std::fs::write(
