@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -65,16 +66,28 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C1',
     'setup',
     async (app) => {
+      const check = () => app.browser.$('[data-slot="provider-setup"]').$('button=Check Codex')
       const error = async (pattern) => {
-        await until(async () => pattern.test(await app.browser.$('[role="alert"]').getText()), 'actionable setup error')
+        await until(
+          async () => (await check().isEnabled()) && pattern.test(await app.browser.$('[role="alert"]').getText()),
+          'actionable setup error'
+        )
         app.result.assertions.push(await app.browser.$('[role="alert"]').getText())
+      }
+      // The alert of the check before stays up while the next one runs. Reading it as the new
+      // result would open the next gate under a check that is still starting its provider.
+      const probes = join(app.control, 'version-probes.jsonl')
+      const recheck = async () => {
+        const before = (await exists(probes)) ? (await jsonLines(probes)).length : 0
+        await app.retryProviderSetup()
+        await until(async () => (await exists(probes)) && (await jsonLines(probes)).length > before, 'a new check')
       }
       await error(/not available/)
       await copyFile(app.scriptedExecutable, app.executable)
-      await app.retryProviderSetup()
+      await recheck()
       await error(/not signed in/)
       await app.gate('protocol-ready')
-      await app.retryProviderSetup()
+      await recheck()
       await error(/not signed in/)
       await app.gate('auth-ready')
       await app.retryProviderSetup()
@@ -148,7 +161,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     },
     (app) => {
       app.discoveryRoot = join(app.control, 'discovery')
-      app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', 'codex')
+      app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', executableName('codex'))
     }
   )
   await scenario('C1-stream', 'streamed', async (app) => {
@@ -398,7 +411,12 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.capture('child-awaiting-approval')
     await app.choose('Run once')
     await app.terminal('completed')
-    assert.match(await group.getText(), /1 failed/, 'a settled group names what needs a look')
+    // Found again: the settled group may be a new node, and WebView2 reads a stale one as empty.
+    assert.match(
+      await app.browser.$('[data-slot="child-work-group"]').getText(),
+      /1 failed/,
+      'a settled group names what needs a look'
+    )
     assert.doesNotMatch(await app.browser.$('body').getText(), /Codex activity/)
     const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer')
     assert.equal(answers.length, 1, "the child's approval was answered once, on its own id")

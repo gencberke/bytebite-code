@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -191,14 +191,14 @@ async function finishTransport(app) {
 
 async function exactCopy(app, button, expected) {
   const options = { maxBuffer: 32 * 1024 * 1024 }
-  const previous = execFileSync('/usr/bin/pbpaste', options)
+  const previous = readClipboard(options)
   try {
     await button.scrollIntoView({ block: 'center' })
     await button.click()
     await until(async () => (await button.getAttribute('aria-label')) === 'Copied', 'copy confirmation')
-    assert.equal(execFileSync('/usr/bin/pbpaste', { ...options, encoding: 'utf8' }), expected)
+    assert.equal(readClipboardText(options), expected)
   } finally {
-    execFileSync('/usr/bin/pbcopy', { ...options, input: previous })
+    writeClipboard(previous, options)
   }
 }
 

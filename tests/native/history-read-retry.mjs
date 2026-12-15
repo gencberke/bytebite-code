@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -262,15 +262,15 @@ export async function historyReadRetry(app) {
   )
   assert.equal(actual, first, 'all recovered message bytes render')
   assert.ok(await body.isExisting())
-  const previous = execFileSync('/usr/bin/pbpaste')
+  const previous = readClipboard()
   try {
     const copy = app.browser.$('[data-slot="user-message"] button[aria-label="Copy message"]')
     await copy.scrollIntoView({ block: 'center' })
     await copy.click()
     await until(async () => (await copy.getAttribute('aria-label')) === 'Copied', 'recovered Copy confirmation')
-    assert.equal(execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }), first, 'whole recovered message copies')
+    assert.equal(readClipboardText(), first, 'whole recovered message copies')
   } finally {
-    execFileSync('/usr/bin/pbcopy', { input: previous })
+    writeClipboard(previous)
   }
   app.result.recoveredBody = {
     bytes: Buffer.byteLength(first),

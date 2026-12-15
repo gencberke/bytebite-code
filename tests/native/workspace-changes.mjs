@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 import { execFileSync } from 'node:child_process'
 import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -83,14 +84,14 @@ async function expand(app, path, layer) {
   return file
 }
 async function copiedDiff(app, path, layer) {
-  const previous = execFileSync('/usr/bin/pbpaste')
+  const previous = readClipboard()
   try {
     const button = section(app, path, layer).$('button[aria-label="Copy diff"]')
     await button.click()
     await until(async () => (await button.getAttribute('aria-label')) === 'Copied', 'workspace diff copied')
-    return execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' })
+    return readClipboardText()
   } finally {
-    execFileSync('/usr/bin/pbcopy', { input: previous })
+    writeClipboard(previous)
   }
 }
 async function copy(app, path, layer, expected) {

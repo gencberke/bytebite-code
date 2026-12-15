@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
@@ -28,20 +28,17 @@ export async function fileDiffRows(app, index) {
 
 /** Actual OS clipboard check; restore prior plain text without logging or saving it. */
 export async function copyFileDiff(app, index, expected) {
-  const previous = execFileSync('/usr/bin/pbpaste')
+  const previous = readClipboard()
   try {
     const card = (await app.browser.$$('[data-slot="file-change-card"]'))[index]
     const button = card.$('button[aria-label="Copy diff"]')
     await button.click()
     await until(async () => (await button.getAttribute('aria-label')) === 'Copied', 'Copy diff confirmation', 2500)
-    assert.ok(
-      execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }) === expected,
-      'OS clipboard exactly matches the expected diff'
-    )
+    assert.ok(readClipboardText() === expected, 'OS clipboard exactly matches the expected diff')
     app.result.copiedDiffs ??= []
     app.result.copiedDiffs.push({ index, expected })
   } finally {
-    execFileSync('/usr/bin/pbcopy', { input: previous })
+    writeClipboard(previous)
   }
 }
 

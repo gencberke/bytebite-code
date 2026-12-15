@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { readClipboard, readClipboardText, writeClipboard } from './os-clipboard.mjs'
 import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -40,18 +40,18 @@ async function exactBody(app, selector, expected, label, paragraphs = false) {
 
 /** Real OS clipboard; preserve prior plain text privately and never log its contents. */
 async function exactCopy(app, button, expected, label) {
-  const previous = execFileSync('/usr/bin/pbpaste', clipboardOptions)
+  const previous = readClipboard(clipboardOptions)
   try {
     assert.ok(await button.isExisting(), `${label} copy control exists`)
     await button.scrollIntoView({ block: 'center' })
     await button.click()
     await until(async () => (await button.getAttribute('aria-label')) === 'Copied', `${label} copy confirmation`)
-    const copied = execFileSync('/usr/bin/pbpaste', { ...clipboardOptions, encoding: 'utf8' })
+    const copied = readClipboardText(clipboardOptions)
     assert.ok(copied === expected, `${label} OS clipboard matches every source byte`)
     app.result.clipboard ??= []
     app.result.clipboard.push({ label, bytes: Buffer.byteLength(expected), sha256: digest(expected) })
   } finally {
-    execFileSync('/usr/bin/pbcopy', { ...clipboardOptions, input: previous })
+    writeClipboard(previous, clipboardOptions)
   }
 }
 
