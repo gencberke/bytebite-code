@@ -480,6 +480,11 @@ shared code is unverified there, and the branch must pass
 | W2 | Sign-in without a POSIX shell | Written: on Windows the sign-in command's two output streams share one pipe, so no shell joins them. Four tests with real processes (both streams in order, the failure line, cancel and the limit ending the whole job). No real sign-in ran. |
 | W2 | Install and update detection (seam 5) | Written for npm: the global layout is recognized by the provider's own shim beside `node_modules`, and npm is started as `node.exe` on its entry script, never through its `.cmd` shim. On the Windows machine the installed Claude Code resolved as npm's with its installed and latest versions; no update was run. pnpm, bun and volta installs get a truthful manual command; the providers' native Windows installers and yarn are not recognized, which shows no update notice. |
 | W3 | The Claude adapter against the scripted provider | Done: a test stages a scripted provider through one description, a shell script on Unix and the peer itself with a sidecar on Windows, and the adapter's suites run on Windows: 106 tests of Turns, approvals, questions, steering, limit recovery, the agent endpoint and inherited environment pass. Five tests stay Unix-only because their script does what no Windows provider does (a re-pointed symlink, job control, a trapped SIGTERM). No product defect appeared. The generated Unix scripts were compared with the old texts and run under Git's `sh`; not run on macOS. |
+| W3 | The built app with scripted providers (native acceptance) | Runs on Windows. Skeleton cases A2 and A5 pass. All 14 scripted Claude cases pass in the built app (Turns, approvals, questions, Skills, subagents, a background task's continuation, hosted tools). Scripted Codex: C1 to C5 and C9-subagents pass, 15 cases; C6 to C8 need the window, quit and notification behavior of W5 and the runner's window tool; C9-skill not run yet. Other suites not run yet. Every failure so far except path spelling was the runner's: a page address, executable names, a Python recorder, elements kept across a re-render, and a race the slower process start on Windows loses. |
+| W3 | Path spelling (seam 10) | Done in the engine: `path_spelling` in the contracts crate owns the canonical path in the spelling the app stores, shows and passes on, and how a reported path is shown beside the workspace (case-insensitive on Windows, joined with `/`). Verified in the built app that no `\\?\` path is shown. The UI still took a file's name by splitting on `/`; its own concept for Windows absolute paths is in work. Sessions saved on Windows before this hold verbatim paths and read as changed folders; only test stores exist. |
+| W3 | A missing provider executable | Fixed: where the start itself fails because the provider is not there, the check reports the provider as not available, as on macOS, instead of a failed start. |
+| W3 | Adapter suites on Windows | Claude: 106 tests and sign-in. Codex: 149 tests over 13 targets, none ignored for a Windows difference. Unix-only with reasons in the seam list: crashed-host recovery (the Job Object leaves nothing to recover), the two-step runtime record, symlink cases, `discovery_lifecycle`. OpenCode and Antigravity not started. |
+| W3 | Starting an npm-installed Codex | Not started. Codex 0.177.4 from npm is a script (`codex.js`) that `node` runs and that starts `codex.exe` from `@openai/codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin`; the executable search refuses script shims. OpenCode 1.19.6 from npm is a native executable behind its shim and is found. Both were installed on the Windows machine with the owner's word; `agy` was not, its source being unknown. |
 | W3 | A real Turn with Claude Code | Not run: the installed Claude Code is not signed in on the Windows machine. The existing live test (`live_claude_calls_capabilities_as_its_own_session_without_a_request`, Haiku 5.5 at medium, no window) compiles on Windows and is the first run to make once it is. |
 | W3 | Codex, OpenCode and Antigravity against their scripted providers | Not started; their suites still stage shell scripts. Codex's scripted provider does not apply a sidecar yet. |
 | W2 | One constructor for helper processes (seam 6) | Not started. On Windows only providers start helper processes today and their start hides the console; Git, editors and link opening arrive with W4 and W5. |
@@ -520,6 +525,19 @@ Open questions from the review of the owned process tree:
   while any process from that install runs. Whether the update gate ends
   every runtime of that install first was not checked.
 
+The native acceptance runner on Windows, found and not fixed:
+
+- A stale element reads as an empty value without an error (WebView2
+  reports a script that threw as a success), where macOS reports it and
+  the lookup is repeated. A case that keeps an element across a reload or
+  a re-render can therefore pass a check that something is absent without
+  looking. One such case was changed; the lasting fix is in the WebDriver
+  plugin, by treating the thrown script as an error.
+- Window state is measured and changed with `/usr/bin/swift`: hiding,
+  restoring and quitting from the menu or the Dock cannot run, which ends
+  the Codex run at C6 and blocks C7, C8 and the hidden-window cases.
+- The runner still says "native WebKit".
+
 Windows differences found by the tests and not fixed:
 
 - The agent endpoint answers a refused request and closes while a large
@@ -532,8 +550,13 @@ Windows differences found by the tests and not fixed:
 - Every Turn on Windows shows Turn Changes as "capture failed", because the
   engine drops the reason the checkpoint store gives for not opening. It
   should answer that the workspace is unsupported (W4).
-- Codex file links display workspace-relative paths with `\` on Windows
-  (`command_action.rs`); seam 10 wants `/`. Read from source, not run.
+- A helper the app starts with the standard library's process start
+  inherits every inheritable handle open at that moment, among them the
+  pipe ends of a provider being created. A long-lived helper then holds
+  that provider's output open after the provider ends. Seen in the
+  adapter tests, where it timed out 13 cases until the test's own sleeper
+  was started without inherited handles. The fix is seam 6, one helper
+  constructor that lists its handles; it should not wait for W5.
 
 Limits found while building:
 
@@ -546,16 +569,17 @@ Limits found while building:
 
 ## Next step
 
-In order: a real Turn with Claude Code through the existing live test,
-which needs the owner to sign the installed Claude Code in and also answers
-probe P2; the question of a browser the provider opens itself, which needs
-a look at what each CLI offers for not opening one; the other adapters'
-suites on Windows through the staged scripted provider (Codex first); the
-one Unix-only Claude test whose meaning carries over, a provider that keeps
-working after its input closes, to prove the exit grace on Windows. Codex is not installed on
-the Windows machine, so its half of P1 to P3 waits for an install.
-`pnpm dev`, a look at the window and every native case wait until the
-machine is free, because they open windows.
+In order: the remaining native suites that need no live model (history,
+foundation, continuation, projects, work modes, paged history), each case
+recorded; seam 6, the one helper-process constructor; starting a Codex
+installed from npm, which is a script `node` runs around a native
+executable; the OpenCode and Antigravity suites through the staged
+scripted provider; then W4. A real Turn with Claude Code through the
+existing live test needs the owner to sign the installed Claude Code in
+and also answers probe P2; Codex 0.177.4 and OpenCode 1.19.6 are installed
+on the Windows machine and unsigned. Open from W2: a browser the provider
+opens itself, and the one Unix-only Claude test whose meaning carries
+over, a provider that keeps working after its input closes.
 
 The owner: decisions 2 and 8 to 11 below (9 decides whether this branch may
 be pushed, 11 covers the two dependencies already added: `windows-sys` in the
