@@ -1,10 +1,10 @@
 //! GEN-223: Codex signs in through `codex login` in the instance's CODEX_HOME.
-// The fake `codex` is a `/bin/sh` script with mode bits; a Windows twin needs a native fake.
-#![cfg(unix)]
 use sphyrna_codex::CodexProvider;
 use sphyrna_provider::{Provider, sign_in::SignInRequest};
+use sphyrna_provider_test_support::staged_provider::{
+    LaunchField, Rule, StagedProvider, provider_path, scripted_peer,
+};
 use std::{
-    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -13,20 +13,29 @@ use tokio::{sync::oneshot, time::timeout};
 #[tokio::test]
 async fn sign_in_runs_codex_login_and_reports_the_address_printed_on_stderr() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = provider_path(directory.path());
     let home = root.join("codex home");
     std::fs::create_dir(&home).unwrap();
-    let executable = root.join("codex");
     // Like the real CLI: the address goes to stderr, and it exits once the browser returns.
-    std::fs::write(
-        &executable,
-        format!(
-            "#!/bin/sh\nprintf '%s\\t%s\\n' \"$*\" \"$CODEX_HOME\" > \"{}\"\necho 'Starting local login server on http://localhost:1455.' >&2\necho 'If your browser did not open, navigate to this URL to authenticate:' >&2\necho '' >&2\necho 'https://auth.example.test/oauth/authorize?state=abc' >&2\necho 'Successfully logged in'\n",
-            root.join("launch").display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = StagedProvider::new(scripted_peer("sphyrna-scripted-codex"))
+        .rule(
+            Rule::launch(&[])
+                .record(
+                    root.join("launch"),
+                    '\t',
+                    [
+                        LaunchField::Arguments,
+                        LaunchField::Variable("CODEX_HOME".into()),
+                    ],
+                )
+                .stderr("Starting local login server on http://localhost:1455.")
+                .stderr("If your browser did not open, navigate to this URL to authenticate:")
+                .stderr("")
+                .stderr("https://auth.example.test/oauth/authorize?state=abc")
+                .stdout("Successfully logged in")
+                .exit(0),
+        )
+        .stage(&root, "codex");
     let provider = CodexProvider::new(executable).with_home(home.clone());
     let urls = Arc::new(Mutex::new(Vec::new()));
     let seen = urls.clone();

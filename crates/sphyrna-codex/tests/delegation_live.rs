@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! Live evidence for delegated tasks on the installed providers (GEN-69,
 //! D-79): what the flow costs the parent against Codex's own subagent, that
 //! a pushed result enters a working Turn without ending or restarting it,

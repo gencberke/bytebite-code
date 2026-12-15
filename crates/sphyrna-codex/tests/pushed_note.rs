@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! Text the app pushes into a working Codex Turn (a delegated task's result,
 //! D-79) goes in as Codex's own subagent notice, not as a steer: a steer
 //! interrupts the response being written.
@@ -10,33 +9,18 @@ use sphyrna_provider::{
     TurnRequest,
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
+use sphyrna_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use std::{path::Path, time::Duration};
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
 fn setup(control_files: &[&str]) -> (TempDir, CodexProvider) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new().unwrap();
-    let exe = dir.path().join("codex");
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let binary = [
-        parent.join("sphyrna-scripted-codex"),
-        parent.join("../sphyrna-scripted-codex"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .expect("scripted Codex binary")
-    .canonicalize()
-    .unwrap();
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    let script = format!(
-        "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='ordinary'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",
-        quote(dir.path()),
-        quote(&binary)
-    );
-    std::fs::write(&exe, script).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let binary = scripted_peer("sphyrna-scripted-codex");
+    let exe = StagedProvider::new(binary)
+        .variable("SPHYRNA_CODEX_SCENARIO", "ordinary")
+        .variable("SPHYRNA_CODEX_CONTROL_DIR", dir.path())
+        .stage(dir.path(), "codex");
     for file in control_files {
         std::fs::write(dir.path().join(file), "").unwrap();
     }

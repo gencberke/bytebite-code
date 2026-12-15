@@ -11,7 +11,7 @@ use sphyrna_provider::{
 };
 use sphyrna_provider_test_support::{
     liveness::process_exists,
-    staged_provider::{LaunchField, StagedProvider, provider_path, scripted_peer},
+    staged_provider::{LaunchField, Rule, StagedProvider, provider_path, scripted_peer},
 };
 use std::{
     path::{Path, PathBuf},
@@ -705,7 +705,11 @@ async fn newer_version_starts_without_confirmation() {
     let f = Fixture::new("text");
     f.staging
         .clone()
-        .answer(&["--version"], Some("2.1.999 (Claude Code)"))
+        .rule(
+            Rule::launch(&["--version"])
+                .stdout("2.1.999 (Claude Code)")
+                .exit(0),
+        )
         .stage(&f.root, "claude");
     let model_selection = ModelSelection {
         provider: "claude".into(),

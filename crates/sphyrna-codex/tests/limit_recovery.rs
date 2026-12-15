@@ -1,12 +1,11 @@
-#![cfg(target_os = "macos")]
 //! A Codex Turn stopped by the account's usage limit (GEN-72), through the
 //! real engine and Codex adapter with only the app-server scripted.
 
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, SessionControl, TurnStatus};
 use sphyrna_engine::Engine;
+use sphyrna_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -14,37 +13,16 @@ use std::{
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
-
 fn fixture(root: &Path, scenario: &str) -> (Engine, PathBuf) {
     let control = root.join("control");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&control).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let peer = [
-        parent.join("sphyrna-scripted-codex"),
-        parent.join("../sphyrna-scripted-codex"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
-    .expect("build scripted Codex first")
-    .canonicalize()
-    .unwrap();
-    let executable = control.join("codex");
-    std::fs::write(
-        &executable,
-        format!(
-            "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",
-            quote(&control),
-            quote(&peer)
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let peer = scripted_peer("sphyrna-scripted-codex");
+    let executable = StagedProvider::new(peer)
+        .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+        .variable("SPHYRNA_CODEX_CONTROL_DIR", &control)
+        .stage(&control, "codex");
     // Every Turn after the limited one completes without waiting.
     std::fs::write(control.join("continue"), "").unwrap();
     let engine = Engine::open(

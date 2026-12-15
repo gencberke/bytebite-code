@@ -11,7 +11,7 @@ use sphyrna_provider::{
     sign_in::SignInRequest,
 };
 use sphyrna_provider_test_support::staged_provider::{
-    LaunchField, StagedProvider, provider_path, scripted_peer,
+    LaunchField, Rule, StagedProvider, provider_path, scripted_peer,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{
@@ -39,7 +39,7 @@ fn recording_claude(root: &Path) -> std::path::PathBuf {
                 LaunchField::Variable("CLAUDE_CONFIG_DIR".into()),
             ],
         )
-        .answer(&["auth", "login"], None)
+        .rule(Rule::launch(&["auth", "login"]).exit(0))
         .stage(root, "claude")
 }
 

@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! The agent endpoint through a real Codex adapter (GEN-300): the scripted
 //! Codex receives the server entry on its thread's configuration and calls
 //! the app's real endpoint from its own process with the header it was given.
@@ -9,7 +8,11 @@ use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use sphyrna_contracts::{Command, InteractionMode, TurnStatus, WorkModes};
 use sphyrna_engine::{AcceptedCredential, Engine};
-use std::{net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, path::PathBuf, sync::Arc};
+use sphyrna_provider_test_support::{
+    liveness::kill_process,
+    staged_provider::{StagedProvider, scripted_peer},
+};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
@@ -46,29 +49,11 @@ impl Fixture {
         let workspace = root.path().join("workspace");
         std::fs::create_dir_all(&control).unwrap();
         std::fs::create_dir_all(&workspace).unwrap();
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = [
-            parent.join("sphyrna-scripted-codex"),
-            parent.join("../sphyrna-scripted-codex"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("build scripted Codex first")
-        .canonicalize()
-        .unwrap();
-        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        let executable = control.join("codex");
-        std::fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",
-                quote(&control),
-                quote(&peer)
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let peer = scripted_peer("sphyrna-scripted-codex");
+        let executable = StagedProvider::new(peer)
+            .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+            .variable("SPHYRNA_CODEX_CONTROL_DIR", &control)
+            .stage(&control, "codex");
         let engine = Engine::open(
             workspace,
             Arc::new(CodexProvider::new(executable)),
@@ -392,7 +377,7 @@ async fn a_cold_resume_gets_a_new_credential_and_a_reused_attachment_none() {
 
     // The process is lost; the next Turn resumes the thread in a new one.
     let pid = server_processes(&fixture)[0];
-    assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
+    assert!(kill_process(pid as u32));
     wait(|| fixture.owned_runtimes() == 0).await;
     fixture.follow(&session, "resumed");
     let status = fixture.settled(&session, 2).await;

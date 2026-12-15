@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ItemKind, ModelSelection, WorkModes};
 use sphyrna_provider::{
@@ -6,38 +5,28 @@ use sphyrna_provider::{
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_provider_test_support::execution::StartRequest;
+use sphyrna_provider_test_support::staged_provider::{
+    LaunchField, StagedProvider, provider_path, scripted_peer,
+};
 use std::{path::Path, time::Duration};
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
 fn setup(scenario: &str) -> (TempDir, CodexProvider) {
-    use std::os::unix::fs::PermissionsExt;
     let dir = TempDir::new().unwrap();
-    let exe = dir.path().join("codex");
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let binary = [
-        parent.join("sphyrna-scripted-codex"),
-        parent.join("../sphyrna-scripted-codex"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .expect("scripted Codex binary")
-    .canonicalize()
-    .unwrap();
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    let script = format!(
-        r#"#!/bin/sh
-export SPHYRNA_CODEX_SCENARIO='{scenario}'
-export SPHYRNA_CODEX_CONTROL_DIR={}
-printf '%s\t%s\n' "$1" "${{CODEX_HOME-}}" >> "$SPHYRNA_CODEX_CONTROL_DIR/launches"
-exec {} "$@"
-"#,
-        quote(dir.path()),
-        quote(&binary)
-    );
-    std::fs::write(&exe, script).unwrap();
-    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let binary = scripted_peer("sphyrna-scripted-codex");
+    let exe = StagedProvider::new(binary)
+        .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+        .variable("SPHYRNA_CODEX_CONTROL_DIR", dir.path())
+        .record(
+            dir.path().join("launches"),
+            '\t',
+            [
+                LaunchField::Argument(1),
+                LaunchField::Variable("CODEX_HOME".into()),
+            ],
+        )
+        .stage(dir.path(), "codex");
     (dir, CodexProvider::new(exe))
 }
 async fn run(
@@ -407,7 +396,7 @@ async fn resume_requires_matching_mode_or_a_fresh_settings_acknowledgement() {
 async fn configured_home_reaches_codex_checks_admission_and_turns() {
     let inherited = std::env::var("CODEX_HOME").unwrap_or_default();
     let (dir, default) = setup("modes-ok");
-    let workspace = dir.path().canonicalize().unwrap();
+    let workspace = provider_path(dir.path());
     default.inspect(workspace.clone(), None).await.unwrap();
 
     let launches = dir.path().join("launches");
@@ -418,7 +407,7 @@ async fn configured_home_reaches_codex_checks_admission_and_turns() {
 
     let exercise = |installed| async move {
         let (dir, fixed) = setup("modes-ok");
-        let workspace = dir.path().canonicalize().unwrap();
+        let workspace = provider_path(dir.path());
         let home = workspace.join("separate Codex account");
         std::fs::create_dir(&home).unwrap();
         let provider = if installed {
@@ -484,7 +473,7 @@ async fn configured_home_reaches_codex_checks_admission_and_turns() {
 #[tokio::test]
 async fn configured_home_rejects_removal_and_symlink_substitution() {
     let (dir, provider) = setup("modes-ok");
-    let workspace = dir.path().canonicalize().unwrap();
+    let workspace = provider_path(dir.path());
     let home = workspace.join("account");
     std::fs::create_dir(&home).unwrap();
     let provider = provider.with_home(home.clone());
@@ -506,12 +495,26 @@ async fn configured_home_rejects_removal_and_symlink_substitution() {
     );
     assert_eq!(std::fs::read_to_string(&launches).unwrap(), before);
 
+    // Creating a symlink needs a privilege on Windows that a test cannot
+    // count on, so the substitution is tried where links are ordinary.
+    #[cfg(unix)]
+    substitute_with_symlink(&workspace, &home, bound.as_ref(), &launches, &before).await;
+}
+
+#[cfg(unix)]
+async fn substitute_with_symlink(
+    workspace: &Path,
+    home: &Path,
+    bound: &dyn Provider,
+    launches: &Path,
+    before: &str,
+) {
     let replacement = workspace.join("different account");
     std::fs::create_dir(&replacement).unwrap();
     std::os::unix::fs::symlink(replacement, home).unwrap();
     let (result, _) = run(
-        bound.as_ref(),
-        &workspace,
+        bound,
+        workspace,
         "workspace-write",
         InteractionMode::Default,
         None,
@@ -522,7 +525,7 @@ async fn configured_home_rejects_removal_and_symlink_substitution() {
         error.contains("configured provider directory is missing or has changed"),
         "{error}"
     );
-    assert_eq!(std::fs::read_to_string(&launches).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(launches).unwrap(), before);
 }
 
 #[tokio::test]

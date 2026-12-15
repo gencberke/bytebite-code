@@ -1,3 +1,6 @@
+// Both tests swap the provider the search finds by re-pointing a symlink,
+// which Windows lets a test create only with a privilege it cannot count on;
+// the held catalog is a Python proxy, which Windows does not have.
 #![cfg(target_os = "macos")]
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::ModelSelection;

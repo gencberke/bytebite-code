@@ -1,4 +1,3 @@
-#![cfg(unix)]
 //! A measured send through the real Codex adapter and the scripted Codex peer
 //! records the version probe, the app-server start, the first output and the
 //! answer's durable acceptance apart from the provider's confirmation.
@@ -8,6 +7,7 @@ use serde_json::Value;
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, TurnStatus};
 use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
+use sphyrna_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use std::{
     path::Path,
     sync::Arc,
@@ -17,31 +17,11 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 fn scripted_codex(dir: &Path, scenario: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let executable = dir.join("codex");
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let binary = [
-        parent.join("sphyrna-scripted-codex"),
-        parent.join("../sphyrna-scripted-codex"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
-    .expect("scripted peer beside test build")
-    .canonicalize()
-    .unwrap();
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    std::fs::write(
-        &executable,
-        format!(
-            "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",
-            quote(dir),
-            quote(&binary)
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    executable
+    let binary = scripted_peer("sphyrna-scripted-codex");
+    StagedProvider::new(binary)
+        .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+        .variable("SPHYRNA_CODEX_CONTROL_DIR", dir)
+        .stage(dir, "codex")
 }
 
 async fn wait(engine: &Engine, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {

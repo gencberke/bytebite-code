@@ -1,63 +1,35 @@
-#![cfg(target_os = "macos")]
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::ModelSelection;
 use sphyrna_provider::{ProviderControl, protocol::ProviderEvent};
 use sphyrna_provider_test_support::execution::StartRequest;
-use sphyrna_provider_test_support::liveness::{process_alive as alive, process_state};
+use sphyrna_provider_test_support::liveness::{
+    Bystander, kill_process, process_alive as alive, process_birth, process_state,
+};
+use sphyrna_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use std::{
     path::{Path, PathBuf},
-    process::{Child, Command},
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
-struct Sentinel(Child);
-impl Drop for Sentinel {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
 struct Escaped {
     pid: u32,
     birth: String,
 }
 impl Drop for Escaped {
     fn drop(&mut self) {
-        let birth = String::from_utf8_lossy(
-            &Command::new("/bin/ps")
-                .args(["-p", &self.pid.to_string(), "-o", "lstart="])
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .into_owned();
-        if birth == self.birth {
-            unsafe {
-                libc::kill(self.pid as i32, libc::SIGKILL);
-            }
+        if process_birth(self.pid) == self.birth {
+            kill_process(self.pid);
         }
     }
 }
 fn peer(dir: &Path, scenario: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let path = dir.join("codex");
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let binary = [
-        parent.join("sphyrna-scripted-codex"),
-        parent.join("../sphyrna-scripted-codex"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
-    .expect("scripted peer beside test build")
-    .canonicalize()
-    .unwrap();
-    let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"));
-    std::fs::write(&path,format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(dir),quote(&binary))).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
+    let binary = scripted_peer("sphyrna-scripted-codex");
+    StagedProvider::new(binary)
+        .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+        .variable("SPHYRNA_CODEX_CONTROL_DIR", dir)
+        .stage(dir, "codex")
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -65,7 +37,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
     let mut results = vec![];
     for ending in ["terminal", "stop", "quit"] {
         let dir = TempDir::new().unwrap();
-        let sentinel = Sentinel(Command::new("/bin/sleep").arg("120").spawn().unwrap());
+        let sentinel = Bystander::start(&scripted_peer("sphyrna-scripted-codex"), 120);
         let mut provider = CodexProvider::new(peer(dir.path(), &format!("detached-{ending}")));
         provider.trace_dir = Some(dir.path().join("trace"));
         let (controls, rx) = mpsc::unbounded_channel();
@@ -118,14 +90,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
             );
             std::thread::sleep(Duration::from_millis(5));
         };
-        let birth = String::from_utf8_lossy(
-            &Command::new("/bin/ps")
-                .args(["-p", &pid.to_string(), "-o", "lstart="])
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .into_owned();
+        let birth = process_birth(pid);
         let escaped = Escaped { pid, birth };
         assert!(alive(pid));
         let started = Instant::now();
@@ -150,12 +115,12 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
         {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let entry = serde_json::json!({"ending":ending,"pid":pid,"providerResult":result,"cleanupMs":elapsed.as_millis(),"ownedAlive":alive(pid),"ownedState":process_state(pid),"delayedEffect":dir.path().join("after-cleanup.txt").exists(),"sentinelAlive":alive(sentinel.0.id())});
+        let entry = serde_json::json!({"ending":ending,"pid":pid,"providerResult":result,"cleanupMs":elapsed.as_millis(),"ownedAlive":alive(pid),"ownedState":process_state(pid),"delayedEffect":dir.path().join("after-cleanup.txt").exists(),"sentinelAlive":alive(sentinel.id())});
         println!("{entry}");
         let passed = result.is_ok()
             && !alive(pid)
             && !dir.path().join("after-cleanup.txt").exists()
-            && alive(sentinel.0.id());
+            && alive(sentinel.id());
         results.push((ending, passed));
         drop(escaped);
     }
@@ -166,6 +131,11 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
 }
 
 // A failed durable identity update must not let the launcher execute the peer.
+// macOS records a runtime twice, without its root before the spawn and with
+// it after, and this test reads that shape. Windows records each job once,
+// naming its still suspended root; its failed store is tested in
+// sphyrna-runtime's windows_owned_processes.
+#[cfg(target_os = "macos")]
 #[tokio::test(flavor = "current_thread")]
 async fn failed_runtime_identity_commit_blocks_provider_execution() {
     use sphyrna_provider::RuntimeRegistry;

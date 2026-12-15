@@ -1,26 +1,32 @@
 //! GEN-223: Claude Code signs in through `claude auth login` in the instance's own directory.
-// The fake `claude` is a `/bin/sh` script with mode bits; a Windows twin needs a native fake.
-#![cfg(unix)]
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_provider::{Provider, sign_in::SignInRequest};
-use std::{os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use sphyrna_provider_test_support::staged_provider::{
+    LaunchField, Rule, StagedProvider, provider_path, scripted_peer,
+};
+use std::{path::Path, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
 
 /// A `claude` that records its arguments and configuration directory, prints like the real
 /// sign-in and then either exits successfully or waits for the browser forever.
 fn fake_claude(root: &Path, finish: bool) -> std::path::PathBuf {
-    let path = root.join("claude");
-    let wait = if finish { "" } else { "sleep 600" };
-    std::fs::write(
-        &path,
-        format!(
-            "#!/bin/sh\nprintf '%s\\t%s\\n' \"$*\" \"$CLAUDE_CONFIG_DIR\" > \"{}\"\necho 'Opening browser to sign in…'\necho \"If the browser didn't open, visit: https://example.test/manual\" >&2\n{wait}\n",
-            root.join("launch").display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
+    let mut sign_in = Rule::launch(&[])
+        .record(
+            root.join("launch"),
+            '\t',
+            [
+                LaunchField::Arguments,
+                LaunchField::Variable("CLAUDE_CONFIG_DIR".into()),
+            ],
+        )
+        .stdout("Opening browser to sign in…")
+        .stderr("If the browser didn't open, visit: https://example.test/manual");
+    if !finish {
+        sign_in = sign_in.sleep(600);
+    }
+    StagedProvider::new(scripted_peer("sphyrna-scripted-claude"))
+        .rule(sign_in.exit(0))
+        .stage(root, "claude")
 }
 
 fn request(
@@ -43,7 +49,7 @@ fn request(
 #[tokio::test]
 async fn sign_in_runs_auth_login_with_the_email_in_the_instance_directory() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = provider_path(directory.path());
     let home = root.join("Work account");
     std::fs::create_dir(&home).unwrap();
     let provider = ClaudeProvider::new(fake_claude(&root, true)).with_home(home.clone());
@@ -64,7 +70,7 @@ async fn sign_in_runs_auth_login_with_the_email_in_the_instance_directory() {
 #[tokio::test]
 async fn a_cancelled_sign_in_stops_the_waiting_cli() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = provider_path(directory.path());
     let home = root.join("home");
     std::fs::create_dir(&home).unwrap();
     let provider = ClaudeProvider::new(fake_claude(&root, false)).with_home(home);

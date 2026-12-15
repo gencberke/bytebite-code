@@ -1,9 +1,9 @@
-#![cfg(unix)]
 use serde_json::{Value, json};
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, QuestionAnswer, RequestStatus, TurnStatus};
 use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
-use std::{path::Path, sync::Arc, time::Duration};
+use sphyrna_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
+use std::{sync::Arc, time::Duration};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
@@ -13,23 +13,12 @@ struct Harness {
 }
 impl Harness {
     fn new(scenario: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new().unwrap();
-        let executable = dir.path().join("codex");
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let binary = [
-            parent.join("sphyrna-scripted-codex"),
-            parent.join("../sphyrna-scripted-codex"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("scripted Codex binary")
-        .canonicalize()
-        .unwrap();
-        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        std::fs::write(&executable, format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n", quote(dir.path()), quote(&binary))).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let binary = scripted_peer("sphyrna-scripted-codex");
+        let executable = StagedProvider::new(binary)
+            .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+            .variable("SPHYRNA_CODEX_CONTROL_DIR", dir.path())
+            .stage(dir.path(), "codex");
         let mut provider = CodexProvider::new(executable);
         provider.trace_dir = Some(dir.path().join("trace"));
         let engine = Engine::open(

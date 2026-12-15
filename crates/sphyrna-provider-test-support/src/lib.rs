@@ -3,6 +3,7 @@ pub mod execution;
 
 pub mod liveness;
 mod process;
+mod staged_launch;
 pub mod staged_provider;
 pub use process::ProcessProvider;
 

@@ -1,32 +1,27 @@
-#![cfg(target_os = "macos")]
-
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, TurnStatus};
 use sphyrna_engine::{Engine, ErrorLog, ProviderRegistry};
 use sphyrna_provider::Provider;
-use sphyrna_provider_test_support::liveness::{process_alive, process_state};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
+use sphyrna_provider_test_support::{
+    liveness::{process_alive, process_state},
+    staged_provider::{StagedProvider, scripted_peer},
+};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 
 const EXCERPT: &str = "Error: permission denied while loading fixture 私";
 
 fn providers(root: &Path, name: &str, crash: bool) -> ProviderRegistry {
-    let binary = std::env::current_exe().unwrap();
-    let executable = root.join(name);
     let (scenario, variables) = match (name, crash) {
         ("codex", true) => ("failure", "SPHYRNA_CODEX"),
         ("codex", false) => ("ordinary", "SPHYRNA_CODEX"),
         ("claude", true) => ("missing-terminal", "SPHYRNA_CLAUDE"),
         _ => ("text", "SPHYRNA_CLAUDE"),
     };
-    let peer = binary
-        .parent()
-        .unwrap()
-        .join(format!("sphyrna-scripted-{name}"));
-    let peer = peer.canonicalize().unwrap();
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    fs::write(&executable, format!("#!/bin/sh\nexport {variables}_SCENARIO='{scenario}'\nexport {variables}_CONTROL_DIR={}\nexec {} \"$@\"\n", quote(root), quote(&peer))).unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = StagedProvider::new(scripted_peer(&format!("sphyrna-scripted-{name}")))
+        .variable(&format!("{variables}_SCENARIO"), scenario)
+        .variable(&format!("{variables}_CONTROL_DIR"), root)
+        .stage(root, name);
     let provider: Arc<dyn Provider> = if name == "codex" {
         Arc::new(CodexProvider::new(executable))
     } else {

@@ -1,36 +1,46 @@
-#![cfg(target_os = "macos")]
-
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, ProviderCheck, TurnStatus};
 use sphyrna_engine::{Engine, ProviderRegistry};
-use sphyrna_provider_test_support::liveness::{process_alive as alive, process_state};
+use sphyrna_provider_test_support::liveness::{
+    Bystander, kill_process, process_alive as alive, process_birth, process_state,
+};
+use sphyrna_provider_test_support::staged_provider::{
+    LaunchField, Rule, StagedProvider, scripted_peer, staged_executable,
+};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Child, Command as ProcessCommand},
     sync::Arc,
 };
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
 fn provider(root: &Path, name: &str, scenario: &str) -> Arc<CodexProvider> {
+    provider_after(root, name, scenario, None)
+}
+
+/// The scripted Codex, following `first` before anything else when given.
+fn provider_after(
+    root: &Path,
+    name: &str,
+    scenario: &str,
+    first: Option<Rule>,
+) -> Arc<CodexProvider> {
     let control = root.join(name);
     std::fs::create_dir_all(&control).unwrap();
-    let executable = control.join("codex");
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let peer = [
-        parent.join("sphyrna-scripted-codex"),
-        parent.join("../sphyrna-scripted-codex"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
-    .expect("build scripted Codex first")
-    .canonicalize()
-    .unwrap();
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    std::fs::write(&executable, format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nif [ \"${{1:-}}\" = '--version' ]; then /bin/pwd -P >> {}; fi\nexec {} \"$@\"\n", quote(&control), quote(&control.join("version-cwds.txt")), quote(&peer))).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let peer = scripted_peer("sphyrna-scripted-codex");
+    let mut staging = StagedProvider::new(peer)
+        .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+        .variable("SPHYRNA_CODEX_CONTROL_DIR", &control);
+    if let Some(first) = first {
+        staging = staging.rule(first);
+    }
+    let executable = staging
+        .rule(Rule::launch(&["--version"]).record(
+            control.join("version-cwds.txt"),
+            '\t',
+            [LaunchField::WorkingFolder],
+        ))
+        .stage(&control, "codex");
     Arc::new(CodexProvider::new(executable))
 }
 
@@ -118,58 +128,50 @@ fn assert_passive(control: &Path) {
 }
 
 fn hanging_version(root: &Path) -> Arc<CodexProvider> {
-    let executable = root.join("hanging-codex");
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    let script = format!(
-        "#!/bin/sh\nif [ \"${{1:-}}\" = '--version' ]; then\n  printf '%s' \"$$\" > {}\n  /usr/bin/python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(30)' {} &\n  wait\n  exit 0\nfi\nexit 17\n",
-        quote(&root.join("version-parent.pid")),
-        quote(&root.join("version-child.pid"))
-    );
-    std::fs::write(&executable, script).unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = StagedProvider::new(scripted_peer("sphyrna-scripted-codex"))
+        .rule(
+            Rule::launch(&["--version"])
+                .write_pid(root.join("version-parent.pid"))
+                .hold_detached_child(root.join("version-child.pid"), 30)
+                .exit(0),
+        )
+        .rule(Rule::launch(&[]).exit(17))
+        .stage(root, "hanging-codex");
     Arc::new(CodexProvider::new(executable))
 }
 
-fn birth(pid: u32) -> Vec<u8> {
-    ProcessCommand::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
-        .output()
-        .unwrap()
-        .stdout
+/// A provider that only prints `line` and exits with `code`.
+fn printing_provider(root: &Path, name: &str, line: &str, code: i32) -> Arc<CodexProvider> {
+    let executable = StagedProvider::new(scripted_peer("sphyrna-scripted-codex"))
+        .rule(Rule::launch(&[]).stdout(line).exit(code))
+        .stage(root, name);
+    Arc::new(CodexProvider::new(executable))
 }
+
 struct PidGuard {
     pid: u32,
-    birth: Vec<u8>,
+    birth: String,
 }
 impl PidGuard {
     fn new(pid: u32) -> Self {
         Self {
             pid,
-            birth: birth(pid),
+            birth: process_birth(pid),
         }
     }
 }
 impl Drop for PidGuard {
     fn drop(&mut self) {
-        if alive(self.pid) && birth(self.pid) == self.birth {
-            unsafe {
-                libc::kill(self.pid as i32, libc::SIGKILL);
-            }
+        if alive(self.pid) && process_birth(self.pid) == self.birth {
+            kill_process(self.pid);
         }
-    }
-}
-struct Sentinel(Child);
-impl Drop for Sentinel {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_reaps_a_version_probe_and_its_child_without_touching_unrelated_work() {
     let root = TempDir::new().unwrap();
-    let sentinel = Sentinel(ProcessCommand::new("/bin/sleep").arg("30").spawn().unwrap());
+    let sentinel = Bystander::start(&scripted_peer("sphyrna-scripted-codex"), 30);
     let engine = Engine::open(
         PathBuf::new(),
         hanging_version(root.path()),
@@ -187,20 +189,23 @@ async fn shutdown_reaps_a_version_probe_and_its_child_without_touching_unrelated
         .unwrap();
     let _guards = (PidGuard::new(parent_pid), PidGuard::new(child_pid));
     assert!(alive(child_pid));
-    let parent_group = ProcessCommand::new("/bin/ps")
-        .args(["-p", &parent_pid.to_string(), "-o", "pgid="])
-        .output()
-        .unwrap()
-        .stdout;
-    let child_group = ProcessCommand::new("/bin/ps")
-        .args(["-p", &child_pid.to_string(), "-o", "pgid="])
-        .output()
-        .unwrap()
-        .stdout;
-    assert_ne!(
-        parent_group, child_group,
-        "fixture child did not leave the parent process group"
-    );
+    // The fixture's own check that its child escaped: Windows has no process
+    // group a test can read, and its child leaves with CREATE_NEW_PROCESS_GROUP.
+    #[cfg(unix)]
+    {
+        let group = |pid: u32| {
+            std::process::Command::new("/bin/ps")
+                .args(["-p", &pid.to_string(), "-o", "pgid="])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        assert_ne!(
+            group(parent_pid),
+            group(child_pid),
+            "fixture child did not leave the parent process group"
+        );
+    }
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
     let owner: String = db
         .query_row("SELECT provider_instance FROM owned_runtimes", [], |row| {
@@ -222,7 +227,7 @@ async fn shutdown_reaps_a_version_probe_and_its_child_without_touching_unrelated
         "version probe parent survived shutdown: {:?}",
         process_state(parent_pid)
     );
-    assert!(alive(sentinel.0.id()), "unrelated process was terminated");
+    assert!(alive(sentinel.id()), "unrelated process was terminated");
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
     let owned: u32 = db
         .query_row("SELECT count(*) FROM owned_runtimes", [], |row| row.get(0))
@@ -234,21 +239,18 @@ async fn shutdown_reaps_a_version_probe_and_its_child_without_touching_unrelated
 async fn superseded_version_probe_remains_owned_until_shutdown_joins_cleanup() {
     let root = TempDir::new().unwrap();
     let control = root.path().join("primary");
-    let provider = provider(root.path(), "primary", "ordinary");
-    let executable = control.join("codex");
-    let original = std::fs::read_to_string(&executable).unwrap();
-    let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    let prefix = format!(
-        "#!/bin/sh\nif [ \"${{1:-}}\" = '--version' ] && [ ! -f {} ]; then\n  : > {}\n  /usr/bin/python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(30)' {} &\n  wait\n  exit 0\nfi\n",
-        quote(&control.join("first-started")),
-        quote(&control.join("first-started")),
-        quote(&control.join("first-child.pid"))
+    let provider = provider_after(
+        root.path(),
+        "primary",
+        "ordinary",
+        Some(
+            Rule::launch(&["--version"])
+                .unless_file(control.join("first-started"))
+                .touch(control.join("first-started"))
+                .hold_detached_child(control.join("first-child.pid"), 30)
+                .exit(0),
+        ),
     );
-    std::fs::write(
-        &executable,
-        format!("{prefix}{}", original.strip_prefix("#!/bin/sh\n").unwrap()),
-    )
-    .unwrap();
     let engine = Engine::open(PathBuf::new(), provider, root.path().join("store"));
     engine.start_provider_checks();
     wait(|| pid_written(&control.join("first-child.pid"))).await;
@@ -283,7 +285,7 @@ async fn superseded_version_probe_remains_owned_until_shutdown_joins_cleanup() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn version_timeout_reaps_the_detached_child_before_reporting_failure() {
     let root = TempDir::new().unwrap();
-    let sentinel = Sentinel(ProcessCommand::new("/bin/sleep").arg("30").spawn().unwrap());
+    let sentinel = Bystander::start(&scripted_peer("sphyrna-scripted-codex"), 30);
     let engine = Engine::open(
         PathBuf::new(),
         hanging_version(root.path()),
@@ -314,7 +316,7 @@ async fn version_timeout_reaps_the_detached_child_before_reporting_failure() {
         "version probe child survived timeout: {:?}",
         process_state(child_pid)
     );
-    assert!(alive(sentinel.0.id()), "unrelated process was terminated");
+    assert!(alive(sentinel.id()), "unrelated process was terminated");
     engine.shutdown().await;
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
     let owned: u32 = db
@@ -323,6 +325,10 @@ async fn version_timeout_reaps_the_detached_child_before_reporting_failure() {
     assert_eq!(owned, 0);
 }
 
+// On Windows nothing outlives the host: the Job Object ends the probe when the
+// crashed host's handle to it closes, so there is no surviving work for
+// recovery to find, which this test starts from.
+#[cfg(target_os = "macos")]
 #[test]
 fn crashed_host_recovers_the_owned_version_probe() {
     use std::os::unix::process::ExitStatusExt;
@@ -357,8 +363,8 @@ fn crashed_host_recovers_the_owned_version_probe() {
     }
     let root = TempDir::new().unwrap();
     std::fs::create_dir(root.path().join("workspace")).unwrap();
-    let sentinel = Sentinel(ProcessCommand::new("/bin/sleep").arg("30").spawn().unwrap());
-    let status = ProcessCommand::new(std::env::current_exe().unwrap())
+    let sentinel = Bystander::start(&scripted_peer("sphyrna-scripted-codex"), 30);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "crashed_host_recovers_the_owned_version_probe",
@@ -394,7 +400,7 @@ fn crashed_host_recovers_the_owned_version_probe() {
             "recovery left the version child alive: {:?}",
             process_state(child_pid)
         );
-        assert!(alive(sentinel.0.id()), "recovery terminated unrelated work");
+        assert!(alive(sentinel.id()), "recovery terminated unrelated work");
         let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
         let count: u32 = db
             .query_row("SELECT count(*) FROM owned_runtimes", [], |row| row.get(0))
@@ -408,16 +414,9 @@ fn crashed_host_recovers_the_owned_version_probe() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nonzero_version_exit_is_not_treated_as_success() {
     let root = TempDir::new().unwrap();
-    let executable = root.path().join("bad-codex");
-    std::fs::write(
-        &executable,
-        "#!/bin/sh\nprintf 'codex-cli 0.167.0\\n'\nexit 13\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     let engine = Engine::open(
         PathBuf::new(),
-        Arc::new(CodexProvider::new(executable)),
+        printing_provider(root.path(), "bad-codex", "codex-cli 0.167.0", 13),
         root.path().join("store"),
     );
     engine.start_provider_checks();
@@ -435,16 +434,9 @@ async fn nonzero_version_exit_is_not_treated_as_success() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn oversized_version_output_is_rejected_and_cleaned_up() {
     let root = TempDir::new().unwrap();
-    let executable = root.path().join("noisy-codex");
-    std::fs::write(
-        &executable,
-        "#!/bin/sh\nexec /usr/bin/python3 -c 'print(\"x\" * 70000)'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     let engine = Engine::open(
         PathBuf::new(),
-        Arc::new(CodexProvider::new(executable)),
+        printing_provider(root.path(), "noisy-codex", &"x".repeat(70000), 0),
         root.path().join("store"),
     );
     engine.start_provider_checks();
@@ -464,11 +456,20 @@ async fn oversized_version_output_is_rejected_and_cleaned_up() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    windows,
+    ignore = "product defect on Windows: a missing executable fails CreateProcess, which Codex reports as a start failure (\"Could not start owned Codex version check\") instead of \"Codex is not available\""
+)]
 async fn missing_version_executable_is_explained_and_cleaned_up() {
     let root = TempDir::new().unwrap();
     let engine = Engine::open(
         PathBuf::new(),
-        Arc::new(CodexProvider::new(root.path().join("missing-codex"))),
+        // Named as the platform names a program: on Windows only an `.exe`
+        // is one, and a path without it is refused for that before it is looked for.
+        Arc::new(CodexProvider::new(staged_executable(
+            root.path(),
+            "missing-codex",
+        ))),
         root.path().join("store"),
     );
     engine.start_provider_checks();

@@ -1,3 +1,9 @@
+// The staged-provider sidecar every scripted peer applies first; included by
+// path because this peer's crate does not depend on the test support.
+#[allow(dead_code)]
+#[path = "../../../sphyrna-provider-test-support/src/staged_launch.rs"]
+mod staged_launch;
+
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -323,9 +329,11 @@ async fn title_exec(directory: &std::path::Path, arguments: &[String]) {
         .windows(2)
         .find(|pair| pair[0] == "--output-schema")
         .unwrap();
+    // The same file, however each side spells it: on Windows the working
+    // folder is plain and the argument may be verbatim (`\\?\C:\…`).
     assert_eq!(
-        PathBuf::from(&schema[1]),
-        workspace.join("title-schema.json")
+        std::fs::canonicalize(&schema[1]).unwrap(),
+        workspace.join("title-schema.json").canonicalize().unwrap()
     );
     assert_eq!(std::fs::read_dir(&workspace).unwrap().count(), 1);
     let mut input = String::new();
@@ -376,8 +384,7 @@ fn config_response(
 
 fn emit_failure_stderr(dir: &std::path::Path) {
     // The child keeps stderr open after the crashing provider has closed stdout.
-    let mut child = std::process::Command::new("/bin/sleep")
-        .arg("60")
+    let mut child = helper(Helper::Sleep(60))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -573,8 +580,92 @@ impl FixtureRequests {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
+/// What a helper this peer starts does. Unix runs the system's tools; Windows
+/// has none of them, so there the peer starts itself in a helper mode.
+enum Helper<'a> {
+    Sleep(u64),
+    /// Work that escapes the provider's process group once `detach-now`
+    /// exists in `dir`, and acts once `after-cleanup` exists.
+    EscapingWork(&'a std::path::Path),
+}
+
+/// The argument this peer is started with to be the escaping work.
+const ESCAPING_WORK_ARGUMENT: &str = "--scripted-escaping-work";
+
+#[cfg(unix)]
+fn helper(helper: Helper) -> std::process::Command {
+    match helper {
+        Helper::Sleep(seconds) => {
+            let mut command = std::process::Command::new("/bin/sleep");
+            command.arg(seconds.to_string());
+            command
+        }
+        Helper::EscapingWork(dir) => {
+            let script = "import os,sys,time\nfrom pathlib import Path\nd=Path(sys.argv[1])\nwhile not (d/'detach-now').exists():time.sleep(.005)\np=os.fork()\nif p==0:\n os.setsid();p=os.fork()\n if p:os._exit(0)\n for fd in (0,1,2):os.close(fd)\n (d/'detached.pid').write_text(str(os.getpid()))\n while not (d/'after-cleanup').exists():time.sleep(.005)\n (d/'after-cleanup.txt').write_text('escaped work ran after cleanup')\n time.sleep(120);os._exit(0)\nos.waitpid(p,0)\n";
+            let mut command = std::process::Command::new("/usr/bin/python3");
+            command.args(["-c", script, dir.to_str().unwrap()]);
+            command
+        }
+    }
+}
+
+#[cfg(windows)]
+fn helper(helper: Helper) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let executable = std::env::current_exe().unwrap();
+    match helper {
+        Helper::Sleep(seconds) => staged_launch::sleep_command(&executable, seconds),
+        Helper::EscapingWork(dir) => {
+            let mut command = std::process::Command::new(executable);
+            command.arg(ESCAPING_WORK_ARGUMENT).arg(dir);
+            // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: as far from the
+            // provider as Windows lets a child go; it stays in the Job Object.
+            command.creation_flags(0x0000_0008 | 0x0000_0200);
+            command
+        }
+    }
+}
+
+/// Be the escaping work, if the arguments name it.
+fn run_escaping_work() -> bool {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let [argument, dir] = arguments.as_slice() else {
+        return false;
+    };
+    if argument != ESCAPING_WORK_ARGUMENT {
+        return false;
+    }
+    let dir = std::path::Path::new(dir);
+    while !dir.join("detach-now").exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::write(dir.join("detached.pid"), std::process::id().to_string()).unwrap();
+    while !dir.join("after-cleanup").exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::write(
+        dir.join("after-cleanup.txt"),
+        "escaped work ran after cleanup",
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_secs(120));
+    true
+}
+
+fn main() {
+    // The escaping work is no launch of the provider.
+    if run_escaping_work() {
+        return;
+    }
+    staged_launch::apply_sidecar();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(serve());
+}
+
+async fn serve() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
     let dir = std::env::var_os("SPHYRNA_CODEX_CONTROL_DIR")
         .map(PathBuf::from)
@@ -1184,13 +1275,12 @@ async fn main() {
                             journal(&dir,"terminal-history-ready",json!({}));
                         }
                         if scenario.starts_with("detached-") || scenario=="running" || (scenario=="continuation-detached" && thread_state.resumed) {
-                            let script = "import os,sys,time\nfrom pathlib import Path\nd=Path(sys.argv[1])\nwhile not (d/'detach-now').exists():time.sleep(.005)\np=os.fork()\nif p==0:\n os.setsid();p=os.fork()\n if p:os._exit(0)\n for fd in (0,1,2):os.close(fd)\n (d/'detached.pid').write_text(str(os.getpid()))\n while not (d/'after-cleanup').exists():time.sleep(.005)\n (d/'after-cleanup.txt').write_text('escaped work ran after cleanup')\n time.sleep(120);os._exit(0)\nos.waitpid(p,0)\n";
-                            let mut child=std::process::Command::new("/usr/bin/python3").args(["-c",script,dir.to_str().unwrap()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(dir.join("detached-error.txt")).unwrap()).spawn().unwrap();
+                            let mut child=helper(Helper::EscapingWork(&dir)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(dir.join("detached-error.txt")).unwrap()).spawn().unwrap();
                             std::thread::spawn(move || { let _=child.wait(); });
                         }
                         if scenario=="running" || scenario=="failure" {
                             std::fs::write(thread_state.workspace.join("ordinary.txt"),"ordinary\n").unwrap();
-                            let mut command=std::process::Command::new("sleep");command.arg("120").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+                            let mut command=helper(Helper::Sleep(120));command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
                             #[cfg(unix)] {use std::os::unix::process::CommandExt;command.process_group(0);}
                             let mut child=command.spawn().unwrap();journal(&dir,"work-child",json!({"pid":child.id()}));
                             std::thread::spawn(move || { let _ = child.wait(); });

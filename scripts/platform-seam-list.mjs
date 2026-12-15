@@ -49,7 +49,10 @@ export const SEAMS = [
       'crates/sphyrna-checkpoint/src/read_context.rs'
     ]
   },
-  { seam: 'Path spelling and display', files: ['crates/sphyrna-checkpoint/src/path_spelling.rs'] },
+  {
+    seam: 'Path spelling and display',
+    files: ['crates/sphyrna-checkpoint/src/path_spelling.rs', 'crates/sphyrna-contracts/src/path_spelling.rs']
+  },
   {
     seam: 'Private files',
     files: [
@@ -77,6 +80,7 @@ export const SEAMS = [
       'crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-claude.rs',
       'crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-opencode.rs',
       'crates/sphyrna-provider-test-support/src/liveness.rs',
+      'crates/sphyrna-provider-test-support/src/staged_launch.rs',
       'crates/sphyrna-provider-test-support/src/staged_provider.rs'
     ]
   }
@@ -132,15 +136,6 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/sphyrna-antigravity/tests/agent_endpoint.rs',
       'crates/sphyrna-antigravity/tests/engine_sessions.rs',
       'crates/sphyrna-antigravity/tests/process.rs',
-      'crates/sphyrna-codex/tests/admission_checks.rs',
-      'crates/sphyrna-codex/tests/agent_endpoint.rs',
-      'crates/sphyrna-codex/tests/automatic_checks.rs',
-      'crates/sphyrna-codex/tests/crash_diagnostics.rs',
-      'crates/sphyrna-codex/tests/delegation_live.rs',
-      'crates/sphyrna-codex/tests/discovery_lifecycle.rs',
-      'crates/sphyrna-codex/tests/limit_recovery.rs',
-      'crates/sphyrna-codex/tests/runtime_ownership.rs',
-      'crates/sphyrna-codex/tests/usage_limits.rs',
       'crates/sphyrna-engine/src/provider_runtime_tests.rs',
       'crates/sphyrna-opencode/tests/agent_endpoint.rs',
       'crates/sphyrna-opencode/tests/engine_sessions.rs',
@@ -155,13 +150,6 @@ export const TESTS_OF_ONE_PLATFORM = [
     reason:
       'drive a scripted provider that is a POSIX shell script with mode bits, or read liveness and exit with POSIX signals; Windows needs native scripted peers (W3, W7)',
     files: [
-      'crates/sphyrna-claude/tests/sign_in.rs',
-      'crates/sphyrna-codex/tests/approval_lifecycle.rs',
-      'crates/sphyrna-codex/tests/measurement.rs',
-      'crates/sphyrna-codex/tests/pushed_note.rs',
-      'crates/sphyrna-codex/tests/question_lifecycle.rs',
-      'crates/sphyrna-codex/tests/sign_in.rs',
-      'crates/sphyrna-codex/tests/work_modes.rs',
       'crates/sphyrna-engine/src/continuation_tests.rs',
       'crates/sphyrna-engine/src/resource_usage_tests.rs',
       'crates/sphyrna-engine/tests/command_catalog.rs',
@@ -175,6 +163,21 @@ export const TESTS_OF_ONE_PLATFORM = [
     reason:
       'a few tests whose shell-script provider does what no Windows provider does: a re-pointed symlink to a rewritten script, a job-controlled background holder of its output, a trapped SIGTERM; the rest of each file runs on both',
     files: ['crates/sphyrna-claude/tests/engine_sessions.rs', 'crates/sphyrna-claude/tests/process.rs']
+  },
+  {
+    reason:
+      'a few Codex tests that cannot hold on Windows or wait on an open Windows defect: provider work outliving a crashed host (the Job Object ends it with the host), the macOS runtime record written before and after the spawn, a symlink substituted for the provider home, the verbatim workspace path Codex is given, and the start failure reported for a missing executable; the rest of each file runs on both',
+    files: [
+      'crates/sphyrna-codex/tests/admission_checks.rs',
+      'crates/sphyrna-codex/tests/automatic_checks.rs',
+      'crates/sphyrna-codex/tests/runtime_ownership.rs',
+      'crates/sphyrna-codex/tests/work_modes.rs'
+    ]
+  },
+  {
+    reason:
+      'swap the Codex the search finds by re-pointing a symlink, which Windows lets a test create only with a privilege it cannot count on, and hold its catalog in a Python proxy',
+    files: ['crates/sphyrna-codex/tests/discovery_lifecycle.rs']
   },
   {
     reason:

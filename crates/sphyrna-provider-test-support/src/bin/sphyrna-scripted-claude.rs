@@ -2647,27 +2647,13 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// What a descendant of this peer is started with to sleep for a minute.
-const SLEEP_ARGUMENT: &str = "--scripted-sleep";
-
 /// A descendant that sleeps for a minute. Windows has no `/bin/sleep`, so
 /// there the peer starts itself to sleep.
 fn sleeper() -> Command {
-    #[cfg(unix)]
-    let (program, argument) = (PathBuf::from("/bin/sleep"), "60");
-    #[cfg(windows)]
-    let (program, argument) = (env::current_exe().unwrap(), SLEEP_ARGUMENT);
-    let mut command = Command::new(program);
-    command.arg(argument);
-    command
+    sphyrna_provider_test_support::staged_provider::sleeper(&env::current_exe().unwrap(), 60)
 }
 
 fn main() {
-    // A sleeping descendant is no launch of the provider.
-    if env::args().nth(1).as_deref() == Some(SLEEP_ARGUMENT) {
-        thread::sleep(Duration::from_secs(60));
-        return;
-    }
     sphyrna_provider_test_support::staged_provider::apply_sidecar();
     if let Err(error) = run() {
         eprintln!("scripted Claude peer: {error}");

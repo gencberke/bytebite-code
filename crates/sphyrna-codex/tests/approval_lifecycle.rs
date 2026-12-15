@@ -1,8 +1,10 @@
-#![cfg(unix)]
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, RequestStatus, TurnStatus};
 use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
-use sphyrna_provider_test_support::liveness::{process_alive, process_state};
+use sphyrna_provider_test_support::{
+    liveness::{kill_process, process_alive, process_state},
+    staged_provider::{StagedProvider, scripted_peer, staged_executable},
+};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -21,24 +23,12 @@ impl Harness {
     }
 
     fn with_instances(scenario: &str, separate_instance: bool) -> Self {
-        use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new().unwrap();
-        let executable = dir.path().join("codex");
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let binary = [
-            parent.join("sphyrna-scripted-codex"),
-            parent.join("../sphyrna-scripted-codex"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("scripted peer beside test build")
-        .canonicalize()
-        .unwrap();
-        let quote =
-            |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(dir.path()),quote(&binary))).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let binary = scripted_peer("sphyrna-scripted-codex");
+        let executable = StagedProvider::new(binary)
+            .variable("SPHYRNA_CODEX_SCENARIO", scenario)
+            .variable("SPHYRNA_CODEX_CONTROL_DIR", dir.path())
+            .stage(dir.path(), "codex");
         let provider = Arc::new(CodexProvider::new(executable));
         let mut providers =
             sphyrna_engine::ProviderRegistry::new("default", provider.clone()).unwrap();
@@ -618,7 +608,7 @@ async fn provider_closure_expires_a_racing_unsent_selection() {
     h.engine = Engine::new(
         h.dir.path().into(),
         Arc::new(CloseBeforeIngest {
-            inner: CodexProvider::new(h.dir.path().join("codex")),
+            inner: CodexProvider::new(staged_executable(h.dir.path(), "codex")),
             engine: holder.clone(),
             accepted: accepted.clone(),
         }),
@@ -1489,7 +1479,7 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
     drop(engine);
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(CodexProvider::new(dir.path().join("codex"))),
+        Arc::new(CodexProvider::new(staged_executable(dir.path(), "codex"))),
         dir.path().join("store"),
     );
     let h = Harness { engine, dir };
@@ -1562,7 +1552,7 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
     drop(engine);
     let reopened = Engine::open(
         dir.path().into(),
-        Arc::new(CodexProvider::new(dir.path().join("codex"))),
+        Arc::new(CodexProvider::new(staged_executable(dir.path(), "codex"))),
         dir.path().join("store"),
     );
     let saved = reopened.detail(&session_id).unwrap().session;
@@ -1777,7 +1767,7 @@ async fn scoped_grant_waits_for_unload_then_shared_process_loss_leaves_another_i
     let latest = journal(h.dir.path(), "turn-started").pop().unwrap();
     assert_eq!(latest["value"]["threadId"], first_thread);
     assert_eq!(latest["pid"], shared);
-    assert_eq!(unsafe { libc::kill(shared as i32, libc::SIGKILL) }, 0);
+    assert!(kill_process(shared));
     h.wait(|_| {
         saved(&first).turns[1].status == TurnStatus::Failed
             && saved(&second).turns[0].status == TurnStatus::Failed

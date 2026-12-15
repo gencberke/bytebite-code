@@ -4,7 +4,7 @@
 //! script on Unix and the peer with its sidecar on Windows.
 
 use serde_json::Value;
-use sphyrna_provider_test_support::staged_provider::{LaunchField, StagedProvider};
+use sphyrna_provider_test_support::staged_provider::{LaunchField, Rule, StagedProvider};
 use std::{fs, path::PathBuf, process::Command};
 
 /// A folder whose path has a space and a quote, removed when dropped.
@@ -51,7 +51,7 @@ fn a_staged_provider_gives_the_peer_its_variables_records_launches_and_answers()
                 LaunchField::VariableNames(vec!["SPHYRNA_STAGED_".into()]),
             ],
         )
-        .answer(&["auth", "login"], Some("answered"))
+        .rule(Rule::launch(&["auth", "login"]).stdout("answered").exit(0))
         .stage(&folder.0, "claude");
     let launch = |arguments: &[&str]| {
         Command::new(&provider)
