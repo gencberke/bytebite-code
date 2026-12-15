@@ -9,27 +9,61 @@ use bytebite_code_contracts::{
     CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
     SessionSummary,
 };
-use bytebite_code_provider::RuntimeRegistry;
+use bytebite_code_provider::{Provider, RuntimeRegistry};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-/// A neutral directory lets startup inspect a provider before a workspace exists.
-/// It is owned by this check and is removed after its provider runtime is reaped.
-pub(super) struct CheckDirectory(pub(super) PathBuf);
+/// A check or usage read borrows a workspace or the adapter's kept
+/// directory. Only a temporary fallback belongs to this job.
+pub(super) struct CheckDirectory {
+    pub(super) path: PathBuf,
+    temporary: bool,
+}
 
 impl CheckDirectory {
-    pub(super) fn create() -> Result<Self, String> {
-        let path = std::env::temp_dir().join(format!("bytebite-code-provider-check-{}", id()));
-        std::fs::create_dir(&path)
-            .map_err(|error| format!("Could not create provider check directory: {error}"))?;
-        Ok(Self(path))
+    pub(super) async fn resolve(
+        provider: Arc<dyn Provider>,
+        workspace: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        if let Some(path) = workspace {
+            return Ok(Self {
+                path,
+                temporary: false,
+            });
+        }
+        tokio::task::spawn_blocking(move || {
+            if let Some(directory) = provider.passive_check_directory() {
+                return directory.map(|path| Self {
+                    path,
+                    temporary: false,
+                });
+            }
+            let path = std::env::temp_dir().join(format!("bytebite-code-provider-check-{}", id()));
+            std::fs::create_dir(&path)
+                .map_err(|error| format!("Could not create provider check directory: {error}"))?;
+            Ok(Self {
+                path,
+                temporary: true,
+            })
+        })
+        .await
+        .map_err(|error| format!("Provider check directory failed: {error}"))?
+    }
+
+    /// Wait for removal after the provider has released its runtime.
+    pub(super) async fn release(self) {
+        if self.temporary {
+            let _ = tokio::task::spawn_blocking(move || drop(self)).await;
+        }
     }
 }
 
 impl Drop for CheckDirectory {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if self.temporary {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
     }
 }
 
@@ -493,23 +527,18 @@ impl Engine {
                 }
                 return;
             }
-            let mut neutral = None;
-            let directory = workspace
-                .map(Ok)
-                .or_else(|| provider.passive_check_directory())
-                .unwrap_or_else(|| {
-                    CheckDirectory::create().map(|directory| {
-                        let path = directory.0.clone();
-                        neutral = Some(directory);
-                        path
-                    })
-                });
             let mut installed = None;
-            let mut result = match directory {
-                Ok(path) => {
-                    provider
-                        .inspect_with_version(path, Some(registry), &mut installed)
-                        .await
+            let mut result = match CheckDirectory::resolve(provider.clone(), workspace).await {
+                Ok(directory) => {
+                    let result = provider
+                        .inspect_with_version(
+                            directory.path.clone(),
+                            Some(registry),
+                            &mut installed,
+                        )
+                        .await;
+                    directory.release().await;
+                    result
                 }
                 Err(error) => Err(error),
             };
@@ -518,8 +547,6 @@ impl Engine {
                     .as_ref()
                     .is_err_and(|error| bytebite_code_provider::sign_in::reports_signed_out(error))
             });
-            // The directory is dropped only after inspect has returned and released its runtime.
-            drop(neutral);
             let Some(inner) = weak.upgrade() else {
                 return;
             };

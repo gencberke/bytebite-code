@@ -204,3 +204,35 @@ test("a delegated child's Request notice is listed but offers neither Steer nor 
     ]
   )
 })
+
+test('a runtime without steering offers only Queue even when the provider supports Steer', () => {
+  const source = createRealWorkControlSource(async () => {
+    throw new Error('No commands in this test')
+  })
+  const modelSelection = { provider: 'OpenCode', model: 'test', effort: null }
+  source.update({
+    sequence: 1,
+    providerChecks: [{ providerInstance: 'opencode', provider: 'OpenCode', capabilities: { steering: true } }],
+    sessions: [
+      {
+        id: 's1',
+        provider: 'OpenCode',
+        providerInstance: 'opencode',
+        latestTurnStatus: 'working',
+        steeringUnavailable: true,
+        latestModelSelection: modelSelection,
+        queue: {
+          entries: [{ id: 'user', text: 'Next', modelSelection, runtimeMode: 'full-access' }],
+          paused: false
+        }
+      }
+    ]
+  } as unknown as Snapshot)
+  const view = workControlView(source.read().sessions.s1!, working, (id) => id, {
+    followUp: 'steer',
+    providerName: 'OpenCode'
+  })
+  assert.equal(view.canSteer, false)
+  assert.equal(view.messages[0]?.steerUnavailable, undefined)
+  assert.equal(view.messages[0]?.note, "Sends after this turn. OpenCode can't steer a turn in progress.")
+})

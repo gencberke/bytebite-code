@@ -1589,7 +1589,7 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_codex_attachment_continues_a_completed_task_without_a_new_user_turn() {
-    use bytebite_code_contracts::{HistoryWindow, TurnOrigin};
+    use bytebite_code_contracts::{BackgroundTaskState, HistoryWindow, TurnOrigin};
 
     let h = Harness::new("background-continuation");
     h.start().await;
@@ -1603,6 +1603,13 @@ async fn an_idle_codex_attachment_continues_a_completed_task_without_a_new_user_
         s.sessions[0].turns.len() == 2 && s.sessions[0].turns[1].status == TurnStatus::Completed
     })
     .await;
+    assert!(matches!(
+        h.engine.read_background_tasks(session).unwrap().tasks[0].state,
+        BackgroundTaskState::Ended {
+            after_turn: Some(true),
+            ..
+        }
+    ));
     let history = h
         .engine
         .read_session_history(session, HistoryWindow::Latest)
@@ -1641,6 +1648,13 @@ async fn a_task_that_ends_inside_its_own_turn_starts_no_continuation() {
         })
     })
     .await;
+    assert!(matches!(
+        tasks()[0].state,
+        BackgroundTaskState::Ended {
+            after_turn: Some(false),
+            ..
+        }
+    ));
     let queue = || {
         h.engine
             .read_session_control(&session)

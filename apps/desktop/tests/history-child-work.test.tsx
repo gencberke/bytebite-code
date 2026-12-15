@@ -217,7 +217,7 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
         model: 'sonnet',
         state: 'running',
         background: true,
-        progress: 'Checking `main.rs`',
+        progress: `Checking [main.rs](https://example.org/${'x'.repeat(250)}) ${'a'.repeat(222)}😀more`,
         brief: 'Investigate the reader.'
       })
     }),
@@ -310,7 +310,7 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.match(group.textContent!, /2 subagents/)
   assert.match(group.textContent!, /1 awaiting approval/, 'a child with a pending Request waits')
   assert.match(row('ping').textContent!, /awaiting approval/)
-  assert.match(row('ping').textContent!, /Checking main\.rs/)
+  assert.ok(row('ping').textContent!.includes(`Checking main.rs ${'a'.repeat(222)}😀…`))
   assert.match(row('pong').textContent!, /failed/)
   assert.match(row('pong').textContent!, /Pong crashed\./)
   assert.equal(row('ping').querySelector('[aria-expanded]'), null, 'a line never opens in place')

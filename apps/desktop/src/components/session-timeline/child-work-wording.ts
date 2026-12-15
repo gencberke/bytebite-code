@@ -185,8 +185,15 @@ export function childWorkPreview(child: ChildWorkView): string | undefined {
     : child.progress
   const text = latest || (!childWorkSettled(child.state) && child.brief ? `Brief · ${child.brief}` : undefined)
   if (!text) return undefined
-  const excerpt = childWorkPlainLine(text.slice(0, 240))
-  return text.length > 240 ? `${excerpt}…` : excerpt
+  const line = childWorkPlainLine(text)
+  if (line.length <= 240) return line
+  let excerpt = ''
+  let count = 0
+  for (const character of line) {
+    if (count++ === 240) return `${excerpt}…`
+    excerpt += character
+  }
+  return excerpt
 }
 
 /** The shared approval card's title for a child's Request names the child: "Ping: Run cargo test?". */

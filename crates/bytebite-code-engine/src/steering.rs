@@ -621,6 +621,7 @@ pub(super) fn recover_steer(
     summary: &mut SessionSummary,
 ) -> Result<Option<EntityUpdate>, String> {
     summary.steerable_turn_id = None;
+    summary.steering_unavailable = None;
     if summary
         .latest_steer
         .as_ref()

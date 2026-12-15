@@ -28,24 +28,30 @@ pub fn saved(engine: &Engine) -> AppearancePreferences {
 
 /// AppKit restores the frame in screen coordinates and tracks subsequent moves and resizes.
 #[cfg(target_os = "macos")]
-pub fn remember_frame(window: &WebviewWindow) {
+pub fn show_restored(window: &WebviewWindow) -> tauri::Result<()> {
     let name = if crate::acceptance::ENABLED {
         let Ok(name) = std::env::var("BYTEBITE_CODE_ACCEPTANCE_LAYOUT") else {
-            return;
+            return window.show();
         };
         name
     } else {
         "ByteBiteMain".to_owned()
     };
-    let _ = window.with_webview(move |view| {
-        // The webview owns the NSWindow throughout this main-thread callback.
-        if let Some(native) = unsafe { view.ns_window().cast::<objc2_app_kit::NSWindow>().as_ref() }
-        {
-            let name = objc2_foundation::NSString::from_str(&name);
-            native.setFrameUsingName(&name);
-            native.setFrameAutosaveName(&name);
-        }
-    });
+    // Setup runs on the main thread. AppKit needs the window on a screen
+    // to restore its origin. Order it in transparently until the frame is set.
+    if let Ok(handle) = window.ns_window()
+        && let Some(native) = unsafe { handle.cast::<objc2_app_kit::NSWindow>().as_ref() }
+    {
+        let alpha = native.alphaValue();
+        native.setAlphaValue(0.);
+        native.makeKeyAndOrderFront(None);
+        let name = objc2_foundation::NSString::from_str(&name);
+        native.setFrameUsingName(&name);
+        native.setFrameAutosaveName(&name);
+        native.setAlphaValue(alpha);
+        return Ok(());
+    }
+    window.show()
 }
 
 fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {

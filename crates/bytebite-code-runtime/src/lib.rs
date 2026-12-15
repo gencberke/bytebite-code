@@ -20,6 +20,7 @@ pub use jsonl_transport::{
 };
 pub use probe::{
     LISTING_OUTPUT_LIMIT, PROBE_OUTPUT_LIMIT, ProbeFailure, ProbeOutput, probe, probe_bounded,
+    usage_probe,
 };
 pub use process_policy::{ExitGrace, ProcessPolicy};
 pub use shell_path::{prepare_provider_path, provider_path};
@@ -31,6 +32,28 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+impl Job {
+    /// Capture progress and the exit status of an owned installer without stdin.
+    pub async fn spawn_installer(
+        executable: &Path,
+        directory: &Path,
+        arguments: &[&str],
+        registry: Arc<dyn RuntimeRegistry>,
+        home_environment: Option<(&str, &Path)>,
+        values: &[(&str, &str)],
+    ) -> Result<(Self, Input, Output), String> {
+        Self::spawn_captured_probe(
+            executable,
+            directory,
+            arguments,
+            Some(registry),
+            home_environment,
+            values,
+        )
+        .await
+    }
+}
 
 /// Resolve the native CLI home in the same working directory as its process.
 pub fn configuration_directory(
@@ -377,7 +400,7 @@ mod mac {
         Protocol,
         Probe,
         Request,
-        Installer,
+        CapturedProbe,
     }
     pub struct Job {
         pub root: Identity,
@@ -566,12 +589,11 @@ mod mac {
             .await
         }
 
-        /// Capture progress and the exit status of an owned installer without stdin.
-        pub async fn spawn_installer(
+        pub(super) async fn spawn_captured_probe(
             executable: &Path,
             directory: &Path,
             arguments: &[&str],
-            registry: Arc<dyn RuntimeRegistry>,
+            registry: Option<Arc<dyn RuntimeRegistry>>,
             home_environment: Option<(&str, &Path)>,
             values: &[(&str, &str)],
         ) -> Result<(Self, Input, Output), String> {
@@ -579,10 +601,10 @@ mod mac {
                 executable,
                 directory,
                 arguments,
-                Some(registry),
+                registry,
                 home_environment,
                 values,
-                JobMode::Installer,
+                JobMode::CapturedProbe,
                 ProcessPolicy::default(),
             )
             .await
@@ -654,7 +676,7 @@ mod mac {
                 // (GEN-298, sixth outside review).
                 exit_grace: policy.exit_grace.map(|grace| match mode {
                     JobMode::Protocol | JobMode::Request => grace,
-                    JobMode::Probe | JobMode::Installer => ExitGrace {
+                    JobMode::Probe | JobMode::CapturedProbe => ExitGrace {
                         after_input_closed: Duration::ZERO,
                         ..grace
                     },
@@ -667,7 +689,7 @@ mod mac {
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
             let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
-            let stderr_listener = matches!(mode, JobMode::Protocol | JobMode::Installer)
+            let stderr_listener = matches!(mode, JobMode::Protocol | JobMode::CapturedProbe)
                 .then(|| UnixListener::bind(job.directory.join("stderr.sock")))
                 .transpose()
                 .map_err(|e| format!("Could not bind private Provider stderr: {e}"))?;
@@ -761,9 +783,12 @@ mod mac {
             }
             if let Some((key, home)) = home_environment {
                 // Recheck the configured path immediately before authorizing the launcher.
-                if !home
-                    .canonicalize()
-                    .is_ok_and(|resolved| resolved == home && resolved.is_dir())
+                if !tokio::fs::canonicalize(home)
+                    .await
+                    .is_ok_and(|resolved| resolved == home)
+                    || !tokio::fs::metadata(home)
+                        .await
+                        .is_ok_and(|meta| meta.is_dir())
                 {
                     return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());
                 }
@@ -1854,11 +1879,11 @@ mod unsupported {
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is only supported on macOS".into())
         }
-        pub async fn spawn_installer(
+        pub(super) async fn spawn_captured_probe(
             _: &Path,
             _: &Path,
             _: &[&str],
-            _: Arc<dyn RuntimeRegistry>,
+            _: Option<Arc<dyn RuntimeRegistry>>,
             _: Option<(&str, &Path)>,
             _: &[(&str, &str)],
         ) -> Result<(Self, Input, Output), String> {

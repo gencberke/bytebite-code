@@ -99,6 +99,9 @@ pub(crate) async fn run_turn(
         }
     };
     attached.children.turn_started();
+    if !attached.steers {
+        let _ = events.send(ProviderEvent::SteeringUnavailable);
+    }
     let _ = events.send(ProviderEvent::ModelResolved {
         model: settings.model.clone(),
     });

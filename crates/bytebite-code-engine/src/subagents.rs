@@ -8,8 +8,8 @@
 use super::session_state::SessionState;
 use super::{Engine, State, id, now};
 use bytebite_code_contracts::{
-    EntityUpdate, HistoryItem, Item, ItemKind, Subagent, SubagentLoss, SubagentOrigin,
-    SubagentState,
+    EntityUpdate, HistoryItem, Item, ItemKind, Subagent, SubagentFact, SubagentLoss,
+    SubagentOrigin, SubagentState,
 };
 use bytebite_code_provider::RuntimeGeneration;
 use bytebite_code_provider::protocol::{ProviderEvent, SubagentEvent};
@@ -271,6 +271,8 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
         }
         subagent.state = SubagentState::Running;
         subagent.ended_at_ms = None;
+        subagent.result = None;
+        subagent.progress = None;
         subagent.failure = None;
         subagent.lost_at = None;
     }
@@ -309,6 +311,14 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
         subagent.unreported = event.unreported;
     }
     if let Some(state) = event.state.filter(|state| *state != SubagentState::Running) {
+        if matches!(
+            state,
+            SubagentState::Failed | SubagentState::Stopped | SubagentState::Completed
+        ) {
+            subagent
+                .unreported
+                .retain(|fact| *fact != SubagentFact::Outcome);
+        }
         subagent.state = state;
         subagent.ended_at_ms = Some(now());
         subagent.progress = None;

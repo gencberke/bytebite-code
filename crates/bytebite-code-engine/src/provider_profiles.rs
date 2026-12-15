@@ -208,6 +208,18 @@ impl Engine {
             None
         };
         let previous = index.map(|index| active.remove(index));
+        // Check the incoming driver too. Adding a profile or switching drivers
+        // would otherwise bypass the accepted update's list of installations.
+        if let Some(next) = &config
+            && previous
+                .as_ref()
+                .is_none_or(|prior| prior.driver != next.driver)
+            && state.driver_is_updating(next.driver)
+        {
+            return Err(
+                "Wait for the provider update to finish before changing its installation.".into(),
+            );
+        }
         let profile = config
             .map(|config| {
                 validated_profile(

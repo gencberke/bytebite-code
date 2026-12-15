@@ -135,6 +135,8 @@ const cases = {
   // D-83: the user's guidance enters the working Turn as a second prompt. The scripted peer runs
   // a command until it arrives, hands the Turn over to it and ends the Turn with its response.
   async 'AG4-steer'(app) {
+    await app.gate('parallel-children')
+    await app.gate('second-push')
     await app.send('Run the long command')
     const composer = app.browser.$('textarea[aria-label="Message"]')
     // The message box is read-only for a moment while the first Send settles.
@@ -147,10 +149,29 @@ const cases = {
     await until(() => queue.$('button=Steer').isEnabled(), 'Antigravity is ready to steer the working Turn')
     await queue.$('button[aria-label="Delete queued message"]').click()
     await until(async () => !(await queue.isExisting()), 'queued Antigravity message removed')
-    const guidance = 'Limit the work to the current file'
+    const rows = '[data-slot="child-work-row"]'
+    await until(async () => (await app.browser.$$(rows)).length === 5, 'five parallel children')
+    await app.browser.$(rows).$('button').click()
+    const panel = app.browser.$('[data-slot="child-work-panel"]')
+    await panel.waitForDisplayed()
+    await panel.$('button*=Used 1 tool').click()
+    await until(async () => /file-0/.test(await panel.getText()), 'the first child owns its own call')
+    await app.capture('five-running')
+    const guidance = 'Stop all subagents'
     await composer.setValue(guidance)
     await app.browser.keys(['Meta', 'Enter'])
-    // The peer ends the Turn as soon as it has read the guidance, and a settled Turn folds its
+    await until(
+      async () => /Stopped before finishing/.test(await panel.getText()),
+      'confirmed stop reaches the open panel'
+    )
+    assert.equal(await app.state(), 'working')
+    assert.equal((await app.browser.$$(rows)).length, 5)
+    assert.doesNotMatch(await panel.getText(), /how it ended/)
+    await app.capture('five-stopped')
+    const followUp = 'Limit the work to the current file'
+    await composer.setValue(followUp)
+    await app.browser.keys(['Meta', 'Enter'])
+    // The peer ends the Turn after the second steer, and a settled Turn folds its
     // work: `terminal` opens it again.
     await app.terminal('completed')
     await until(async () => {
@@ -161,12 +182,13 @@ const cases = {
     assert.equal(await composer.getValue(), '', 'admitted steering clears the submitted draft')
     assert.match(app.result.finalText, /Read: Limit the work to the current file/)
     const prompts = sent(await app.records(), 'session/prompt')
-    assert.equal(prompts.length, 2, 'the first prompt and one steer reached Antigravity')
+    assert.equal(prompts.length, 3, 'the first prompt and both steers reached Antigravity once')
+    assert.deepEqual(prompts[2].message.params.prompt, [{ type: 'text', text: followUp }])
     assert.deepEqual(prompts[1].message.params.prompt, [{ type: 'text', text: guidance }])
     assert.equal(saved(app).turns.length, 1, 'steering never starts a new Turn')
     assert.equal(saved(app).queue.entries.length, 0)
     assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
-    return 'With Antigravity at work, Mod+Enter steered the draft into the running Turn: Antigravity received it as a second prompt, the guidance showed applied inside that Turn, and the one Turn completed with the reply that read it'
+    return 'Five parallel children stopped in the open panel and two steers reached the same running Antigravity Turn'
   },
   // GEN-75: a conversation opened without a prompt reads Antigravity's list before the first
   // Turn; its project Skill is offered without Antigravity's own `plan`, and is sent as `/name`.

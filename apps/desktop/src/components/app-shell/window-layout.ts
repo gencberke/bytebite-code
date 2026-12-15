@@ -41,5 +41,13 @@ export function useSidebarCollapsed() {
 }
 
 export function usePanelWidth(field: 'sidebar' | 'workspace', bounds: Width, remember: boolean) {
-  return usePreference(field, bounds.initial, bounds, remember)
+  const [saved, save] = usePreference(field, bounds.initial, bounds, remember)
+  const [preview, setPreview] = useState<number>()
+  return [
+    preview ?? saved,
+    (width: number, dragging = false) => {
+      setPreview(dragging ? width : undefined)
+      if (!dragging) save(width)
+    }
+  ] as const
 }

@@ -16,10 +16,15 @@ use tokio::task::JoinHandle;
 /// T3 Code's default provider refresh interval.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
+struct UsageRead {
+    job: JoinHandle<()>,
+    superseded_by_turn: bool,
+}
+
 #[derive(Default)]
 pub(super) struct UsageLimits {
     entries: BTreeMap<String, ProviderUsageLimits>,
-    reads: HashMap<String, JoinHandle<()>>,
+    reads: HashMap<String, UsageRead>,
     finishing: Vec<JoinHandle<()>>,
     generations: HashMap<String, u64>,
     /// Something shows the limits, so the interval refresh runs (T3 Code
@@ -35,7 +40,7 @@ impl UsageLimits {
 
     fn cancel(&mut self, instance: &str) {
         *self.generations.entry(instance.to_owned()).or_default() += 1;
-        if let Some(job) = self.reads.remove(instance) {
+        if let Some(UsageRead { job, .. }) = self.reads.remove(instance) {
             job.abort();
             self.finishing.retain(|job| !job.is_finished());
             self.finishing.push(job);
@@ -129,21 +134,26 @@ impl Engine {
         self.publish_projection(state, EngineUpdate::UsageLimitsChanged { limits });
     }
 
-    /// Start a read for one instance unless one is already running. A refresh
-    /// skips an account known to have no plan limits; a successful provider
-    /// check reads again, since the account may have changed.
-    pub(super) fn read_usage_limits(&self, state: &mut State, instance: &str, after_check: bool) {
+    /// Start a read for one instance unless one is already running. The interval
+    /// skips unsupported accounts. Checks and a requested OpenCode refresh
+    /// can discover an account change.
+    pub(super) fn read_usage_limits(
+        &self,
+        state: &mut State,
+        instance: &str,
+        retry_unsupported: bool,
+    ) {
         if Self::storage_failed(state)
             || state
                 .usage
                 .reads
                 .get(instance)
-                .is_some_and(|job| !job.is_finished())
+                .is_some_and(|read| !read.job.is_finished())
         {
             return;
         }
         let known = state.usage.entries.get(instance).cloned();
-        if !after_check
+        if !retry_unsupported
             && known.as_ref().is_some_and(|limits| {
                 limits.unavailable == Some(UsageLimitsUnavailable::Unsupported)
             })
@@ -182,17 +192,19 @@ impl Engine {
         let job = tokio::spawn(async move {
             // A changed profile folder reads nothing.
             let result = if folder.unchanged().await {
-                Some(match CheckDirectory::create() {
-                    Ok(directory) => {
-                        let result = provider
-                            .read_usage_limits(directory.0.clone(), Some(registry))
-                            .await;
-                        // Removed only after the read has released its runtime.
-                        drop(directory);
-                        result
-                    }
-                    Err(error) => Err(error),
-                })
+                Some(
+                    match CheckDirectory::resolve(provider.clone(), None).await {
+                        Ok(directory) => {
+                            let result = provider
+                                .read_usage_limits(directory.path.clone(), Some(registry))
+                                .await;
+                            // Removed only after the read has released its runtime.
+                            directory.release().await;
+                            result
+                        }
+                        Err(error) => Err(error),
+                    },
+                )
             } else {
                 None
             };
@@ -209,12 +221,23 @@ impl Engine {
             {
                 return;
             }
-            match result {
+            let superseded = state
+                .usage
+                .reads
+                .get(&job_instance)
+                .is_some_and(|read| read.superseded_by_turn);
+            match result.filter(|_| !superseded) {
                 Some(result) => engine.settle_usage_read(&mut state, &job_instance, result),
                 None => engine.skip_usage_read(&mut state, &job_instance, placeholder),
             }
         });
-        state.usage.reads.insert(instance.to_owned(), job);
+        state.usage.reads.insert(
+            instance.to_owned(),
+            UsageRead {
+                job,
+                superseded_by_turn: false,
+            },
+        );
         self.start_usage_refresh(state);
     }
 
@@ -303,6 +326,15 @@ impl Engine {
         if limits.unavailable == Some(UsageLimitsUnavailable::Unsupported) {
             return;
         }
+        // A Turn can confirm the current values without changing them.
+        // That confirmation still outranks an earlier read, even in the
+        // same millisecond. Empty updates carry no information.
+        if plan.is_none() && windows.is_empty() {
+            return;
+        }
+        if let Some(read) = state.usage.reads.get_mut(instance) {
+            read.superseded_by_turn = true;
+        }
         let before = (limits.plan.clone(), limits.windows.clone());
         if plan.is_some() {
             limits.plan = plan;
@@ -345,7 +377,11 @@ impl Engine {
         };
         receipt.accepted = true;
         for instance in instances {
-            self.read_usage_limits(state, &instance, false);
+            let retry_unsupported = state
+                .providers
+                .adapter(&instance)
+                .is_some_and(|provider| provider.retries_unsupported_usage());
+            self.read_usage_limits(state, &instance, retry_unsupported);
         }
         self.start_usage_refresh(state);
     }

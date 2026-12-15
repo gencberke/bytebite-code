@@ -106,18 +106,43 @@ pub(super) fn live_records(
         .map_err(|e| e.to_string())
 }
 
+/// Sample the owning Turn under the same engine lock as the first terminal event.
+/// A later output patch must not change where that event belongs.
+pub(super) fn mark_end(store: &HistoryStore, task: &mut BackgroundTask) -> Result<(), String> {
+    if let (Some(turn), BackgroundTaskState::Ended { after_turn, .. }) =
+        (&task.turn_id, &mut task.state)
+    {
+        let status: Option<String> = store
+            .connection
+            .query_row(
+                "SELECT status FROM paging_turns WHERE id=?1",
+                [turn],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        if let Some(status) = status {
+            let status: bytebite_code_contracts::TurnStatus =
+                serde_json::from_str(&status).map_err(|error| error.to_string())?;
+            *after_turn = Some(!status.is_active());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn finish(
     store: &HistoryStore,
     session: Option<&str>,
     reason: BackgroundTaskEnd,
 ) -> Result<Vec<EntityUpdate>, String> {
-    Ok(live_records(&store.connection, session)?
+    live_records(&store.connection, session)?
         .into_iter()
         .map(|(session, mut record)| {
             record.task.state = ended(reason, None);
-            updated(&session, record)
+            mark_end(store, &mut record.task)?;
+            Ok(updated(&session, record))
         })
-        .collect())
+        .collect()
 }
 
 pub(super) fn finish_all(

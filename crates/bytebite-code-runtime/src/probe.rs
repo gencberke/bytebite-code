@@ -1,4 +1,4 @@
-use crate::{Job, ProcessPolicy, with_cleanup_error};
+use crate::{Input, Job, Output, ProcessPolicy, with_cleanup_error};
 use bytebite_code_provider::RuntimeRegistry;
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{io::AsyncReadExt, time::timeout};
@@ -24,7 +24,7 @@ pub enum ProbeFailure {
     Oversized,
     /// The launcher could not execute the CLI.
     Launch(String),
-    /// The probe did not finish within 10 seconds.
+    /// The probe did not finish within its deadline.
     TimedOut,
     Cleanup(String),
 }
@@ -69,7 +69,7 @@ pub async fn probe_bounded<T>(
     describe: fn(ProbeFailure) -> String,
     interpret: impl FnOnce(ProbeOutput) -> Result<T, String>,
 ) -> Result<T, String> {
-    let (mut job, input, output) = Job::spawn_probe(
+    let job = Job::spawn_probe(
         executable,
         workspace,
         arguments,
@@ -77,10 +77,106 @@ pub async fn probe_bounded<T>(
         home_environment,
         policy,
     )
+    .await;
+    collect(job, limit, PROBE_TIMEOUT, describe, |output, _| {
+        interpret(output)
+    })
     .await
-    .map_err(|error| describe(ProbeFailure::Start(error)))?;
+}
+
+/// A usage CLI can start a private server, contact the account service and
+/// list many quota groups. Capture bounded diagnostics only for these probes.
+pub async fn usage_probe<T>(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+    provider: &str,
+    interpret: impl FnOnce(&serde_json::Value) -> Result<T, String>,
+) -> Result<T, String> {
+    let job =
+        Job::spawn_captured_probe(executable, workspace, arguments, registry, None, &[]).await;
+    let describe = |failure| match failure {
+        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
+            error
+        }
+        ProbeFailure::Oversized => format!("{provider} returned too much usage data."),
+        ProbeFailure::Launch(_) => format!("{provider} could not start the usage request."),
+        ProbeFailure::TimedOut => format!("{provider} did not answer the usage request."),
+    };
+    collect(
+        job,
+        256 * 1024,
+        Duration::from_secs(20),
+        describe,
+        |output, detail| {
+            let reply = output.success.then(|| usage_reply(&output.bytes)).flatten();
+            match reply {
+                Some(reply) => interpret(&reply),
+                None => Err(format!("{provider} could not read usage.")),
+            }
+            .map_err(|error| usage_error(provider, detail.as_deref()).unwrap_or(error))
+        },
+    )
+    .await
+}
+
+fn usage_reply(bytes: &[u8]) -> Option<serde_json::Value> {
+    // Skip banner and warning lines, then require one complete JSON object.
+    let mut start = 0;
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if line.trim_ascii_start().starts_with(b"{") {
+            return serde_json::from_slice(&bytes[start..]).ok();
+        }
+        start += line.len();
+    }
+    None
+}
+
+fn usage_error(provider: &str, detail: Option<&str>) -> Option<String> {
+    // A CLI may echo credentials. Only a recognized category crosses the seam.
+    let error = detail?.to_ascii_lowercase();
+    if [
+        "unauthorized",
+        "not signed in",
+        "not logged in",
+        "authentication required",
+        "token expired",
+        "unauthenticated",
+    ]
+    .iter()
+    .any(|phrase| error.contains(phrase))
+    {
+        Some(format!("Check your {provider} sign-in and refresh usage."))
+    } else if [
+        "network",
+        "econnrefused",
+        "enotfound",
+        "timed out",
+        "fetch failed",
+        "econnreset",
+    ]
+    .iter()
+    .any(|phrase| error.contains(phrase))
+    {
+        Some(format!(
+            "Check your connection and refresh {provider} usage."
+        ))
+    } else {
+        None
+    }
+}
+
+async fn collect<T>(
+    job: Result<(Job, Input, Output), String>,
+    limit: u64,
+    deadline: Duration,
+    describe: impl Fn(ProbeFailure) -> String,
+    interpret: impl FnOnce(ProbeOutput, Option<String>) -> Result<T, String>,
+) -> Result<T, String> {
+    let (mut job, input, output) = job.map_err(|error| describe(ProbeFailure::Start(error)))?;
     drop(input);
-    let result = timeout(PROBE_TIMEOUT, async {
+    let result = timeout(deadline, async {
         let mut bytes = Vec::new();
         output
             .take(limit + 1)
@@ -94,10 +190,13 @@ pub async fn probe_bounded<T>(
         if let Some(error) = status.error {
             return Err(describe(ProbeFailure::Launch(error)));
         }
-        interpret(ProbeOutput {
-            success: status.success,
-            bytes,
-        })
+        interpret(
+            ProbeOutput {
+                success: status.success,
+                bytes,
+            },
+            job.failure_detail().await,
+        )
     })
     .await
     .map_err(|_| describe(ProbeFailure::TimedOut))
@@ -108,4 +207,41 @@ pub async fn probe_bounded<T>(
         .map_err(|error| describe(ProbeFailure::Cleanup(error)));
     let value = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
     cleanup.map(|()| value)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    async fn usage(script: &str) -> Result<bool, String> {
+        usage_probe(
+            Path::new("/bin/sh"),
+            &std::env::temp_dir(),
+            &["-c", script],
+            None,
+            "Test CLI",
+            |reply| Ok(reply["ready"] == true),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn usage_accepts_a_large_reply_after_a_warning_and_bounds_output() {
+        let reply =
+            usage(r#"echo warning; printf '{"ready":true,"padding":"%070000d"}\n' 0"#).await;
+        assert_eq!(reply, Ok(true));
+        let overflow = usage(r#"printf '{"ready":true,"padding":"%0300000d"}\n' 0"#).await;
+        assert_eq!(
+            overflow.unwrap_err(),
+            "Test CLI returned too much usage data."
+        );
+    }
+
+    #[tokio::test]
+    async fn usage_reports_a_sign_in_error_without_echoing_cli_output() {
+        let error = usage("echo 'Error: unauthorized private-data' >&2; exit 1")
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Check your Test CLI sign-in and refresh usage.");
+    }
 }

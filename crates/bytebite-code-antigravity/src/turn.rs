@@ -110,12 +110,20 @@ pub(crate) async fn run_turn(
         subagents: Subagents::default(),
         stopping: false,
         compaction: request.compaction,
+        steering_allowed: !request.compaction && settings.mode != crate::Mode::Plan,
         steering_ready: false,
         pushed: None,
         counted_usage: None,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
     turn.settle_open_tools(&end);
+    // Successful completion consumed the total. A Stop, RPC failure or
+    // broken connection still owes the usage of earlier prompts, even
+    // when there is no TurnEnd to carry it.
+    if let Some(mut usage) = turn.counted_usage.take() {
+        usage.coverage = TurnUsageCoverage::Partial;
+        let _ = events.send(ProviderEvent::UsageFinalized { usage });
+    }
     // agy reports no child's end: each ends with this Turn, before its terminal (GEN-68).
     let completed = matches!(&end, Ok(Some(end)) if matches!(end.outcome, Outcome::Completed));
     for event in turn.subagents.finish(completed) {
@@ -160,6 +168,7 @@ struct Turn<'a> {
     /// A compaction Turn (GEN-73): agy reports nothing of its own for
     /// `/compact`, so a prompt that ends without a reply compacted.
     compaction: bool,
+    steering_allowed: bool,
     /// Whether `SteeringReady` was sent: the prompt was seen running.
     steering_ready: bool,
     /// A prompt written into this Turn that the agent has not yet taken or
@@ -196,8 +205,6 @@ impl Turn<'_> {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     ) -> Result<Option<TurnEnd>, String> {
         let mut stop_deadline = None;
-        // The original may have ended naturally just before a rejected push.
-        let mut original = None;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
         let mut monitor = time::interval(Duration::from_millis(200));
@@ -327,31 +334,16 @@ impl Turn<'_> {
                     id,
                     result: Ok(result),
                 })) if id == prompt
-                    && original.is_none()
-                    && let Some(pushed) = &self.pushed
-                    && result["stopReason"] == "end_turn" =>
+                    && result["stopReason"] == "end_turn"
+                    && let Some(pushed) = self.pushed.take() =>
                 {
-                    original = Some(result);
+                    // agy hands off immediately. The new prompt can run for
+                    // minutes or itself hand off before the Turn ends.
+                    self.count_usage(prompt_usage(&result["usage"]));
                     prompt = pushed.request();
+                    pushed.confirm(self.events);
                 }
-                Event::Frame(Ok(Incoming::Response { id, mut result })) if id == prompt => {
-                    if let Some(first) = original.take()
-                        && let Some(pushed) = self.pushed.take()
-                    {
-                        if result
-                            .as_ref()
-                            .is_ok_and(|value| value["stopReason"] == "end_turn")
-                        {
-                            pushed.confirm(self.events);
-                        } else {
-                            pushed.unconfirmed(&result, self.events);
-                        }
-                        if result.is_err() && !self.stopping {
-                            result = Ok(first);
-                        } else {
-                            self.count_usage(prompt_usage(&first["usage"]));
-                        }
-                    }
+                Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
                     // A child's request still open when the prompt ends has no one left to
                     // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
                     for (_, request) in self.pending.drain() {
@@ -590,6 +582,16 @@ impl Turn<'_> {
         if self.stopping && work.status == WorkStatus::Failed {
             work.status = WorkStatus::Interrupted;
         }
+        // Use the merged call: the completion often carries only the status.
+        if child.is_none()
+            && work.status == WorkStatus::Succeeded
+            && call.fields()["name"] == "manage_subagents"
+            && call.raw_input()["Action"] == "kill_all"
+        {
+            for event in self.subagents.stop_all() {
+                let _ = self.events.send(event);
+            }
+        }
         let completed = call.ended();
         let event = ProviderEvent::ItemUpdated {
             completed,
@@ -788,9 +790,9 @@ impl Turn<'_> {
     }
 
     /// The first update shows the prompt running: from here a second prompt
-    /// steers it (D-79). Nothing steers into a compaction.
+    /// steers it (D-79). Plan and compaction never take input.
     fn ready_to_steer(&mut self) {
-        if !self.steering_ready && !self.stopping && !self.compaction {
+        if self.steering_allowed && !self.steering_ready && !self.stopping {
             self.steering_ready = true;
             let _ = self.events.send(ProviderEvent::SteeringReady);
         }
@@ -911,16 +913,14 @@ mod tests {
         assert_eq!(prompt_usage(&json!(null)), None);
     }
 
-    #[test]
-    fn update_steps_tool_calls_emit_tasks_updated_and_stay_out_of_work_items() {
-        let (events, mut received) = mpsc::unbounded_channel();
+    fn test_turn(events: &mpsc::UnboundedSender<ProviderEvent>) -> Turn<'_> {
         let workspace = Path::new("/tmp/workspace");
-        let mut turn = Turn {
+        Turn {
             session: "sess-1",
             workspace,
             full_access: false,
             agent_tools: false,
-            events: &events,
+            events,
             streams: Streams::default(),
             tools: ToolCalls::default(),
             pending: HashMap::new(),
@@ -935,10 +935,94 @@ mod tests {
             subagents: Subagents::default(),
             stopping: false,
             compaction: false,
+            steering_allowed: true,
             steering_ready: false,
             pushed: None,
             counted_usage: None,
+        }
+    }
+
+    #[test]
+    fn parallel_launches_keep_their_activity_and_stop_only_on_confirmed_kill_all() {
+        use bytebite_code_contracts::SubagentState;
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut turn = test_turn(&events);
+        let mut send = |update: Value| {
+            turn.update(&json!({"sessionId":"sess-1", "update":update}))
+                .unwrap()
         };
+        for i in 0..5 {
+            send(
+                json!({"sessionUpdate":"tool_call","toolCallId":format!("launch-{i}"),
+                "name":"invoke_subagent","status":"pending","rawInput":{"Role":format!("Researcher {i}")}}),
+            );
+        }
+        for i in 0..5 {
+            let body = format!(
+                "Created the following subagent:\n{{\"conversationId\":  \"worker-{i}\"}}\nDone."
+            );
+            send(
+                json!({"sessionUpdate":"tool_call_update","toolCallId":format!("launch-{i}"),
+                "status":"completed","content":[{"type":"content","content":{"type":"text","text":body}}]}),
+            );
+        }
+        for i in (0..5).rev() {
+            send(
+                json!({"sessionUpdate":"tool_call","toolCallId":format!("worker-{i}:read"),"name":"read","status":"completed"}),
+            );
+        }
+        for status in ["failed", "completed"] {
+            send(
+                json!({"sessionUpdate":"tool_call","toolCallId":status,"name":"manage_subagents",
+                "status":"pending","rawInput":{"Action":"kill_all"}}),
+            );
+            send(json!({"sessionUpdate":"tool_call_update","toolCallId":status,"status":status}));
+        }
+        let mut states = vec![];
+        let mut activity = vec![];
+        let mut refused = false;
+        while let Ok(event) = received.try_recv() {
+            match event {
+                ProviderEvent::Subagent { event } => {
+                    if event.state == Some(SubagentState::Stopped) {
+                        assert!(refused);
+                    }
+                    states.push((event.reference, event.state));
+                }
+                ProviderEvent::Child { child, .. } => activity.push(child),
+                ProviderEvent::ItemUpdated {
+                    reference,
+                    completed: true,
+                    ..
+                } if reference == "failed" => refused = true,
+                _ => {}
+            }
+        }
+        assert_eq!(
+            activity,
+            (0..5)
+                .rev()
+                .map(|i| format!("launch-{i}"))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(states.len(), 10);
+        for i in 0..5 {
+            assert_eq!(
+                states[i],
+                (format!("launch-{i}"), Some(SubagentState::Running))
+            );
+            assert_eq!(
+                states[i + 5],
+                (format!("launch-{i}"), Some(SubagentState::Stopped))
+            );
+        }
+        assert!(turn.subagents.finish(true).is_empty());
+    }
+
+    #[test]
+    fn update_steps_tool_calls_emit_tasks_updated_and_stay_out_of_work_items() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut turn = test_turn(&events);
 
         // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.
         turn.update(&json!({

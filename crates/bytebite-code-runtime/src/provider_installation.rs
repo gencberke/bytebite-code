@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
-use tokio::{io::AsyncReadExt, sync::Mutex, time::timeout};
+use tokio::{fs::canonicalize, io::AsyncReadExt, sync::Mutex, task::spawn_blocking, time::timeout};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -184,7 +184,8 @@ impl Installation {
     }
 }
 
-type VersionCache = Mutex<BTreeMap<String, (Instant, Option<String>)>>;
+type VersionEntry = Arc<Mutex<Option<(Instant, Option<String>)>>>;
+type VersionCache = Mutex<BTreeMap<String, VersionEntry>>;
 static VERSIONS: OnceLock<VersionCache> = OnceLock::new();
 // Package managers can share a prefix or a metadata database. Keep one installer
 // transaction in flight even when multiple provider kinds have eligible actions.
@@ -207,16 +208,32 @@ impl ProviderInstallation for Installation {
     async fn latest(&self, fresh: bool, registry: Arc<dyn RuntimeRegistry>) -> Option<String> {
         let latest = self.latest.as_ref()?;
         let key = latest.command().identity();
-        let mut cache = VERSIONS.get_or_init(VersionCache::default).lock().await;
-        cache.retain(|_, (checked, version)| checked.elapsed() < ttl(version));
-        if !fresh && let Some((_, version)) = cache.get(&key) {
+        // Share one in-flight lookup per command. Other installers can probe
+        // independently, and cancellation releases this command's slot.
+        let entry = {
+            let mut cache = VERSIONS.get_or_init(VersionCache::default).lock().await;
+            cache.retain(|_, entry| {
+                Arc::strong_count(entry) > 1
+                    || entry.try_lock().is_ok_and(|value| {
+                        value
+                            .as_ref()
+                            .is_some_and(|(checked, version)| checked.elapsed() < ttl(version))
+                    })
+            });
+            cache.entry(key).or_default().clone()
+        };
+        let mut cached = entry.lock().await;
+        if !fresh
+            && let Some((checked, version)) = cached.as_ref()
+            && checked.elapsed() < ttl(version)
+        {
             return version.clone();
         }
         let version = match probe(latest.command(), registry).await {
             Some(output) => latest.version(&output),
             None => None,
         };
-        cache.insert(key, (Instant::now(), version.clone()));
+        *cached = Some((Instant::now(), version.clone()));
         version
     }
 
@@ -230,7 +247,11 @@ impl ProviderInstallation for Installation {
             .as_ref()
             .ok_or("This installer requires a manual update.")?;
         let _installer = INSTALLER.lock().await;
-        if !executable_file(&command.executable) {
+        let installer = command.executable.clone();
+        if !spawn_blocking(move || executable_file(&installer))
+            .await
+            .unwrap_or(false)
+        {
             return Err("The installer is no longer executable.".into());
         }
         let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
@@ -240,7 +261,7 @@ impl ProviderInstallation for Installation {
             .as_deref()
             .map(|dir| ("CLAUDE_CONFIG_DIR", dir));
         if let Some((home, link)) = &command.codex_install {
-            if link.canonicalize().ok().as_ref() != Some(&command.executable) {
+            if canonicalize(link).await.ok().as_ref() != Some(&command.executable) {
                 return Err("The active Codex installation changed. Check again and retry.".into());
             }
             home_environment = Some(("CODEX_HOME", home.as_path()));
@@ -266,15 +287,20 @@ impl ProviderInstallation for Installation {
         let read = timeout(self.limit, async {
             let mut chunk = [0; 4096];
             let mut stderr = None;
+            let mut pending = None;
             let mut tick = tokio::time::interval(Duration::from_millis(250));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 let size = tokio::select! {
                     _ = tick.tick() => {
                         let latest = job.latest_stderr_line();
-                        if latest != stderr && let Some(value) = latest.as_ref() {
-                            progress(value.clone());
+                        if latest != stderr {
+                            stderr = latest.clone();
+                            pending = latest.or(pending);
                         }
-                        stderr = latest;
+                        if let Some(value) = pending.take() {
+                            progress(value);
+                        }
                         continue;
                     }
                     result = output.read(&mut chunk) => result.map_err(|error| error.to_string())?,
@@ -282,24 +308,20 @@ impl ProviderInstallation for Installation {
                 if size == 0 {
                     break;
                 }
-                let mut latest_line = None;
                 for &byte in &chunk[..size] {
                     if tail.len() == OUTPUT_LIMIT {
                         tail.pop_front();
                     }
                     tail.push_back(byte);
                     if matches!(byte, b'\n' | b'\r') {
-                        latest_line = clean_output(&line).or(latest_line);
+                        pending = clean_output(&line).or(pending);
                         line.clear();
                     } else if line.len() < OUTPUT_LIMIT {
                         line.push(byte);
                     }
                 }
-                if let Some(value) = latest_line {
-                    progress(value);
-                }
             }
-            if let Some(value) = clean_output(&line) {
+            if let Some(value) = clean_output(&line).or(pending) {
                 progress(value);
             }
             job.version_status()
@@ -354,13 +376,21 @@ fn clean_output(bytes: &[u8]) -> Option<String> {
 
 async fn probe(command: &Command, registry: Arc<dyn RuntimeRegistry>) -> Option<Vec<u8>> {
     let args: Vec<_> = command.arguments.iter().map(String::as_str).collect();
-    let (mut job, input, output) = Job::spawn_probe(
+    let values: &[(&str, &str)] = if command.executable.ends_with("brew") {
+        &[
+            ("HOMEBREW_NO_AUTO_UPDATE", "1"),
+            ("HOMEBREW_NO_ENV_HINTS", "1"),
+        ]
+    } else {
+        &[]
+    };
+    let (mut job, input, output) = Job::spawn_captured_probe(
         &command.executable,
         &std::env::temp_dir(),
         &args,
         Some(registry),
         None,
-        crate::ProcessPolicy::default(),
+        values,
     )
     .await
     .ok()?;
@@ -397,7 +427,7 @@ pub async fn resolve_with_profile(
     profile: Option<&Path>,
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Arc<dyn ProviderInstallation>> {
-    let real = executable.canonicalize().ok()?;
+    let real = canonicalize(executable).await.ok()?;
     let path = provider_path().await;
     let bins: Vec<_> = path
         .as_ref()
@@ -413,16 +443,34 @@ pub async fn resolve_with_profile(
     if install.is_none() {
         install = brew(cli, executable, &real, registry).await;
     }
-    install
-        .or_else(|| native(cli, executable, &real, &std::env::home_dir()?, profile))
-        .map(|entry| Arc::new(entry) as Arc<dyn ProviderInstallation>)
+    if install.is_none() {
+        let executable = executable.to_owned();
+        let profile = profile.map(Path::to_owned);
+        install = spawn_blocking(move || {
+            native(
+                cli,
+                &executable,
+                &real,
+                &std::env::home_dir()?,
+                profile.as_deref(),
+            )
+        })
+        .await
+        .ok()?;
+    }
+    install.map(|entry| Arc::new(entry) as Arc<dyn ProviderInstallation>)
 }
 
-fn find_tool(bins: &[PathBuf], name: &str) -> Option<PathBuf> {
-    bins.iter()
-        .filter(|path| path.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|candidate| executable_file(candidate))
+async fn find_tool(bins: &[PathBuf], name: &'static str) -> Option<PathBuf> {
+    let bins = bins.to_owned();
+    spawn_blocking(move || {
+        bins.iter()
+            .filter(|path| path.is_absolute())
+            .map(|dir| dir.join(name))
+            .find(|candidate| executable_file(candidate))
+    })
+    .await
+    .ok()?
 }
 
 #[cfg(unix)]
@@ -481,12 +529,13 @@ async fn brew(
     }
     let prefix = root.parent()?;
     let executable = prefix.join("bin/brew");
-    if !executable_file(&executable) {
+    let brew = executable.clone();
+    if !spawn_blocking(move || executable_file(&brew)).await.ok()? {
         return Some(Installation::manual(brew_command(name, cask)));
     }
     let reported = probe(&Command::new(executable.clone(), ["--prefix"]), registry).await?;
     let reported = std::str::from_utf8(&reported).ok()?.trim();
-    if Path::new(reported).canonicalize().ok()?.as_path() != prefix {
+    if canonicalize(reported).await.ok()?.as_path() != prefix {
         return None;
     }
     let name = if name == "opencode-v2" {
@@ -500,14 +549,19 @@ async fn brew(
         cask,
         name: name.into(),
     };
+    let bin = prefix.join("bin");
+    let selected = selected.to_owned();
+    let eligible = spawn_blocking(move || {
+        same_launcher(&selected, &bin.join(cli.command())) && writable(&package) && writable(&bin)
+    })
+    .await
+    .ok()?;
     Some(Installation::managed(
         brew_command(name, cask),
         latest,
         Command::new(executable, ["upgrade", flag, name]),
         // A custom alias can point straight into a version Brew will remove.
-        selected == prefix.join("bin").join(cli.command())
-            && writable(&package)
-            && writable(&prefix.join("bin")),
+        eligible,
     ))
 }
 
@@ -557,13 +611,13 @@ async fn mise(
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Installation> {
     let name = cli.command();
-    let installation = data.join("installs").join(name).canonicalize().ok()?;
+    let installation = canonicalize(data.join("installs").join(name)).await.ok()?;
     if !real.starts_with(&installation) {
         return None;
     }
     let display = format!("mise upgrade {name}");
     let manual = || Some(Installation::manual(display.clone()));
-    let Some(tool) = find_tool(bins, "mise") else {
+    let Some(tool) = find_tool(bins, "mise").await else {
         return manual();
     };
     // T3 540-546: the binary mise itself resolves for the tool must be this one.
@@ -572,13 +626,15 @@ async fn mise(
         registry.clone(),
     )
     .await;
-    let runs_binary = which
+    let which = which
         .as_deref()
         .and_then(|output| std::str::from_utf8(output).ok())
         .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .and_then(|path| Path::new(path).canonicalize().ok())
-        .is_some_and(|resolved| resolved == real);
+        .filter(|path| !path.is_empty());
+    let Some(which) = which else { return manual() };
+    if canonicalize(which).await.ok().as_deref() != Some(real) {
+        return manual();
+    }
     // T3 547-552
     let Some(listing) = probe(
         &Command::new(tool.clone(), ["ls", "--json", "--installed", name]),
@@ -588,45 +644,52 @@ async fn mise(
     else {
         return manual();
     };
-    // T3 553-563: an inactive or shadowed install is still mise's.
-    let owning: Vec<_> = mise_installs(&listing, name)
-        .into_iter()
-        .filter(|install| {
-            let path = install
-                .install_path
-                .canonicalize()
-                .unwrap_or_else(|_| install.install_path.clone());
-            real.starts_with(path)
-        })
-        .collect();
-    if owning.is_empty() || !runs_binary {
-        return manual();
-    }
-    // T3 564-567: a pinned or inactive install keeps its version; no update action.
-    let Some(install) = owning.iter().find(|install| {
-        install.active == Some(true) && install.requested_version.as_deref() == Some("latest")
-    }) else {
-        return manual();
-    };
-    // T3 568-577: a fixed version's path keeps running the binary the upgrade prunes.
-    let tool_dir = install.install_path.parent()?;
-    let latest_dirs = [
-        Some(tool_dir.join("latest")),
-        tool_dir.canonicalize().ok().map(|dir| dir.join("latest")),
-    ];
-    if !latest_dirs
-        .iter()
-        .flatten()
-        .any(|dir| executable.starts_with(dir))
-    {
-        return manual();
-    }
-    Some(Installation::managed(
-        display,
-        Latest::Mise(Command::new(tool.clone(), ["latest", name])),
-        Command::new(tool, ["upgrade", name]),
-        writable(&installation),
-    ))
+    let executable = executable.to_owned();
+    let real = real.to_owned();
+    spawn_blocking(move || {
+        let manual = || Some(Installation::manual(display.clone()));
+        // T3 553-563: an inactive or shadowed install is still mise's.
+        let owning: Vec<_> = mise_installs(&listing, name)
+            .into_iter()
+            .filter(|install| {
+                let path = install
+                    .install_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| install.install_path.clone());
+                real.starts_with(path)
+            })
+            .collect();
+        if owning.is_empty() {
+            return manual();
+        }
+        // T3 564-567: a pinned or inactive install keeps its version; no update action.
+        let Some(install) = owning.iter().find(|install| {
+            install.active == Some(true) && install.requested_version.as_deref() == Some("latest")
+        }) else {
+            return manual();
+        };
+        // T3 568-577: a fixed version's path keeps running the binary the upgrade prunes.
+        let tool_dir = install.install_path.parent()?;
+        let latest_dirs = [
+            Some(tool_dir.join("latest")),
+            tool_dir.canonicalize().ok().map(|dir| dir.join("latest")),
+        ];
+        if !latest_dirs
+            .iter()
+            .flatten()
+            .any(|dir| executable.starts_with(dir))
+        {
+            return manual();
+        }
+        Some(Installation::managed(
+            display,
+            Latest::Mise(Command::new(tool.clone(), ["latest", name])),
+            Command::new(tool, ["upgrade", name]),
+            writable(&installation),
+        ))
+    })
+    .await
+    .ok()?
 }
 
 async fn package(
@@ -648,7 +711,7 @@ async fn package(
     }
     if location.contains("/pnpm/global/") || location.contains("/.local/share/pnpm/global/") {
         let display = format!("pnpm add -g {target}");
-        let Some(tool) = find_tool(bins, "pnpm") else {
+        let Some(tool) = find_tool(bins, "pnpm").await else {
             return Some(Installation::manual(display));
         };
         let root = probe(
@@ -657,7 +720,7 @@ async fn package(
         )
         .await?;
         let root = std::str::from_utf8(&root).ok()?.trim();
-        if Path::new(root).canonicalize().ok().as_deref() != Some(modules) {
+        if canonicalize(root).await.ok().as_deref() != Some(modules) {
             return Some(Installation::manual(display));
         }
         let version = probe(&Command::new(tool.clone(), ["--version"]), registry).await?;
@@ -668,14 +731,22 @@ async fn package(
             args.push(format!("--allow-build={package}"));
         }
         args.push(target.clone());
+        let modules = modules.to_owned();
         return Some(Installation::managed(
             format!("pnpm {}", args.join(" ")),
             Latest::Package(Command::new(
                 tool.clone(),
-                ["view", &target, "version", "--json"],
+                [
+                    "view",
+                    &target,
+                    "version",
+                    "--json",
+                    "--config.fetch-retries=0",
+                    "--config.fetch-timeout=4000",
+                ],
             )),
             Command::new(tool, args),
-            writable(modules),
+            spawn_blocking(move || writable(&modules)).await.ok()?,
         ));
     }
     if location.contains("/yarn/global/") {
@@ -689,26 +760,38 @@ async fn package(
     }
     let prefix = parent.parent()?;
     let prefix_arg = prefix.to_str()?;
-    let display = format!(
-        "npm install -g --prefix {} --allow-scripts={package} {target}",
-        quote(prefix_arg)
-    );
-    let prefix_tool = prefix.join("bin/npm");
-    let Some(tool) = executable_file(&prefix_tool)
-        .then_some(prefix_tool)
-        .or_else(|| find_tool(bins, "npm"))
-    else {
-        return Some(Installation::manual(display));
+    let mut display = format!("npm install -g --prefix {}", quote(prefix_arg));
+    let mut search = vec![prefix.join("bin")];
+    search.extend_from_slice(bins);
+    let Some(tool) = find_tool(&search, "npm").await else {
+        return Some(Installation::manual(format!("{display} {target}")));
     };
     let proof = probe(
         &Command::new(tool.clone(), ["root", "-g", "--prefix", prefix_arg]),
-        registry,
+        registry.clone(),
     )
     .await?;
     let proof = std::str::from_utf8(&proof).ok()?.trim();
-    if Path::new(proof).canonicalize().ok().as_deref() != Some(modules) {
+    if canonicalize(proof).await.ok().as_deref() != Some(modules) {
         return None;
     }
+    let version = probe(&Command::new(tool.clone(), ["--version"]), registry).await?;
+    let version = stable_release(std::str::from_utf8(&version).ok()?.trim())?;
+    let mut arguments = vec![
+        "install".into(),
+        "-g".into(),
+        "--prefix".into(),
+        prefix_arg.to_owned(),
+    ];
+    if version >= [11, 16, 0] {
+        let allow = format!("--allow-scripts={package}");
+        display.push_str(&format!(" {allow}"));
+        arguments.push(allow);
+    }
+    display.push_str(&format!(" {target}"));
+    arguments.push(target.clone());
+    let modules = modules.to_owned();
+    let bin = prefix.join("bin");
     Some(Installation::managed(
         display,
         Latest::Package(Command::new(
@@ -722,18 +805,10 @@ async fn package(
                 "--fetch-timeout=4000",
             ],
         )),
-        Command::new(
-            tool,
-            [
-                "install",
-                "-g",
-                "--prefix",
-                prefix_arg,
-                &format!("--allow-scripts={package}"),
-                &target,
-            ],
-        ),
-        writable(modules) && writable(&prefix.join("bin")),
+        Command::new(tool, arguments),
+        spawn_blocking(move || writable(&modules) && writable(&bin))
+            .await
+            .ok()?,
     ))
 }
 
@@ -793,6 +868,16 @@ fn claude_channel(home: &Path, managed: &Path) -> &'static str {
         .unwrap_or("latest")
 }
 
+// Resolve a symlinked parent without treating an alias to a fixed version
+// as the moving launcher that the installer will replace.
+fn same_launcher(selected: &Path, expected: &Path) -> bool {
+    let parent = |path: &Path| path.parent()?.canonicalize().ok();
+    selected.file_name() == expected.file_name()
+        && parent(selected)
+            .zip(parent(expected))
+            .is_some_and(|(a, b)| a == b)
+}
+
 fn native(
     cli: Cli,
     executable: &Path,
@@ -836,30 +921,45 @@ fn native(
             ));
         }
         Cli::Claude => {
-            let versions = home.join(".local/share/claude/versions");
+            let versions = home
+                .join(".local/share/claude/versions")
+                .canonicalize()
+                .ok()?;
             if !real.starts_with(&versions) {
                 return None;
             }
-            if executable != bin.join("claude") {
+            if !same_launcher(executable, &bin.join("claude")) {
                 return Some(Installation::manual("claude update".into()));
             }
-            let config = crate::configuration_directory(
-                profile,
-                "CLAUDE_CONFIG_DIR",
-                ".claude",
-                &std::env::temp_dir(),
-            )?;
+            let configured = profile.map(Path::to_owned).or_else(|| {
+                std::env::var_os("CLAUDE_CONFIG_DIR")
+                    .filter(|dir| !dir.is_empty())
+                    .map(PathBuf::from)
+            });
+            let config = home.join(configured.as_deref().unwrap_or(Path::new(".claude")));
+            let config = config.canonicalize().unwrap_or(config);
+
             let channel = claude_channel(
                 &config,
                 Path::new("/Library/Application Support/ClaudeCode"),
             );
             let url = format!("https://downloads.claude.ai/claude-code-releases/{channel}");
             let mut update = Command::new(real.to_owned(), ["update"]);
-            let display = format!(
-                "CLAUDE_CONFIG_DIR={} claude update",
-                quote(config.to_str()?)
-            );
-            update.claude_config = Some(config);
+            let display = if configured.is_none()
+                && config
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            {
+                // The CLI owns first-run creation of its default directory.
+                "claude update".to_owned()
+            } else {
+                let display = format!(
+                    "CLAUDE_CONFIG_DIR={} claude update",
+                    quote(config.to_str()?)
+                );
+                update.claude_config = Some(config);
+                display
+            };
             let mut install = Installation::managed(
                 display,
                 release_probe(cli, &url),
@@ -870,7 +970,7 @@ fn native(
             install.identity.push_str(&format!(":{channel}"));
             return Some(install);
         }
-        Cli::Antigravity if real == bin.join("agy") => {
+        Cli::Antigravity if same_launcher(real, &bin.join("agy")) => {
             let arch = match std::env::consts::ARCH {
                 "aarch64" => "arm64",
                 "x86_64" => "amd64",
@@ -884,7 +984,7 @@ fn native(
                 writable(&bin),
             )
         }
-        Cli::OpenCode if real == home.join(".opencode/bin/opencode") => (
+        Cli::OpenCode if same_launcher(real, &home.join(".opencode/bin/opencode")) => (
             "https://opencode.ai/update/api/latest/cli/npm".to_owned(),
             vec!["upgrade", "--method", "curl"],
             writable(real.parent()?),
@@ -1000,6 +1100,10 @@ mod tests {
 
         /// An npm global prefix owning Codex, whose npm runs `install` as given.
         async fn npm_prefix(install: &str) -> Prefix {
+            npm_with_version("11.16.0", install).await
+        }
+
+        async fn npm_with_version(version: &str, install: &str) -> Prefix {
             let directory = tempfile::tempdir().unwrap();
             let prefix = directory.path().canonicalize().unwrap();
             let modules = prefix.join("lib/node_modules");
@@ -1009,7 +1113,7 @@ mod tests {
             script(
                 &prefix.join("bin/npm"),
                 &format!(
-                    "case \"$1\" in\n  root) printf '%s\\n' '{}' ;;\n  install) printf '%s\\n' \"$@\" > '{}'; {install} ;;\n  *) exit 2 ;;\nesac",
+                    "case \"$1\" in\n  --version) echo {version} ;;\n  root) printf '%s\\n' '{}' ;;\n  install) printf '%s\\n' \"$@\" > '{}'; {install} ;;\n  *) exit 2 ;;\nesac",
                     modules.display(),
                     args.display(),
                 ),
@@ -1041,7 +1145,8 @@ mod tests {
             script(
                 &prefix.join("bin/brew"),
                 &format!(
-                    r#"case "$1" in
+                    r#"[ "$HOMEBREW_NO_AUTO_UPDATE" = 1 ] || exit 3
+                case "$1" in
                 --prefix) echo '{}' ;;
                 info) echo '{{"casks":[{{"token":"claude-code@latest","version":"2.1.332"}}]}}' ;;
                 *) exit 2 ;;
@@ -1056,6 +1161,18 @@ mod tests {
             assert_eq!(
                 active.latest(true, registry(false)).await.as_deref(),
                 Some("2.1.332")
+            );
+            let linked_prefix = prefix.join("linked-prefix");
+            std::os::unix::fs::symlink(&prefix, &linked_prefix).unwrap();
+            assert!(
+                resolve(
+                    Cli::Claude,
+                    &linked_prefix.join("bin/claude"),
+                    registry(false)
+                )
+                .await
+                .unwrap()
+                .can_update()
             );
             let alias = prefix.join("personal-claude");
             std::os::unix::fs::symlink(&binary, &alias).unwrap();
@@ -1096,6 +1213,16 @@ mod tests {
             };
             let stable = install("custom profile", "stable");
             let latest = install("second", "latest");
+            let relative = native(
+                Cli::Claude,
+                &link,
+                &binary,
+                &home,
+                Some(Path::new("custom profile")),
+            )
+            .unwrap();
+            assert_eq!(stable.identity(), relative.identity());
+            assert_eq!(stable.command(), relative.command());
             run(&stable, registry(false)).await.unwrap();
             assert_eq!(
                 fs::read_to_string(log).unwrap().trim(),
@@ -1153,6 +1280,8 @@ mod tests {
         async fn native_installers_use_their_own_executable_and_ignore_unrelated_paths() {
             let folder = tempfile::tempdir().unwrap();
             let home = folder.path().canonicalize().unwrap();
+            fs::create_dir(home.join("local")).unwrap();
+            std::os::unix::fs::symlink(home.join("local"), home.join(".local")).unwrap();
             for (cli, path, expected) in [
                 (Cli::Antigravity, ".local/bin/agy", "update"),
                 (
@@ -1173,6 +1302,7 @@ mod tests {
                 if matches!(cli, Cli::Claude) {
                     std::os::unix::fs::symlink(&binary, &link).unwrap();
                 }
+                let binary = binary.canonicalize().unwrap();
                 let target = native(cli, &link, &binary, &home, None).unwrap();
                 run(&target, registry(false)).await.unwrap();
                 assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
@@ -1187,6 +1317,75 @@ mod tests {
                     .is_none()
                 );
             }
+        }
+
+        #[tokio::test]
+        async fn older_npm_receives_no_unknown_flag_and_progress_flushes_the_last_line() {
+            let npm = npm_with_version(
+                "10.9.4",
+                r#"
+                i=0
+                while [ "$i" -lt 5000 ]; do
+                    echo "working $i"
+                    i=$((i + 1))
+                done
+                echo finished
+            "#,
+            )
+            .await;
+            let mut progress = Vec::new();
+            npm.installation
+                .update(registry(false), &mut |line| progress.push(line))
+                .await
+                .unwrap();
+            let args = fs::read_to_string(npm.prefix.join("installer-arguments")).unwrap();
+            assert!(!args.contains("--allow-scripts"));
+            assert!(!npm.installation.command().contains("--allow-scripts"));
+            assert_eq!(progress.last().map(String::as_str), Some("finished"));
+            assert!(progress.len() < 10, "{progress:?}");
+        }
+
+        #[tokio::test]
+        async fn distinct_release_lookups_do_not_wait_for_each_other() {
+            let folder = tempfile::tempdir().unwrap();
+            let dir = folder.path().canonicalize().unwrap();
+            let gate = dir.join("ready");
+            let slow = dir.join("slow");
+            let fast = dir.join("fast");
+            script(
+                &slow,
+                &format!(
+                    "touch '{}'; while [ -e '{}' ]; do sleep .05; done; echo 1.2.3",
+                    gate.display(),
+                    gate.display()
+                ),
+            );
+            script(&fast, "echo 1.2.4");
+            let installation = |path| {
+                Installation::managed(
+                    "mise upgrade codex".into(),
+                    Latest::Mise(Command::new(path, ["latest", "codex"])),
+                    Command::new("mise".into(), ["upgrade", "codex"]),
+                    true,
+                )
+            };
+            let first = installation(slow);
+            let waiting = tokio::spawn(async move { first.latest(false, registry(false)).await });
+            timeout(Duration::from_secs(4), async {
+                while !gate.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let found = timeout(
+                Duration::from_secs(4),
+                installation(fast).latest(false, registry(false)),
+            )
+            .await;
+            fs::remove_file(gate).unwrap();
+            assert_eq!(waiting.await.unwrap().as_deref(), Some("1.2.3"));
+            assert_eq!(found.unwrap().as_deref(), Some("1.2.4"));
         }
 
         #[tokio::test]

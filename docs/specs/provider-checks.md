@@ -189,8 +189,9 @@ checks its package manager or vendor release channel. When account inspection
 reports a signed-out CLI, the version already read during that check lets
 the update scan proceed without a model catalog or another CLI launch. Checks default to on and
 can be disabled in Providers. Successful release lookups and unchanged
-installer ownership are reused for an hour. Unavailable lookups retry
-on the short polling interval, after one minute. Offline or malformed answers
+installer ownership, including manual-only installations, are reused for
+an hour. A failed release lookup retries after one minute, then doubles
+the delay up to an hour while the executable stays unchanged. Offline or malformed answers
 produce no update availability. The engine has no network client for this
 feature.
 
@@ -245,8 +246,8 @@ without pausing the queue, and the head starts once after the update.
 Existing Turns continue with their launched processes, with Stop and request
 responses available. The update closes quiet attachments as soon as it starts.
 A busy attachment closes after its Turn settles. A profile change that alters
-a launch target follows the same lifetime rules. A profile's installation cannot change or be removed
-while that provider is updating. One installer runs at a time. Quit waits
+a launch target follows the same lifetime rules. While a provider is updating,
+profiles cannot join that provider, switch installations or be removed. One installer runs at a time. Quit waits
 for an installer that has started; an accepted update whose installer has
 not started does not start after Quit and is reported as Failed because the
 app was closing. The desktop closes admission when it handles Quit, before scheduling cleanup. The same ordering covers each new process used to discover

@@ -552,10 +552,15 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     codex.installed.offline.store(1, SeqCst);
     wait(|| (discoveries.load(SeqCst) == 2 && entry(&engine, "codex").is_none()).then_some(()))
         .await;
-    codex.installed.offline.store(0, SeqCst);
     tokio::time::advance(Duration::from_secs(60 * 2)).await;
-    state(&engine, "codex", ProviderUpdateState::Available).await;
+    wait(|| (discoveries.load(SeqCst) == 3).then_some(())).await;
+    codex.installed.offline.store(0, SeqCst);
+    tokio::time::advance(Duration::from_secs(61)).await;
+    sleep(Duration::from_millis(1)).await;
     assert_eq!(discoveries.load(SeqCst), 3);
+    tokio::time::advance(Duration::from_secs(61)).await;
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(discoveries.load(SeqCst), 4);
     engine.shutdown().await;
 }
 
@@ -688,6 +693,15 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
             config: config(new_executable.clone()),
         })
     };
+    let added = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-during-update".into(),
+        config: ProviderProfileConfig {
+            display_name: "Another Codex".into(),
+            ..config(new_executable.clone())
+        },
+    });
+    assert!(!added.accepted);
+    assert!(added.error.unwrap().contains("provider update"));
     let blocked = edit("edit-before-installer-start");
     assert!(!blocked.accepted);
     assert!(blocked.error.unwrap().contains("provider update"));
@@ -1248,6 +1262,8 @@ async fn a_panicking_update_does_not_leave_the_provider_updating() {
         Some("The update stopped unexpectedly. Check again and retry.")
     );
     assert!(failed.fallback_command.is_some());
+    // Panic recovery publishes Failed before its asynchronous readiness check settles.
+    wait(|| (!engine.subscribe().snapshot.draft.unwrap().checking).then_some(())).await;
     // The provider accepts work again and the update can be retried.
     let started = engine.dispatch(Command::StartSession {
         command_id: "after-panic".into(),

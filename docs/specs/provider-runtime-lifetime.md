@@ -118,7 +118,9 @@ Expanding the Turn shows its outcome and output there, including a failed exit.
 A task still running when the Turn settles stays visible below the Turn line.
 When it ends, its work row folds and its end line opens the provider-origin
 continuation, when present in the timeline, or sits below the owning Turn's
-answer and changes. A saved Turn without a settlement time keeps the end line.
+answer and changes. The engine records whether the owning Turn was already
+settled at the first terminal task event. Only older records use wall times
+for this comparison and keep the end line if the settlement time is missing.
 Expanded task output can be retried after a read error.
 
 ### Continuation

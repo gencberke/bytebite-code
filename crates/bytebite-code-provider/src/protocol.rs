@@ -24,6 +24,8 @@ pub enum ProviderEvent {
         event: crate::background_task::BackgroundEvent,
     },
     SteeringReady,
+    /// The running provider lacks the optional steering extension.
+    SteeringUnavailable,
     SteerResult {
         command_id: String,
         result: SteerResult,

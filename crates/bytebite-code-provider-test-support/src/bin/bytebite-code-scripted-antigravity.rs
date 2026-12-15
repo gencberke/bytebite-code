@@ -696,6 +696,29 @@ impl Peer {
             // Turn, as agy 1.5.25 does it. This prompt ends at once, the
             // command goes on, and the pushed prompt's response ends the Turn.
             "pushed-prompt" => {
+                if self.controlled("parallel-children") {
+                    for i in 0..5 {
+                        notify(
+                            json!({"sessionUpdate":"tool_call","toolCallId":format!("launch-{i}"),
+                            "name":"invoke_subagent","status":"pending","rawInput":{"Role":format!("Researcher {i}")}}),
+                        );
+                    }
+                    for i in 0..5 {
+                        let body = format!(
+                            "Created the following subagent:\n{{\"conversationId\":  \"worker-{i}\"}}"
+                        );
+                        notify(
+                            json!({"sessionUpdate":"tool_call_update","toolCallId":format!("launch-{i}"),
+                            "status":"completed","content":[{"type":"content","content":{"type":"text","text":body}}]}),
+                        );
+                    }
+                    for i in (0..5).rev() {
+                        notify(
+                            json!({"sessionUpdate":"tool_call","toolCallId":format!("worker-{i}:read"),
+                            "title":format!("Read file-{i}"),"name":"view_file","kind":"read","status":"completed"}),
+                        );
+                    }
+                }
                 notify(json!({"sessionUpdate":"tool_call","toolCallId":TOOL,
                               "title":"Running run_command","kind":"execute","status":"in_progress",
                               "rawInput":{"CommandLine":"sleep 15"}}));
@@ -725,14 +748,35 @@ impl Peer {
                     return;
                 }
                 self.end(id, "end_turn");
-                if self.controlled("reject-after-end") {
+                if self.controlled("exit-after-handover") {
+                    std::process::exit(1);
+                }
+                if self.controlled("fail-after-handover") {
+                    notify(text("agent_message_chunk", "Working on the new input."));
                     finish_command();
                     send(
-                        json!({"jsonrpc":"2.0","id":pushed["id"],"error":{"code":-32603,"message":"late rejection"}}),
+                        json!({"jsonrpc":"2.0","id":pushed["id"],"error":{"code":-32603,"message":"model request failed"}}),
                     );
                     return;
                 }
                 notify(text("agent_message_chunk", "Noted."));
+                if self.controlled("parallel-children") {
+                    notify(
+                        json!({"sessionUpdate":"tool_call","toolCallId":"stop-all","name":"manage_subagents",
+                        "title":"Run manage_subagents","status":"pending","rawInput":{"Action":"kill_all"}}),
+                    );
+                    notify(
+                        json!({"sessionUpdate":"tool_call_update","toolCallId":"stop-all","status":"completed"}),
+                    );
+                }
+                let pushed = if self.controlled("second-push") {
+                    let Some(next) = self.receive() else { return };
+                    assert_eq!(next["method"], "session/prompt");
+                    self.end(&pushed["id"], "end_turn");
+                    next
+                } else {
+                    pushed
+                };
                 if self.controlled("hold-pushed-prompt") {
                     loop {
                         let Some(frame) = self.receive() else { return };

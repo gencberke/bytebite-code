@@ -6963,6 +6963,7 @@ fn background_task_lookup_reads_an_ended_task_outside_the_roster() {
                 label: "Background command".into(),
                 started_at_ms: 0,
                 state: BackgroundTaskState::Ended {
+                    after_turn: None,
                     reason: BackgroundTaskEnd::Exited,
                     exit_code: Some(0),
                     at_ms: index,

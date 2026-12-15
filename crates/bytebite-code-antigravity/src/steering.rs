@@ -50,7 +50,7 @@ impl PushedPrompt {
         );
     }
 
-    /// Only the pushed RPC's own successful end confirms delivery.
+    /// The previous prompt handed the running Turn to this prompt.
     pub fn confirm(mut self, events: &mpsc::UnboundedSender<ProviderEvent>) {
         self.report(events, SteerResult::Applied);
     }

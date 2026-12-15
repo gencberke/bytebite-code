@@ -217,7 +217,10 @@ fn late_reports_cannot_reopen_a_settled_child_but_new_work_does() {
     engine.ingest(
         &session,
         &turn,
-        update("a", |event| event.state = Some(SubagentState::Failed)),
+        update("a", |event| {
+            event.state = Some(SubagentState::Failed);
+            event.result = Some("old result".into());
+        }),
     );
     engine.ingest(
         &session,
@@ -238,6 +241,7 @@ fn late_reports_cannot_reopen_a_settled_child_but_new_work_does() {
     );
     let reopened = &subagents(&dir, &turn)[0];
     assert_eq!(reopened.0["subagent"]["state"], "running");
+    assert!(reopened.0["subagent"]["result"].is_null());
     assert!(!reopened.1);
     assert_eq!(
         subagents(&dir, &turn).len(),

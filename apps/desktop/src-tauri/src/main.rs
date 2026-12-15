@@ -559,6 +559,21 @@ fn main() {
     let providers = providers.with_named_provider_factory(named_provider::create);
     let startup_errors = Arc::new(OnceLock::<ErrorLog>::new());
     let setup_errors = startup_errors.clone();
+    let context = acceptance::configure_context(tauri::generate_context!());
+    // Defer the first visible frame until AppKit has restored its bounds.
+    // A deliberately hidden acceptance window stays hidden.
+    #[cfg(target_os = "macos")]
+    let (context, show_main) = {
+        let mut context = context;
+        let show = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|window| window.label == "main")
+            .is_some_and(|window| std::mem::take(&mut window.visible));
+        (context, show)
+    };
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -605,7 +620,9 @@ fn main() {
             ));
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "macos")]
-                window_appearance::remember_frame(&window);
+                if show_main {
+                    window_appearance::show_restored(&window)?;
+                }
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);
@@ -681,7 +698,6 @@ fn main() {
         }
     });
     let builder = acceptance::configure_builder(builder);
-    let context = acceptance::configure_context(tauri::generate_context!());
     let app = builder
         .build(context)
         .inspect_err(|_| {

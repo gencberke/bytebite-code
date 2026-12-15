@@ -802,6 +802,20 @@ fn usage_of(engine: &Engine, instance: &str) -> Option<ProviderUsageLimits> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_usage_read_skipped_for_a_changed_profile_folder_keeps_live_usage() {
+    usage_read_during_live_update(true, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_successful_usage_read_cannot_replace_a_newer_turn_update() {
+    usage_read_during_live_update(false, None).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_usage_read_cannot_replace_a_turn_confirmation_of_the_current_limits() {
+    usage_read_during_live_update(false, Some(40.0)).await;
+}
+
+async fn usage_read_during_live_update(change_folder: bool, prior_weekly: Option<f64>) {
     let store = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
@@ -815,8 +829,18 @@ async fn a_usage_read_skipped_for_a_changed_profile_folder_keeps_live_usage() {
         usage_of(&engine, &instance).is_some_and(|limits| !limits.reading)
     })
     .await;
+    if let Some(used) = prior_weekly {
+        let mut state = engine.0.lock_state().unwrap();
+        engine.apply_usage_update(
+            &mut state,
+            &instance,
+            None,
+            vec![usage_window("weekly", used)],
+        );
+    }
+    let prior = usage_of(&engine, &instance).unwrap();
     // A refresh reads the stalled profile folder while a running Turn
-    // reports fresh usage; then the folder turns out to have changed.
+    // reports fresh usage. The delayed read may succeed or be skipped.
     let (release, reading) = stall(&home_path);
     let refresh = engine.dispatch(Command::RefreshUsageLimits {
         command_id: "refresh".into(),
@@ -835,10 +859,12 @@ async fn a_usage_read_skipped_for_a_changed_profile_folder_keeps_live_usage() {
             vec![usage_window("weekly", 40.0)],
         );
     }
-    std::fs::remove_dir(&home_path).unwrap();
+    if change_folder {
+        std::fs::remove_dir(&home_path).unwrap();
+    }
     unstall(&home_path);
     drop(release);
-    eventually("the skipped usage read settled", || {
+    eventually("the delayed usage read settled", || {
         usage_of(&engine, &instance).is_none_or(|limits| !limits.reading)
     })
     .await;
@@ -847,5 +873,11 @@ async fn a_usage_read_skipped_for_a_changed_profile_folder_keeps_live_usage() {
         limits.windows.iter().any(|window| window.id == "weekly"),
         "the live usage was replaced by the earlier read: {limits:?}"
     );
+    if prior_weekly.is_some() {
+        assert_eq!(
+            limits, prior,
+            "a duplicate update should not advance checkedAtMs"
+        );
+    }
     engine.shutdown().await;
 }

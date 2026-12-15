@@ -332,6 +332,7 @@ impl Engine {
             provider_config_home: plan.home.clone(),
             next_model_selection: None,
             steerable_turn_id: None,
+            steering_unavailable: None,
             latest_steer: None,
             next_work_modes: turn.work_modes.clone(),
             queue: MessageQueue::default(),

@@ -502,6 +502,7 @@ dependencies = [
  "bytebite-code-engine",
  "bytebite-code-provider",
  "bytebite-code-runtime",
+ "libc",
  "rusqlite",
  "serde_json",
  "tempfile",

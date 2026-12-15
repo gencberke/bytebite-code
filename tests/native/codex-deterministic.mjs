@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
 import { backgroundTasks } from './background-tasks.mjs'
@@ -58,6 +58,14 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       // Keep going: one failing case must not hide the state of the others.
       failures.push(`${id}: ${error.message}`)
     } finally {
+      const layout = app.environment?.BYTEBITE_CODE_ACCEPTANCE_LAYOUT
+      if (layout && process.platform === 'darwin') {
+        const domain = basename(binary)
+        const key = `NSWindow Frame ${layout}`
+        // The acceptance host runs as a standalone executable with its own defaults domain.
+        if (execFileSync('/usr/bin/defaults', ['read', domain], { encoding: 'utf8' }).includes(key))
+          execFileSync('/usr/bin/defaults', ['delete', domain, key])
+      }
       results[results.findIndex((r) => r.id === id)] = app.result
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
     }

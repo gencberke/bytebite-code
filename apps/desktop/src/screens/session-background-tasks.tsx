@@ -117,7 +117,7 @@ export function StandaloneBackgroundTaskEnds({
       (task) =>
         task.turnId === turn.id &&
         task.state.kind === 'ended' &&
-        (turn.settledAtMs == null || task.state.atMs > turn.settledAtMs) &&
+        (task.state.afterTurn ?? (turn.settledAtMs == null || task.state.atMs > turn.settledAtMs)) &&
         !continuedTasks.has(task.id) &&
         task.kind !== 'agent' &&
         !(task.itemId && subagents.has(task.itemId))

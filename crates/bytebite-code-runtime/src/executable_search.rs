@@ -37,9 +37,8 @@ impl ExecutableSearch {
     }
     /// The first existing, canonical `executable.binary` in search order.
     pub async fn resolve(&self, executable: &ProviderExecutable) -> Result<PathBuf, String> {
-        self.locate(executable)
-            .await?
-            .canonicalize()
+        tokio::fs::canonicalize(self.locate(executable).await?)
+            .await
             .map_err(|e| format!("{} install path is unavailable: {e}", executable.product))
     }
 
@@ -64,24 +63,30 @@ impl ExecutableSearch {
             }
         }
         let product = executable.product;
-        searched
-            .iter()
-            .map(|p| p.join(executable.binary))
-            .find(|p| p.is_file())
-            .ok_or_else(|| {
-                let missing = format!(
-                    "{product} is not available in PATH or supported install locations. \
+        let binary = executable.binary;
+        let names_searched_folders = executable.names_searched_folders;
+        tokio::task::spawn_blocking(move || {
+            searched
+                .iter()
+                .map(|p| p.join(binary))
+                .find(|p| p.is_file())
+                .ok_or_else(|| {
+                    let missing = format!(
+                        "{product} is not available in PATH or supported install locations. \
                      Install {product} and retry setup."
-                );
-                if !executable.names_searched_folders {
-                    return missing;
-                }
-                let searched = searched
-                    .iter()
-                    .map(|p| p.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("{missing} Searched: {searched}.")
-            })
+                    );
+                    if !names_searched_folders {
+                        return missing;
+                    }
+                    let searched = searched
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{missing} Searched: {searched}.")
+                })
+        })
+        .await
+        .map_err(|error| format!("{product} install search failed: {error}"))?
     }
 }

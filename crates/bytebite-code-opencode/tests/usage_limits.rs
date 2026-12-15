@@ -171,7 +171,7 @@ async fn a_successful_check_reads_the_go_allowance_and_a_failed_refresh_keeps_it
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_workspace_without_a_go_allowance_has_no_plan_limits_and_a_refresh_does_not_read_it() {
+async fn refresh_discovers_a_new_go_allowance_without_a_provider_recheck() {
     let root = TempDir::new().unwrap();
     let (engine, control) = fixture(root.path());
     std::fs::write(control.join("no-go-allowance"), "").unwrap();
@@ -183,12 +183,17 @@ async fn a_workspace_without_a_go_allowance_has_no_plan_limits_and_a_refresh_doe
     );
     assert!(limits.windows.is_empty());
     assert_eq!(limits.plan, None);
+    std::fs::remove_file(control.join("no-go-allowance")).unwrap();
     let refresh = engine.dispatch(Command::RefreshUsageLimits {
         command_id: "refresh".into(),
         provider_instance: Some("opencode".into()),
     });
     assert!(refresh.accepted, "{refresh:?}");
-    assert!(!engine.subscribe().snapshot.usage_limits[0].reading);
-    assert_eq!(reads(&control), 1);
+    let limits = wait_for(&engine, |limits| {
+        !limits.reading && !limits.windows.is_empty()
+    })
+    .await;
+    assert_eq!(limits.plan.as_deref(), Some("go"));
+    assert_eq!(reads(&control), 2);
     engine.shutdown().await;
 }

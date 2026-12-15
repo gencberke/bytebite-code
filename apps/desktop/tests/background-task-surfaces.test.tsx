@@ -470,7 +470,7 @@ test('a saved reply folds commands that ended with its Turn and keeps later resu
     kind: 'command',
     label,
     startedAtMs: 2,
-    state: { kind: 'ended', reason: 'exited', exitCode: index === 0 ? 1 : 0, atMs: 9 + index },
+    state: { kind: 'ended', reason: 'exited', exitCode: index === 0 ? 1 : 0, atMs: 11 - index, afterTurn: index === 2 },
     outputRevision: 'done',
     outputWhileRunning: false
   }))

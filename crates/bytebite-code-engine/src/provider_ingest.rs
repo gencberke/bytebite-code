@@ -182,7 +182,8 @@ impl Engine {
             turn.started = true;
         }
         match &event {
-            ProviderEvent::SteeringReady => {
+            ProviderEvent::SteeringReady | ProviderEvent::SteeringUnavailable => {
+                let ready = matches!(event, ProviderEvent::SteeringReady);
                 // Nothing steers into a compaction (GEN-73).
                 if let Some(session) = state.sessions.get(session_id)
                     && session.summary.latest_turn_status == TurnStatus::Working
@@ -191,15 +192,22 @@ impl Engine {
                         .runtime_turn(session_id)
                         .is_some_and(|turn| turn.id == turn_id)
                     && session.summary.steerable_turn_id.is_none()
+                    && session.summary.steering_unavailable.is_none()
                 {
                     let mut summary = session.summary.clone();
-                    summary.steerable_turn_id = Some(turn_id.into());
+                    if ready {
+                        summary.steerable_turn_id = Some(turn_id.into());
+                    } else {
+                        summary.steering_unavailable = Some(true);
+                    }
                     self.publish(
                         &mut state,
                         EntityUpdate::SessionChanged { session: summary },
                     );
                     // A result queued before the Turn took steering goes now.
-                    self.push_deliveries(&mut state, session_id);
+                    if ready {
+                        self.push_deliveries(&mut state, session_id);
+                    }
                 }
                 return;
             }
@@ -357,6 +365,7 @@ impl Engine {
             ProviderEvent::VersionDetected { .. }
             | ProviderEvent::UsageFinalized { .. }
             | ProviderEvent::SteeringReady
+            | ProviderEvent::SteeringUnavailable
             // Handled before this match; nothing more to record.
             | ProviderEvent::SteerResult { .. }
             | ProviderEvent::UsageLimitsUpdated { .. } => return,
@@ -867,6 +876,7 @@ impl Engine {
                 });
                 summary.latest_turn_status = turn.status;
                 summary.steerable_turn_id = None;
+                summary.steering_unavailable = None;
                 if state.selected_session.as_deref() != Some(session_id) && !quiet {
                     summary.unread = true;
                 }

@@ -35,6 +35,10 @@ pub enum BackgroundTaskState {
         exit_code: Option<i32>,
         #[ts(type = "number")]
         at_ms: u64,
+        /// Absent on older records, which only recorded wall time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        after_turn: Option<bool>,
     },
 }
 

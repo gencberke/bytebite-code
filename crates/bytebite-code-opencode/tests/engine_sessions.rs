@@ -1901,3 +1901,23 @@ mod live {
         assert_eq!(after, SubagentState::Stopped);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_without_steering_reports_it_only_for_the_working_turn() {
+    let fixture = Fixture::new("no-steering");
+    let engine = fixture.open();
+    configured(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    let summary = || engine.read_session_control(&session).unwrap().summary;
+    wait(|| summary().steering_unavailable == Some(true)).await;
+    assert!(summary().steerable_turn_id.is_none());
+    let stopped = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: engine.detail(&session).unwrap().session.turns[0].id.clone(),
+    });
+    assert!(stopped.accepted, "{stopped:?}");
+    wait_turn(&engine, &session, 1).await;
+    assert!(summary().steering_unavailable.is_none());
+    engine.shutdown().await;
+}

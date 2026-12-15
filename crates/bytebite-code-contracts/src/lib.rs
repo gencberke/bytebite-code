@@ -572,6 +572,10 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub steerable_turn_id: Option<Box<str>>,
+    /// The active runtime lacks steering even though the adapter supports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steering_unavailable: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub latest_steer: Option<Box<SteerReceipt>>,
@@ -703,6 +707,7 @@ impl Session {
             provider_config_home: self.provider_config_home.clone(),
             next_model_selection: self.next_model_selection.clone(),
             steerable_turn_id: None,
+            steering_unavailable: None,
             latest_steer: None,
             next_work_modes: self.next_work_modes.clone(),
             queue: self.queue.clone(),

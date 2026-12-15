@@ -61,6 +61,9 @@ export function ProviderUpdateIndicator({
     updatedVisibleMs,
     onUpdatedSeen
   )
+  const controls = updates.entries
+    .map((entry) => [entry.instanceId ?? entry.provider.name, entry.state, !!entry.manualCommand].join('/'))
+    .join(' ')
   // A control that leaves or is disabled under focus would drop it on the page; it stays in the popover.
   useEffect(() => {
     if (!open) return
@@ -68,7 +71,7 @@ export function ProviderUpdateIndicator({
       if (!document.activeElement || document.activeElement === document.body) content.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  })
+  }, [open, controls, updatePending, dismissPending, onRetry != null, onOpenSettings != null])
   const trigger = useMemo(() => keepFocusInStatusBar(content), [])
   // A popover that left with its last notice stays closed when the next notice arrives.
   if (!state && open) setOpen(false)

@@ -3,7 +3,11 @@ export type BackgroundTaskKind = "command" | "agent" | "other";
 
 export type BackgroundTaskEnd = "exited" | "stopped" | "closed" | "lost" | "unknown";
 
-export type BackgroundTaskState = { "kind": "running" } | { "kind": "stopping", timedOut: boolean, } | { "kind": "ended", reason: BackgroundTaskEnd, exitCode: number | null, atMs: number, };
+export type BackgroundTaskState = { "kind": "running" } | { "kind": "stopping", timedOut: boolean, } | { "kind": "ended", reason: BackgroundTaskEnd, exitCode: number | null, atMs: number,
+/**
+ * Absent on older records, which only recorded wall time.
+ */
+afterTurn?: boolean, };
 
 export type BackgroundTask = { id: string, turnId: string | null, itemId: string | null, kind: BackgroundTaskKind, label: string, startedAtMs: number, state: BackgroundTaskState, outputRevision: string, outputWhileRunning: boolean, };
 
@@ -655,7 +659,11 @@ itemId: string, requests: number,
  */
 questions: number, };
 
-export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus,
+export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string,
+/**
+ * The active runtime lacks steering even though the adapter supports it.
+ */
+steeringUnavailable?: boolean, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus,
 /**
  * When the latest Turn started. Running work is listed by it, so a
  * Session moves when a Turn starts and not with each event of one.

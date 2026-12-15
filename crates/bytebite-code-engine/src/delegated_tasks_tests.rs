@@ -563,6 +563,7 @@ async fn a_background_continuation_never_carries_a_dropped_mode() {
             label: "build".into(),
             started_at_ms: 0,
             state: BackgroundTaskState::Ended {
+                after_turn: None,
                 reason: BackgroundTaskEnd::Exited,
                 exit_code: Some(0),
                 at_ms: 0,

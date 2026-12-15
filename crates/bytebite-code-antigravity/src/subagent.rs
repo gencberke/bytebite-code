@@ -1,7 +1,7 @@
 //! Antigravity's own subagents (GEN-68, docs/specs/provider-subagents.md): an
 //! `invoke_subagent` call launches children, calls whose `toolCallId` carries a child's prefix
 //! before `:` are its activity, and the children end with the parent's Turn because agy reports
-//! no end of its own.
+//! no individual end of its own. A successful kill_all stops the current children.
 
 use bytebite_code_contracts::{SubagentFact, SubagentState};
 use bytebite_code_provider::protocol::{ProviderEvent, SubagentEvent};
@@ -49,6 +49,31 @@ fn output(fields: &Value) -> Option<String> {
         .find(|text| !text.is_empty())
         .map(str::to_owned)
         .or_else(|| text(&fields["rawOutput"]["error"]))
+}
+
+// agy wraps the launch JSON in prose. Read only the returned id, never the prompt.
+fn conversation_id(fields: &Value) -> Option<String> {
+    let raw = &fields["rawOutput"];
+    text(&raw["conversationId"]).or_else(|| {
+        raw.as_str()
+            .into_iter()
+            .chain(
+                fields["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry["content"]["text"].as_str()),
+            )
+            .find_map(|body| {
+                let (_, tail) = body.split_once("\"conversationId\"")?;
+                let value = tail.trim_start().strip_prefix(':')?.trim_start();
+                serde_json::Deserializer::from_str(value)
+                    .into_iter::<String>()
+                    .next()?
+                    .ok()
+                    .filter(|id| !id.is_empty() && !id.contains(':'))
+            })
+    })
 }
 
 impl Subagents {
@@ -108,7 +133,17 @@ impl Subagents {
                 }));
             }
         }
+        if fields["status"] != "failed"
+            && let [child] = self.launches[id].as_slice()
+            && let Some(prefix) = conversation_id(fields)
+        {
+            self.prefixes.entry(prefix).or_insert_with(|| child.clone());
+        }
         Some(events)
+    }
+
+    pub fn stop_all(&mut self) -> Vec<ProviderEvent> {
+        self.settle(SubagentState::Stopped)
     }
 
     fn end(&mut self, reference: &str) {
@@ -174,6 +209,10 @@ impl Subagents {
         } else {
             SubagentState::Unknown
         };
+        self.settle(state)
+    }
+
+    fn settle(&mut self, state: SubagentState) -> Vec<ProviderEvent> {
         self.children
             .iter_mut()
             .filter(|(_, ended)| !*ended)

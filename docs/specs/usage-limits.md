@@ -104,7 +104,7 @@ setup, initializes it and sends the control request
   model-scoped window it can name only after a read.
 
 **Antigravity.** A read runs `agy usage --json` as an owned process, as the
-check runs `agy models`, with the check's ten seconds. It opens no
+check runs `agy models`. It opens no
 conversation and reports zero Turns and tokens. It leaves one CLI log file,
 as `agy models` does.
 
@@ -132,7 +132,7 @@ as `agy models` does.
 
 **OpenCode.** A read runs
 `opencode --standalone api GET /api/experimental/usage/limits` as an owned
-process, with the check's ten seconds. `--standalone` asks a private server
+process. `--standalone` asks a private server
 and leaves OpenCode's background service alone, as the model listing does. It
 opens no conversation.
 
@@ -148,7 +148,8 @@ opens no conversation.
 - OpenCode records a project for every folder one of its servers starts in.
   Every read therefore runs in the same kept, empty folder
   (`bytebite-code-opencode-usage` in the temporary directory), which OpenCode
-  records once, not in the read's disposable directory.
+  records once. The folder must belong to the current user, with no symlink
+  or write access for other users. No disposable directory is created.
 - Console `budgets` are not shown: none was observed, and T3 Code does not
   read them.
 
@@ -169,8 +170,10 @@ opens no conversation.
   Limits tab of Settings → Usage) and `watching: false` when the last one
   closes; the engine stops the interval then. A refresh reads once and starts
   no interval.
-- Refreshes skip `unsupported` accounts. A read already in flight for the
-  instance is not started twice.
+- Interval refreshes skip `unsupported` accounts. A requested refresh also
+  skips them except for OpenCode, where signing in to Console or enabling Go
+  can make limits available without changing the provider setup. A read
+  already in flight for the instance is not started twice.
 - No read runs while the instance's check is running or failed, while its
   provider updates, during runtime recovery failure, after a storage failure
   or while the app closes.
@@ -179,6 +182,13 @@ A read runs in a disposable directory (OpenCode's in its one kept folder,
 see above), registers its runtime durably and is
 cancelled and awaited at shutdown, like a provider check. A newer read or
 removing the instance makes an older read's result stale; it is discarded.
+A Turn that reports a plan or windows during a read takes precedence even
+when it confirms the current values. The older read finishes and clears
+`reading` without replacing the Turn's data.
+
+Antigravity and OpenCode allow 20 seconds and 256 KiB for the usage reply.
+A warning before the JSON object is ignored. Recognized sign-in and network
+failures get a suggested action. Raw CLI diagnostics stay out of the report.
 
 ## Merging and failure
 

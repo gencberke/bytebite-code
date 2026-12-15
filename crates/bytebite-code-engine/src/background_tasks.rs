@@ -55,6 +55,7 @@ pub(super) fn ended(reason: BackgroundTaskEnd, exit_code: Option<i32>) -> Backgr
         reason,
         exit_code,
         at_ms: now() as u64,
+        after_turn: None,
     }
 }
 
@@ -356,6 +357,12 @@ impl Engine {
         };
         let before = record.clone();
         change(&mut record);
+        if before.task.state.is_live() && !record.task.state.is_live() {
+            super::background_task_store::mark_end(
+                state.store.as_ref().ok_or("History is unavailable")?,
+                &mut record.task,
+            )?;
+        }
         Ok((record != before)
             .then(|| updated(session, record))
             .into_iter()

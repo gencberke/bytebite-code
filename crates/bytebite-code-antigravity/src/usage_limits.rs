@@ -2,7 +2,6 @@
 //! --json` prints them, mapped as T3 Code maps the same groups.
 use bytebite_code_contracts::{UsageLimitsReport, UsageWindow, UsageWindowKind};
 use bytebite_code_provider::{RuntimeRegistry, usage_history::parse_timestamp_ms};
-use bytebite_code_runtime::ProbeFailure;
 use serde_json::Value;
 use std::{
     path::Path,
@@ -17,16 +16,6 @@ const WEEK: u32 = 7 * 24 * 60;
 const UNSTARTED_TOLERANCE_MS: f64 = 60_000.0;
 const NOT_READ: &str = "Antigravity could not read usage.";
 
-fn failure(failure: ProbeFailure) -> String {
-    match failure {
-        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
-            error
-        }
-        ProbeFailure::Oversized | ProbeFailure::Launch(_) => NOT_READ.into(),
-        ProbeFailure::TimedOut => "Antigravity did not answer the usage request.".into(),
-    }
-}
-
 /// `agy usage --json` asks the signed-in account for its quota. It opens no
 /// conversation, sends no model request and starts no login.
 pub(crate) async fn read(
@@ -37,21 +26,13 @@ pub(crate) async fn read(
     let requested_at_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_millis() as f64);
-    bytebite_code_runtime::probe(
+    bytebite_code_runtime::usage_probe(
         executable,
         workspace,
         &["usage", "--json"],
         registry,
-        None,
-        failure,
-        |output| {
-            let printed = output
-                .success
-                .then(|| serde_json::from_slice::<Value>(&output.bytes).ok())
-                .flatten()
-                .ok_or(NOT_READ)?;
-            report(&printed, requested_at_ms)
-        },
+        "Antigravity",
+        |printed| report(printed, requested_at_ms),
     )
     .await
 }

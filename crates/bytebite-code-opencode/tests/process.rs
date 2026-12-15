@@ -1737,6 +1737,11 @@ async fn an_agent_without_the_extension_never_opens_steering() {
             .chain(&rest)
             .any(|event| matches!(event, ProviderEvent::SteeringReady))
     );
+    assert!(
+        earlier
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::SteeringUnavailable))
+    );
     assert!(steers(&fixture).is_empty());
     assert_eq!(fixture.violation(), None);
 }

@@ -1379,16 +1379,31 @@ async fn a_pushed_prompt_the_agent_refuses_leaves_the_turn_running_as_it_was() {
 }
 
 #[tokio::test]
-async fn a_rejection_after_the_original_end_preserves_the_original_result() {
+async fn a_failure_after_handover_fails_the_turn_and_preserves_partial_usage() {
     let fixture = Fixture::new("pushed-prompt");
-    std::fs::write(fixture.root.join("reject-after-end"), "").unwrap();
+    std::fs::write(fixture.root.join("fail-after-handover"), "").unwrap();
     let (controls, mut events, task) = fixture.start();
     push(&controls, &mut events, "The child reported.").await;
     let (events, result) = finish(events, task).await;
     assert_eq!(result, Ok(()));
     let result = receipt(&events);
-    assert!(matches!(result, SteerResult::Rejected { .. }), "{result:?}");
-    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(matches!(result, SteerResult::Applied), "{result:?}");
+    assert!(
+        matches!(outcome(&events), Some(Outcome::Failed { message, .. }) if message == "model request failed")
+    );
+    assert_eq!(final_usage(&events), (Some(500), Some(70)));
+    assert!(events.iter().any(|event| matches!(event, ProviderEvent::UsageFinalized {usage} if usage.coverage == bytebite_code_contracts::TurnUsageCoverage::Partial)));
+}
+
+#[tokio::test]
+async fn losing_the_process_after_handover_keeps_the_previous_usage() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(fixture.root.join("exit-after-handover"), "").unwrap();
+    let (controls, mut events, task) = fixture.start();
+    push(&controls, &mut events, "First").await;
+    let (events, result) = finish(events, task).await;
+    assert!(result.is_err() || matches!(outcome(&events), Some(Outcome::Failed { .. })));
+    assert!(matches!(receipt(&events), SteerResult::Applied));
     assert_eq!(final_usage(&events), (Some(500), Some(70)));
 }
 
@@ -1402,11 +1417,7 @@ async fn stop_after_a_pushed_prompt_is_confirmed_by_that_prompt() {
         matches!(event, ProviderEvent::ItemDelta { .. })
     })
     .await;
-    assert!(
-        !earlier
-            .iter()
-            .any(|event| matches!(event, ProviderEvent::SteerResult { .. }))
-    );
+    assert!(matches!(receipt(&earlier), SteerResult::Applied));
     controls.send(ProviderControl::Interrupt).unwrap();
     let stopped = std::time::Instant::now();
     let (events, result) = finish(events, task).await;
@@ -1416,4 +1427,65 @@ async fn stop_after_a_pushed_prompt_is_confirmed_by_that_prompt() {
     assert!(stopped.elapsed() < Duration::from_secs(5));
     let (_, command) = work(&events, "tool-1").pop().expect("the command settles");
     assert_eq!(command.status, WorkStatus::Interrupted);
+}
+
+#[tokio::test]
+async fn a_second_push_can_steer_the_handed_over_prompt_after_the_receipt_deadline() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(fixture.root.join("second-push"), "").unwrap();
+    let (controls, mut events, task) = fixture.start();
+    push(&controls, &mut events, "First").await;
+    let (earlier, _) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemDelta { .. })
+    })
+    .await;
+    assert!(matches!(receipt(&earlier), SteerResult::Applied));
+    tokio::time::sleep(Duration::from_millis(5200)).await;
+    controls
+        .send(ProviderControl::Steer {
+            command_id: "second".into(),
+            text: "Second".into(),
+            skills: Default::default(),
+            permit: SteerPermit::default(),
+            app_composed: false,
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let receipts: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::SteerResult { command_id, result } => {
+                Some((command_id.as_str(), result))
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(receipts.as_slice(), [("second", SteerResult::Applied)]),
+        "{receipts:?}"
+    );
+    assert_eq!(prompts(&fixture), ["Hello", "First", "Second"]);
+    assert_eq!(final_usage(&events), (Some(1500), Some(210)));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+}
+
+#[tokio::test]
+async fn a_plan_turn_never_offers_steering() {
+    let fixture = Fixture::new("text");
+    let (_controls, events, task) = fixture.start_turn(
+        Some(WorkModes {
+            runtime_mode: "manual".into(),
+            interaction_mode: InteractionMode::Plan,
+        }),
+        None,
+    );
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::SteeringReady))
+    );
 }

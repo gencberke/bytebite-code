@@ -122,8 +122,11 @@ inside a child belongs to the child that launched it.
 **Antigravity.** `invoke_subagent` with `rawInput {Prompt, Role, TypeName}`
 records the child: title from `Role`, else `TypeName`, else "Subagent"; brief
 from `Prompt`. The call completes before the child works, so its completion is
-not the child's: the child is running until the parent Turn settles, then
-ended. A failed `invoke_subagent` makes it failed with the call's output as the
+not the child's. A returned `conversationId` identifies the prefix of the
+child's calls even if several launches complete together. A successful
+parent `manage_subagents` call with `Action: kill_all` stops all children
+still running in this Turn immediately. A pending or failed call changes
+nothing. Other running children end when the parent Turn settles. A failed `invoke_subagent` makes it failed with the call's output as the
 reason. Tool calls whose `toolCallId` carries the child's prefix are child
 activity, and a `session/request_permission` with such a call id is a child
 Request. The child's text, outcome, result and model are unavailable.
@@ -255,7 +258,7 @@ What the build (GEN-68) does where the rules above leave a choice:
   changes nothing, and an unknown child is never reopened.
 - A child reference from an earlier Turn that starts running again without
   new work names another child in the active Turn (Antigravity prefixes can
-  repeat across Turns). New work on it (`reopen`) still reopens it in place.
+  repeat across Turns). New work on it (`reopen`) reopens it in place and clears the prior result, progress and failure.
 - A child's Items need their own references: unreferenced text from a child
   is refused, and a provider reference containing the separator U+001F is
   refused. Names, roles, models and progress are one plain line; briefs,
@@ -421,21 +424,20 @@ Each is built as recommended unless the lead or owner decides otherwise.
    private store format can change with any agy release.
 3. **No Claude transcript reads.** T3 Code infers Claude workflow progress
    from transcript files. Recommendation: stream only, for the same reason.
-4. **Antigravity prefixes and launches.** agy does not say which
-   `invoke_subagent` a call-id prefix belongs to, and T3 Code does not group
-   the prefixed calls at all. Recommendation: group them under the child; a
+4. **Antigravity prefixes and launches.** Use the launch result's
+   `conversationId` when present. Without that mapping, a
    prefix equal to a launch's call id, or the only unmatched launch of the
    Turn, gives the child its launch; otherwise the prefix becomes its own child
-   titled "Subagent" with its brief unavailable. To verify with several
-   children at once.
-5. **Antigravity outcome.** agy reports no end and no result for a child.
+   titled "Subagent" with its brief unavailable. The December 15 provider
+   record contained the ids. Their availability in live ACP updates is unverified.
+5. **Antigravity outcome.** Apart from confirmed group stops, agy reports no individual end or result.
    Recommendation: show it running until the parent Turn settles, then ended
    with "outcome not reported", as T3 Code settles it idle with the Turn.
 6. **Unprobed cases.** A Codex child that outlives its Turn, children that
-   start children on Codex and Antigravity, and what a failed or stopped
+   start children on Codex and Antigravity, and what a failed or individually stopped
    Antigravity child looks like were not observed. Nor were Claude's
    `--forward-subagent-text` frames, `agent_id` on a child's `can_use_tool`,
-   or several Antigravity children reporting at once: the build follows the
+   or raw ACP frames for simultaneous Antigravity launches. The build follows the
    provider sections above and is proven only against scripted peers.
    Recommendation: apply the rules above, which follow T3 Code, and record the
    first observation in the findings before claiming them supported.

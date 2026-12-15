@@ -48,13 +48,23 @@ impl CheckedExecutable {
 struct ProbeStamp {
     checked: CheckedExecutable,
     refresh_at: tokio::time::Instant,
+    retry: Option<Duration>,
 }
 
 impl ProbeStamp {
-    fn new(checked: CheckedExecutable, found: bool) -> Self {
+    fn new(checked: CheckedExecutable, previous: Option<&Self>, retry_needed: bool) -> Self {
+        // A transient outage gets one quick retry. Persistent failures back off
+        // until the same hourly interval as successful lookups.
+        let retry = retry_needed.then(|| {
+            previous
+                .filter(|stamp| stamp.checked == checked)
+                .and_then(|stamp| stamp.retry)
+                .map_or(MISSING_TTL, |delay| (delay * 2).min(FOUND_TTL))
+        });
         Self {
             checked,
-            refresh_at: tokio::time::Instant::now() + if found { FOUND_TTL } else { MISSING_TTL },
+            refresh_at: tokio::time::Instant::now() + retry.unwrap_or(FOUND_TTL),
+            retry,
         }
     }
 
@@ -161,6 +171,17 @@ impl State {
             .get(CHECKS_SETTING)
             .and_then(|setting| setting.value.as_bool())
             .unwrap_or(true)
+    }
+
+    pub(super) fn driver_is_updating(
+        &self,
+        driver: bytebite_code_contracts::ProviderDriver,
+    ) -> bool {
+        use bytebite_code_contracts::ProviderDriver;
+        self.maintenance.active.contains(match driver {
+            ProviderDriver::Codex => "Codex",
+            ProviderDriver::Claude => "Claude",
+        })
     }
 
     pub(super) fn provider_is_updating(&self, instance: &str) -> bool {
@@ -515,10 +536,13 @@ impl Engine {
             let found = installed
                 .as_ref()
                 .is_some_and(|entry| entry.latest.is_some());
-            state
-                .maintenance
-                .probes
-                .insert(key.clone(), ProbeStamp::new(checked, found));
+            let retry_needed = !found
+                && installed
+                    .as_ref()
+                    .is_none_or(|entry| entry.target.can_update());
+            let probes = &mut state.maintenance.probes;
+            let stamp = ProbeStamp::new(checked, probes.get(&key), retry_needed);
+            probes.insert(key.clone(), stamp);
             if let Some(installation) = installed {
                 state
                     .maintenance

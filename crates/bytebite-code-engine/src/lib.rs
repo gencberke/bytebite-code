@@ -3117,6 +3117,7 @@ impl Engine {
                                 provider_config_home,
                                 next_model_selection: None,
                                 steerable_turn_id: None,
+                                steering_unavailable: None,
                                 latest_steer: None,
                                 next_work_modes: turn.work_modes.clone(),
                                 queue: MessageQueue::default(),
@@ -3230,6 +3231,7 @@ impl Engine {
                                 let mut summary = session.summary.clone();
                                 summary.latest_turn_status = TurnStatus::Stopping;
                                 summary.steerable_turn_id = None;
+                                summary.steering_unavailable = None;
                                 summary.pending_requests = 0;
                                 summary.pending_questions = 0;
                                 // A Stop disposes the delegated task results
@@ -4188,6 +4190,7 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
             summary.steerable_turn_id = None;
+            summary.steering_unavailable = None;
             summary.queue = bytebite_code_queue::hold_waiting(
                 &summary.queue,
                 "Application restarted or closed",

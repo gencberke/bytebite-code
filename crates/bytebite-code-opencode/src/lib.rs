@@ -240,14 +240,18 @@ impl Provider for OpenCodeProvider {
         true
     }
 
-    /// The read keeps its own folder instead of the caller's per-read one.
+    // Console sign-in and Go activation can change outside the app.
+    fn retries_unsupported_usage(&self) -> bool {
+        true
+    }
+
     async fn read_usage_limits(
         &self,
-        _workspace: PathBuf,
+        workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<bytebite_code_contracts::UsageLimitsReport, String> {
         let path = self.resolve_executable().await?;
-        usage_limits::read(&path, registry).await
+        usage_limits::read(&path, &workspace, registry).await
     }
 
     fn lists_commands(&self) -> bool {

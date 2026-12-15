@@ -4,10 +4,10 @@ use bytebite_code_contracts::{
     UsageLimitsReport, UsageLimitsUnavailable, UsageWindow, UsageWindowKind,
 };
 use bytebite_code_provider::RuntimeRegistry;
-use bytebite_code_runtime::ProbeFailure;
 use serde_json::Value;
 use std::{
     io::ErrorKind,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -16,26 +16,26 @@ const FIVE_HOURS: u32 = 5 * 60;
 const WEEK: u32 = 7 * 24 * 60;
 const NOT_READ: &str = "OpenCode could not read usage.";
 
-fn failure(failure: ProbeFailure) -> String {
-    match failure {
-        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
-            error
-        }
-        ProbeFailure::Oversized | ProbeFailure::Launch(_) => NOT_READ.into(),
-        ProbeFailure::TimedOut => "OpenCode did not answer the usage request.".into(),
-    }
-}
-
 /// OpenCode records a project for every folder one of its servers starts in.
 /// Passive checks and usage reads therefore share the same kept,
 /// empty folder, which OpenCode records once.
 pub(super) fn read_directory() -> Result<PathBuf, String> {
-    let path = std::env::temp_dir().join("bytebite-code-opencode-usage");
-    let kept = match std::fs::create_dir(&path) {
+    // SAFETY: geteuid takes no arguments.
+    let uid = unsafe { libc::geteuid() };
+    kept_directory(
+        std::env::temp_dir().join("bytebite-code-opencode-usage"),
+        uid,
+    )
+}
+
+fn kept_directory(path: PathBuf, uid: u32) -> Result<PathBuf, String> {
+    let kept = match std::fs::DirBuilder::new().mode(0o700).create(&path) {
         Ok(()) => true,
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             // Never follow a link someone else left under this name.
-            std::fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_dir())
+            std::fs::symlink_metadata(&path).is_ok_and(|entry| {
+                entry.is_dir() && entry.uid() == uid && entry.mode() & 0o022 == 0
+            })
         }
         Err(_) => false,
     };
@@ -48,11 +48,12 @@ pub(super) fn read_directory() -> Result<PathBuf, String> {
 /// no conversation, sends no model request and starts no login.
 pub(crate) async fn read(
     executable: &Path,
+    workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
 ) -> Result<UsageLimitsReport, String> {
-    bytebite_code_runtime::probe(
+    bytebite_code_runtime::usage_probe(
         executable,
-        &read_directory()?,
+        workspace,
         &[
             "--standalone",
             "api",
@@ -60,16 +61,8 @@ pub(crate) async fn read(
             "/api/experimental/usage/limits",
         ],
         registry,
-        None,
-        failure,
-        |output| {
-            let printed = output
-                .success
-                .then(|| serde_json::from_slice::<Value>(&output.bytes).ok())
-                .flatten()
-                .ok_or(NOT_READ)?;
-            report(&printed)
-        },
+        "OpenCode",
+        report,
     )
     .await
 }
@@ -128,6 +121,22 @@ pub(crate) fn report(printed: &Value) -> Result<UsageLimitsReport, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_kept_directory_must_be_owned_and_not_a_link_or_writable_by_others() {
+        let root = tempfile::tempdir().unwrap();
+        let uid = root.path().metadata().unwrap().uid();
+        let path = root.path().join("usage");
+        let link = root.path().join("link");
+        kept_directory(path.clone(), uid).unwrap();
+        kept_directory(path.clone(), uid).unwrap();
+        assert!(kept_directory(path.clone(), uid.wrapping_add(1)).is_err());
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(kept_directory(link, uid).is_err());
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(kept_directory(path, uid).is_err());
+    }
 
     #[test]
     fn an_account_without_a_go_allowance_has_no_plan_limits() {

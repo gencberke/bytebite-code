@@ -173,17 +173,17 @@ result ([session delegation](session-delegation.md#result-delivery), D-79).
 The app's own input was observed live with agy 1.5.25
 ([findings](../reference/m2-subagent-flow-findings.md#eighth-round-antigravitys-push-at-its-edges-verified-live)).
 
-- **Ready.** A Turn takes input from its first `session/update` on; a
-  compaction Turn never does.
+- **Ready.** A Turn takes input from its first `session/update` on.
+  Plan and compaction Turns never take steering.
 - **Sending.** The input is written as one more `session/prompt` for the
   same session, at most one at a time.
 - **Taken.** The prompt the Turn ran under answers `end_turn` within
-  milliseconds while the new one stays open. Keep the original result
-  until the second RPC answers. Only the second prompt's own `end_turn`
-  before the receipt deadline confirms the input. A late RPC error
-  rejects the push and preserves the original completion and usage.
-  Handover itself settles no tool call or request. A running command or subagent is not cut, and an answer being
-  written is finished first; the model reads the input at its next step.
+  milliseconds while the new one stays open. That handover confirms
+  delivery, ends the receipt deadline and frees the Turn for another
+  steer. A later RPC error fails the Turn and retains the usage already
+  reported as partial. Handover itself settles no tool call or request.
+  A running command or subagent continues. The model finishes the answer
+  it is writing and reads the input at its next step.
 - **Refused.** The new prompt answers an error while the Turn's own still
   runs, as it does whenever a permission request or a question is open
   ("the running prompt is waiting for a permission or question answer").

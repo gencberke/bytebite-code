@@ -3,7 +3,8 @@
 //! interval and unwatching stops it.
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    Command, ModelInfo, ProviderAvailability, UsageLimitsReport, UsageWindow, UsageWindowKind,
+    Command, ModelInfo, ProviderAvailability, UsageLimitsReport, UsageLimitsUnavailable,
+    UsageWindow, UsageWindowKind,
 };
 use bytebite_code_engine::Engine;
 use bytebite_code_provider::{Provider, ProviderDescriptor, RuntimeRegistry};
@@ -21,6 +22,7 @@ const INTERVAL: Duration = Duration::from_secs(5 * 60);
 #[derive(Clone, Default)]
 struct Peer {
     reads: Arc<AtomicU32>,
+    initially_unsupported: bool,
 }
 
 #[async_trait]
@@ -62,12 +64,22 @@ impl Provider for Peer {
         true
     }
 
+    fn retries_unsupported_usage(&self) -> bool {
+        self.initially_unsupported
+    }
+
     async fn read_usage_limits(
         &self,
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<UsageLimitsReport, String> {
-        self.reads.fetch_add(1, SeqCst);
+        if self.reads.fetch_add(1, SeqCst) == 0 && self.initially_unsupported {
+            return Ok(UsageLimitsReport {
+                plan: None,
+                windows: vec![],
+                unavailable: Some(UsageLimitsUnavailable::Unsupported),
+            });
+        }
         Ok(UsageLimitsReport {
             plan: Some("plus".into()),
             windows: vec![UsageWindow {
@@ -174,5 +186,37 @@ async fn the_refresh_interval_runs_only_while_the_limits_are_watched() {
     watch(&engine, "open-usage-page", true).await;
     pass_intervals(1).await;
     settled(&engine, &peer, 5, "watching again").await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_requested_refresh_retries_an_unsupported_allowance() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let peer = Peer {
+        initially_unsupported: true,
+        ..Peer::default()
+    };
+    let engine = Engine::open(
+        workspace.path().canonicalize().unwrap(),
+        Arc::new(peer.clone()),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    settled(&engine, &peer, 1, "check").await;
+    watch(&engine, "open", true).await;
+    pass_intervals(2).await;
+    assert!(!engine.subscribe().snapshot.usage_limits[0].reading);
+    assert_eq!(peer.reads.load(SeqCst), 1);
+    let refresh = engine.dispatch(Command::RefreshUsageLimits {
+        command_id: "refresh".into(),
+        provider_instance: None,
+    });
+    assert!(refresh.accepted);
+    settled(&engine, &peer, 2, "explicit refresh").await;
+    assert_eq!(
+        engine.subscribe().snapshot.usage_limits[0].unavailable,
+        None
+    );
     engine.shutdown().await;
 }

@@ -261,6 +261,11 @@ pub trait Provider: Send + Sync + 'static {
     fn reads_usage_limits(&self) -> bool {
         false
     }
+    /// Whether an explicit refresh can discover limits for a previously
+    /// unsupported account without first rechecking the provider.
+    fn retries_unsupported_usage(&self) -> bool {
+        false
+    }
     /// Read the signed-in account's plan usage limits in a bounded, owned
     /// runtime that sends no model request. Like `inspect`, a started process is
     /// registered durably and released when this future is dropped.
