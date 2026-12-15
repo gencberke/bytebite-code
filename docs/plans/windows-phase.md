@@ -562,7 +562,7 @@ shared code is unverified there, and the branch must pass
 | W2 | Sign-in without a POSIX shell | Written: on Windows the sign-in command's two output streams share one pipe, so no shell joins them. Four tests with real processes (both streams in order, the failure line, cancel and the limit ending the whole job). No real sign-in ran. |
 | W2 | Install and update detection (seam 5) | Written for npm: the global layout is recognized by the provider's own shim beside `node_modules`, and npm is started as `node.exe` on its entry script, never through its `.cmd` shim. On the Windows machine the installed Claude Code resolved as npm's with its installed and latest versions; no update was run. pnpm, bun and volta installs get a truthful manual command; the providers' native Windows installers and yarn are not recognized, which shows no update notice. |
 | W3 | The Claude adapter against the scripted provider | Done: a test stages a scripted provider through one description, a shell script on Unix and the peer itself with a sidecar on Windows, and the adapter's suites run on Windows: 106 tests of Turns, approvals, questions, steering, limit recovery, the agent endpoint and inherited environment pass. Five tests stay Unix-only because their script does what no Windows provider does (a re-pointed symlink, job control, a trapped SIGTERM). No product defect appeared. The generated Unix scripts were compared with the old texts and run under Git's `sh`; not run on macOS. |
-| W3 | The built app with scripted providers (native acceptance) | Runs on Windows. Skeleton cases A2 and A5 pass. All 14 scripted Claude cases pass in the built app (Turns, approvals, questions, Skills, subagents, a background task's continuation, hosted tools). Scripted Codex: C1 to C5 and C9-subagents pass, 15 cases; C6 to C8 need the window, quit and notification behavior of W5 and the runner's window tool; C9-skill not run yet. Other suites not run yet. Every failure so far except path spelling was the runner's: a page address, executable names, a Python recorder, elements kept across a re-render, and a race the slower process start on Windows loses. |
+| W3 | The built app with scripted providers (native acceptance) | Runs on Windows. Skeleton cases A2 and A5 pass. All 14 scripted Claude cases pass in the built app (Turns, approvals, questions, Skills, subagents, a background task's continuation, hosted tools). Scripted Codex: C1 to C5 and C9-subagents pass, 15 cases; C6 to C8 need the window, quit and notification behavior of W5 and the runner's window tool; Then history 11 of 11; foundation 6 of 8 (N4 fails, N7 unverified); continuation 7 of 8 (T5 unverified); projects 5 pass, PJ7 fails, 4 unverified at the native folder chooser as on macOS; paged history 12 of 14. Work modes not run: they need the hidden background window, and starting the app that way was refused to the agent by the permission system. The six failures are the product's and are listed below. |
 | W3 | Path spelling (seam 10) | Done in the engine: `path_spelling` in the contracts crate owns the canonical path in the spelling the app stores, shows and passes on, and how a reported path is shown beside the workspace (case-insensitive on Windows, joined with `/`). Verified in the built app that no `\\?\` path is shown. The UI still took a file's name by splitting on `/`; its own concept for Windows absolute paths is in work. Sessions saved on Windows before this hold verbatim paths and read as changed folders; only test stores exist. |
 | W3 | A missing provider executable | Fixed: where the start itself fails because the provider is not there, the check reports the provider as not available, as on macOS, instead of a failed start. |
 | W3 | Adapter suites on Windows | Claude: 106 tests and sign-in. Codex: 149 tests over 13 targets, none ignored for a Windows difference. Unix-only with reasons in the seam list: crashed-host recovery (the Job Object leaves nothing to recover), the two-step runtime record, symlink cases, `discovery_lifecycle`. OpenCode and Antigravity not started. |
@@ -607,18 +607,42 @@ Open questions from the review of the owned process tree:
   while any process from that install runs. Whether the update gate ends
   every runtime of that install first was not checked.
 
-The native acceptance runner on Windows, found and not fixed:
+The native acceptance runner on Windows:
 
-- A stale element reads as an empty value without an error (WebView2
-  reports a script that threw as a success), where macOS reports it and
-  the lookup is repeated. A case that keeps an element across a reload or
-  a re-render can therefore pass a check that something is absent without
-  looking. One such case was changed; the lasting fix is in the WebDriver
-  plugin, by treating the thrown script as an error.
-- Window state is measured and changed with `/usr/bin/swift`: hiding,
-  restoring and quitting from the menu or the Dock cannot run, which ends
-  the Codex run at C6 and blocks C7, C8 and the hidden-window cases.
+- WebView2's embedded driver reads a stale element as an empty value
+  without an error. The runner confirms each element read and click on
+  Windows so the lookup is repeated as on macOS
+  (`tests/native/webview2-stale-elements.mjs`). The lasting fix is in the
+  WebDriver plugin, by treating a script that threw as an error.
+- Hiding, restoring and quitting from the menu are not driven on Windows.
+  The host window's state is read through user32; hiding it does not hide
+  the page (below), so the cases built on a hidden window are unverified
+  there, as are Codex's C6 to C8.
 - The runner still says "native WebKit".
+
+Found in the built app by the native cases and not fixed:
+
+- A 200 KB message of one paragraph blocks the page for about 25 seconds
+  when its Session opens (history-traversal). The time is Markdown's GFM
+  autolink pass: outside the app, in the same JavaScript engine,
+  `remark-parse` takes 0.4 s on that text and 20 s with `remark-gfm`.
+  Whether macOS's engine is as slow was not measured; the cost is in the
+  algorithm. Candidates: no autolink pass above a size, or parsing off the
+  main thread.
+- Copy puts CR LF line ends on the clipboard, because the web view
+  converts lone LF when it writes text (large-content expects the exact
+  bytes). Either the host writes the clipboard itself or Windows line ends
+  are the Windows behavior: the owner's choice.
+- Capabilities of W4 read as failures or offers: the Changes panel says
+  "Workspace previews require Unix file APIs" with Retry (N4), and the
+  workspace menu offers "New worktree", which then fails on Send (PJ7).
+- An idle provider keeps its workspace as its working folder, so the folder
+  cannot be removed while the app runs (PJ6, and P10 above).
+- Hiding the host window does not hide the WebView2 page: it stays
+  "visible" and keeps drawing frames (N7). W5 decides whether a hidden
+  window should stop its page.
+- Every console provider has a `conhost.exe` in its job, which the Codex
+  adapter records as an owned child. It ends with the job.
 
 Windows differences found by the tests and not fixed:
 
