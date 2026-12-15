@@ -180,7 +180,8 @@ pub fn list_worktrees(workspace: &Path) -> Result<WorktreeListing, String> {
         .iter()
         .find(|entry| {
             !entry.bare
-                && std::fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone())
+                && sphyrna_contracts::path_spelling::canonical(&entry.path)
+                    .unwrap_or_else(|_| entry.path.clone())
                     == repository.root
         })
         .and_then(|entry| entry.worktree.branch.clone());
@@ -777,8 +778,7 @@ fn registered(common_dir: &Path) -> Result<Vec<Registered>, String> {
 /// its target.
 fn registered_path(path: PathBuf) -> PathBuf {
     match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => parent
-            .canonicalize()
+        (Some(parent), Some(name)) => sphyrna_contracts::path_spelling::canonical(parent)
             .map(|parent| parent.join(name))
             .unwrap_or(path),
         _ => path,
@@ -812,7 +812,7 @@ fn plain_directory(path: &Path) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err(unavailable());
     }
-    let resolved = path.canonicalize().map_err(|_| unavailable())?;
+    let resolved = sphyrna_contracts::path_spelling::canonical(path).map_err(|_| unavailable())?;
     if resolved != path || !resolved.is_dir() {
         return Err(unavailable());
     }
@@ -820,7 +820,7 @@ fn plain_directory(path: &Path) -> Result<PathBuf, String> {
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, String> {
-    path.canonicalize()
+    sphyrna_contracts::path_spelling::canonical(path)
         .map_err(|_| format!("Folder is unavailable: {}", path.display()))
 }
 

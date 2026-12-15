@@ -274,7 +274,7 @@ fn selection(instance: &str, workspace: &str, name: &str) -> SkillSelection {
 #[tokio::test]
 async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path() {
     let folder = tempfile::tempdir().unwrap();
-    let workspace = folder.path().canonicalize().unwrap();
+    let workspace = sphyrna_contracts::path_spelling::canonical(folder.path()).unwrap();
     let peer = Peer::default();
     *peer.entries.lock().unwrap() = vec![skill("review")];
     let engine = Engine::open(
@@ -508,7 +508,7 @@ struct Started {
 
 async fn started(peer: &Peer) -> Started {
     let directory = tempfile::tempdir().unwrap();
-    let workspace = directory.path().canonicalize().unwrap();
+    let workspace = sphyrna_contracts::path_spelling::canonical(directory.path()).unwrap();
     let engine = Engine::open(
         workspace.clone(),
         Arc::new(peer.clone()),
@@ -784,7 +784,7 @@ fn git(directory: &std::path::Path, args: &[&str]) {
 #[tokio::test]
 async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().canonicalize().unwrap();
+    let root = sphyrna_contracts::path_spelling::canonical(directory.path()).unwrap();
     let repo = root.join("ledger");
     std::fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "--quiet", "--initial-branch=main"]);
@@ -1164,7 +1164,7 @@ async fn a_catalog_shown_during_startup_recovery_says_why_once_recovery_fails() 
         _directory,
     } = started(&peer).await;
     let store = _directory.path().join("store");
-    let workspace = _directory.path().canonicalize().unwrap();
+    let workspace = sphyrna_contracts::path_spelling::canonical(_directory.path()).unwrap();
     engine.shutdown().await;
     drop(engine);
     let db = rusqlite::Connection::open(store.join("history.sqlite3")).unwrap();
@@ -1369,7 +1369,7 @@ async fn a_named_profile_whose_folder_is_gone_lists_nothing_and_says_why() {
     let peer = Peer::default();
     *peer.entries.lock().unwrap() = vec![skill("review")];
     let directory = tempfile::tempdir().unwrap();
-    let workspace = directory.path().canonicalize().unwrap();
+    let workspace = sphyrna_contracts::path_spelling::canonical(directory.path()).unwrap();
     let home = workspace.join("profile-home");
     std::fs::create_dir(&home).unwrap();
     let registry = ProviderRegistry::new("default", Arc::new(peer.clone()))
@@ -1575,7 +1575,7 @@ async fn a_list_reported_after_a_profile_change_is_dropped() {
     let peer = Peer::default();
     *peer.entries.lock().unwrap() = vec![skill("review")];
     let directory = tempfile::tempdir().unwrap();
-    let workspace = directory.path().canonicalize().unwrap();
+    let workspace = sphyrna_contracts::path_spelling::canonical(directory.path()).unwrap();
     let home = workspace.join("home");
     std::fs::create_dir(&home).unwrap();
     // Another installation: the profile keeps its instance, its launch changes.

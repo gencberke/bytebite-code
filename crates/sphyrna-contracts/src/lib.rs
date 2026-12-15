@@ -1,5 +1,6 @@
 pub mod agent_calls;
 mod background_task;
+pub mod path_spelling;
 pub use background_task::*;
 mod attachments;
 pub use attachments::*;

@@ -222,7 +222,7 @@ impl Fixture {
         let root = TempDir::new().unwrap();
         let peer = Peer::default();
         let engine = Engine::open(
-            root.path().canonicalize().unwrap(),
+            sphyrna_contracts::path_spelling::canonical(root.path()).unwrap(),
             Arc::new(peer.clone()),
             root.path().join("store"),
         );
@@ -243,7 +243,7 @@ impl Fixture {
                 move |_| Arc::new(peer.clone())
             });
         let engine = Engine::open_with_registry(
-            root.path().canonicalize().unwrap(),
+            sphyrna_contracts::path_spelling::canonical(root.path()).unwrap(),
             registry,
             root.path().join("store"),
         );

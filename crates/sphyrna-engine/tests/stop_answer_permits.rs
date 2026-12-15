@@ -205,7 +205,7 @@ impl Fixture {
         let root = TempDir::new().unwrap();
         let peer = Peer::default();
         let engine = Engine::open(
-            root.path().canonicalize().unwrap(),
+            sphyrna_contracts::path_spelling::canonical(root.path()).unwrap(),
             Arc::new(peer.clone()),
             root.path().join("store"),
         );
@@ -462,7 +462,7 @@ async fn quit_preserves_a_revoked_queued_steer_before_cleanup() {
     wait(|| !fx.peer.0.steers.lock().unwrap().is_empty()).await;
     drop(fx.engine);
     let reopened = Engine::open(
-        fx._root.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(fx._root.path()).unwrap(),
         Arc::new(fx.peer),
         fx._root.path().join("store"),
     );

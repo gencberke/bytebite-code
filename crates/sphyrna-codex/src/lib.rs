@@ -1990,6 +1990,20 @@ mod subagent_interrupt {
 mod file_change_tests {
     use super::*;
 
+    /// Codex names a changed file by its absolute path, spelled with the
+    /// platform's own separators; inside the workspace it reads relative and
+    /// `/`-separated, as on macOS.
+    #[test]
+    fn a_change_named_with_the_platforms_separators_reads_relative_with_slashes() {
+        let workspace = std::env::temp_dir().join("workspace");
+        let changed = workspace.join("src").join("updated.txt");
+        let item = json!({"changes":[{"path":changed,"kind":{"type":"update"}}]});
+        let work = file_change(&item, WorkStatus::Succeeded, &workspace).unwrap();
+        let action = work.action.unwrap();
+        assert_eq!(action.target, "updated.txt");
+        assert_eq!(action.path.as_deref(), Some("src/updated.txt"));
+    }
+
     #[test]
     fn a_single_change_keeps_its_basename_and_its_openable_path() {
         let workspace = Path::new("/work/app");

@@ -234,9 +234,10 @@ mod current {
                     META,
                     deadline,
                 )?)?;
-                let path = PathBuf::from(text(value.strip_suffix(b"\n").unwrap_or(&value))?)
-                    .canonicalize()
-                    .map_err(|_| invalid("Git directory is unavailable"))?;
+                let path = sphyrna_contracts::path_spelling::canonical(text(
+                    value.strip_suffix(b"\n").unwrap_or(&value),
+                )?)
+                .map_err(|_| invalid("Git directory is unavailable"))?;
                 let metadata = std::fs::metadata(&path)
                     .map_err(|_| invalid("Git directory is unavailable"))?;
                 Ok((path, metadata.dev(), metadata.ino()))
@@ -713,7 +714,7 @@ mod current {
         include_patch: bool,
     ) -> Result<WorkspaceChangesData> {
         let selected_workspace = workspace;
-        let Ok(workspace) = workspace.canonicalize() else {
+        let Ok(workspace) = sphyrna_contracts::path_spelling::canonical(workspace) else {
             return Ok(WorkspaceChangesData::Unavailable {
                 message: "Workspace folder is unavailable.".into(),
             });
@@ -897,7 +898,10 @@ mod current {
         if (identity.dev(), identity.ino()) != (after.dev(), after.ino())
             || (workspace_identity.dev(), workspace_identity.ino())
                 != (selected_after.dev(), selected_after.ino())
-            || selected_workspace.canonicalize().ok().as_ref() != Some(&workspace)
+            || sphyrna_contracts::path_spelling::canonical(selected_workspace)
+                .ok()
+                .as_ref()
+                != Some(&workspace)
             || git_directories(&root_fd, deadline)? != git_identity
             || status(&git, scope_text, deadline)? != before
         {

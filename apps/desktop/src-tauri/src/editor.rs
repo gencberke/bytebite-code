@@ -1,4 +1,4 @@
-use sphyrna_contracts::{EditorOpenRequest, EditorOpenResult, EditorPreference};
+use sphyrna_contracts::{EditorOpenRequest, EditorOpenResult, EditorPreference, path_spelling};
 use sphyrna_engine::Engine;
 use std::{
     ffi::OsString,
@@ -34,7 +34,7 @@ pub(crate) fn prepare(
     }
     let applications = std::env::var_os("HOME")
         .filter(|home| Path::new(home).is_absolute())
-        .and_then(|home| PathBuf::from(home).canonicalize().ok())
+        .and_then(|home| path_spelling::canonical(home).ok())
         .map(|home| home.join("Applications"))
         .into_iter()
         .chain([PathBuf::from("/Applications")])
@@ -44,7 +44,7 @@ pub(crate) fn prepare(
         .unwrap_or_default();
     let current_directory = std::env::current_dir()
         .ok()
-        .and_then(|directory| directory.canonicalize().ok());
+        .and_then(|directory| path_spelling::canonical(directory).ok());
     let (workspace, preference) = engine.editor_context(&request.session_id)?;
     EditorLocations {
         system_open: PathBuf::from("/usr/bin/open"),
@@ -158,12 +158,12 @@ impl EditorLocations {
             })
         });
         installed_bundle.or_else(|| {
-            let canonical_workspace = workspace.canonicalize().ok();
+            let canonical_workspace = path_spelling::canonical(workspace).ok();
             let workspace = canonical_workspace.as_deref().unwrap_or(workspace);
             self.search_path
                 .iter()
                 .filter(|entry| entry.is_absolute())
-                .filter_map(|entry| entry.canonicalize().ok())
+                .filter_map(|entry| path_spelling::canonical(entry).ok())
                 .find_map(|entry| {
                     if self.current_directory.as_ref() == Some(&entry)
                         || entry.starts_with(workspace)
@@ -180,7 +180,7 @@ impl EditorLocations {
 }
 
 fn executable_file(path: &Path) -> Option<PathBuf> {
-    let path = path.canonicalize().ok()?;
+    let path = path_spelling::canonical(path).ok()?;
     let metadata = path.metadata().ok()?;
     #[cfg(unix)]
     {
@@ -201,16 +201,14 @@ fn resolve_file(workspace: &Path, path: &str) -> Result<PathBuf, String> {
         path.to_owned()
     } else {
         if !workspace.is_absolute()
-            || !workspace
-                .canonicalize()
+            || !path_spelling::canonical(workspace)
                 .is_ok_and(|resolved| resolved == workspace && resolved.is_dir())
         {
             return Err("The Session workspace is unavailable. A relative file link needs its workspace folder.".into());
         }
         workspace.join(path)
     };
-    let resolved = requested
-        .canonicalize()
+    let resolved = path_spelling::canonical(&requested)
         .map_err(|error| format!("Could not find or access the referenced file: {error}"))?;
     if !resolved.is_file() {
         return Err("The reference must name an existing regular file.".into());

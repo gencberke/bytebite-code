@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+# The path spelling every resolved path takes (`path_spelling`).
+sphyrna-contracts = { path = "../sphyrna-contracts" }
 sphyrna-provider = { path = "../sphyrna-provider" }
 serde.workspace = true
 serde_json.workspace = true

@@ -68,8 +68,7 @@ impl TurnCheckpointStore {
             .mode(0o700)
             .create(&root)
             .map_err(|source| io("create Turn checkpoint store", source))?;
-        let root = root
-            .canonicalize()
+        let root = sphyrna_contracts::path_spelling::canonical(&root)
             .map_err(|source| io("resolve Turn checkpoint store", source))?;
         let lease = OpenOptions::new()
             .read(true)

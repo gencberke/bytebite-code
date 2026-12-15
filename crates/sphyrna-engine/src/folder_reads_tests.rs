@@ -137,8 +137,9 @@ async fn command_while_stalled(engine: &Engine, path: &Path, command: Command) -
     receipt
 }
 
+/// The folder as the engine resolves a chosen folder (`path_spelling`).
 fn canonical(directory: &tempfile::TempDir) -> PathBuf {
-    directory.path().canonicalize().unwrap()
+    sphyrna_contracts::path_spelling::canonical(directory.path()).unwrap()
 }
 
 /// Waits up to five seconds for `done` to hold.
@@ -273,6 +274,79 @@ async fn a_first_message_in_a_stalled_folder_holds_only_that_command() {
     assert!(receipt.accepted, "{receipt:?}");
     let session = engine.detail(&receipt.session_id.unwrap()).unwrap().session;
     assert_eq!(session.workspace, canonical(&workspace).to_string_lossy());
+    engine.shutdown().await;
+}
+
+/// A provider whose native home is a configured folder, resolved as the
+/// adapters resolve theirs.
+#[derive(Clone)]
+struct HomeProvider(PathBuf);
+
+#[async_trait]
+impl Provider for HomeProvider {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn configuration_directory(&self, workspace: &Path) -> Option<PathBuf> {
+        sphyrna_runtime::configuration_directory(
+            Some(&self.0),
+            "SPHYRNA_TEST_UNSET_HOME",
+            ".unset",
+            workspace,
+        )
+    }
+    async fn open_runtime(
+        &self,
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                let _ = events.send(ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                });
+                Ok(())
+            },
+        ))
+    }
+}
+
+/// A Session keeps its folder and its provider's home in the spelling the app
+/// shows and hands on: the folder it names, never in Windows' verbatim form
+/// (`\\?\C:\…`), which no provider reports a path in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_keeps_its_folder_and_provider_home_in_plain_spelling() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        workspace.path().into(),
+        Arc::new(HomeProvider(home.path().into())),
+        store.path().into(),
+    );
+    let receipt = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let session = engine.detail(&receipt.session_id.unwrap()).unwrap().session;
+    let stored_home = session.provider_config_home.expect("the provider's home");
+    for (stored, folder) in [
+        (Path::new(&session.workspace), workspace.path()),
+        (stored_home.as_path(), home.path()),
+    ] {
+        assert!(
+            !stored.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            stored.display()
+        );
+        assert_eq!(
+            std::fs::canonicalize(stored).unwrap(),
+            std::fs::canonicalize(folder).unwrap()
+        );
+    }
     engine.shutdown().await;
 }
 

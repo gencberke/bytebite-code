@@ -3,6 +3,7 @@
 //! extensionless shell script npm puts beside them; an npm `.cmd` shim is
 //! resolved to the executable it runs, since an owned process never goes
 //! through `cmd.exe`.
+use sphyrna_contracts::path_spelling;
 use std::path::{Path, PathBuf};
 
 /// One provider CLI as the executable search looks for it.
@@ -156,8 +157,7 @@ fn candidates(folder: &Path, binary: &str) -> Vec<PathBuf> {
 
 #[cfg(not(windows))]
 fn launchable(found: PathBuf, product: &str) -> Result<PathBuf, String> {
-    found
-        .canonicalize()
+    path_spelling::canonical(found)
         .map_err(|e| format!("{product} install path is unavailable: {e}"))
 }
 
@@ -171,9 +171,7 @@ fn launchable(found: PathBuf, product: &str) -> Result<PathBuf, String> {
     } else {
         found
     };
-    executable
-        .canonicalize()
-        .map(plain_path)
+    path_spelling::canonical(executable)
         .map_err(|e| format!("{product} install path is unavailable: {e}"))
 }
 
@@ -253,37 +251,6 @@ fn shim_path(folder: &Path, quoted: &str) -> Option<PathBuf> {
         path.push(part);
     }
     (path != folder).then_some(path)
-}
-
-/// `canonicalize` spells a Windows path in its verbatim form (`\\?\C:\…`),
-/// which many programs cannot take as their own path. The plain spelling is
-/// used when it names the same file, that is when it canonicalizes back to
-/// the same verbatim path; a name Win32 would alter, such as one ending in a
-/// dot or a space, keeps the verbatim form. A path longer than the classic
-/// 260-character limit gets the plain spelling too, because Rust's own file
-/// calls add the verbatim prefix to a long path before Win32 sees it: a
-/// program without long-path support then fails to open it at its first
-/// use, as it would have with that path anywhere else.
-#[cfg(windows)]
-pub(crate) fn plain_path(verbatim: PathBuf) -> PathBuf {
-    let Some(text) = verbatim.to_str() else {
-        return verbatim;
-    };
-    let plain = if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{share}")
-    } else if let Some(drive) = text.strip_prefix(r"\\?\")
-        && drive.as_bytes().get(1) == Some(&b':')
-    {
-        drive.to_owned()
-    } else {
-        return verbatim;
-    };
-    let plain = PathBuf::from(plain);
-    if plain.canonicalize().is_ok_and(|again| again == verbatim) {
-        plain
-    } else {
-        verbatim
-    }
 }
 
 #[cfg(test)]
@@ -455,19 +422,6 @@ mod tests {
                 Some(PathBuf::from("D:\\home"))
             );
             assert_eq!(home_folder(None, None), None);
-        }
-
-        #[test]
-        fn a_name_win32_would_alter_keeps_its_verbatim_spelling() {
-            let root = tempfile::tempdir().unwrap();
-            let canonical = root.path().canonicalize().unwrap();
-            assert!(verbatim(&canonical));
-            assert!(!verbatim(&plain_path(canonical.clone())));
-            // Win32 drops a trailing dot, so the plain spelling names another file.
-            let dotted = PathBuf::from(format!("{}\\name.", canonical.display()));
-            std::fs::write(&dotted, b"").unwrap();
-            let kept = plain_path(dotted.canonicalize().unwrap());
-            assert!(verbatim(&kept), "{}", kept.display());
         }
     }
 }

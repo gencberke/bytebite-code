@@ -47,7 +47,7 @@ fn locate_git_dir(workspace: &Path) -> Option<(PathBuf, bool)> {
     if workspace.as_os_str().is_empty() {
         return None;
     }
-    let start = fs::canonicalize(workspace).ok()?;
+    let start = sphyrna_contracts::path_spelling::canonical(workspace).ok()?;
     if !start.is_dir() {
         return None;
     }

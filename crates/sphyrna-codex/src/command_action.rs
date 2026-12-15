@@ -243,10 +243,12 @@ fn first_step(line: &str) -> (&str, &str) {
     (line, "")
 }
 
+/// `path` as shown beside the command's folder (`path_spelling::shown`), or
+/// whole when the folder is unknown.
 pub(super) fn relative(path: &str, cwd: Option<&Path>) -> String {
-    match cwd.and_then(|cwd| Path::new(path).strip_prefix(cwd).ok()) {
-        Some(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
-        _ => path.to_owned(),
+    match cwd {
+        Some(cwd) => sphyrna_contracts::path_spelling::shown(path, cwd),
+        None => path.to_owned(),
     }
 }
 

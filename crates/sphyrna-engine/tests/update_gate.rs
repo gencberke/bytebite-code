@@ -204,7 +204,7 @@ async fn wait(mut condition: impl FnMut() -> bool) {
 
 fn open(root: &Path, peer: &Peer) -> Engine {
     let engine = Engine::open(
-        root.canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(root).unwrap(),
         Arc::new(peer.clone()),
         root.join("store"),
     );

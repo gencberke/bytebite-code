@@ -215,7 +215,7 @@ impl Fixture {
         let root = TempDir::new().unwrap();
         let peer = Peer::new();
         let engine = Engine::open(
-            root.path().canonicalize().unwrap(),
+            sphyrna_contracts::path_spelling::canonical(root.path()).unwrap(),
             Arc::new(peer.clone()),
             root.path().join("store"),
         );
@@ -244,7 +244,7 @@ impl Fixture {
     }
 
     fn choose_project(&self) -> String {
-        let workspace = self.root.path().canonicalize().unwrap();
+        let workspace = sphyrna_contracts::path_spelling::canonical(self.root.path()).unwrap();
         let project_id = self
             .dispatch_accepted(Command::AddProject {
                 command_id: "add-project".into(),

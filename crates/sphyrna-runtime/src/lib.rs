@@ -50,7 +50,7 @@ pub fn configuration_directory(
         })
         .or_else(|| std::env::home_dir().map(|home| home.join(default_folder)))?;
     let absolute = workspace.join(path);
-    Some(absolute.canonicalize().unwrap_or(absolute))
+    Some(sphyrna_contracts::path_spelling::canonical(&absolute).unwrap_or(absolute))
 }
 
 /// The first error, with a failed job cleanup added after it instead of replacing it.
@@ -761,8 +761,7 @@ mod mac {
             }
             if let Some((key, home)) = home_environment {
                 // Recheck the configured path immediately before authorizing the launcher.
-                if !home
-                    .canonicalize()
+                if !sphyrna_contracts::path_spelling::canonical(home)
                     .is_ok_and(|resolved| resolved == home && resolved.is_dir())
                 {
                     return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());

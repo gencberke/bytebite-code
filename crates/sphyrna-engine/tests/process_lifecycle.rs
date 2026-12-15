@@ -525,7 +525,7 @@ async fn persisted_session_rejects_redirected_workspace() {
     h.terminal().await;
     h.engine.shutdown().await;
     let Harness { engine, folder } = h;
-    let saved = folder.path().canonicalize().unwrap();
+    let saved = sphyrna_contracts::path_spelling::canonical(folder.path()).unwrap();
     drop(engine);
     let parent = tempfile::tempdir().unwrap();
     let moved = parent.path().join("saved");

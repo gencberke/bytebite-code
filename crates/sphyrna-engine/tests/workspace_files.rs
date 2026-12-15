@@ -89,7 +89,7 @@ impl Session {
 
 fn sandbox() -> (TempDir, PathBuf, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = sphyrna_contracts::path_spelling::canonical(temp.path()).unwrap();
     let workspace = root.join("workspace");
     let control = root.join("control");
     fs::create_dir(&workspace).unwrap();

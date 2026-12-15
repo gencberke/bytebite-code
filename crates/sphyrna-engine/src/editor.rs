@@ -62,7 +62,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let workspace = directory.path().join("saved workspace");
         std::fs::create_dir(&workspace).unwrap();
-        let workspace = workspace.canonicalize().unwrap();
+        let workspace = sphyrna_contracts::path_spelling::canonical(&workspace).unwrap();
         let store = directory.path().join("store");
         let engine = Engine::open(
             workspace.clone(),

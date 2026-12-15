@@ -527,7 +527,7 @@ mod local {
         let root = String::from_utf8(output.stdout)
             .map_err(|_| "Git returned a non-UTF-8 worktree path.".to_string())?;
         let root = PathBuf::from(root.trim_end_matches('\n'));
-        let root = root.canonicalize().unwrap_or(root);
+        let root = sphyrna_contracts::path_spelling::canonical(&root).unwrap_or(root);
         #[cfg(test)]
         discovery::run();
         let directory = root_of(&opened, workspace, &root)?;
@@ -594,7 +594,12 @@ mod local {
             let is_current = head == "*";
             let worktree = (!is_current && !path.is_empty())
                 .then(|| PathBuf::from(path))
-                .filter(|path| path.canonicalize().as_ref().unwrap_or(path) != &repository.root)
+                .filter(|path| {
+                    sphyrna_contracts::path_spelling::canonical(path)
+                        .as_ref()
+                        .unwrap_or(path)
+                        != &repository.root
+                })
                 .map(|path| path.to_string_lossy().into_owned());
             let entry = BranchEntry {
                 name: name.to_owned(),

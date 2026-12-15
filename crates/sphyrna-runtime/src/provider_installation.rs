@@ -1,5 +1,6 @@
 use crate::{Job, provider_path};
 use async_trait::async_trait;
+use sphyrna_contracts::path_spelling;
 use sphyrna_provider::{
     RuntimeRegistry,
     compatibility::stable_release,
@@ -353,7 +354,7 @@ pub async fn resolve(
     executable: &Path,
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Arc<dyn ProviderInstallation>> {
-    let real = executable.canonicalize().ok()?;
+    let real = path_spelling::canonical(executable).ok()?;
     let path = provider_path().await;
     let bins: Vec<_> = path
         .as_ref()
@@ -454,7 +455,7 @@ async fn brew(cli: Cli, real: &Path, registry: Arc<dyn RuntimeRegistry>) -> Opti
     }
     let reported = probe(&Command::new(executable.clone(), ["--prefix"]), registry).await?;
     let reported = std::str::from_utf8(&reported).ok()?.trim();
-    if Path::new(reported).canonicalize().ok()?.as_path() != prefix {
+    if path_spelling::canonical(reported).ok()?.as_path() != prefix {
         return None;
     }
     let flag = if cask { "--cask" } else { "--formula" };
@@ -517,7 +518,7 @@ async fn mise(
     registry: Arc<dyn RuntimeRegistry>,
 ) -> Option<Installation> {
     let name = cli.command();
-    let installation = data.join("installs").join(name).canonicalize().ok()?;
+    let installation = path_spelling::canonical(data.join("installs").join(name)).ok()?;
     if !real.starts_with(&installation) {
         return None;
     }
@@ -537,7 +538,7 @@ async fn mise(
         .and_then(|output| std::str::from_utf8(output).ok())
         .map(str::trim)
         .filter(|path| !path.is_empty())
-        .and_then(|path| Path::new(path).canonicalize().ok())
+        .and_then(|path| path_spelling::canonical(path).ok())
         .is_some_and(|resolved| resolved == real);
     // T3 547-552
     let Some(listing) = probe(
@@ -552,9 +553,7 @@ async fn mise(
     let owning: Vec<_> = mise_installs(&listing, name)
         .into_iter()
         .filter(|install| {
-            let path = install
-                .install_path
-                .canonicalize()
+            let path = path_spelling::canonical(&install.install_path)
                 .unwrap_or_else(|_| install.install_path.clone());
             real.starts_with(path)
         })
@@ -572,7 +571,9 @@ async fn mise(
     let tool_dir = install.install_path.parent()?;
     let latest_dirs = [
         Some(tool_dir.join("latest")),
-        tool_dir.canonicalize().ok().map(|dir| dir.join("latest")),
+        path_spelling::canonical(tool_dir)
+            .ok()
+            .map(|dir| dir.join("latest")),
     ];
     if !latest_dirs
         .iter()
@@ -616,7 +617,7 @@ async fn package(
         };
         let root = probe(&tool.command(["root", "-g"]), registry.clone()).await?;
         let root = std::str::from_utf8(&root).ok()?.trim();
-        if Path::new(root).canonicalize().ok().as_deref() != Some(modules) {
+        if path_spelling::canonical(root).ok().as_deref() != Some(modules) {
             return Some(Installation::manual(display));
         }
         let version = probe(&tool.command(["--version"]), registry).await?;
@@ -662,7 +663,7 @@ async fn package(
     )
     .await?;
     let proof = std::str::from_utf8(&proof).ok()?.trim();
-    if Path::new(proof).canonicalize().ok().as_deref() != Some(modules) {
+    if path_spelling::canonical(proof).ok().as_deref() != Some(modules) {
         return None;
     }
     Some(Installation::managed(
@@ -744,7 +745,7 @@ fn npm_bin_folder(prefix: &Path) -> PathBuf {
 #[cfg(windows)]
 mod windows_npm {
     use super::{Cli, Tool};
-    use crate::executable_search::plain_path;
+    use sphyrna_contracts::path_spelling;
     use std::{
         io::Read,
         path::{Path, PathBuf},
@@ -765,7 +766,7 @@ mod windows_npm {
             .to_ascii_lowercase()
             .replace('/', "\\")
             .contains(&format!("\\node_modules\\{package}\\").to_ascii_lowercase());
-        runs_package.then(|| plain_path(parent.to_path_buf()))
+        runs_package.then(|| path_spelling::plain(parent.to_path_buf()))
     }
 
     /// `name` as it is started from `folder`, if `folder` holds it.
@@ -1252,7 +1253,7 @@ mod tests {
             let npm = package(Cli::Claude, &real, &[], Arc::new(Registry))
                 .await
                 .expect("npm owns it");
-            let plain = crate::executable_search::plain_path(prefix.canonicalize().unwrap());
+            let plain = sphyrna_contracts::path_spelling::plain(prefix.canonicalize().unwrap());
             assert_eq!(
                 npm.command(),
                 format!(

@@ -39,7 +39,7 @@ impl CheckedExecutable {
         Self {
             generation,
             path: path.to_owned(),
-            canonical: std::fs::canonicalize(path).ok(),
+            canonical: sphyrna_contracts::path_spelling::canonical(path).ok(),
         }
     }
 }

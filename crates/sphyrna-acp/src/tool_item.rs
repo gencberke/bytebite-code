@@ -225,10 +225,7 @@ fn file_name(path: &str) -> &str {
 }
 
 fn relative(path: &str, workspace: &Path) -> String {
-    match Path::new(path).strip_prefix(workspace) {
-        Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
-        _ => path.to_owned(),
-    }
+    sphyrna_contracts::path_spelling::shown(path, workspace)
 }
 
 /// The retained prefix is shown in the transcript. Include the notice within

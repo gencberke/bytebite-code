@@ -425,9 +425,7 @@ pub(super) fn read<Tz: TimeZone>(
         source,
     } in sources
     {
-        let directory = source
-            .directory
-            .canonicalize()
+        let directory = sphyrna_contracts::path_spelling::canonical(&source.directory)
             .unwrap_or_else(|_| source.directory.clone());
         match directories
             .iter_mut()

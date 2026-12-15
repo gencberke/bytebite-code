@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use sphyrna_contracts::{
     InteractionMode, ItemKind, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
     ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
-    WorkStatus,
+    WorkStatus, path_spelling,
 };
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
@@ -991,9 +991,9 @@ fn verify_init(
     let cwd = frame["cwd"]
         .as_str()
         .ok_or("Claude init missing workspace")?;
-    let expected = std::fs::canonicalize(workspace)
+    let expected = path_spelling::canonical(workspace)
         .map_err(|e| format!("Claude workspace unavailable: {e}"))?;
-    let reported = std::fs::canonicalize(cwd)
+    let reported = path_spelling::canonical(cwd)
         .map_err(|e| format!("Claude reported invalid workspace {cwd}: {e}"))?;
     if expected != reported {
         return Err(format!(

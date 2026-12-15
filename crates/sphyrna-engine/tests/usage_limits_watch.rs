@@ -138,7 +138,7 @@ async fn the_refresh_interval_runs_only_while_the_limits_are_watched() {
     let workspace = tempfile::tempdir().unwrap();
     let peer = Peer::default();
     let engine = Engine::open(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         Arc::new(peer.clone()),
         store.path().into(),
     );

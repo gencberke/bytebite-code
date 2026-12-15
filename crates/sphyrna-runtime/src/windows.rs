@@ -39,9 +39,10 @@
 //!   or deleted while a runtime works in it.
 //! - Paths reach the provider in their plain spelling (`C:\…`), never in the
 //!   verbatim form (`\\?\C:\…`) `canonicalize` gives, which many programs
-//!   cannot take as their own working folder or home.
+//!   cannot take as their own working folder or home (`path_spelling`).
 use super::*;
-use crate::{executable_search::plain_path, stderr_tail::StderrCapture};
+use crate::stderr_tail::StderrCapture;
+use sphyrna_contracts::path_spelling;
 use std::{
     collections::{BTreeMap, hash_map::RandomState},
     ffi::{OsStr, OsString, c_void},
@@ -429,7 +430,10 @@ impl Job {
         check_launch_values(home_environment, values)?;
         check_executable(executable)?;
         let command_line = command_line(executable, arguments)?;
-        let directory = wide_path(&plain_path(workspace.to_path_buf()), "working folder")?;
+        let directory = wide_path(
+            &path_spelling::plain(workspace.to_path_buf()),
+            "working folder",
+        )?;
         let path_environment = provider_path().await;
         let environment = environment_block(
             policy.withheld_environment,
@@ -926,15 +930,14 @@ fn environment_block(
 /// The configured provider directory, rechecked immediately before the
 /// launch: it must still be a folder that is its own canonical path, given in
 /// the verbatim spelling `canonicalize` returns or in the plain one. The
-/// provider gets the plain spelling (see `plain_path`).
+/// provider gets the plain spelling (see `path_spelling::plain`).
 fn provider_directory(home: &Path) -> Result<PathBuf, String> {
     if home.as_os_str().encode_wide().any(|unit| unit == 0) {
         return Err("The configured provider directory contains a NUL character".into());
     }
-    home.canonicalize()
+    path_spelling::canonical(home)
         .ok()
         .filter(|resolved| resolved.is_dir())
-        .map(plain_path)
         .filter(|plain| plain == home || plain.canonicalize().is_ok_and(|again| again == home))
         .ok_or_else(|| {
             "The configured provider directory is missing or has changed. Restore it and retry."

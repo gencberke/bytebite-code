@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use sphyrna_contracts::{Command, CommandReceipt, ModelInfo, ProviderAvailability, TurnStatus};
+use sphyrna_contracts::{
+    Command, CommandReceipt, ModelInfo, ProviderAvailability, TurnStatus, path_spelling,
+};
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
 use sphyrna_provider_test_support::ProcessProvider;
@@ -77,10 +79,9 @@ async fn complete(engine: &Engine, session_id: &str, text: &str, control: &Path)
 }
 
 /// The folder a peer input ran in, canonical like the folders it is compared
-/// with: Windows spells a canonical path with a `\\?\` prefix that a working
-/// folder lacks, and macOS reports a working folder already canonical.
+/// with (`path_spelling`).
 fn cwd(entry: &Value) -> PathBuf {
-    fs::canonicalize(entry["cwd"].as_str().unwrap()).unwrap()
+    path_spelling::canonical(entry["cwd"].as_str().unwrap()).unwrap()
 }
 
 fn inputs(control: &Path) -> Vec<Value> {
@@ -95,7 +96,7 @@ fn inputs(control: &Path) -> Vec<Value> {
 #[tokio::test]
 async fn managed_sessions_keep_distinct_paths_and_resume_the_same_workspace_after_restart() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = path_spelling::canonical(temp.path()).unwrap();
     let store = root.join("store");
     let scratch = store.join("scratch");
     let old_workspace = root.join("original workspace");
@@ -294,7 +295,7 @@ fn configure(command_id: &str, workspace: &str, project_id: Option<String>, pick
 #[tokio::test]
 async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = path_spelling::canonical(temp.path()).unwrap();
     let store = root.join("store");
     let scratch = store.join("scratch");
     let project_dir = root.join("project");
@@ -396,7 +397,7 @@ async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
 #[tokio::test]
 async fn first_message_is_refused_after_its_draft_moves_but_a_saved_receipt_still_answers() {
     let temp = TempDir::new().unwrap();
-    let root = temp.path().canonicalize().unwrap();
+    let root = path_spelling::canonical(temp.path()).unwrap();
     let store = root.join("store");
     let scratch = store.join("scratch");
     let project_dir = root.join("project");

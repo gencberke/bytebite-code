@@ -1,7 +1,7 @@
 // What a Claude tool call did, read from its tool name and input, so the timeline can say
 // "Read src/main.rs" instead of "Used Read". Unknown tools keep their name and no action.
 use serde_json::Value;
-use sphyrna_contracts::{ToolAction, ToolActionKind};
+use sphyrna_contracts::{ToolAction, ToolActionKind, path_spelling};
 use std::path::Path;
 
 /// The Item title and action for one tool use. Bash's title is its full command, which the
@@ -12,7 +12,7 @@ pub(crate) fn describe(
     workspace: &Path,
 ) -> (String, Option<ToolAction>) {
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
-    let path = |key: &str| text(key).map(|p| relative(p, workspace));
+    let path = |key: &str| text(key).map(|p| path_spelling::shown(p, workspace));
     let action = |kind, target: Option<String>| target.map(|t| ToolAction::new(kind, &t, None));
     let file_action = |kind, key| {
         let path = path(key)?;
@@ -90,13 +90,6 @@ pub(crate) fn completed_action(
     action
 }
 
-fn relative(path: &str, workspace: &Path) -> String {
-    match Path::new(path).strip_prefix(workspace) {
-        Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
-        _ => path.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +132,21 @@ mod tests {
                 assert_eq!(action.kind, ToolActionKind::Create);
             }
         }
+    }
+
+    /// Claude names an edited file by its absolute path, spelled with the
+    /// platform's own separators; inside the workspace it reads relative and
+    /// `/`-separated, as on macOS.
+    #[test]
+    fn an_edit_named_with_the_platforms_separators_reads_relative_with_slashes() {
+        let workspace = std::env::temp_dir().join("workspace");
+        let edited = workspace.join("src").join("updated.txt");
+        let (_, action) = describe(
+            "Edit",
+            &json!({"file_path": edited.to_str().unwrap()}),
+            &workspace,
+        );
+        assert_eq!(action.unwrap().path.as_deref(), Some("src/updated.txt"));
     }
 
     #[test]

@@ -28,7 +28,7 @@ impl ManagedWorkspace {
                 root.display()
             ));
         };
-        let data_dir = fs::canonicalize(parent).map_err(failure)?;
+        let data_dir = sphyrna_contracts::path_spelling::canonical(parent).map_err(failure)?;
         let scratch = data_dir.join(name);
         match fs::create_dir(&scratch) {
             Ok(()) => {}

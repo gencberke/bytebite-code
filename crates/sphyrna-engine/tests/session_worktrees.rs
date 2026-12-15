@@ -31,7 +31,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = TempDir::new().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = sphyrna_contracts::path_spelling::canonical(temp.path()).unwrap();
         let repo = root.join("ledger");
         let control = root.join("control");
         fs::create_dir_all(repo.join("apps")).unwrap();

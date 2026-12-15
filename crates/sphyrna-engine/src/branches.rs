@@ -648,7 +648,7 @@ mod tests {
         git(&workspace, &["add", "-A"]);
         git(&workspace, &["commit", "-qm", "base"]);
         git(&workspace, &["branch", "feature"]);
-        workspace.canonicalize().unwrap()
+        sphyrna_contracts::path_spelling::canonical(&workspace).unwrap()
     }
 
     fn start(engine: &Engine, command_id: &str, text: &str) -> String {

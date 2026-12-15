@@ -280,7 +280,7 @@ fn check(engine: &Engine, id: &str) -> sphyrna_contracts::ProviderCheck {
 
 fn open_codex(peer: &Peer, store: &tempfile::TempDir, workspace: &tempfile::TempDir) -> Engine {
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         ProviderRegistry::new("codex", Arc::new(peer.clone())).unwrap(),
         store.path().into(),
     );
@@ -333,7 +333,7 @@ async fn running_turn_and_queued_followup_straddle_update_without_reconfiguratio
         .register("claude", Arc::new(claude.clone()))
         .unwrap();
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         registry,
         store.path().into(),
     );
@@ -427,7 +427,7 @@ async fn installer_failures_and_unchanged_versions_remain_retryable_and_quit_wai
     let codex = Peer::new("Codex", false);
     codex.installed.mode.store(1, SeqCst);
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
         store.path().into(),
     );
@@ -493,7 +493,7 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     let workspace = tempfile::tempdir().unwrap();
     let codex = Peer::new("Codex", false);
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
         store.path().into(),
     );
@@ -552,7 +552,7 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
             }
         });
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         registry,
         store.path().into(),
     );
@@ -630,7 +630,7 @@ async fn a_refused_write_starts_no_installation_discovery_after_the_cache_expire
     let workspace = tempfile::tempdir().unwrap();
     let codex = Peer::new("Codex", false);
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
         store.path().into(),
     );
@@ -871,7 +871,7 @@ async fn a_second_request_during_an_update_is_covered_by_it() {
             move |_| Arc::new(codex.clone())
         });
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         registry,
         store.path().into(),
     );
@@ -1081,7 +1081,7 @@ async fn quit_while_an_update_waits_for_another_installer_starts_only_the_runnin
         .register("claude", Arc::new(claude.clone()))
         .unwrap();
     let engine = Engine::open_with_registry(
-        workspace.path().canonicalize().unwrap(),
+        sphyrna_contracts::path_spelling::canonical(workspace.path()).unwrap(),
         registry,
         store.path().into(),
     );
@@ -1168,7 +1168,7 @@ struct HeldCheckout {
 impl HeldCheckout {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let base = root.path().canonicalize().unwrap();
+        let base = sphyrna_contracts::path_spelling::canonical(root.path()).unwrap();
         let repo = base.join("project");
         let entered = base.join("checkout-entered");
         let release = base.join("checkout-release");

@@ -293,7 +293,7 @@ impl HistoryStore {
         }
         let file = options.open(&path).map_err(|e| e.to_string())?;
         lock_owner(&file)?;
-        let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let path = sphyrna_contracts::path_spelling::canonical(path).map_err(|e| e.to_string())?;
         let attachments_dir = path.parent().unwrap_or(directory).join("attachments");
         let connection = Connection::open(&path).map_err(|e| e.to_string())?;
         #[cfg(feature = "measure")]

@@ -1,6 +1,7 @@
 //! Whether a saved directory is still the same directory, and what a chosen
 //! folder resolves to. These read the disk, which can stall on a slow or
 //! unmounted volume: callers run them outside the engine state lock (GEN-157).
+use sphyrna_contracts::path_spelling;
 use std::path::{Path, PathBuf};
 
 /// Runs before a read of its folder, standing in for a stalled mount. Keyed by
@@ -40,19 +41,21 @@ fn before_read(path: &Path) {
 }
 
 /// The saved path still names an existing directory and is its own canonical
-/// path: it was not removed, replaced by a file, or turned into a link.
+/// path (in the app's spelling, `path_spelling`): it was not removed, replaced
+/// by a file, or turned into a link.
 pub(super) fn directory_unchanged(path: &Path) -> bool {
     #[cfg(test)]
     before_read(path);
-    path.is_dir() && std::fs::canonicalize(path).is_ok_and(|canonical| canonical == path)
+    path.is_dir() && path_spelling::canonical(path).is_ok_and(|canonical| canonical == path)
 }
 
-/// The canonical path of an existing directory, or `None` when the path names
-/// nothing, a file, or something that cannot be read.
+/// The canonical path of an existing directory in the app's spelling
+/// (`path_spelling`), or `None` when the path names nothing, a file, or
+/// something that cannot be read.
 pub(super) fn existing_directory(path: &Path) -> Option<PathBuf> {
     #[cfg(test)]
     before_read(path);
-    std::fs::canonicalize(path)
+    path_spelling::canonical(path)
         .ok()
         .filter(|path| path.is_dir())
 }

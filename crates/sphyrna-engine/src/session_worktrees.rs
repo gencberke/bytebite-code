@@ -14,7 +14,7 @@ use sphyrna_checkpoint::worktrees::{
 use sphyrna_contracts::{
     CommandReceipt, EngineUpdate, EntityUpdate, SessionDeletionPreview, SessionSummary,
     SessionWorktree, SessionWorktreeState, TurnStatus, WorkspaceChoice, WorktreeDeletionPreview,
-    WorktreeEntry, WorktreeList, WorktreeProvenance, WorktreeRemovalOutcome,
+    WorktreeEntry, WorktreeList, WorktreeProvenance, WorktreeRemovalOutcome, path_spelling,
 };
 use sphyrna_provider::{RuntimeLaunch, TurnRequest};
 use std::{
@@ -74,7 +74,8 @@ pub(super) fn resolve_launch(
             } else {
                 worktree.path.join(&listing.repository.subfolder)
             };
-            if session_workspace.canonicalize().ok().as_ref() != Some(&session_workspace)
+            if path_spelling::canonical(&session_workspace).ok().as_ref()
+                != Some(&session_workspace)
                 || !session_workspace.is_dir()
             {
                 return Err(format!(
@@ -136,7 +137,8 @@ pub(super) fn still_resolves(launch: &LaunchCheckout) -> bool {
             session_workspace,
         } => {
             worktrees::verify_worktree(&repository.common_dir, &worktree.path).is_ok()
-                && session_workspace.canonicalize().ok().as_ref() == Some(session_workspace)
+                && path_spelling::canonical(session_workspace).ok().as_ref()
+                    == Some(session_workspace)
                 && session_workspace.is_dir()
         }
     }

@@ -4141,6 +4141,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sphyrna-contracts",
  "sphyrna-provider",
  "tempfile",
  "tokio",

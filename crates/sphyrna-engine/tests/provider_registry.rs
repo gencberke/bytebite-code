@@ -936,7 +936,7 @@ async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_origi
     let open = || {
         let original = original.clone();
         let replacement = replacement.clone();
-        let original_home = home.path().canonicalize().unwrap();
+        let original_home = sphyrna_contracts::path_spelling::canonical(home.path()).unwrap();
         let providers =
             registry("default", &builtin, None).with_named_provider_factory(move |profile| {
                 assert_eq!(profile.driver, ProviderDriver::Codex);

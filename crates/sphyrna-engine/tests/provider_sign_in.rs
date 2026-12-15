@@ -152,9 +152,7 @@ async fn a_name_only_account_gets_a_private_app_owned_directory() {
     let data = tempfile::tempdir().unwrap();
     let (engine, _) = open_with_work(data.path(), &Arc::default());
     let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
-    let expected = data
-        .path()
-        .canonicalize()
+    let expected = sphyrna_contracts::path_spelling::canonical(data.path())
         .unwrap()
         .join("providers")
         .join(&profile.id);

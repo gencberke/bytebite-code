@@ -502,7 +502,7 @@ fn config_value(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<Stri
 }
 
 fn verify_directory(path: &Path, expected: &Node) -> Result<()> {
-    let canonical = std::fs::canonicalize(path)
+    let canonical = sphyrna_contracts::path_spelling::canonical(path)
         .map_err(|_| CheckpointError::WorkspaceChanged(changed(&path.display().to_string())))?;
     let meta = std::fs::symlink_metadata(path)
         .map_err(|_| CheckpointError::WorkspaceChanged(changed(&path.display().to_string())))?;
@@ -534,7 +534,7 @@ fn absolute(base: &Path, path: PathBuf) -> Result<PathBuf> {
     } else {
         base.join(path)
     };
-    std::fs::canonicalize(&path).map_err(|source| CheckpointError::Io {
+    sphyrna_contracts::path_spelling::canonical(&path).map_err(|source| CheckpointError::Io {
         operation: format!("open Git path {}", path.display()),
         source,
     })
@@ -542,10 +542,13 @@ fn absolute(base: &Path, path: PathBuf) -> Result<PathBuf> {
 
 impl RepositoryIdentity {
     pub fn discover(workspace: &Path) -> Result<Option<Self>> {
-        let workspace = std::fs::canonicalize(workspace).map_err(|source| CheckpointError::Io {
-            operation: format!("open workspace {}", workspace.display()),
-            source,
-        })?;
+        let workspace =
+            sphyrna_contracts::path_spelling::canonical(workspace).map_err(|source| {
+                CheckpointError::Io {
+                    operation: format!("open workspace {}", workspace.display()),
+                    source,
+                }
+            })?;
         let workspace_fd = open_directory(&workspace)?;
         let workspace_id = node(&workspace_fd)?;
         let output =

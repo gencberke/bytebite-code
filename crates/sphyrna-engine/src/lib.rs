@@ -1092,8 +1092,7 @@ impl Engine {
                 .as_deref()
                 .and_then(Path::parent)
                 .map(|directory| {
-                    directory
-                        .canonicalize()
+                    sphyrna_contracts::path_spelling::canonical(directory)
                         .unwrap_or_else(|_| directory.to_path_buf())
                         .join("worktrees")
                 }),

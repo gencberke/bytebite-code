@@ -633,7 +633,7 @@ async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes(
                     .summary
                     .workspace
             ),
-            nested.canonicalize().unwrap()
+            sphyrna_contracts::path_spelling::canonical(nested).unwrap()
         );
         assert_eq!(
             finish(&h.engine, &other, second).await,
@@ -900,7 +900,7 @@ impl Drop for LoggedGit {
 async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
     let mut h = Harness::new(true);
-    let workspace = h.workspace.canonicalize().unwrap();
+    let workspace = sphyrna_contracts::path_spelling::canonical(h.workspace).unwrap();
     std::fs::write(workspace.join("base.txt"), "base\n").unwrap();
     commit_all(&workspace, "base");
     git_run(&workspace, &["branch", "feature"]);

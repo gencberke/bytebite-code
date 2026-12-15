@@ -15,8 +15,7 @@ struct TitleWorkspace(PathBuf);
 
 impl TitleWorkspace {
     fn create() -> Result<Self, String> {
-        let temporary_root = std::env::temp_dir()
-            .canonicalize()
+        let temporary_root = sphyrna_contracts::path_spelling::canonical(std::env::temp_dir())
             .map_err(|error| error.to_string())?;
         let path = temporary_root.join(format!("bytebite-code-title-{}", id()));
         #[cfg_attr(not(unix), allow(unused_mut))]
