@@ -54,6 +54,18 @@ pub(crate) fn at_directory(command: &mut Command, directory: &std::fs::File) {
     }
 }
 
+/// Start the command in the pinned folder `directory`, by its path, which
+/// the pin keeps naming it. Without a path the start fails rather than run
+/// Git in another folder.
+#[cfg(windows)]
+pub(crate) fn at_directory(command: &mut Command, directory: &std::fs::File) {
+    match crate::pinned_folder::path_of(directory) {
+        Ok(path) => command.current_dir(path),
+        // A NUL in the folder makes the start itself fail.
+        Err(_) => command.current_dir("\0"),
+    };
+}
+
 #[cfg(unix)]
 pub(crate) fn discovery_output(directory: &std::fs::File, args: &[&str]) -> Result<Output> {
     let mut command = base_command();

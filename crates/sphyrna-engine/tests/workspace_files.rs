@@ -1,5 +1,3 @@
-#![cfg(unix)]
-
 use base64::Engine as _;
 use image::{DynamicImage, ImageFormat};
 use sphyrna_contracts::{
@@ -11,15 +9,114 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider_test_support::ProcessProvider;
+#[cfg(unix)]
 use std::{
     ffi::CString,
+    os::unix::{ffi::OsStrExt, fs::symlink},
+};
+use std::{
     fs,
     io::{Cursor, Write},
-    os::unix::{ffi::OsStrExt, fs::symlink},
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tempfile::TempDir;
+
+/// A link to the folder `target` that the Files browser must not follow: a
+/// symbolic link on Unix, a junction on Windows, where a symbolic link needs
+/// a privilege.
+fn folder_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    symlink(target, link).unwrap();
+    #[cfg(windows)]
+    junction::create(target, link);
+}
+
+/// Remove a link made by [`folder_link`] and never what it names.
+fn remove_folder_link(link: &Path) {
+    #[cfg(unix)]
+    fs::remove_file(link).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(link).unwrap();
+}
+
+#[cfg(windows)]
+mod junction {
+    use std::{
+        fs::File,
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle},
+        },
+        path::Path,
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::{
+        Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
+        },
+        System::IO::DeviceIoControl,
+    };
+
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+    /// Make `link` a new junction to the absolute drive path `target`.
+    pub fn create(target: &Path, link: &Path) {
+        let target = target.to_str().unwrap().replace('/', "\\");
+        let substitute: Vec<u16> = format!(r"\??\{target}").encode_utf16().collect();
+        let print: Vec<u16> = target.encode_utf16().collect();
+        let names: Vec<u16> = [&substitute[..], &[0], &print[..], &[0]].concat();
+        let mut data = Vec::new();
+        data.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+        // Data length, a reserved field, then offset and length of each name.
+        for field in [
+            2 * (4 + names.len()),
+            0,
+            0,
+            2 * substitute.len(),
+            2 * (substitute.len() + 1),
+            2 * print.len(),
+        ] {
+            data.extend_from_slice(&u16::try_from(field).unwrap().to_le_bytes());
+        }
+        data.extend(names.iter().flat_map(|unit| unit.to_le_bytes()));
+        std::fs::create_dir(link).unwrap();
+        let path: Vec<u16> = link.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `path` is NUL-terminated and outlives the call.
+        let handle = unsafe {
+            CreateFileW(
+                path.as_ptr(),
+                GENERIC_WRITE,
+                0,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                null_mut(),
+            )
+        };
+        assert_ne!(handle, INVALID_HANDLE_VALUE);
+        // SAFETY: a new handle nothing else owns, closed when this drops.
+        let folder = unsafe { File::from_raw_handle(handle) };
+        let mut returned = 0;
+        // SAFETY: the input buffer is readable for its length; no output
+        // buffer or overlapped structure is used.
+        let done = unsafe {
+            DeviceIoControl(
+                folder.as_raw_handle(),
+                FSCTL_SET_REPARSE_POINT,
+                data.as_ptr().cast(),
+                data.len() as u32,
+                null_mut(),
+                0,
+                &mut returned,
+                null_mut(),
+            )
+        };
+        assert_ne!(done, 0, "{}", std::io::Error::last_os_error());
+    }
+}
 
 struct Session {
     engine: Engine,
@@ -97,6 +194,27 @@ fn sandbox() -> (TempDir, PathBuf, PathBuf) {
     (temp, workspace, control)
 }
 
+/// End the queued Turn `text` and wait for its provider to exit. On Windows
+/// a running provider's current folder keeps the workspace from being
+/// renamed, as the user meets it during a Turn.
+#[cfg(windows)]
+async fn finish_turn(engine: &Engine, session: &str, text: &str, control: &Path) {
+    fs::write(control.join(format!("continue-{text}")), "").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let state = engine.read_session_control(session).unwrap();
+            if state.summary.latest_turn_status == sphyrna_contracts::TurnStatus::Completed
+                && !state.runtime_present
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Turn ended");
+}
+
 fn git(root: &Path, args: &[&str]) {
     let output = std::process::Command::new("git")
         .arg("-C")
@@ -126,25 +244,37 @@ async fn non_git_managed_reads_and_hostile_paths_are_confined() {
     fs::write(root.join(".git/config"), "metadata").unwrap();
     fs::write(root.join("nested/.dot"), "inside").unwrap();
     fs::write(control.join("secret"), "outside").unwrap();
-    symlink(&control, root.join("escape")).unwrap();
+    folder_link(&control, &root.join("escape"));
+    // A link inside the workspace; on Windows a junction, which names a folder.
+    #[cfg(unix)]
     symlink("nested/.dot", root.join("internal")).unwrap();
-    let fifo = CString::new(root.join("pipe").as_os_str().as_bytes()).unwrap();
-    // SAFETY: the path is a live, NUL-terminated C string.
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    #[cfg(windows)]
+    folder_link(&root.join("nested"), &root.join("internal"));
+    // Windows has no FIFO; a special file there is a reparse point that is
+    // not a link, which a test cannot make without a driver or socket.
+    #[cfg(unix)]
+    {
+        let fifo = CString::new(root.join("pipe").as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a live, NUL-terminated C string.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    }
     let page = session.list("", None).await;
     assert_eq!(page.outcome, Outcome::Ready);
+    let mut expected = vec![
+        (".hidden", Kind::Directory, Ignore::Unknown),
+        ("nested", Kind::Directory, Ignore::Unknown),
+        ("escape", Kind::Symlink, Ignore::Unknown),
+        ("internal", Kind::Symlink, Ignore::Unknown),
+    ];
+    if cfg!(unix) {
+        expected.push(("pipe", Kind::Other, Ignore::Unknown));
+    }
     assert_eq!(
         page.entries
             .iter()
             .map(|row| (row.name.as_str(), row.kind, row.ignored))
             .collect::<Vec<_>>(),
-        [
-            (".hidden", Kind::Directory, Ignore::Unknown),
-            ("nested", Kind::Directory, Ignore::Unknown),
-            ("escape", Kind::Symlink, Ignore::Unknown),
-            ("internal", Kind::Symlink, Ignore::Unknown),
-            ("pipe", Kind::Other, Ignore::Unknown),
-        ]
+        expected
     );
     let nested = session.list("./nested/", None).await;
     assert_eq!(nested.path, "nested");
@@ -168,10 +298,12 @@ async fn non_git_managed_reads_and_hostile_paths_are_confined() {
     assert_eq!(result.path, "nested/.dot");
     assert_eq!(result.workspace_binding, page.workspace_binding);
     assert!(matches!(result.content, Content::TextComplete { ref text, .. } if text == "inside"));
+    #[cfg(unix)]
+    assert_eq!(session.content("pipe").await, Content::RestrictedPath);
     for (path, content) in [
         ("escape/secret", Content::Symlink),
         ("internal", Content::Symlink),
-        ("pipe", Content::RestrictedPath),
+        ("internal/.dot", Content::Symlink),
         ("nested", Content::IsDirectory),
         (".GIT/config", Content::RestrictedPath),
         ("missing", Content::Missing),
@@ -251,6 +383,8 @@ async fn git_worktree_merges_only_absent_direct_deletions_and_classifies_ignore_
     fs::remove_file(root.join("deleted")).unwrap();
     fs::remove_file(root.join("nested/lost")).unwrap();
     fs::write(root.join("name with space.tmp"), "ignored").unwrap();
+    // A colon cannot be part of a Windows file name.
+    #[cfg(unix)]
     fs::write(root.join(":(exclude)literal.tmp"), "ignored").unwrap();
     fs::create_dir(root.join("ignored-dir")).unwrap();
     let page = session.list("", None).await;
@@ -260,6 +394,7 @@ async fn git_worktree_merges_only_absent_direct_deletions_and_classifies_ignore_
     assert_eq!(find("recreated").kind, Kind::File);
     assert_eq!(find("name with space.tmp").ignored, Ignore::Ignored);
     assert_eq!(find("ignored-dir").ignored, Ignore::Ignored);
+    #[cfg(unix)]
     assert_eq!(find(":(exclude)literal.tmp").ignored, Ignore::Ignored);
     assert_eq!(find(".gitignore").ignored, Ignore::NotIgnored);
     assert!(
@@ -318,7 +453,7 @@ async fn directory_pages_reject_changed_replaced_and_cross_session_workspaces() 
         session
             .engine
             .read_workspace_directory(ListWorkspaceDirectoryRequest {
-                session_id: other_id,
+                session_id: other_id.clone(),
                 path: "".into(),
                 cursor: first.next_cursor.clone(),
             })
@@ -342,17 +477,24 @@ async fn directory_pages_reject_changed_replaced_and_cross_session_workspaces() 
         Outcome::StaleCursor
     );
     let old = root.with_file_name("old");
+    #[cfg(windows)]
+    for (id, text) in [
+        (&session.id, "Read workspace"),
+        (&other_id, "Other session"),
+    ] {
+        finish_turn(&session.engine, id, text, &control).await;
+    }
     fs::rename(&root, &old).unwrap();
     assert_eq!(
         session.list("", None).await.outcome,
         Outcome::WorkspaceUnavailable
     );
-    symlink(&old, &root).unwrap();
+    folder_link(&old, &root);
     assert_eq!(
         session.content("item-000").await,
         Content::WorkspaceUnavailable
     );
-    fs::remove_file(&root).unwrap();
+    remove_folder_link(&root);
     fs::create_dir(&root).unwrap();
     assert_eq!(
         session.list("", None).await.outcome,
@@ -371,6 +513,8 @@ async fn a_new_session_reads_a_rebuilt_folder_while_the_old_session_refuses_it()
     fs::write(root.join("before"), "").unwrap();
     assert_eq!(first.list("", None).await.outcome, Outcome::Ready);
 
+    #[cfg(windows)]
+    finish_turn(&first.engine, &first.id, "Read workspace", &control).await;
     fs::rename(&root, root.with_file_name("removed")).unwrap();
     fs::create_dir(&root).unwrap();
     fs::write(root.join("after"), "after\n").unwrap();
@@ -413,7 +557,8 @@ async fn complete_text_preserves_utf8_line_boundaries_and_revision() {
             Content::UnsupportedEncoding,
         ),
         ("invalid", b"abc\xff", Content::UnsupportedEncoding),
-        ("nul", b"abc\0", Content::Binary),
+        // Not "nul", which names a device on Windows.
+        ("nul-byte", b"abc\0", Content::Binary),
         ("magic", b"%PDF-1.7", Content::Binary),
     ] {
         fs::write(root.join(path), bytes).unwrap();
@@ -679,6 +824,9 @@ async fn saved_workspace_binding_and_file_cursor_are_fresh_after_restart() {
     restarted.engine.shutdown().await;
 }
 
+// A file symbolic link needs a privilege on Windows and a FIFO does not
+// exist there; a junction cannot stand for a file.
+#[cfg(unix)]
 #[tokio::test]
 async fn git_listing_does_not_open_a_symlinked_repository_config() {
     let (_temp, root, control) = sandbox();
@@ -728,7 +876,7 @@ async fn git_listing_rejects_foreign_and_redirected_linked_worktree_markers() {
     // into the legitimate administration directory before validation.
     let nested = control.join("nested");
     fs::create_dir(&nested).unwrap();
-    symlink(&nested, foreign.join("redirect")).unwrap();
+    folder_link(&nested, &foreign.join("redirect"));
     fs::write(
         linked.join(".git"),
         format!(
@@ -748,6 +896,9 @@ async fn git_listing_rejects_foreign_and_redirected_linked_worktree_markers() {
     redirected.engine.shutdown().await;
 }
 
+// A file symbolic link needs a privilege on Windows; a junction cannot stand
+// for a file.
+#[cfg(unix)]
 #[tokio::test]
 async fn git_listing_does_not_read_a_symlinked_index() {
     let (_temp, root, control) = sandbox();

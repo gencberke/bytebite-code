@@ -1,7 +1,14 @@
 //! Current Git state; independent of checkpoint capture and publication.
-use crate::Result;
-use sphyrna_contracts::WorkspaceChangesData;
-use std::path::Path;
+use crate::{
+    CheckpointError, Result, git_read,
+    read_context::{self, Prepared},
+    working_file,
+};
+use sphyrna_contracts::{
+    WorkspaceChangeKind as Kind, WorkspaceChangeLayer as Layer, WorkspaceChangesData,
+    WorkspaceFileChange, WorkspacePatchAvailability as Availability,
+};
+use std::{fs::File, path::Path, time::Instant};
 
 pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
     #[cfg(unix)]
@@ -43,15 +50,253 @@ pub fn read_saved_session_workspace_change_counts(
     }
 }
 
-#[cfg(unix)]
 #[derive(Default)]
 pub struct WorkspaceGitMarks {
     pub ignored: Option<std::collections::HashSet<String>>,
     pub deleted: Vec<String>,
 }
 
-#[cfg(unix)]
-pub(crate) use current::directory_git_marks;
+const META: usize = 1024 * 1024;
+const MAX_ENTRIES: usize = 200;
+
+struct Entry {
+    file: WorkspaceFileChange,
+    path: String,
+    old: Option<String>,
+    new: Option<String>,
+    type_changed: bool,
+}
+
+fn invalid(message: &str) -> CheckpointError {
+    CheckpointError::Invalid(message.into())
+}
+
+fn text(value: &[u8]) -> Result<&str> {
+    std::str::from_utf8(value).map_err(|_| invalid("Git returned a non-UTF-8 path or patch"))
+}
+
+fn oid(value: &[u8]) -> Result<Option<String>> {
+    if !matches!(value.len(), 40 | 64) || !value.iter().all(u8::is_ascii_hexdigit) {
+        return Err(invalid("Invalid Git object identity"));
+    }
+    Ok((!value.iter().all(|byte| *byte == b'0'))
+        .then(|| String::from_utf8(value.to_vec()).unwrap()))
+}
+
+fn file(path: String, layer: Layer, code: u8) -> WorkspaceFileChange {
+    WorkspaceFileChange {
+        path,
+        layer,
+        change: match code {
+            b'A' | b'?' => Kind::Added,
+            b'D' => Kind::Deleted,
+            _ => Kind::Modified,
+        },
+        additions: 0,
+        deletions: 0,
+        availability: Availability::Ready,
+        patch: None,
+        message: None,
+    }
+}
+
+fn status_entries(bytes: &[u8], scope: &Path) -> Result<(Vec<Entry>, bool)> {
+    let mut result = Vec::new();
+    let mut truncated = false;
+    for record in bytes
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+    {
+        if result.len() >= MAX_ENTRIES {
+            truncated = true;
+            break;
+        }
+        let (path, xy, old, index, submodule, conflict) =
+            if let Some(path) = record.strip_prefix(b"? ") {
+                (path, &b"??"[..], None, None, false, false)
+            } else if record.starts_with(b"1 ") {
+                let fields: Vec<_> = record.splitn(9, |byte| *byte == b' ').collect();
+                if fields.len() != 9 || fields[1].len() != 2 {
+                    return Err(invalid("Invalid Git status record"));
+                }
+                (
+                    fields[8],
+                    fields[1],
+                    oid(fields[6])?,
+                    oid(fields[7])?,
+                    fields[3..6].contains(&&b"160000"[..]),
+                    false,
+                )
+            } else if record.starts_with(b"u ") {
+                let fields: Vec<_> = record.splitn(11, |byte| *byte == b' ').collect();
+                if fields.len() != 11 {
+                    return Err(invalid("Invalid conflict record"));
+                }
+                (fields[10], &b"UU"[..], None, None, false, true)
+            } else {
+                return Err(invalid("Unsupported Git status record"));
+            };
+        let path = Path::new(text(path)?);
+        working_file::validate(path)?;
+        let display = path
+            .strip_prefix(scope)
+            .map_err(|_| invalid("Git returned a path outside the workspace"))?;
+        let display = display
+            .to_str()
+            .ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
+            .to_owned();
+        let mut push = |layer, code, old: Option<String>, new: Option<String>| {
+            if result.len() >= MAX_ENTRIES {
+                truncated = true;
+                return;
+            }
+            let mut value = file(display.clone(), layer, code);
+            if conflict {
+                value.availability = Availability::Conflict;
+                value.message = Some("Resolve the file conflict to view a line diff.".into());
+            }
+            if submodule {
+                value.availability = Availability::Unsupported;
+                value.message = Some("Submodule contents are not included in this preview.".into());
+            }
+            result.push(Entry {
+                file: value,
+                path: path.to_str().unwrap().into(),
+                old: if submodule { None } else { old },
+                new: if submodule { None } else { new },
+                type_changed: code == b'T',
+            });
+        };
+        if conflict {
+            push(Layer::Conflict, b'M', None, None);
+        } else if xy == b"??" {
+            push(Layer::Untracked, b'?', None, None);
+        } else {
+            if xy[0] != b'.' {
+                push(Layer::Staged, xy[0], old, index.clone());
+            }
+            if xy[1] != b'.' {
+                push(Layer::Unstaged, xy[1], index, None);
+            }
+        }
+    }
+    Ok((result, truncated))
+}
+
+pub(crate) fn directory_git_marks(
+    root: &File,
+    workspace: &Path,
+    folder: &str,
+    names: impl Iterator<Item = (String, bool)>,
+    deadline: Instant,
+) -> Result<WorkspaceGitMarks> {
+    let Some(dirs) = crate::tree_git_directories::TreeGitDirectories::open(workspace, root)? else {
+        return Ok(WorkspaceGitMarks::default());
+    };
+    let Prepared::Ready(git) = read_context::prepare_tree(root, &dirs, deadline)? else {
+        return Ok(WorkspaceGitMarks::default());
+    };
+    let mut input = Vec::new();
+    const IGNORE_BYTES: usize = 32 * 1024 * 1024;
+    for (mut path, directory) in names {
+        if directory {
+            path.push('/');
+        }
+        if input.len() + path.len() + 3 > IGNORE_BYTES {
+            return Err(invalid("Directory ignore input exceeds its budget"));
+        }
+        // check-ignore does not accept Git's literal-pathspec mode.
+        // Prefix ./ so even a name starting with : cannot introduce magic.
+        input.extend_from_slice(b"./");
+        input.extend_from_slice(path.as_bytes());
+        input.push(0);
+    }
+    let ignored = if input.is_empty() {
+        Some(Default::default())
+    } else {
+        git.run(
+            &[
+                "--no-literal-pathspecs",
+                "check-ignore",
+                "--no-index",
+                "-z",
+                "--stdin",
+            ],
+            Some(input),
+            IGNORE_BYTES,
+            deadline,
+        )
+        .ok()
+        .filter(|out| {
+            matches!(out.status.code(), Some(0 | 1)) && out.stderr.is_empty() && !out.limited
+        })
+        .and_then(|out| {
+            Some(
+                std::str::from_utf8(&out.stdout)
+                    .ok()?
+                    .split_terminator('\0')
+                    .map(|path| {
+                        path.strip_prefix("./")
+                            .unwrap_or(path)
+                            .trim_end_matches('/')
+                            .to_owned()
+                    })
+                    .collect(),
+            )
+        })
+    };
+    // Reuse the Changes parser and row cap. This metadata query loads no patches.
+    let scope = if folder.is_empty() { "." } else { folder };
+    let args = [
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--untracked-files=no",
+        "--no-renames",
+        "--ignore-submodules=all",
+        "--",
+        scope,
+    ];
+    // Git follows a symlinked index, which could name another repository's
+    // files. Deleted rows come only from a regular index file in the Git
+    // directory itself, the same one before and after the query.
+    #[cfg(unix)]
+    let index = || {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(dirs.git_path.join("index"))
+            .ok()
+            .filter(|index| index.file_type().is_file())
+            .map(|index| (index.dev(), index.ino()))
+    };
+    #[cfg(windows)]
+    let index = || {
+        crate::pinned_folder::status(&dirs.git_path.join("index"))
+            .ok()
+            .filter(|(kind, _)| *kind == crate::pinned_folder::EntryKind::File)
+            .map(|(_, identity)| identity)
+    };
+    let index_before = index();
+    let deleted = index_before
+        .ok_or_else(|| invalid("Git index is not a regular file"))
+        .and_then(|_| git.run(&args, None, META, deadline))
+        .and_then(git_read::checked)
+        .and_then(|bytes| status_entries(&bytes, Path::new("")))
+        .map(|(entries, _)| {
+            entries
+                .into_iter()
+                .filter(|entry| {
+                    entry.file.change == Kind::Deleted
+                        && Path::new(&entry.file.path).parent() == Some(Path::new(folder))
+                })
+                .map(|entry| entry.file.path)
+                .collect()
+        })
+        .ok()
+        .filter(|_| index() == index_before)
+        .unwrap_or_default();
+    dirs.verify(workspace, root)?;
+    Ok(WorkspaceGitMarks { ignored, deleted })
+}
 
 #[cfg(unix)]
 mod current {
@@ -84,11 +329,9 @@ mod current {
         time::{Duration, Instant},
     };
 
-    const META: usize = 1024 * 1024;
     const FILE_BYTES: usize = 1024 * 1024;
     const PATCH_BYTES: usize = 256 * 1024;
     const TOTAL_BYTES: usize = 2 * 1024 * 1024;
-    const MAX_ENTRIES: usize = 200;
     const STATUS: &[&str] = &[
         "status",
         "--porcelain=v2",
@@ -100,129 +343,10 @@ mod current {
         "--",
     ];
 
-    struct Entry {
-        file: WorkspaceFileChange,
-        path: String,
-        old: Option<String>,
-        new: Option<String>,
-        type_changed: bool,
-    }
     fn changed() -> CheckpointError {
         CheckpointError::WorkspaceChanged(
             "Workspace changed while reading. Refresh to try again.".into(),
         )
-    }
-    fn invalid(message: &str) -> CheckpointError {
-        CheckpointError::Invalid(message.into())
-    }
-    fn text(value: &[u8]) -> Result<&str> {
-        std::str::from_utf8(value).map_err(|_| invalid("Git returned a non-UTF-8 path or patch"))
-    }
-    fn oid(value: &[u8]) -> Result<Option<String>> {
-        if !matches!(value.len(), 40 | 64) || !value.iter().all(u8::is_ascii_hexdigit) {
-            return Err(invalid("Invalid Git object identity"));
-        }
-        Ok((!value.iter().all(|byte| *byte == b'0'))
-            .then(|| String::from_utf8(value.to_vec()).unwrap()))
-    }
-    fn file(path: String, layer: Layer, code: u8) -> WorkspaceFileChange {
-        WorkspaceFileChange {
-            path,
-            layer,
-            change: match code {
-                b'A' | b'?' => Kind::Added,
-                b'D' => Kind::Deleted,
-                _ => Kind::Modified,
-            },
-            additions: 0,
-            deletions: 0,
-            availability: Availability::Ready,
-            patch: None,
-            message: None,
-        }
-    }
-    fn status_entries(bytes: &[u8], scope: &Path) -> Result<(Vec<Entry>, bool)> {
-        let mut result = Vec::new();
-        let mut truncated = false;
-        for record in bytes
-            .split(|byte| *byte == 0)
-            .filter(|record| !record.is_empty())
-        {
-            if result.len() >= MAX_ENTRIES {
-                truncated = true;
-                break;
-            }
-            let (path, xy, old, index, submodule, conflict) =
-                if let Some(path) = record.strip_prefix(b"? ") {
-                    (path, &b"??"[..], None, None, false, false)
-                } else if record.starts_with(b"1 ") {
-                    let fields: Vec<_> = record.splitn(9, |byte| *byte == b' ').collect();
-                    if fields.len() != 9 || fields[1].len() != 2 {
-                        return Err(invalid("Invalid Git status record"));
-                    }
-                    (
-                        fields[8],
-                        fields[1],
-                        oid(fields[6])?,
-                        oid(fields[7])?,
-                        fields[3..6].contains(&&b"160000"[..]),
-                        false,
-                    )
-                } else if record.starts_with(b"u ") {
-                    let fields: Vec<_> = record.splitn(11, |byte| *byte == b' ').collect();
-                    if fields.len() != 11 {
-                        return Err(invalid("Invalid conflict record"));
-                    }
-                    (fields[10], &b"UU"[..], None, None, false, true)
-                } else {
-                    return Err(invalid("Unsupported Git status record"));
-                };
-            let path = Path::new(text(path)?);
-            working_file::validate(path)?;
-            let display = path
-                .strip_prefix(scope)
-                .map_err(|_| invalid("Git returned a path outside the workspace"))?;
-            let display = display
-                .to_str()
-                .ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
-                .to_owned();
-            let mut push = |layer, code, old: Option<String>, new: Option<String>| {
-                if result.len() >= MAX_ENTRIES {
-                    truncated = true;
-                    return;
-                }
-                let mut value = file(display.clone(), layer, code);
-                if conflict {
-                    value.availability = Availability::Conflict;
-                    value.message = Some("Resolve the file conflict to view a line diff.".into());
-                }
-                if submodule {
-                    value.availability = Availability::Unsupported;
-                    value.message =
-                        Some("Submodule contents are not included in this preview.".into());
-                }
-                result.push(Entry {
-                    file: value,
-                    path: path.to_str().unwrap().into(),
-                    old: if submodule { None } else { old },
-                    new: if submodule { None } else { new },
-                    type_changed: code == b'T',
-                });
-            };
-            if conflict {
-                push(Layer::Conflict, b'M', None, None);
-            } else if xy == b"??" {
-                push(Layer::Untracked, b'?', None, None);
-            } else {
-                if xy[0] != b'.' {
-                    push(Layer::Staged, xy[0], old, index.clone());
-                }
-                if xy[1] != b'.' {
-                    push(Layer::Unstaged, xy[1], index, None);
-                }
-            }
-        }
-        Ok((result, truncated))
     }
     fn git_directories(root: &File, deadline: Instant) -> Result<Vec<(PathBuf, u64, u64)>> {
         ["--absolute-git-dir", "--git-common-dir"]
@@ -248,112 +372,6 @@ mod current {
         let mut args = STATUS.to_vec();
         args.push(scope);
         git_read::checked(git.run(&args, None, META, deadline)?)
-    }
-    pub(crate) fn directory_git_marks(
-        root: &File,
-        workspace: &Path,
-        folder: &str,
-        names: impl Iterator<Item = (String, bool)>,
-        deadline: Instant,
-    ) -> Result<WorkspaceGitMarks> {
-        let Some(dirs) = crate::repository_identity::TreeGitDirectories::open(workspace, root)?
-        else {
-            return Ok(WorkspaceGitMarks::default());
-        };
-        let Prepared::Ready(git) = read_context::prepare_tree(root, &dirs, deadline)? else {
-            return Ok(WorkspaceGitMarks::default());
-        };
-        let mut input = Vec::new();
-        const IGNORE_BYTES: usize = 32 * 1024 * 1024;
-        for (mut path, directory) in names {
-            if directory {
-                path.push('/');
-            }
-            if input.len() + path.len() + 3 > IGNORE_BYTES {
-                return Err(invalid("Directory ignore input exceeds its budget"));
-            }
-            // check-ignore does not accept Git's literal-pathspec mode.
-            // Prefix ./ so even a name starting with : cannot introduce magic.
-            input.extend_from_slice(b"./");
-            input.extend_from_slice(path.as_bytes());
-            input.push(0);
-        }
-        let ignored = if input.is_empty() {
-            Some(Default::default())
-        } else {
-            git.run(
-                &[
-                    "--no-literal-pathspecs",
-                    "check-ignore",
-                    "--no-index",
-                    "-z",
-                    "--stdin",
-                ],
-                Some(input),
-                IGNORE_BYTES,
-                deadline,
-            )
-            .ok()
-            .filter(|out| {
-                matches!(out.status.code(), Some(0 | 1)) && out.stderr.is_empty() && !out.limited
-            })
-            .and_then(|out| {
-                Some(
-                    std::str::from_utf8(&out.stdout)
-                        .ok()?
-                        .split_terminator('\0')
-                        .map(|path| {
-                            path.strip_prefix("./")
-                                .unwrap_or(path)
-                                .trim_end_matches('/')
-                                .to_owned()
-                        })
-                        .collect(),
-                )
-            })
-        };
-        // Reuse the Changes parser and row cap. This metadata query loads no patches.
-        let scope = if folder.is_empty() { "." } else { folder };
-        let args = [
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--untracked-files=no",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "--",
-            scope,
-        ];
-        // Git follows a symlinked index, which could name another repository's
-        // files. Deleted rows come only from a regular index file in the Git
-        // directory itself, the same one before and after the query.
-        let index = || {
-            std::fs::symlink_metadata(dirs.git_path.join("index"))
-                .ok()
-                .filter(|index| index.file_type().is_file())
-                .map(|index| (index.dev(), index.ino()))
-        };
-        let index_before = index();
-        let deleted = index_before
-            .ok_or_else(|| invalid("Git index is not a regular file"))
-            .and_then(|_| git.run(&args, None, META, deadline))
-            .and_then(git_read::checked)
-            .and_then(|bytes| status_entries(&bytes, Path::new("")))
-            .map(|(entries, _)| {
-                entries
-                    .into_iter()
-                    .filter(|entry| {
-                        entry.file.change == Kind::Deleted
-                            && Path::new(&entry.file.path).parent() == Some(Path::new(folder))
-                    })
-                    .map(|entry| entry.file.path)
-                    .collect()
-            })
-            .ok()
-            .filter(|_| index() == index_before)
-            .unwrap_or_default();
-        dirs.verify(workspace, root)?;
-        Ok(WorkspaceGitMarks { ignored, deleted })
     }
 
     fn sizes(

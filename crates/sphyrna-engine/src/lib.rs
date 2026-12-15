@@ -1782,7 +1782,6 @@ impl Engine {
         if durable || receipt.is_some() {
             // A deleted Session's read identities go only once its deletion is committed: a
             // failed commit leaves it live and still bound to the folder it first read.
-            #[cfg(unix)]
             let removed: Vec<String> = changes
                 .iter()
                 .filter_map(|change| match change {
@@ -1805,7 +1804,6 @@ impl Engine {
                     if let Some(agent) = agent {
                         state.running_tasks.record(&agent.tasks);
                     }
-                    #[cfg(unix)]
                     for session_id in &removed {
                         self.0.workspace_reads.forget(session_id);
                     }

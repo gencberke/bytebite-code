@@ -1,22 +1,25 @@
 //! Provisional Git snapshot mechanics. This crate is not connected to Turns.
-// Off Unix the pinned workspace access this crate is built on does not exist
-// yet (docs/plans/windows-phase.md, seam 8), so its capabilities answer
+// On Windows pinned workspace access (docs/plans/windows-phase.md, seam 8)
+// serves the Files browser so far; the other capabilities answer
 // `Unsupported` or `Unavailable` and the Unix helpers behind them go unused.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
 mod branches;
 mod capture;
 mod checkout;
+#[cfg(windows)]
+mod folder_junction;
 mod git_process;
-#[cfg(unix)]
 mod git_read;
 #[cfg(unix)]
 mod object_store;
 #[cfg(unix)]
 mod path_spelling;
-#[cfg(unix)]
+#[cfg(windows)]
+mod pinned_folder;
 mod read_context;
 #[cfg(unix)]
 mod repository_identity;
+mod tree_git_directories;
 #[cfg(unix)]
 mod turn_budget;
 #[cfg(unix)]
@@ -38,11 +41,9 @@ pub use unavailable::{
     compare_turn_checkpoints, compare_turn_checkpoints_with_budget, worktrees,
 };
 mod working_changes;
-#[cfg(unix)]
 mod working_file;
 mod workspace;
 mod workspace_scan;
-#[cfg(unix)]
 pub mod workspace_tree;
 #[cfg(unix)]
 pub mod worktrees;
@@ -51,7 +52,6 @@ pub use branches::{
     SwitchPreparation, create_branch, list_local_branches, switch_branch,
 };
 pub use checkout::read_workspace_checkout;
-#[cfg(unix)]
 pub use working_changes::WorkspaceGitMarks;
 pub use working_changes::{
     read_saved_session_workspace_change_counts, read_saved_session_workspace_changes,

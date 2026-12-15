@@ -77,7 +77,7 @@ fn validated_git_dir(folder: &Path) -> Option<(PathBuf, bool)> {
         .and_then(|folder| folder.entry(Path::new(""), true))
         .ok()?
         .file;
-    let dirs = crate::repository_identity::TreeGitDirectories::open(folder, &directory).ok()??;
+    let dirs = crate::tree_git_directories::TreeGitDirectories::open(folder, &directory).ok()??;
     let is_worktree = dirs.git_path != dirs.common_path;
     Some((dirs.git_path, is_worktree))
 }

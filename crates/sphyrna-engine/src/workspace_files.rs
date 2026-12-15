@@ -1,7 +1,3 @@
-// Off Unix the Files browser answers that it is unavailable (pinned workspace
-// access, docs/plans/windows-phase.md seam 8), so its read path goes unused.
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
-
 use super::Engine;
 use sphyrna_contracts::*;
 use std::{
@@ -12,12 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[cfg(unix)]
 mod directory;
-#[cfg(unix)]
 mod file;
-#[cfg(unix)]
-use sphyrna_checkpoint::workspace_tree::{EntryRevision, OpenWorkspace, WorkspaceEntryError};
+use sphyrna_checkpoint::workspace_tree::{
+    EntryRevision, OpenWorkspace, WorkspaceEntryError, WorkspaceIdentity,
+};
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -26,9 +21,7 @@ pub(super) struct WorkspaceReads {
     /// The folder identity each Session first read its workspace with, so a
     /// folder swapped under that Session is refused while a new Session at a
     /// rebuilt folder of the same path starts with the folder it finds.
-    #[cfg(unix)]
-    roots: Mutex<HashMap<(String, String), (u64, u64)>>,
-    #[cfg(unix)]
+    roots: Mutex<HashMap<(String, String), WorkspaceIdentity>>,
     continuations: Mutex<VecDeque<Continuation>>,
 }
 
@@ -36,9 +29,7 @@ impl Default for WorkspaceReads {
     fn default() -> Self {
         Self {
             permits: Arc::new(tokio::sync::Semaphore::new(4)),
-            #[cfg(unix)]
             roots: Mutex::default(),
-            #[cfg(unix)]
             continuations: Mutex::default(),
         }
     }
@@ -58,7 +49,6 @@ impl Binding {
     }
 }
 
-#[cfg(unix)]
 #[derive(Clone, PartialEq, Eq)]
 struct ReadIdentity {
     session: String,
@@ -66,7 +56,6 @@ struct ReadIdentity {
     path: String,
 }
 
-#[cfg(unix)]
 struct Continuation {
     token: String,
     identity: ReadIdentity,
@@ -75,7 +64,6 @@ struct Continuation {
     next: Next,
 }
 
-#[cfg(unix)]
 #[derive(Clone)]
 enum Next {
     Directory {
@@ -90,7 +78,6 @@ enum Next {
     },
 }
 
-#[cfg(unix)]
 impl WorkspaceReads {
     fn open(&self, session: &str, path: &Path) -> Result<OpenWorkspace, WorkspaceEntryError> {
         let root = OpenWorkspace::open(path)?;
@@ -171,7 +158,6 @@ impl WorkspaceReads {
 
 impl Engine {
     /// A read that finishes after its Session was deleted leaves nothing behind.
-    #[cfg(unix)]
     fn fence_deleted(&self, session: &str) {
         if self.workspace_read_binding(session).is_none() {
             self.0.workspace_reads.forget(session);
@@ -207,10 +193,7 @@ impl Engine {
                 let read = work(engine.clone(), stop.into_std());
                 // Checked when the worker actually finishes, which can be after the caller
                 // gave up waiting and after the Session was deleted.
-                #[cfg(unix)]
                 engine.fence_deleted(&session);
-                #[cfg(not(unix))]
-                let _ = session;
                 read
             }),
         )
@@ -244,7 +227,6 @@ impl Engine {
             return page;
         };
         page.path = path;
-        #[cfg(unix)]
         if !binding.root.is_empty() {
             let identity = ReadIdentity {
                 session: page.session_id.clone(),
@@ -315,7 +297,6 @@ impl Engine {
             result.content = Content::InvalidPosition;
             return result;
         }
-        #[cfg(unix)]
         if !binding.root.is_empty() {
             let identity = ReadIdentity {
                 session: result.session_id.clone(),
@@ -393,7 +374,6 @@ fn normalize(input: &str, root: &Path, absolute: bool) -> Result<String, Workspa
     Ok(parts.join("/"))
 }
 
-#[cfg(unix)]
 fn revision_token(revision: EntryRevision) -> String {
     let mut hash = DefaultHasher::new();
     revision.hash(&mut hash);

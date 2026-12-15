@@ -1,9 +1,10 @@
 //! Bounded read-only Git subprocesses, separate from capture/publication.
 use crate::{CheckpointError, Result, git_process};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     fs::File,
     io::{Read, Write},
-    os::unix::process::CommandExt,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc,
@@ -30,7 +31,13 @@ impl ReadChild {
     fn stop(&mut self) {
         if !self.stopped {
             // SAFETY: spawn created this process group; never target the caller's group.
-            unsafe { libc::kill(-self.group, libc::SIGKILL) };
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(-self.group, libc::SIGKILL)
+            };
+            // A windowless Git has no group to end: end Git itself.
+            #[cfg(windows)]
+            let _ = self.child.kill();
             let _ = self.child.wait();
             self.stopped = true;
         }
@@ -77,6 +84,9 @@ pub(crate) fn read_command(directory: &File) -> Command {
         "-c",
         "core.pager=cat",
     ]);
+    // Git for Windows otherwise cannot reach a path over 260 characters.
+    #[cfg(windows)]
+    command.args(["-c", "core.longpaths=true"]);
     command
 }
 
@@ -146,8 +156,14 @@ pub(crate) fn execute_within(
     if Instant::now() >= deadline {
         return Err(CheckpointError::Incomplete("Git preview timed out".into()));
     }
+    #[cfg(unix)]
+    command.process_group(0);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
     command
-        .process_group(0)
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -191,9 +207,14 @@ pub(crate) fn execute_within(
         }
         if exceeded.load(Ordering::Acquire) || Instant::now() >= command_deadline {
             // The child owns this fresh process group, including any Git descendants.
+            #[cfg(unix)]
             unsafe {
                 libc::kill(-process.group, libc::SIGKILL);
             }
+            // Only Git itself: a descendant it started keeps running, and
+            // holding its pipes, until it exits (seam 6, one helper constructor).
+            #[cfg(windows)]
+            let _ = child.kill();
             break child.wait().map_err(|source| CheckpointError::Io {
                 operation: "reap Git".into(),
                 source,
@@ -269,10 +290,22 @@ pub(crate) fn checked(output: ReadOutput) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
 
+    /// A folder handle Git can be started in.
+    fn folder(path: &std::path::Path) -> File {
+        #[cfg(unix)]
+        return File::open(path).unwrap();
+        #[cfg(windows)]
+        return crate::pinned_folder::PinnedFolder::open(
+            &sphyrna_contracts::path_spelling::canonical(path).unwrap(),
+        )
+        .unwrap()
+        .into_handle();
+    }
+
     #[test]
     fn output_limit_is_explicit() {
         let temp = tempfile::tempdir().unwrap();
-        let directory = File::open(temp.path()).unwrap();
+        let directory = folder(temp.path());
         let result = discover(
             &directory,
             &["--version"],
@@ -285,6 +318,7 @@ mod tests {
         assert!(checked(result).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn timeout_reaps_the_owned_process_group_and_closes_inherited_pipes() {
         let temp = tempfile::tempdir().unwrap();

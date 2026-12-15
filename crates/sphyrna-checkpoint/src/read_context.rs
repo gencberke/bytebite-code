@@ -151,7 +151,7 @@ pub(crate) fn prepare<'a>(
 /// includes, user excludes and attribute files can name arbitrary paths.
 pub(crate) fn prepare_tree<'a>(
     root: &'a File,
-    dirs: &crate::repository_identity::TreeGitDirectories,
+    dirs: &crate::tree_git_directories::TreeGitDirectories,
     deadline: Instant,
 ) -> Result<Prepared<'a>> {
     let common = &dirs.common;
@@ -222,9 +222,23 @@ fn private_context<'a>(
             continue;
         }
         let original = common_dir.join(name);
+        #[cfg(unix)]
         if original.symlink_metadata().is_ok() {
             std::os::unix::fs::symlink(&original, common.path().join(name))
                 .map_err(|source| io("link Git metadata", source))?;
+        }
+        // A symbolic link needs a privilege here: a folder is linked by a
+        // junction, which the temporary folder's removal never enters, and a
+        // file is copied.
+        #[cfg(windows)]
+        if let Ok(metadata) = original.symlink_metadata() {
+            let private = common.path().join(name);
+            if metadata.is_file() {
+                std::fs::copy(&original, private).map(drop)
+            } else {
+                crate::folder_junction::create(&private, &original)
+            }
+            .map_err(|source| io("link Git metadata", source))?;
         }
     }
     if let Some(exclude) = exclude {
@@ -448,6 +462,9 @@ mod tests {
         ]
     }
 
+    // Stock Git for Windows configures an LFS filter system-wide, which this
+    // Changes reader refuses before preparing anything.
+    #[cfg(unix)]
     #[test]
     fn config_changed_after_preparation_cannot_reach_readers() {
         let temp = tempfile::tempdir().unwrap();

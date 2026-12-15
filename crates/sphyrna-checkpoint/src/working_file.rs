@@ -1,5 +1,8 @@
 //! Read untracked entries through pinned, no-follow directory descriptors.
+//! On Windows only [`read`] exists, through the handles of a pinned folder.
 use crate::{CheckpointError, Result};
+use std::path::{Component, Path};
+#[cfg(unix)]
 use std::{
     ffi::CString,
     fs::{File, Metadata},
@@ -8,9 +11,13 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::{ffi::OsStrExt, fs::MetadataExt},
     },
-    path::{Component, Path},
 };
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::read;
 
+#[cfg(unix)]
 fn fail(source: Error) -> CheckpointError {
     CheckpointError::Io {
         operation: "read workspace file".into(),
@@ -25,7 +32,7 @@ pub(crate) fn validate(path: &Path) -> Result<()> {
             .any(|part| !matches!(part, Component::Normal(_)))
         || path
             .components()
-            .any(|part| part.as_os_str().as_bytes().eq_ignore_ascii_case(b".git"))
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
     {
         return Err(CheckpointError::Invalid(
             "Unsafe workspace path returned by Git".into(),
@@ -39,10 +46,12 @@ pub(crate) struct WorkingFile {
     pub mode: u32,
 }
 
+#[cfg(unix)]
 /// The no-follow metadata of one workspace entry; any write changes it.
 #[derive(PartialEq, Eq)]
 pub(crate) struct Stamp([i128; 8]);
 
+#[cfg(unix)]
 impl Stamp {
     fn of(stat: &libc::stat) -> Self {
         Self([
@@ -58,12 +67,14 @@ impl Stamp {
     }
 }
 
+#[cfg(unix)]
 /// Stat an entry through pinned, no-follow directory descriptors.
 pub(crate) fn stamp(root: &File, path: &Path) -> Result<Stamp> {
     let (parent, leaf) = parent_of(root, path)?;
     Ok(Stamp::of(&stat_at(&parent, &leaf)?))
 }
 
+#[cfg(unix)]
 fn parent_of(root: &File, path: &Path) -> Result<(File, CString)> {
     validate(path)?;
     let mut parent = root.try_clone().map_err(fail)?;
@@ -88,6 +99,7 @@ fn parent_of(root: &File, path: &Path) -> Result<(File, CString)> {
     Ok((parent, leaf))
 }
 
+#[cfg(unix)]
 fn stat_at(parent: &File, leaf: &CString) -> Result<libc::stat> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe {
@@ -104,6 +116,7 @@ fn stat_at(parent: &File, leaf: &CString) -> Result<libc::stat> {
     Ok(stat)
 }
 
+#[cfg(unix)]
 fn open_regular(parent: &File, leaf: &CString, expected: &libc::stat) -> Result<(File, Metadata)> {
     let fd = unsafe {
         libc::openat(
@@ -128,6 +141,7 @@ fn open_regular(parent: &File, leaf: &CString, expected: &libc::stat) -> Result<
     Ok((file, start))
 }
 
+#[cfg(unix)]
 /// Verify an unstaged input is readable, has a supported type and fits the
 /// file limit, then pin its identity across Git's own read. Git reads regular
 /// file bodies itself, so the preview doesn't read them first.
@@ -161,6 +175,7 @@ pub(crate) fn diff_stamp(root: &File, path: &Path, limit: usize) -> Result<Optio
     Ok(Some(before))
 }
 
+#[cfg(unix)]
 pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<WorkingFile>> {
     let (parent, leaf) = parent_of(root, path)?;
     let before = stat_at(&parent, &leaf)?;

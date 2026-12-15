@@ -39,11 +39,12 @@ pub(super) fn read(
         let mut children = Vec::new();
         let mut bytes = 0;
         walk_directory(&directory, deadline, |name, kind| {
-            let path = path
-                .join(name)
-                .into_os_string()
-                .into_string()
-                .map_err(|_| WorkspaceEntryError::Io)?;
+            // Workspace-relative paths are joined with `/` on every platform.
+            let path = if identity.path.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{}/{name}", identity.path)
+            };
             bytes += path.len() + name.len() + std::mem::size_of::<WorkspaceDirectoryEntry>();
             if bytes > 32 * 1024 * 1024 {
                 return Err(WorkspaceEntryError::Limit);

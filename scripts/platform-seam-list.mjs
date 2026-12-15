@@ -9,6 +9,7 @@ export const SEAMS = [
     seam: 'Owned process tree',
     files: [
       'crates/sphyrna-runtime/src/lib.rs',
+      'crates/sphyrna-runtime/src/probe.rs',
       'crates/sphyrna-runtime/src/sign_in.rs',
       'crates/sphyrna-runtime/src/windows.rs'
     ]
@@ -29,7 +30,9 @@ export const SEAMS = [
       'crates/sphyrna-checkpoint/src/checkout.rs',
       'crates/sphyrna-checkpoint/src/lib.rs',
       'crates/sphyrna-checkpoint/src/object_store.rs',
+      'crates/sphyrna-checkpoint/src/pinned_folder.rs',
       'crates/sphyrna-checkpoint/src/repository_identity.rs',
+      'crates/sphyrna-checkpoint/src/tree_git_directories.rs',
       'crates/sphyrna-checkpoint/src/turn_budget.rs',
       'crates/sphyrna-checkpoint/src/turn_checkpoint.rs',
       'crates/sphyrna-checkpoint/src/unavailable.rs',
@@ -38,12 +41,14 @@ export const SEAMS = [
       'crates/sphyrna-checkpoint/src/workspace.rs',
       'crates/sphyrna-checkpoint/src/workspace_scan.rs',
       'crates/sphyrna-checkpoint/src/workspace_tree.rs',
+      'crates/sphyrna-checkpoint/src/workspace_tree/unix.rs',
       'crates/sphyrna-checkpoint/src/worktrees.rs'
     ]
   },
   {
     seam: 'Git invocation',
     files: [
+      'crates/sphyrna-checkpoint/src/folder_junction.rs',
       'crates/sphyrna-checkpoint/src/git_process.rs',
       'crates/sphyrna-checkpoint/src/git_read.rs',
       'crates/sphyrna-checkpoint/src/read_context.rs'
@@ -101,17 +106,9 @@ export const CONFINED_LATER = [
     reason: 'a test module gated to macOS inside the adapter; belongs with the owned process tree tests'
   },
   {
-    file: 'crates/sphyrna-engine/src/lib.rs',
-    reason: 'forgets a deleted Session’s workspace read identity only on Unix; belongs to pinned workspace access'
-  },
-  {
     file: 'crates/sphyrna-engine/src/session_worktrees.rs',
     reason:
       'tells a draft that worktrees are unavailable off Unix, with a Windows test of it; belongs to pinned workspace access, as one answer of the checkpoint crate’s worktrees module'
-  },
-  {
-    file: 'crates/sphyrna-engine/src/workspace_files.rs',
-    reason: 'the Files browser reads only on Unix; belongs to pinned workspace access'
   }
 ]
 
@@ -195,9 +192,13 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/sphyrna-checkpoint/tests/worktrees.rs',
       'crates/sphyrna-engine/src/branches.rs',
       'crates/sphyrna-engine/tests/session_worktrees.rs',
-      'crates/sphyrna-engine/tests/turn_changes.rs',
-      'crates/sphyrna-engine/tests/workspace_files.rs'
+      'crates/sphyrna-engine/tests/turn_changes.rs'
     ]
+  },
+  {
+    reason:
+      'a few Files browser fixtures Windows cannot make: a FIFO, a colon in a file name, and a symbolic link to a file, which needs a privilege (a junction stands in for a folder link); the rest of the file runs on both',
+    files: ['crates/sphyrna-engine/tests/workspace_files.rs']
   },
   {
     reason:

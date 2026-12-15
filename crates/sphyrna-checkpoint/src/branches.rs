@@ -218,7 +218,7 @@ mod local {
         CheckpointError,
         git_process::{self, PipeCapture},
         git_read,
-        repository_identity::TreeGitDirectories,
+        tree_git_directories::TreeGitDirectories,
     };
     #[cfg(unix)]
     use sphyrna_contracts::{BranchEntry, WorkspaceCheckout};
