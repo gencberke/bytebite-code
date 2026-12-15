@@ -305,6 +305,7 @@ export const DOMAINS = [
       'apps/desktop/tests/history-text-remount.test.tsx',
       'apps/desktop/tests/history-tool-run.test.tsx',
       'apps/desktop/tests/history-top-edge.test.tsx',
+      'apps/desktop/tests/history-turn-navigator.test.tsx',
       'apps/desktop/tests/history-turn-settlement.test.tsx',
       'apps/desktop/tests/paced-text.test.tsx',
       'apps/desktop/tests/reply-paragraph-layout.test.tsx',

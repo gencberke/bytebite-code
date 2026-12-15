@@ -48,7 +48,9 @@ window. A preview must leave the timeline and reading position untouched.
 
 Selecting a mark reads around its Turn ID if necessary, stops following and
 brings the opening message into view. A newer selection supersedes a pending
-jump. A failed lookup leaves the current page in place and can be retried.
+jump. The reader's own scroll (wheel, keys or scrollbar) ends a pending jump
+at once; a page arriving after it installs nothing. A failed lookup leaves the
+current page in place and can be retried.
 Jump to latest resumes following. No navigation action sends provider input.
 
 ## Entities

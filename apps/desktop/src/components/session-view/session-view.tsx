@@ -296,6 +296,9 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
         if (downward || held.offset >= geometry.client) insertion.current = undefined
       }
       jump.current = undefined
+      // The reader's own movement (keys, scrollbar) ends a Turn Navigator jump still reading, as
+      // the wheel does; an inspector's task navigation is not the reader's to cancel this way.
+      if (history?.task && 'position' in history.task) history.navigator?.cancel()
       automaticTop.current = undefined
       previousTop.current = top
       const distance = maximum - top

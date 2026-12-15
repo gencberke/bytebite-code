@@ -40,7 +40,12 @@ export function useSessionPaging(
     },
     [history]
   )
+  // The open destination's read. Cancelling aborts it at once, so a page that arrives before
+  // React commits the cleared destination is not installed.
+  const navigation = useRef<AbortController | undefined>(undefined)
   const cancel = useCallback(() => {
+    navigation.current?.abort()
+    navigation.current = undefined
     setNavigationFailed(false)
     setDestination(undefined)
   }, [])
@@ -167,32 +172,37 @@ export function useSessionPaging(
   }, [history, load])
   useEffect(() => {
     if (!task || !history) return
-    const navigation = new AbortController()
+    const controller = new AbortController()
+    // Only a Turn Navigator destination is cancellable; an inspector's navigation is its own.
+    if ('position' in task) navigation.current = controller
     const locate = async () => {
       // A latest read may replace resident pages. Let it finish before fetching this window.
       await (latestIntent.current?.done ?? running.current?.settled)
-      if (navigation.signal.aborted) return
+      if (controller.signal.aborted) return
       const turnId =
-        task.turnId ?? ('position' in task ? (await history.turnAt(task.position, navigation.signal))?.id : undefined)
-      if (navigation.signal.aborted) return
+        task.turnId ?? ('position' in task ? (await history.turnAt(task.position, controller.signal))?.id : undefined)
+      if (controller.signal.aborted) return
       if (!turnId) return task.finish()
       if (!history.turns.entry(turnId)) {
-        const installed = await history.turns.replaceAround(turnId, navigation.signal)
+        const installed = await history.turns.replaceAround(turnId, controller.signal)
         if (installed) history.retainTurns(history.turns.entries().map((turn) => turn.id))
       }
-      if (navigation.signal.aborted) return
+      if (controller.signal.aborted) return
       const turn = history.turns.entry(turnId)
       if (!turn) return task.finish()
       if ('itemId' in task && (turn.status === 'working' || turn.status === 'stopping')) {
         const items = history.items(turn.id, 'all')
-        if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, navigation.signal)
+        if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, controller.signal)
       }
-      if (!navigation.signal.aborted) setReady({ target: task, turnId })
+      if (!controller.signal.aborted) setReady({ target: task, turnId })
     }
     void locate().catch(() => {
-      if (!navigation.signal.aborted) task.finish()
+      if (!controller.signal.aborted) task.finish()
     })
-    return () => navigation.abort()
+    return () => {
+      controller.abort()
+      if (navigation.current === controller) navigation.current = undefined
+    }
   }, [task, history])
   const loadOlder = useCallback(() => {
     if (first?.hasOlder && first.beforeCursor) void load({ kind: 'before', cursor: first.beforeCursor })
