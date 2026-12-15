@@ -1,51 +1,24 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { until } from './codex-app.mjs'
+import { processFacts, rendererAttribution, rendererIdentities, sampledCpu } from './os-processes.mjs'
 
-const run = promisify(execFile)
-const cpuMilliseconds = (time) => time.split(':').reduce((total, value) => total * 60 + Number(value), 0) * 1000
 const processIdentities = new WeakMap()
 
-/** Attribute only the exact host and WKWebView WebContent getter PID. */
+/** Attribute only the exact host and the renderer of its page (WebContent on macOS). */
 export async function withHistoryResources(app, body, sampleCounters, { firstWindow = false } = {}) {
   const browser = app.browser
   const samples = []
   let sampling
   let sampleError
+  let facts
+  const rendererIdentity = rendererIdentities(app.control)
   const sample = async (checkpoint) => {
-    const identity = JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8'))
+    const identity = await rendererIdentity()
     assert.ok(
       identity.valid && identity.webContent > 0 && identity.host !== identity.webContent,
       'exact WebContent attribution available'
     )
-    const { stdout } = await run('/bin/ps', [
-      '-p',
-      `${identity.host},${identity.webContent}`,
-      '-o',
-      'pid=,rss=,pcpu=,time=,lstart=,comm='
-    ])
-    const processes = stdout
-      .trim()
-      .split('\n')
-      .map((line) => {
-        const [pid, kib, cpu, time, ...parts] = line.trim().split(/\s+/)
-        const started = parts.slice(0, 5).join(' ')
-        const command = parts.slice(5).join(' ')
-        const role = Number(pid) === identity.host ? 'host' : 'webContent'
-        if (role === 'webContent')
-          assert.ok(command.includes('WebContent'), 'getter identifies a real WebContent process')
-        return {
-          pid: Number(pid),
-          role,
-          started,
-          rssBytes: Number(kib) * 1024,
-          psCpuPercent: Number(cpu),
-          cpuMilliseconds: cpuMilliseconds(time)
-        }
-      })
+    const processes = await facts(identity)
     assert.equal(processes.length, 2, 'both exact processes sampled')
     const observed = Object.fromEntries(processes.map(({ role, pid, started }) => [role, { pid, started }]))
     assert.equal(observed.host?.pid, identity.host, 'sampled the named host process')
@@ -66,13 +39,19 @@ export async function withHistoryResources(app, body, sampleCounters, { firstWin
   }
   await until(async () => {
     try {
-      return JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8')).valid
+      return (await rendererIdentity()).valid
     } catch {
       return false
     }
   }, 'native renderer process identity')
   const start = performance.now()
-  await sample()
+  facts = processFacts()
+  try {
+    await sample()
+  } catch (error) {
+    facts.close()
+    throw error
+  }
   const timer = setInterval(() => {
     if (sampling || sampleError) return
     sampling = sample()
@@ -93,15 +72,18 @@ export async function withHistoryResources(app, body, sampleCounters, { firstWin
   }
   const finish = async () => {
     clearInterval(timer)
-    await sampling
-    if (sampleError) throw sampleError
-    await sample()
+    try {
+      await sampling
+      if (sampleError) throw sampleError
+      await sample()
+    } finally {
+      facts.close()
+    }
     app.result.resources = {
       intervalMs: 500,
       ...(firstWindow ? { through: 'first window before restart or scenario completion' } : {}),
-      attribution: 'acceptance-only exact WKWebView getter; guarded int signature; host + WebContent only',
-      limits:
-        'RSS is resident memory, not heap or physical footprint; ps CPU is sampled. Networking/GPU and other browser processes excluded. Allocator release need not return RSS immediately.',
+      attribution: `${rendererAttribution}; host + WebContent only`,
+      limits: `RSS is resident memory, not heap or physical footprint; ${sampledCpu}. Networking/GPU and other browser processes excluded. Allocator release need not return RSS immediately.`,
       samples,
       peakRssBytes: Object.fromEntries(
         ['host', 'webContent'].map((role) => [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename as renameFile, rm, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -234,7 +234,7 @@ async function managedLaunch(app) {
   const first = sessions(app).find((session) => session.id === firstId)
   assert.equal(first.projectId, null)
   assert.equal(await realpath(first.workspace), first.workspace)
-  assert.equal(first.workspace.startsWith(`${scratch}/`), true)
+  assert.equal(first.workspace.startsWith(`${scratch}${sep}`), true)
   const notice = browser.$('[data-slot="workspace-session"]')
   assert.equal(await notice.getText(), first.workspace)
   await managedCapture(app, ...managedCaptures[1].slice(0, 2))
@@ -254,7 +254,7 @@ async function managedLaunch(app) {
   const second = sessions(app).find((session) => session.id === secondId)
   assert.equal(second.projectId, null)
   assert.notEqual(second.workspace, first.workspace)
-  assert.equal(second.workspace.startsWith(`${scratch}/`), true)
+  assert.equal(second.workspace.startsWith(`${scratch}${sep}`), true)
   for (const id of [firstId, secondId])
     assert.equal(await browser.$(`section[aria-label="Recents"] [data-session-row-id="${id}"]`).isExisting(), true)
   const before = await saved(app, 'before-relaunch')
@@ -888,7 +888,17 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await draftProject(app, missing)
     const id = await create(app, 'History in missing folder')
     const original = sessions(app).find((s) => s.id === id)
-    await rm(missingPath, { recursive: true })
+    if (process.platform === 'win32') {
+      // On Windows a running process holds its working folder, and the Session's provider
+      // stays running in this one after its Turn, so the folder cannot be removed under it.
+      // Quit ends the provider; the relaunched app then meets the missing folder.
+      const before = await app.records()
+      await app.close()
+      await rm(missingPath, { recursive: true })
+      await app.open()
+      await passiveStartup(app, before, [original.providerConversationReference])
+      app.result.folderRemoved = 'after Quit: Windows keeps a folder a provider works in from being removed'
+    } else await rm(missingPath, { recursive: true })
     await app.selectSession(id)
     assert.ok((await app.text()).includes('Codex peer finished.'))
     const traffic = await app.records()

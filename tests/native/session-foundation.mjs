@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines, showChanges } from './codex-app.mjs'
 import { inspect, crash, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 import { framesWithin, hideHost, restoreVisibility } from './window-visibility.mjs'
+import { platformLimit, throwIfUnverified, unverifiedResult } from './platform-limits.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 async function fixture(app, kind, conflict = false) {
@@ -66,6 +67,12 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
   const failures = []
   const scenario = async (id, script, body, prepare) => {
     if (only && only !== id && !(only === 'N1' && id.startsWith('N1-'))) return
+    const limit = platformLimit(id)
+    if (limit) {
+      results.push(unverifiedResult(id, limit))
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+      return
+    }
     const app = new CodexApp(service, binary, run, id, script)
     try {
       await prepare?.(app)
@@ -413,4 +420,5 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
   )
   assert.ok(results.length, `No foundation case selected: ${only}`)
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
+  throwIfUnverified(results)
 }

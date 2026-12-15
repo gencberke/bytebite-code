@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, writeFile, rm, symlink, link } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, symlink, link, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -62,6 +62,22 @@ async function noNewProvider(app, before) {
       /cannot be continued/
     )
 }
+/**
+ * Windows starts a console host (conhost.exe) for every console process it creates, inside the
+ * same job, and a runtime's shutdown inventory records it as an owned child. On Windows a
+ * process identity's birth and unique id are creation times in 100 ns units, so a child born
+ * within two seconds of its root is that console host, there since the root started, and not
+ * work or a process the teardown started. macOS has no such member.
+ */
+const CONSOLE_HOST_BIRTH_LIMIT = 2 * 10_000_000
+function consoleHost(records, { pid, direction, message }, counted) {
+  if (process.platform !== 'win32' || direction !== 'owned-child' || counted.has(pid)) return false
+  const root = records.find((record) => record.direction === 'spawn' && record.pid === pid)?.message
+  const age = message.birth - (root?.uniqueId ?? Infinity)
+  if (!(age >= 0 && age <= CONSOLE_HOST_BIRTH_LIMIT)) return false
+  counted.add(pid)
+  return true
+}
 export function assertCodexTeardown(records, before, threadIds, { reaped = true, confirmed = false } = {}) {
   assert.deepEqual(records.slice(0, before.length), before, 'prior provider evidence is preserved')
   const hosts = new Set(
@@ -74,9 +90,12 @@ export function assertCodexTeardown(records, before, threadIds, { reaped = true,
   const unsubscribed = new Set()
   const closed = new Set()
   let reaps = 0
-  for (const { pid, direction, message } of records.slice(before.length)) {
+  const consoleHosts = new Set()
+  for (const record of records.slice(before.length)) {
+    const { pid, direction, message } = record
     assert.ok(hosts.has(pid), 'only the existing conversation host can produce teardown traffic')
     assert.equal(reaps, 0, 'no provider traffic after the host is reaped')
+    if (consoleHost(records, record, consoleHosts)) continue
     if (direction === 'out' && message.method === 'thread/unsubscribe') {
       const threadId = message.params.threadId
       assert.ok(threadIds.includes(threadId), 'only expected threads may be released')
@@ -176,6 +195,15 @@ export async function crash(app) {
   await until(() => !alive(pid), 'actual native host killed')
   await app.service.cleanupWdioSession(app.browser)
   app.browser = undefined
+  app.result.crashFixtureCleanup ??= []
+  if (process.platform === 'win32') {
+    // Each owned runtime is a Job Object that ends every member when the host's handle
+    // closes, so a killed host leaves no job to release; `gone` below proves each recorded
+    // provider process exited.
+    app.result.crashFixtureCleanup.push({ mechanism: 'job object ended with the host', released: [] })
+    await app.gone()
+    return
+  }
   // History recovery does not imply OS crash cleanup. Release only launchd jobs
   // whose private staged plist names this case's exact workspace and launcher.
   const cleanup = JSON.parse(
@@ -207,7 +235,6 @@ print(json.dumps(jobs))
       { encoding: 'utf8' }
     )
   )
-  app.result.crashFixtureCleanup ??= []
   app.result.crashFixtureCleanup.push(...cleanup)
   await app.gone()
 }
@@ -493,22 +520,32 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       second.dataDir = app.dataDir
       if (alias !== 'direct') {
         second.dataDir = join(app.output, `alias-${alias}`)
-        if (alias === 'symlink') await symlink(app.dataDir, second.dataDir)
-        else {
+        // Another spelling of the same folder. Windows makes a symlink only with a privilege,
+        // so there it is a directory junction, which any user can make.
+        if (alias === 'symlink') {
+          const kind = process.platform === 'win32' ? 'junction' : undefined
+          await symlink(app.dataDir, second.dataDir, kind)
+          if (kind) app.result.folderAlias = kind
+        } else {
           await mkdir(second.dataDir)
           await link(database(app), database(second))
         }
       }
-      await second.run(async (other) => {
-        await other.browser.$('[data-slot="storage-error"]').waitForDisplayed()
-        assert.match(await other.browser.$('[data-slot="storage-error"]').getText(), /already open|cannot be locked/)
-        assert.ok((await other.browser.$('[data-slot="storage-error"]').getText()).includes('history.sqlite3'))
-        assert.equal(await other.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
-        assert.equal((await other.records()).length, 0)
-        assert.deepEqual(await app.identity(), identity)
-        assert.equal(await app.state(), 'working')
-        await other.capture('ownership-error')
-      })
+      // The run's artifacts are copied afterwards, and copying a junction makes a symlink,
+      // which Windows refuses without a privilege. Unlinking removes the junction, not the store.
+      const removeJunction = () => (app.result.folderAlias && alias === 'symlink' ? unlink(second.dataDir) : undefined)
+      await second
+        .run(async (other) => {
+          await other.browser.$('[data-slot="storage-error"]').waitForDisplayed()
+          assert.match(await other.browser.$('[data-slot="storage-error"]').getText(), /already open|cannot be locked/)
+          assert.ok((await other.browser.$('[data-slot="storage-error"]').getText()).includes('history.sqlite3'))
+          assert.equal(await other.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+          assert.equal((await other.records()).length, 0)
+          assert.deepEqual(await app.identity(), identity)
+          assert.equal(await app.state(), 'working')
+          await other.capture('ownership-error')
+        })
+        .finally(removeJunction)
     }
     await app.gate('continue')
     await app.terminal('completed')

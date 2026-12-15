@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, alive, jsonLines } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
+import { platformLimit, throwIfUnverified, unverifiedResult } from './platform-limits.mjs'
 
 async function dispatch(app, command) {
   // The embedded driver treats a top-level `error` field as its own transport error.
@@ -112,6 +113,12 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   const failures = []
   const scenario = async (id, script, body, prepare) => {
     if (only && only !== id) return
+    const limit = platformLimit(id)
+    if (limit) {
+      results.push(unverifiedResult(id, limit))
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+      return
+    }
     const app = new CodexApp(service, binary, run, id, script, live)
     try {
       await prepare?.(app)
@@ -660,4 +667,5 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   }
   assert.ok(results.length, `No continuation case selected: ${only}`)
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
+  throwIfUnverified(results)
 }

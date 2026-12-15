@@ -3,7 +3,8 @@
  * WebKit then reports `document.visibilityState === 'hidden'` and delivers no animation
  * frames, so a frame wait would hang until the WebDriver script timeout. The shared open
  * path restores the window by the host PID from this launch's control directory, never by
- * application name, and fails fast with the page and macOS state when it cannot.
+ * application name, and fails fast with the page and macOS state when it cannot. Windows reports
+ * the state of the host's own top-level windows through user32 and has no hide or restore.
  */
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +14,7 @@ import { hostPid } from './app-quit.mjs'
 
 const run = promisify(execFile)
 const nativeWindow = fileURLToPath(new URL('./macos-window-visibility.swift', import.meta.url))
+const windowsWindow = fileURLToPath(new URL('./windows-window-visibility.ps1', import.meta.url))
 
 /** Longest wait for the page to report visible after the host is unhidden and activated. */
 export const VISIBLE_WITHIN_MS = 10000
@@ -28,6 +30,17 @@ export const pageWindow = (browser) =>
  */
 export async function hostWindow(control, mode = 'state') {
   const pid = await hostPid(control)
+  if (process.platform === 'win32') {
+    // Hiding the host window leaves the WebView2 page visible and drawing, so a hide or restore
+    // would not do what the cases rely on; close and reopen need a close button and the Dock.
+    if (mode !== 'state') throw new Error(`No Windows window helper for ${mode}`)
+    const { stdout } = await run(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsWindow, String(pid), mode],
+      { timeout: 60000, windowsHide: true }
+    )
+    return JSON.parse(stdout)
+  }
   const { stdout } = await run('/usr/bin/swift', [nativeWindow, String(pid), mode], { timeout: 60000 })
   return JSON.parse(stdout)
 }

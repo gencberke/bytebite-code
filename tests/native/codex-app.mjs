@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid, requestNativeQuit, requestTeardown } from './app-quit.mjs'
 import { hostWindow, pageWindow, restoreVisibility } from './window-visibility.mjs'
+import { reportStaleElements } from './webview2-stale-elements.mjs'
 
 export async function until(check, description, timeout = 15000) {
   const end = Date.now() + timeout
@@ -215,6 +216,7 @@ export class CodexApp {
     )
     this.browser.options.connectionRetryCount = 0
     this.browser.options.connectionRetryTimeout = 5000
+    reportStaleElements(this.browser)
     this.result.origin = await this.browser.getUrl()
     assert.match(this.result.origin, /^tauri:\/\/localhost|^https?:\/\/tauri\.localhost/)
     this.result.capabilities = this.browser.capabilities
@@ -239,7 +241,11 @@ export class CodexApp {
     )
     await row.waitForExist({ timeout: 15000 })
     await row.click()
-    await this.browser.$('[data-turn-status]').waitForExist({ timeout: 15000 })
+    // With another Session shown, its Turn is already there; wait for the selected one's Turn,
+    // which a slower renderer can still be replacing when the click returns.
+    await this.browser
+      .$(id ? `[data-session-id="${id}"][data-turn-status]` : '[data-turn-status]')
+      .waitForExist({ timeout: 15000 })
     if (id) assert.equal((await this.identity()).session, id)
     if (expand) await this.expandWork()
   }
