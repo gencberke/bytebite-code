@@ -682,6 +682,7 @@ export const DOMAINS = [
     ],
     componentTests: [
       'apps/desktop/tests/files-panel.test.tsx',
+      'apps/desktop/tests/path-names.test.tsx',
       'apps/desktop/tests/file-reference.test.tsx',
       'apps/desktop/tests/tabbed-side-panel.test.tsx',
       'apps/desktop/tests/side-panel-controls.test.tsx'

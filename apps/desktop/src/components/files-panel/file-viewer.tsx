@@ -7,6 +7,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { deferComponent } from '@/lib/defer-component'
+import { pathParts } from '@/lib/path-names'
 import type { FileCodePosition, FileLineView, FileViewerView } from './files-view'
 
 const FileCodeView = deferComponent(
@@ -28,9 +29,7 @@ const thousands = (value: number) => value.toLocaleString('en-US')
 /** Read-only workspace preview with the path and its available file actions. */
 export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, onRetry, position }: FileViewerProps) {
   const { state } = view
-  const slash = view.path.lastIndexOf('/')
-  const folders = slash < 0 ? '' : view.path.slice(0, slash)
-  const name = view.path.slice(slash + 1)
+  const { folder: folders, separator, name } = pathParts(view.path)
   const canOpen = state.kind !== 'deleted' && state.kind !== 'loading' && view.canOpen !== false && !!onOpenInEditor
   const mode = state.kind === 'markdown' || state.kind === 'complete' ? state.mode : undefined
   const code = state.kind === 'complete' && state.mode !== 'preview' ? state : undefined
@@ -62,7 +61,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
         <p title={view.path} className="flex min-w-0 flex-1 items-baseline">
           <span className="min-w-0 truncate text-muted-foreground">{folders}</span>
           <span className="max-w-full shrink-0 truncate text-foreground">
-            {slash >= 0 ? <span className="text-muted-foreground">/</span> : null}
+            {separator ? <span className="text-muted-foreground">{separator}</span> : null}
             {name}
           </span>
         </p>

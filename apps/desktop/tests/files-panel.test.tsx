@@ -79,6 +79,28 @@ test('the file viewer labels boundaries and distinguishes missing from a confirm
   assert.doesNotMatch(outside, /42 KB/)
 })
 
+test('the file viewer sets a Windows path apart into its folder part and file name', () => {
+  const windowsPath = 'C:\\elsewhere\\shots\\a.png'
+  const read = { ...preview({ kind: 'outsideWorkspace' }), result: undefined }
+  const dom = new JSDOM(
+    renderToStaticMarkup(
+      <TooltipProvider>
+        <FileViewer view={workspaceFileView({ path: windowsPath }, read, 'cursor')} onRetry={() => {}} />
+      </TooltipProvider>
+    )
+  )
+  try {
+    const header = dom.window.document.querySelector(`[data-slot="file-viewer"] p[title]`)!
+    assert.equal(header.getAttribute('title'), windowsPath)
+    assert.deepEqual(
+      [...header.children].map((part) => part.textContent),
+      ['C:\\elsewhere\\shots', '\\a.png']
+    )
+  } finally {
+    dom.window.close()
+  }
+})
+
 test('a verified image uses its local data and carries the still-frame notice', () => {
   const html = markup({
     kind: 'image',

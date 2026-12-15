@@ -1,4 +1,5 @@
 import { FileUploadIcon, PencilIcon, TrashIcon } from '@/components/ui/icons'
+import { fileNameOf } from '@/lib/path-names'
 import { useContext, useMemo, useState } from 'react'
 import { ChangeCounts } from './change-counts'
 import { CopyButton } from './copy-button'
@@ -19,10 +20,6 @@ const verb: Record<FileChangeView['change'], string> = {
 }
 
 const icon = { added: FileUploadIcon, modified: PencilIcon, deleted: TrashIcon, renamed: PencilIcon }
-
-function baseName(path: string) {
-  return path.split('/').at(-1) ?? path
-}
 
 function readHunks(file: CardFile) {
   return 'hunks' in file ? file.hunks : file.readHunks()
@@ -62,15 +59,15 @@ export function FileChangeCard({
         >
           <span className="shrink-0">{verb[file.change]}</span>
           {file.previousPath && (
-            <span className="truncate text-chat-foreground-faint line-through">{baseName(file.previousPath)}</span>
+            <span className="truncate text-chat-foreground-faint line-through">{fileNameOf(file.previousPath)}</span>
           )}
           {linked ? (
             <FileTargetLink path={file.path} className="text-chat-foreground">
-              {baseName(file.path)}
+              {fileNameOf(file.path)}
             </FileTargetLink>
           ) : (
             <span title={file.path} className="truncate text-chat-foreground">
-              {baseName(file.path)}
+              {fileNameOf(file.path)}
             </span>
           )}
           <ChangeCounts additions={file.additions} deletions={file.deletions} />

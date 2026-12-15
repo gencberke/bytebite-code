@@ -23,9 +23,10 @@ import { childWaitingKey, childWaitingOf } from './child-work-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
 import { SubagentsPane } from './subagents-pane'
 import { HistoryContent } from '@/components/session-timeline/history-content'
+import { fileNameOf } from '@/lib/path-names'
 
 const unsubscribe = () => () => undefined
-const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
+const basename = (path: string) => fileNameOf(path) || path
 
 export function SidePanelPane({
   controller,

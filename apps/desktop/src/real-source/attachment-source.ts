@@ -12,6 +12,7 @@ import type {
   PreparedNativeSend
 } from '../app-source/attachment-source'
 import type { MessageAttachment, MessageAttachmentContent, MessageAttachmentInput } from '../generated/contracts'
+import { fileNameOf } from '../lib/path-names.ts'
 import { browserThumbnails, type AttachmentThumbnails } from './attachment-thumbnail.ts'
 
 type IntakeFile = { kind: 'selectedPath'; path: string } | { kind: 'file'; file: File }
@@ -117,7 +118,7 @@ export class RealAttachments implements NativeAttachmentSource {
     for (const input of inputs.slice(0, slots)) {
       const id = this.commandId()
       const file = input.kind === 'file' ? input.file : undefined
-      const name = input.kind === 'file' ? input.file.name : (input.path.split('/').at(-1) ?? '')
+      const name = input.kind === 'file' ? input.file.name : fileNameOf(input.path)
       const record: IntakeRecord = {
         target: { ...target },
         input,

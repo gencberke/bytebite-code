@@ -40,6 +40,53 @@ test('workspace sections for files differing by trailing space do not share a bo
   assert.deepEqual(parseFileChangePatch(deleted + added.replaceAll(path, 'entry')), [])
 })
 
+test('a file change at a Windows path is named by its file name and keeps the whole path', async () => {
+  const React = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { FileChangeCard } = await import('../src/components/session-timeline/file-change-card')
+  const { OpenFileContext } = await import('../src/components/session-timeline/file-reference')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { providerFileChange } = await import('../src/screens/timeline-mapping')
+
+  const path = 'C:\\Temp\\sphyrna-C2-file\\work\\updated.txt'
+  const file = providerFileChange({ path, change: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' })
+  const row = (open?: () => void) => {
+    const card = (
+      <TooltipProvider>
+        <FileChangeCard file={file} />
+      </TooltipProvider>
+    )
+    const dom = new JSDOM(
+      renderToStaticMarkup(
+        open ? (
+          <OpenFileContext.Provider value={{ destination: 'side-panel', open }}>{card}</OpenFileContext.Provider>
+        ) : (
+          card
+        )
+      )
+    )
+    try {
+      const document = dom.window.document
+      const card = document.querySelector('[data-slot="file-change-card"]')!
+      const name = document.querySelector(open ? 'button[title^="Open "]' : 'span[title]')!
+      return {
+        filePath: card.getAttribute('data-file-path'),
+        name: name.textContent,
+        title: name.getAttribute('title'),
+        showsFolder: card.textContent!.includes('sphyrna-C2-file')
+      }
+    } finally {
+      dom.window.close()
+    }
+  }
+
+  assert.deepEqual(row(), { filePath: path, name: 'updated.txt', title: path, showsFolder: false })
+  assert.deepEqual(
+    row(() => undefined),
+    { filePath: path, name: 'updated.txt', title: `Open ${path} in the side panel`, showsFolder: false }
+  )
+})
+
 test('a history diff prepares rows only for Copy or while its body is mounted', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { window } = dom

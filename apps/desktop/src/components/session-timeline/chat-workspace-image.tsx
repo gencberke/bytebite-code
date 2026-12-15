@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { fileNameOf } from '@/lib/path-names'
 import { ChatImagePreview, ChatImageThumbnail } from './chat-image'
 import type { ChatImageView } from './pending-turn-view'
 
@@ -25,7 +26,7 @@ function imagePath(url: string) {
 export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string }) {
   const source = useContext(ChatImageContext)
   const path = imagePath(src ?? '')
-  const basename = path?.split('/').filter(Boolean).at(-1)
+  const basename = path && fileNameOf(path)
   const label = alt || basename || 'Image'
   const image = useSyncExternalStore(source?.subscribe ?? unsubscribe, () => (path ? source?.read(path) : undefined))
   const [open, setOpen] = useState(false)
@@ -38,7 +39,7 @@ export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string })
   }, [path, source])
 
   if (!image) return <span>{label}</span>
-  const view = { ...image, alt: alt || image.name.split('/').at(-1) || label }
+  const view = { ...image, alt: alt || fileNameOf(image.name) || label }
   return (
     <>
       <ChatImageThumbnail ref={thumbnail} image={view} onOpen={() => setOpen(true)} />
