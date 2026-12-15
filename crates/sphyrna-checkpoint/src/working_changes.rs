@@ -11,26 +11,26 @@ use sphyrna_contracts::{
 use std::{fs::File, path::Path, time::Instant};
 
 pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         current::read(workspace, false, true)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = workspace;
         Ok(WorkspaceChangesData::PlatformUnavailable {
-            message: "Workspace changes are not available on Windows yet.".into(),
+            message: "Workspace changes are not available on this platform yet.".into(),
         })
     }
 }
 
 /// Read a persisted Session workspace, whose path was saved in canonical form.
 pub fn read_saved_session_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         current::read(workspace, true, true)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         read_workspace_changes(workspace)
     }
@@ -40,11 +40,11 @@ pub fn read_saved_session_workspace_changes(workspace: &Path) -> Result<Workspac
 pub fn read_saved_session_workspace_change_counts(
     workspace: &Path,
 ) -> Result<WorkspaceChangesData> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         current::read(workspace, true, false)
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         read_workspace_changes(workspace)
     }
@@ -65,6 +65,8 @@ struct Entry {
     old: Option<String>,
     new: Option<String>,
     type_changed: bool,
+    /// Listed by status, but equal to the index once Git converts it.
+    unchanged: bool,
 }
 
 fn invalid(message: &str) -> CheckpointError {
@@ -165,6 +167,7 @@ fn status_entries(bytes: &[u8], scope: &Path) -> Result<(Vec<Entry>, bool)> {
                 old: if submodule { None } else { old },
                 new: if submodule { None } else { new },
                 type_changed: code == b'T',
+                unchanged: false,
             });
         };
         if conflict {
@@ -298,9 +301,16 @@ pub(crate) fn directory_git_marks(
     Ok(WorkspaceGitMarks { ignored, deleted })
 }
 
-#[cfg(unix)]
+/// The read itself is the same on every platform. Opening and identifying a
+/// folder differ (platform seam 8): descriptors in `current/unix.rs`, pinned
+/// folders in `current/windows.rs`.
+#[cfg(any(unix, windows))]
 mod current {
     mod diff_batch;
+    #[cfg(unix)]
+    mod unix;
+    #[cfg(windows)]
+    mod windows;
 
     use super::*;
     use crate::{
@@ -316,17 +326,15 @@ mod current {
     };
     use std::{
         collections::{BTreeSet, HashMap},
-        ffi::CString,
-        fs::{File, OpenOptions},
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::{
-                ffi::OsStrExt,
-                fs::{MetadataExt, OpenOptionsExt},
-            },
-        },
-        path::{Component, PathBuf},
+        fs::File,
+        path::PathBuf,
         time::{Duration, Instant},
+    };
+    #[cfg(unix)]
+    use unix::{Identity, folder_identity, open_directory, path_identity, pathspec, worktree_root};
+    #[cfg(windows)]
+    use windows::{
+        Identity, folder_identity, open_directory, path_identity, pathspec, worktree_root,
     };
 
     const FILE_BYTES: usize = 1024 * 1024;
@@ -348,7 +356,7 @@ mod current {
             "Workspace changed while reading. Refresh to try again.".into(),
         )
     }
-    fn git_directories(root: &File, deadline: Instant) -> Result<Vec<(PathBuf, u64, u64)>> {
+    fn git_directories(root: &File, deadline: Instant) -> Result<Vec<(PathBuf, Identity)>> {
         ["--absolute-git-dir", "--git-common-dir"]
             .into_iter()
             .map(|arg| {
@@ -362,9 +370,9 @@ mod current {
                     value.strip_suffix(b"\n").unwrap_or(&value),
                 )?)
                 .map_err(|_| invalid("Git directory is unavailable"))?;
-                let metadata = std::fs::metadata(&path)
-                    .map_err(|_| invalid("Git directory is unavailable"))?;
-                Ok((path, metadata.dev(), metadata.ino()))
+                let identity =
+                    path_identity(&path).map_err(|_| invalid("Git directory is unavailable"))?;
+                Ok((path, identity))
             })
             .collect()
     }
@@ -482,8 +490,15 @@ mod current {
         }
         let mut parts = data.splitn(2, |byte| *byte == 0);
         let stats = parts.next().unwrap_or_default();
-        let body = parts
-            .next()
+        let rest = parts.next();
+        // Status lists a file whose size changed without comparing contents.
+        // When Git's own line-ending conversion makes it equal to the index,
+        // the diff lists no file, only the separator before the patches.
+        if stats.is_empty() && rest == Some(&[][..]) {
+            entry.unchanged = true;
+            return Ok(0);
+        }
+        let body = rest
             .and_then(|body| body.strip_prefix(&[0]))
             .ok_or_else(|| invalid("Missing Git diff counts"))?;
         patch(entry, Patch { stats, body }, include_patch)
@@ -676,56 +691,6 @@ mod current {
         Ok(())
     }
 
-    // Ancestor traversal needs search permission, not directory read permission.
-    #[cfg(target_os = "macos")]
-    const ANCESTOR_OPEN: libc::c_int = libc::O_SEARCH;
-    #[cfg(target_os = "linux")]
-    const ANCESTOR_OPEN: libc::c_int = libc::O_PATH;
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    const ANCESTOR_OPEN: libc::c_int = libc::O_RDONLY;
-
-    // Walk each component without following links, including a replaced parent.
-    fn open_directory(path: &Path) -> std::io::Result<File> {
-        let mut components = path.components().peekable();
-        let root_access = if path == Path::new("/") {
-            libc::O_RDONLY
-        } else {
-            ANCESTOR_OPEN
-        };
-        let mut directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(root_access | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open("/")?;
-        while let Some(component) = components.next() {
-            match component {
-                Component::RootDir => {}
-                Component::Normal(name) => {
-                    let name = CString::new(name.as_bytes())
-                        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-                    let access = if components.peek().is_some() {
-                        ANCESTOR_OPEN
-                    } else {
-                        libc::O_RDONLY
-                    };
-                    // SAFETY: the parent descriptor and name remain valid; successful descriptors are owned by File.
-                    let fd = unsafe {
-                        libc::openat(
-                            directory.as_raw_fd(),
-                            name.as_ptr(),
-                            access | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                        )
-                    };
-                    if fd < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    directory = unsafe { File::from_raw_fd(fd) };
-                }
-                _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
-            }
-        }
-        Ok(directory)
-    }
-
     pub(super) fn read(
         workspace: &Path,
         saved_session: bool,
@@ -747,12 +712,9 @@ mod current {
                 operation: "open workspace".into(),
                 source,
             })?;
-        let workspace_identity = workspace_fd
-            .metadata()
-            .map_err(|_| invalid("Workspace is unavailable"))?;
-        if !workspace_identity.is_dir() {
-            return Err(invalid("Workspace is not a directory"));
-        }
+        let workspace_identity = folder_identity(&workspace_fd)
+            .map_err(|_| invalid("Workspace is unavailable"))?
+            .ok_or_else(|| invalid("Workspace is not a directory"))?;
         let deadline = Instant::now() + Duration::from_secs(15);
         let discovered = git_read::discover(
             &workspace_fd,
@@ -766,24 +728,24 @@ mod current {
             return Ok(WorkspaceChangesData::NoGit);
         }
         let discovered = git_read::checked(discovered)?;
-        let root = PathBuf::from(text(discovered.strip_suffix(b"\n").unwrap_or(&discovered))?);
-        let root_fd = open_directory(&root).map_err(|source| crate::CheckpointError::Io {
+        let root = worktree_root(text(discovered.strip_suffix(b"\n").unwrap_or(&discovered))?)
+            .and_then(|root| open_directory(&root).map(|root_fd| (root, root_fd)));
+        let (root, root_fd) = root.map_err(|source| crate::CheckpointError::Io {
             operation: "open Git worktree".into(),
             source,
         })?;
-        let identity = root_fd
-            .metadata()
-            .map_err(|_| invalid("Git worktree is unavailable"))?;
+        let identity = folder_identity(&root_fd)
+            .ok()
+            .flatten()
+            .ok_or_else(|| invalid("Git worktree is unavailable"))?;
         let git_identity = git_directories(&root_fd, deadline)?;
         let scope = workspace
             .strip_prefix(&root)
             .map_err(|_| invalid("Git root does not contain the workspace"))?;
         let scope_text = if scope.as_os_str().is_empty() {
-            "."
+            ".".to_owned()
         } else {
-            scope
-                .to_str()
-                .ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
+            pathspec(scope).ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
         };
         let git = match read_context::prepare(
             &root_fd,
@@ -798,8 +760,17 @@ mod current {
                 });
             }
         };
-        let before = status(&git, scope_text, deadline)?;
+        let before = status(&git, &scope_text, deadline)?;
         let (mut entries, truncated) = status_entries(&before, scope)?;
+        // A listed path whose attributes request a configured filter would
+        // read differently without it, and the private context runs none.
+        if let Some(message) =
+            git.requested_filter(entries.iter().map(|entry| entry.path.as_str()), deadline)?
+        {
+            return Ok(WorkspaceChangesData::Unavailable {
+                message: message.into(),
+            });
+        }
         entries.sort_by(|left, right| left.file.path.cmp(&right.file.path));
         let sizes = sizes(&git, &entries, deadline)?;
         let mut total = 0;
@@ -910,23 +881,26 @@ mod current {
             }
         }
         let after =
-            std::fs::metadata(&root).map_err(|_| invalid("Git worktree changed while reading"))?;
-        let selected_after = std::fs::metadata(&workspace)
+            path_identity(&root).map_err(|_| invalid("Git worktree changed while reading"))?;
+        let selected_after = path_identity(&workspace)
             .map_err(|_| invalid("Workspace folder changed while reading"))?;
-        if (identity.dev(), identity.ino()) != (after.dev(), after.ino())
-            || (workspace_identity.dev(), workspace_identity.ino())
-                != (selected_after.dev(), selected_after.ino())
+        if identity != after
+            || workspace_identity != selected_after
             || sphyrna_contracts::path_spelling::canonical(selected_workspace)
                 .ok()
                 .as_ref()
                 != Some(&workspace)
             || git_directories(&root_fd, deadline)? != git_identity
-            || status(&git, scope_text, deadline)? != before
+            || status(&git, &scope_text, deadline)? != before
         {
             return Err(changed());
         }
         Ok(WorkspaceChangesData::Ready {
-            files: entries.into_iter().map(|entry| entry.file).collect(),
+            files: entries
+                .into_iter()
+                .filter(|entry| !entry.unchanged)
+                .map(|entry| entry.file)
+                .collect(),
             truncated,
         })
     }
@@ -965,7 +939,7 @@ mod current {
         #[test]
         fn edit_during_diff_with_unchanged_status_is_reported() {
             let temp = tempfile::tempdir().unwrap();
-            let root = temp.path().canonicalize().unwrap();
+            let root = sphyrna_contracts::path_spelling::canonical(temp.path()).unwrap();
             git(&root, &["init", "-q"]);
             git(&root, &["config", "user.name", "Sphyrna test"]);
             git(&root, &["config", "user.email", "test@example.invalid"]);
@@ -993,27 +967,6 @@ mod current {
                 "{result:?}"
             );
             assert_eq!(std::fs::read(root.join("tracked")).unwrap(), b"later\n");
-        }
-    }
-}
-
-#[cfg(all(test, not(unix)))]
-mod platform_tests {
-    use super::*;
-
-    /// The panel shows this as unavailable on the platform, without a failure or Retry.
-    #[test]
-    fn every_read_answers_that_the_platform_cannot_read_changes_yet() {
-        let workspace = tempfile::tempdir().unwrap();
-        let expected = WorkspaceChangesData::PlatformUnavailable {
-            message: "Workspace changes are not available on Windows yet.".into(),
-        };
-        for read in [
-            read_workspace_changes,
-            read_saved_session_workspace_changes,
-            read_saved_session_workspace_change_counts,
-        ] {
-            assert_eq!(read(workspace.path()).unwrap(), expected);
         }
     }
 }

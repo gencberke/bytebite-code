@@ -1,6 +1,6 @@
 //! Provisional Git snapshot mechanics. This crate is not connected to Turns.
 // On Windows pinned workspace access (docs/plans/windows-phase.md, seam 8)
-// serves the Files browser so far; the other capabilities answer
+// serves the Files browser and workspace Changes so far; the other capabilities answer
 // `Unsupported` or `Unavailable` and the Unix helpers behind them go unused.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
 mod branches;

@@ -13,8 +13,11 @@
 //! [`open_entry`] opens exactly one name relative to an open folder and never
 //! follows a reparse point; a caller walks one name at a time and checks the
 //! identity of what it read again. Entries inside are opened with delete
-//! sharing, so a file saved or renamed during a read is not blocked; the
-//! caller's second look sees the change.
+//! sharing, so the entry itself can be saved, renamed or deleted during a
+//! read and the caller's second look sees the change. But while an entry's
+//! handle is open, no folder above it can be renamed or deleted: a caller
+//! keeps an entry open only for the moment it reads it, never across a Git
+//! command, and verifies by opening it again.
 //!
 //! Hold a pin for one operation only: while it lives the user cannot rename or
 //! delete the folder or any parent.
@@ -39,9 +42,9 @@ use windows_sys::{
     },
     Win32::{
         Foundation::{
-            ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_CASE_INSENSITIVE,
-            RtlNtStatusToDosError, STATUS_OBJECT_NAME_INVALID, STATUS_OBJECT_NAME_NOT_FOUND,
-            STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
+            ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS,
+            OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, STATUS_OBJECT_NAME_INVALID,
+            STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
         },
         Storage::FileSystem::{
             CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -50,8 +53,8 @@ use windows_sys::{
             FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE,
             FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, FileBasicInfo,
             FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, FileIdInfo, FileStandardInfo,
-            GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING, SYNCHRONIZE,
-            VOLUME_NAME_DOS,
+            GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
+            SYNCHRONIZE, VOLUME_NAME_DOS,
         },
         System::IO::IO_STATUS_BLOCK,
     },
@@ -217,8 +220,18 @@ fn wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
 
-/// The root folder of drive `letter`, which is never a reparse point.
+/// The root folder of drive `letter`, which is never a reparse point. A
+/// letter mapped to a share is refused like a share path.
 fn volume_root(letter: u8) -> io::Result<File> {
+    /// `DRIVE_REMOTE` of `GetDriveTypeW`.
+    const REMOTE: u32 = 4;
+    let drive = wide(OsStr::new(&format!(r"{}:\", char::from(letter))));
+    // SAFETY: `drive` is NUL-terminated and outlives the call.
+    if unsafe { GetDriveTypeW(drive.as_ptr()) } == REMOTE {
+        return Err(refused(
+            "A folder on a share or device path cannot be pinned",
+        ));
+    }
     let path = wide(OsStr::new(&format!(r"\\?\{}:\", char::from(letter))));
     // SAFETY: `path` is NUL-terminated and outlives the call; no security
     // attributes or template are passed, so the handle is not inheritable.
@@ -536,6 +549,13 @@ impl FolderEntries<'_> {
             if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
                 return Ok(false);
             }
+            // FAT and exFAT list no `.` or `..` in a volume's root folder, so
+            // an empty one answers its first query with "not found".
+            if class == FileIdBothDirectoryRestartInfo
+                && error.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32)
+            {
+                return Ok(false);
+            }
             return Err(error);
         }
         self.next = Some(0);
@@ -844,6 +864,23 @@ mod tests {
             Err(error) => panic!("the swapped name should open as a link: {error:?}"),
         }
         assert!(PinnedFolder::open(&workspace.join("inner")).is_err());
+    }
+
+    #[test]
+    fn an_entry_held_open_blocks_renaming_the_folders_above_it_until_closed() {
+        let sandbox = Sandbox::new();
+        fs::create_dir_all(sandbox.root.join("outer").join("inner")).unwrap();
+        let pinned = PinnedFolder::open(&sandbox.root).unwrap();
+        let (outer, _) = open_entry(pinned.handle(), OsStr::new("outer")).unwrap();
+        let (inner, _) = open_entry(&outer, OsStr::new("inner")).unwrap();
+        drop(outer);
+        let outer = sandbox.root.join("outer");
+        let error = fs::rename(&outer, sandbox.root.join("moved")).unwrap_err();
+        assert!(matches!(error.raw_os_error(), Some(5 | 32)), "{error}");
+        // The entry itself can be renamed under its open handle.
+        fs::rename(outer.join("inner"), outer.join("renamed")).unwrap();
+        drop(inner);
+        fs::rename(&outer, sandbox.root.join("moved")).unwrap();
     }
 
     #[test]

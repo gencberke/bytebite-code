@@ -25,6 +25,9 @@ pub enum WorkspaceEntryError {
     Limit,
     TimedOut,
     Io,
+    /// The repository's own metadata, reached by another name (Windows: the
+    /// short name `GIT~1` of `.git`).
+    Restricted,
 }
 
 /// The no-follow metadata of an entry; any write or replacement changes it.

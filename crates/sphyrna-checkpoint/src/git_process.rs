@@ -17,7 +17,7 @@ pub(crate) fn base_command() -> Command {
     // An inherited GIT_DIR, GIT_INDEX_FILE, object directory, namespace, or
     // config override must never redirect operations to an unrelated repository.
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
+        if inherited_git_variable(&name.to_string_lossy()) {
             command.env_remove(name);
         }
     }
@@ -35,6 +35,19 @@ pub(crate) fn base_command() -> Command {
             "core.fsmonitor=false",
         ]);
     command
+}
+
+/// Whether the environment variable `name` is one of Git's own.
+#[cfg(unix)]
+fn inherited_git_variable(name: &str) -> bool {
+    name.starts_with("GIT_")
+}
+
+/// Windows variable names ignore letter case: `git_dir` is `GIT_DIR`.
+#[cfg(windows)]
+fn inherited_git_variable(name: &str) -> bool {
+    name.get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("GIT_"))
 }
 
 #[cfg(unix)]
@@ -409,5 +422,27 @@ impl PipeCapture {
             over_cap: kept.1,
             ended,
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    /// Windows variable names ignore letter case, so a lower-case Git
+    /// variable would still redirect Git.
+    #[test]
+    fn a_git_variable_in_any_letter_case_is_not_passed_to_git() {
+        const NAME: &str = "git_sphyrna_inherited_probe";
+        // SAFETY: Windows guards its environment block itself, and no other
+        // test reads or writes this name.
+        unsafe { std::env::set_var(NAME, "1") };
+        let command = super::base_command();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var(NAME) };
+        assert!(
+            command
+                .get_envs()
+                .any(|(name, value)| name.eq_ignore_ascii_case(NAME) && value.is_none()),
+            "{NAME} would reach Git"
+        );
     }
 }

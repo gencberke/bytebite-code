@@ -1,5 +1,5 @@
 //! Read untracked entries through pinned, no-follow directory descriptors.
-//! On Windows only [`read`] exists, through the handles of a pinned folder.
+//! On Windows the same items go through the handles of a pinned folder.
 use crate::{CheckpointError, Result};
 use std::path::{Component, Path};
 #[cfg(unix)]
@@ -15,7 +15,7 @@ use std::{
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(crate) use windows::read;
+pub(crate) use windows::{Stamp, diff_stamp, read, stamp};
 
 #[cfg(unix)]
 fn fail(source: Error) -> CheckpointError {

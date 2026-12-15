@@ -18,7 +18,7 @@ pub(super) fn read(
 ) -> Result<Page, Outcome> {
     let workspace = reads.open(&identity.session, root).map_err(outcome)?;
     let path = Path::new(&identity.path);
-    let directory = workspace.entry(path, true).map_err(|error| {
+    let mut directory = workspace.entry(path, true).map_err(|error| {
         if cursor.is_some() {
             Outcome::StaleCursor
         } else {
@@ -59,6 +59,10 @@ pub(super) fn read(
         })
         .map_err(outcome)?;
 
+        // An open folder keeps every folder above it from being renamed on
+        // Windows, so it is closed while Git runs and opened again after,
+        // where any change to it since the listing shows in its revision.
+        drop(directory);
         let git = workspace
             .git_marks(
                 &identity.path,
@@ -68,6 +72,11 @@ pub(super) fn read(
                 deadline,
             )
             .unwrap_or_default();
+        directory = workspace
+            .entry(path, true)
+            .ok()
+            .filter(|reopened| reopened.revision == stamp)
+            .ok_or(Outcome::StaleCursor)?;
         if let Some(ignored) = git.ignored {
             for entry in &mut children {
                 entry.ignored = if ignored.contains(&entry.path) {
@@ -145,5 +154,7 @@ fn outcome(error: WorkspaceEntryError) -> Outcome {
         WorkspaceEntryError::Limit => Outcome::FolderLimit,
         WorkspaceEntryError::TimedOut => Outcome::TimedOut,
         WorkspaceEntryError::Io => Outcome::IoError,
+        // As a listing of `.git` by its own name answers.
+        WorkspaceEntryError::Restricted => Outcome::OutsideWorkspace,
     }
 }

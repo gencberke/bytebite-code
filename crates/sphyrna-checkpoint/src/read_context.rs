@@ -10,14 +10,19 @@ use crate::{
     git_read::{self, ReadOutput},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs::File,
     path::{Path, PathBuf},
     time::Instant,
 };
 
+#[cfg(windows)]
+mod windows;
+
 const CONFIG_BYTES: usize = 1024 * 1024;
+/// The name of each private Git directory in the temporary folder.
+const PRIVATE_PREFIX: &str = "bytebite-code-git-read-";
 
 /// Settings that shape how Git compares and prints the working tree, copied
 /// from the effective configuration. None of them names a command.
@@ -69,9 +74,48 @@ pub(crate) struct ReadContext<'a> {
     git_dir: PathBuf,
     objects: PathBuf,
     common: tempfile::TempDir,
+    /// Filter drivers with a command, defined only where the read may leave
+    /// them defined while no listed path requests them.
+    filters: BTreeSet<String>,
 }
 
 impl ReadContext<'_> {
+    /// [`FILTERS`] when the attributes of one of `paths` request a filter
+    /// driver that has a command. The private context defines no filter, so
+    /// Git would compare such a path without its conversion.
+    pub(crate) fn requested_filter<'p>(
+        &self,
+        paths: impl Iterator<Item = &'p str>,
+        deadline: Instant,
+    ) -> Result<Option<&'static str>> {
+        if self.filters.is_empty() {
+            return Ok(None);
+        }
+        let mut input = Vec::new();
+        for path in paths {
+            input.extend_from_slice(path.as_bytes());
+            input.push(0);
+        }
+        if input.is_empty() {
+            return Ok(None);
+        }
+        let output = git_read::checked(self.run(
+            &["check-attr", "-z", "--stdin", "filter"],
+            Some(input),
+            CONFIG_BYTES,
+            deadline,
+        )?)?;
+        // Each answer is the path, the attribute and its value.
+        let fields: Vec<_> = output.split(|byte| *byte == 0).collect();
+        let requested = fields
+            .chunks(3)
+            .filter(|answer| answer.len() == 3)
+            .any(|answer| {
+                std::str::from_utf8(answer[2]).is_ok_and(|value| self.filters.contains(value))
+            });
+        Ok(requested.then_some(FILTERS))
+    }
+
     pub(crate) fn run(
         &self,
         args: &[&str],
@@ -112,10 +156,18 @@ pub(crate) fn prepare<'a>(
         CONFIG_BYTES,
         deadline,
     )?)?)?;
-    if effective.iter().any(|(_, key, value)| {
-        is_filter_command(key) && value.as_deref().is_some_and(|value| !value.is_empty())
-    }) {
-        return Ok(Prepared::Unsupported(FILTERS));
+    let mut filters = BTreeSet::new();
+    for (scope, key, value) in &effective {
+        let Some(driver) = filter_command(key) else {
+            continue;
+        };
+        if value.as_deref().is_none_or(str::is_empty) {
+            continue;
+        }
+        if refused_wherever_defined(scope) {
+            return Ok(Prepared::Unsupported(FILTERS));
+        }
+        filters.insert(driver.to_owned());
     }
     let repository_config = common_dir.join("config");
     let repository_config = repository_config
@@ -144,7 +196,9 @@ pub(crate) fn prepare<'a>(
             settings.insert(key, value);
         }
     }
-    private_context(root, git_dir, common_dir, format, settings, None, deadline)
+    private_context(
+        root, git_dir, common_dir, format, settings, None, filters, deadline,
+    )
 }
 
 /// File navigation uses repository-local format and ignores only. Config
@@ -195,10 +249,12 @@ pub(crate) fn prepare_tree<'a>(
         format,
         settings,
         Some(exclude),
+        BTreeSet::new(),
         deadline,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn private_context<'a>(
     root: &'a File,
     git_dir: &Path,
@@ -206,10 +262,13 @@ fn private_context<'a>(
     format: Vec<(String, Value)>,
     settings: BTreeMap<String, Value>,
     exclude: Option<Vec<u8>>,
+    filters: BTreeSet<String>,
     deadline: Instant,
 ) -> Result<Prepared<'a>> {
+    #[cfg(windows)]
+    windows::sweep_once(PRIVATE_PREFIX);
     let common = tempfile::Builder::new()
-        .prefix("bytebite-code-git-read-")
+        .prefix(PRIVATE_PREFIX)
         .tempdir()
         .map_err(|source| io("create private Git directory", source))?;
     std::fs::write(
@@ -227,18 +286,16 @@ fn private_context<'a>(
             std::os::unix::fs::symlink(&original, common.path().join(name))
                 .map_err(|source| io("link Git metadata", source))?;
         }
-        // A symbolic link needs a privilege here: a folder is linked by a
-        // junction, which the temporary folder's removal never enters, and a
-        // file is copied.
         #[cfg(windows)]
-        if let Ok(metadata) = original.symlink_metadata() {
-            let private = common.path().join(name);
-            if metadata.is_file() {
-                std::fs::copy(&original, private).map(drop)
-            } else {
-                crate::folder_junction::create(&private, &original)
-            }
-            .map_err(|source| io("link Git metadata", source))?;
+        if !windows::link(
+            common_dir,
+            name,
+            &common.path().join(name),
+            windows::PACKED_REFS_BYTES,
+        )
+        .map_err(|source| io("link Git metadata", source))?
+        {
+            return Ok(Prepared::Unsupported(windows::PACKED_REFS));
         }
     }
     if let Some(exclude) = exclude {
@@ -252,6 +309,7 @@ fn private_context<'a>(
         git_dir: git_dir.to_owned(),
         objects: common_dir.join("objects"),
         common,
+        filters,
     };
     // Refuse rather than trust the environment: a Git that still loads a
     // global or system file would not be isolated.
@@ -323,8 +381,37 @@ fn entries(bytes: &[u8]) -> Result<Vec<(String, String, Value)>> {
     Ok(result)
 }
 
-fn is_filter_command(key: &str) -> bool {
-    key.starts_with("filter.") && (key.ends_with(".clean") || key.ends_with(".process"))
+/// The driver of a filter conversion command key (`filter.<driver>.clean` or
+/// `.process`).
+fn filter_command(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix("filter.")?;
+    if !(key.ends_with(".clean") || key.ends_with(".process")) {
+        return None;
+    }
+    // `filter.clean` names no driver; it still counts as a command.
+    Some(
+        rest.strip_suffix(".clean")
+            .or_else(|| rest.strip_suffix(".process"))
+            .unwrap_or_default(),
+    )
+}
+
+/// Whether a filter command defined in configuration `scope` makes the read
+/// unavailable even when no listed path requests it.
+///
+/// On Windows a stock Git for Windows defines the LFS filter system-wide, so
+/// a definition in system or global configuration refuses only a read that
+/// lists a path requesting it. One in the repository's own configuration
+/// still refuses. macOS keeps refusing every definition (an owner decision,
+/// docs/plans/windows-phase.md, P6).
+#[cfg(not(windows))]
+fn refused_wherever_defined(_scope: &str) -> bool {
+    true
+}
+
+#[cfg(windows)]
+fn refused_wherever_defined(scope: &str) -> bool {
+    !matches!(scope, "system" | "global")
 }
 
 fn is_read_setting(key: &str) -> bool {
@@ -462,13 +549,20 @@ mod tests {
         ]
     }
 
-    // Stock Git for Windows configures an LFS filter system-wide, which this
-    // Changes reader refuses before preparing anything.
-    #[cfg(unix)]
+    /// A folder handle Git can be started in.
+    fn folder(path: &Path) -> File {
+        #[cfg(unix)]
+        return File::open(path).unwrap();
+        #[cfg(windows)]
+        return crate::pinned_folder::PinnedFolder::open(path)
+            .unwrap()
+            .into_handle();
+    }
+
     #[test]
     fn config_changed_after_preparation_cannot_reach_readers() {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap();
+        let root = sphyrna_contracts::path_spelling::canonical(temp.path()).unwrap();
         git(&root, &["init", "-q"]);
         git(&root, &["config", "user.name", "Sphyrna test"]);
         git(&root, &["config", "user.email", "test@example.invalid"]);
@@ -481,7 +575,7 @@ mod tests {
         git(&root, &["add", "."]);
         git(&root, &["commit", "-qm", "baseline"]);
         std::fs::write(root.join("tracked"), "after\n").unwrap();
-        let directory = File::open(&root).unwrap();
+        let directory = folder(&root);
         let deadline = Instant::now() + std::time::Duration::from_secs(10);
         let git_dir = root.join(".git");
         let Prepared::Ready(context) = prepare(&directory, &git_dir, &git_dir, deadline).unwrap()
@@ -503,7 +597,11 @@ mod tests {
         let expected = (read(diff), read(status));
         // Each live config source now defines the conversion and diff commands.
         let marker = root.join("command-ran");
-        let command = format!("touch '{}'; cat", marker.display());
+        // Git runs the command in its POSIX shell, on Windows too.
+        let command = format!(
+            "touch '{}'; cat",
+            marker.display().to_string().replace('\\', "/")
+        );
         std::fs::write(
             git_dir.join("included"),
             format!("[filter \"sentinel\"]\n\tprocess = {}\n", quoted(&command)),

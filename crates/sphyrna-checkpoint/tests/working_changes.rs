@@ -1,12 +1,25 @@
-// Workspace Changes needs the Unix file APIs; Windows reports it unavailable
-// until W4. Some fixtures also use names Windows cannot create (a tab).
-#![cfg(unix)]
+// These run on Unix and Windows. A few fixtures Windows cannot make (a
+// symbolic link, mode bits, a FIFO) stay Unix-only, and names with a tab,
+// star, quote or colon have Windows stand-ins. Windows-only cases are in
+// `windows_working_changes.rs`.
 use sphyrna_checkpoint::{read_saved_session_workspace_change_counts, read_workspace_changes};
+use sphyrna_contracts::path_spelling::canonical;
 use sphyrna_contracts::{
     WorkspaceChangeLayer as Layer, WorkspaceChangesData, WorkspaceFileChange,
     WorkspacePatchAvailability as Availability,
 };
 use std::{fs, path::Path, process::Command};
+
+/// A file name with characters Git quotes or matches as a pattern, as far as
+/// the platform allows: Windows forbids a tab, `*`, `?`, `"`, `\` and `:`.
+#[cfg(unix)]
+fn awkward<'a>(unix: &'a str, _windows: &'a str) -> &'a str {
+    unix
+}
+#[cfg(windows)]
+fn awkward<'a>(_unix: &'a str, windows: &'a str) -> &'a str {
+    windows
+}
 
 fn git(root: &Path, args: &[&str]) -> Vec<u8> {
     let result = Command::new("git")
@@ -31,6 +44,9 @@ fn repo() -> tempfile::TempDir {
         temp.path(),
         &["config", "user.email", "test@example.invalid"],
     );
+    // The fixtures write LF files and compare bytes; Git for Windows turns
+    // line-ending conversion on for the whole system.
+    git(temp.path(), &["config", "core.autocrlf", "false"]);
     temp
 }
 fn files(root: &Path) -> Vec<sphyrna_contracts::WorkspaceFileChange> {
@@ -93,8 +109,14 @@ fn apply_row(
 #[test]
 fn chooser_counts_and_grouped_patches_match_individual_git_diffs() {
     let temp = repo();
-    let root = temp.path().canonicalize().unwrap();
-    let paths = ["a", "b", "with space", "with\tcontrol", "z"];
+    let root = canonical(temp.path()).unwrap();
+    let paths = [
+        "a",
+        "b",
+        "with space",
+        awkward("with\tcontrol", "with Ω"),
+        "z",
+    ];
     for path in paths {
         fs::write(root.join(path), "before\n").unwrap();
     }
@@ -151,7 +173,7 @@ fn staged_file_directory_replacements_copy_only_the_selected_path() {
     let destination = repo();
     let root = source.path();
     let applied = destination.path();
-    let old = "selected/Ω* [x]?\t\n\"\\";
+    let old = awkward("selected/Ω* [x]?\t\n\"\\", "selected/Ω [x] {y}");
     let old_child = format!("{old}/child");
     let new = "selected/dir";
     let new_child = "selected/dir/old";
@@ -241,20 +263,44 @@ fn unstaged_file_directory_replacements_copy_only_the_selected_layer() {
 }
 
 #[test]
+fn a_rename_reads_as_a_deletion_and_an_addition() {
+    let temp = repo();
+    let root = temp.path();
+    fs::write(root.join("before.txt"), "moved\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "baseline"]);
+    git(root, &["mv", "before.txt", "after.txt"]);
+    let changes = files(root);
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    let deleted = row(&changes, "before.txt", Layer::Staged);
+    let added = row(&changes, "after.txt", Layer::Staged);
+    assert_eq!(
+        (&deleted.change, deleted.deletions),
+        (&sphyrna_contracts::WorkspaceChangeKind::Deleted, 1)
+    );
+    assert_eq!(
+        (&added.change, added.additions),
+        (&sphyrna_contracts::WorkspaceChangeKind::Added, 1)
+    );
+}
+
+#[test]
 fn tracked_copy_uses_standard_prefixes_despite_repository_settings() {
     let source = repo();
     let destination = repo();
     let root = source.path();
     let applied = destination.path();
-    let path = ":literal *[a]?";
+    // As a pattern the path would also match its neighbor.
+    let path = awkward(":literal *[a]?", "[a]tch!");
+    let neighbor = awkward(":literal matcha!", "atch!");
     for dir in [root, applied] {
         fs::write(dir.join(path), "before\n").unwrap();
-        fs::write(dir.join(":literal matcha!"), "neighbor before\n").unwrap();
+        fs::write(dir.join(neighbor), "neighbor before\n").unwrap();
         git(dir, &["add", "-A"]);
         git(dir, &["commit", "-qm", "baseline"]);
     }
     fs::write(root.join(path), "after\n").unwrap();
-    fs::write(root.join(":literal matcha!"), "neighbor after\n").unwrap();
+    fs::write(root.join(neighbor), "neighbor after\n").unwrap();
     git(root, &["config", "diff.srcPrefix", "original/from/"]);
     git(root, &["config", "diff.dstPrefix", "changed/to/"]);
     for config in [None, Some("diff.mnemonicPrefix"), Some("diff.noPrefix")] {
@@ -268,7 +314,7 @@ fn tracked_copy_uses_standard_prefixes_despite_repository_settings() {
         apply_row(applied, file, &[(1, 1)], path);
         assert_eq!(fs::read(applied.join(path)).unwrap(), b"after\n");
         assert_eq!(
-            fs::read(applied.join(":literal matcha!")).unwrap(),
+            fs::read(applied.join(neighbor)).unwrap(),
             b"neighbor before\n"
         );
         git(applied, &["restore", "--", "."]);
@@ -329,7 +375,8 @@ fn staged_unstaged_cancel_and_recreated_deletion_remain_distinct_without_mutatio
     fs::write(root.join("gone.txt"), "recreated\n").unwrap();
     fs::write(root.join("ignored.txt"), "ignored\n").unwrap();
     fs::write(root.join("forced.txt"), "changed tracked\n").unwrap();
-    fs::write(root.join("new\tfile.txt"), "new Ω\n").unwrap();
+    let new = awkward("new\tfile.txt", "new Ω file.txt");
+    fs::write(root.join(new), "new Ω\n").unwrap();
     let before = identity(root);
     let changes = files(root);
     assert_eq!(identity(root), before);
@@ -358,9 +405,11 @@ fn staged_unstaged_cancel_and_recreated_deletion_remain_distinct_without_mutatio
     assert!(recreated.iter().any(|file| file.layer == Layer::Untracked));
     assert!(!changes.iter().any(|file| file.path == "ignored.txt"));
     assert!(changes.iter().any(|file| file.path == "forced.txt"));
-    assert!(changes.iter().any(
-        |file| file.path == "new\tfile.txt" && file.patch.as_ref().unwrap().contains("+new Ω")
-    ));
+    assert!(
+        changes
+            .iter()
+            .any(|file| file.path == new && file.patch.as_ref().unwrap().contains("+new Ω"))
+    );
 }
 
 #[test]
@@ -397,6 +446,8 @@ fn unborn_nested_scope_and_no_git_are_truthful() {
     ));
 }
 
+/// A link that must not be followed on Windows is a junction; see
+/// `windows_working_changes.rs`.
 #[test]
 fn binary_large_and_symlink_do_not_masquerade_as_empty_or_follow_targets() {
     let temp = repo();
@@ -421,9 +472,12 @@ fn binary_large_and_symlink_do_not_masquerade_as_empty_or_follow_targets() {
     assert!(changes.iter().any(|file| file.path == "large"
         && file.availability == Availability::Large
         && file.patch.is_none()));
-    let link = changes.iter().find(|file| file.path == "link").unwrap();
-    assert!(!link.patch.as_ref().unwrap().contains("outside-secret"));
-    assert!(link.patch.as_ref().unwrap().contains("/secret"));
+    #[cfg(unix)]
+    {
+        let link = changes.iter().find(|file| file.path == "link").unwrap();
+        assert!(!link.patch.as_ref().unwrap().contains("outside-secret"));
+        assert!(link.patch.as_ref().unwrap().contains("/secret"));
+    }
 }
 
 #[test]
@@ -569,13 +623,11 @@ fn copied_untracked_patches_preserve_executable_and_symlink_modes() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn saved_workspace_rejects_redirected_components_without_reading_another_repo() {
     use sphyrna_checkpoint::read_saved_session_workspace_changes;
-    use std::os::unix::fs::symlink;
     let parent = tempfile::tempdir().unwrap();
-    let parent = parent.path().canonicalize().unwrap();
+    let parent = canonical(parent.path()).unwrap();
     let original = parent.join("original");
     let replacement = parent.join("replacement");
     fs::create_dir(&original).unwrap();
@@ -591,7 +643,7 @@ fn saved_workspace_rejects_redirected_components_without_reading_another_repo() 
         WorkspaceChangesData::Ready { .. }
     ));
     fs::rename(&original, parent.join("moved")).unwrap();
-    symlink(&replacement, &original).unwrap();
+    folder_link(&replacement, &original);
     assert!(matches!(
         read_saved_session_workspace_changes(&saved),
         Ok(WorkspaceChangesData::Unavailable { .. }) | Err(_)
@@ -602,7 +654,29 @@ fn saved_workspace_rejects_redirected_components_without_reading_another_repo() 
             .iter()
             .any(|file| file.path == "other-repo.txt")
     );
+    remove_folder_link(&original);
 }
+
+/// A link to the folder `target`: a symbolic link on Unix, a junction on
+/// Windows, where a symbolic link needs a privilege.
+fn folder_link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    junction::create(target, link);
+}
+
+/// Remove a link made by [`folder_link`] and never what it names.
+fn remove_folder_link(link: &Path) {
+    #[cfg(unix)]
+    fs::remove_file(link).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(link).unwrap();
+}
+
+#[cfg(windows)]
+#[path = "junction/mod.rs"]
+mod junction;
 
 #[cfg(unix)]
 #[test]
@@ -633,7 +707,7 @@ fn saved_workspace_supports_linked_worktree() {
     git(temp.path(), &["add", "tracked"]);
     git(temp.path(), &["commit", "-qm", "base"]);
     let parent = tempfile::tempdir().unwrap();
-    let linked = parent.path().canonicalize().unwrap().join("linked");
+    let linked = canonical(parent.path()).unwrap().join("linked");
     git(
         temp.path(),
         &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
@@ -680,7 +754,7 @@ fn sha256_and_reftable_repositories_read_in_linked_and_unborn_worktrees() {
         ("reftable", "sha256"),
     ] {
         let parent = tempfile::tempdir().unwrap();
-        let parent = parent.path().canonicalize().unwrap();
+        let parent = canonical(parent.path()).unwrap();
         let main = parent.join("main");
         fs::create_dir(&main).unwrap();
         git(

@@ -82,6 +82,22 @@ fn open_child(parent: &File, name: &OsStr, directory: bool) -> Result<File> {
     }
 }
 
+/// Whether `child`, opened in `parent` by `name`, is the parent's `.git`
+/// reached by another name. The system resolves a short name such as
+/// `GIT~1`, which only a name with `~` can be, so the decision is by the
+/// identity of what was opened, not by the name asked for.
+fn is_git_metadata_alias(parent: &File, name: &OsStr, child: &File) -> Result<bool> {
+    if !name.to_str().is_some_and(|name| name.contains('~')) {
+        return Ok(false);
+    }
+    match pinned_folder::open_entry(parent, OsStr::new(".git")) {
+        Ok((git, _)) => Ok(pinned_folder::identity(&git).map_err(|_| Error::Io)?
+            == pinned_folder::identity(child).map_err(|_| Error::Io)?),
+        Err(OpenError::Missing) => Ok(false),
+        Err(error) => Err(open_error(error)),
+    }
+}
+
 fn stamp(file: &File) -> Result<Stamp> {
     pinned_folder::stamp(file).map_err(|_| Error::Io)
 }
@@ -124,7 +140,11 @@ impl OpenWorkspace {
             {
                 return Err(Error::Io);
             }
-            file = open_child(&file, name, directory || parts.peek().is_some())?;
+            let child = open_child(&file, name, directory || parts.peek().is_some())?;
+            if is_git_metadata_alias(&file, name, &child)? {
+                return Err(Error::Restricted);
+            }
+            file = child;
         }
         let stamp = stamp(&file)?;
         Ok(OpenWorkspaceEntry {

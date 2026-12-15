@@ -339,6 +339,36 @@ async fn non_git_managed_reads_and_hostile_paths_are_confined() {
     session.engine.shutdown().await;
 }
 
+/// Windows opens `.git` by its short name too, such as `GIT~1`; that name
+/// is restricted like the folder's own.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_short_name_of_the_git_folder_is_restricted_like_its_name() {
+    let (_temp, root, control) = sandbox();
+    let session = Session::new(&root, &control, true);
+    let root = &session.root;
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(root.join(".git/config"), "metadata").unwrap();
+    if !root.join("GIT~1").join("config").exists() {
+        eprintln!("skipped: this volume gives `.git` no short name GIT~1");
+        session.engine.shutdown().await;
+        return;
+    }
+    assert_eq!(
+        session.list("GIT~1", None).await.outcome,
+        Outcome::OutsideWorkspace
+    );
+    assert_eq!(
+        session.content("GIT~1/config").await,
+        Content::RestrictedPath
+    );
+    assert_eq!(
+        session.content("git~1/CONFIG").await,
+        Content::RestrictedPath
+    );
+    session.engine.shutdown().await;
+}
+
 #[tokio::test]
 async fn git_worktree_merges_only_absent_direct_deletions_and_classifies_ignore_rules() {
     let (_temp, repo, control) = sandbox();

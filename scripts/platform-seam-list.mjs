@@ -37,6 +37,7 @@ export const SEAMS = [
       'crates/sphyrna-checkpoint/src/turn_checkpoint.rs',
       'crates/sphyrna-checkpoint/src/unavailable.rs',
       'crates/sphyrna-checkpoint/src/working_changes.rs',
+      'crates/sphyrna-checkpoint/src/working_changes/current/unix.rs',
       'crates/sphyrna-checkpoint/src/working_file.rs',
       'crates/sphyrna-checkpoint/src/workspace.rs',
       'crates/sphyrna-checkpoint/src/workspace_scan.rs',
@@ -51,6 +52,7 @@ export const SEAMS = [
       'crates/sphyrna-checkpoint/src/folder_junction.rs',
       'crates/sphyrna-checkpoint/src/git_process.rs',
       'crates/sphyrna-checkpoint/src/git_read.rs',
+      'crates/sphyrna-checkpoint/src/git_read/windows.rs',
       'crates/sphyrna-checkpoint/src/read_context.rs'
     ]
   },
@@ -183,16 +185,25 @@ export const TESTS_OF_ONE_PLATFORM = [
   },
   {
     reason:
-      'exercise Turn checkpoints, worktrees, branch switching, workspace Changes or the Files browser, which need pinned workspace access (W4)',
+      'exercise Turn checkpoints, worktrees or branch switching, which need pinned workspace access on Windows (W4)',
     files: [
       'crates/sphyrna-checkpoint/tests/branches.rs',
       'crates/sphyrna-checkpoint/tests/real_git.rs',
       'crates/sphyrna-checkpoint/tests/turn_checkpoints.rs',
-      'crates/sphyrna-checkpoint/tests/working_changes.rs',
       'crates/sphyrna-checkpoint/tests/worktrees.rs',
       'crates/sphyrna-engine/src/branches.rs',
       'crates/sphyrna-engine/tests/session_worktrees.rs',
       'crates/sphyrna-engine/tests/turn_changes.rs'
+    ]
+  },
+  {
+    reason:
+      'a few workspace Changes fixtures Windows cannot make (a symbolic link, mode bits, a FIFO, a search-only folder, names with a tab, star, quote or colon, which get Windows stand-ins), and the Windows cases: line endings converted at checkout, the LFS filter Git for Windows defines system-wide, a global filter that must not run, junctions Git enters as folders, paths over 260 characters; the rest runs on both',
+    files: [
+      'crates/sphyrna-checkpoint/tests/junction/mod.rs',
+      'crates/sphyrna-checkpoint/tests/windows_global_filters.rs',
+      'crates/sphyrna-checkpoint/tests/windows_working_changes.rs',
+      'crates/sphyrna-checkpoint/tests/working_changes.rs'
     ]
   },
   {

@@ -1,4 +1,6 @@
 //! Bounded read-only Git subprocesses, separate from capture/publication.
+//! On Unix Git runs in its own process group; on Windows in its own job
+//! (`git_read/windows.rs`). Either way a stop ends everything it started.
 use crate::{CheckpointError, Result, git_process};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -21,9 +23,14 @@ pub(crate) struct ReadOutput {
     pub limited: bool,
 }
 
+#[cfg(windows)]
+mod windows;
+
 struct ReadChild {
     child: Child,
     group: i32,
+    #[cfg(windows)]
+    tree: windows::ProcessTree,
     stopped: bool,
 }
 
@@ -35,9 +42,8 @@ impl ReadChild {
             unsafe {
                 libc::kill(-self.group, libc::SIGKILL)
             };
-            // A windowless Git has no group to end: end Git itself.
             #[cfg(windows)]
-            let _ = self.child.kill();
+            self.tree.end();
             let _ = self.child.wait();
             self.stopped = true;
         }
@@ -84,9 +90,12 @@ pub(crate) fn read_command(directory: &File) -> Command {
         "-c",
         "core.pager=cat",
     ]);
-    // Git for Windows otherwise cannot reach a path over 260 characters.
+    // Git for Windows otherwise cannot reach a path over 260 characters. And
+    // in a checkout that converts line endings it warns on its error stream,
+    // which fails a read, whenever a file's endings differ from what a
+    // checkout would write ("LF will be replaced by CRLF").
     #[cfg(windows)]
-    command.args(["-c", "core.longpaths=true"]);
+    command.args(["-c", "core.longpaths=true", "-c", "core.safecrlf=false"]);
     command
 }
 
@@ -158,11 +167,6 @@ pub(crate) fn execute_within(
     }
     #[cfg(unix)]
     command.process_group(0);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
     command
         .args(args)
         .stdin(if input.is_some() {
@@ -172,13 +176,19 @@ pub(crate) fn execute_within(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = command.spawn().map_err(|source| CheckpointError::Io {
+    let spawn_error = |source| CheckpointError::Io {
         operation: "run read-only Git".into(),
         source,
-    })?;
+    };
+    #[cfg(unix)]
+    let child = command.spawn().map_err(spawn_error)?;
+    #[cfg(windows)]
+    let (child, tree) = windows::ProcessTree::spawn(&mut command).map_err(spawn_error)?;
     let mut process = ReadChild {
         group: child.id() as i32,
         child,
+        #[cfg(windows)]
+        tree,
         stopped: false,
     };
     let child = &mut process.child;
@@ -211,10 +221,9 @@ pub(crate) fn execute_within(
             unsafe {
                 libc::kill(-process.group, libc::SIGKILL);
             }
-            // Only Git itself: a descendant it started keeps running, and
-            // holding its pipes, until it exits (seam 6, one helper constructor).
+            // The job holds Git and everything it started.
             #[cfg(windows)]
-            let _ = child.kill();
+            process.tree.end();
             break child.wait().map_err(|source| CheckpointError::Io {
                 operation: "reap Git".into(),
                 source,
@@ -316,6 +325,46 @@ mod tests {
         assert!(result.limited);
         assert_eq!(result.stdout.len(), 1);
         assert!(checked(result).is_err());
+    }
+
+    /// Git's alias runs in Git's shell, which starts a background process
+    /// holding Git's output pipes. `git` on the search path is usually Git for
+    /// Windows' launcher, a further process between the read and Git.
+    #[cfg(windows)]
+    #[test]
+    fn timeout_ends_every_process_git_started_and_closes_inherited_pipes() {
+        use windows_sys::Win32::{
+            Foundation::{CloseHandle, WAIT_OBJECT_0},
+            System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let directory = folder(temp.path());
+        let started = Instant::now();
+        let result = discover(
+            &directory,
+            &[
+                "-c",
+                "alias.pause=!sleep 30 & cat /proc/$!/winpid > child.pid; wait",
+                "pause",
+            ],
+            1024,
+            started + Duration::from_millis(1500),
+        );
+        assert!(result.err().unwrap().to_string().contains("timed out"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid: u32 = std::fs::read_to_string(temp.path().join("child.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: a plain open by id; a null handle means it no longer exists.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if !handle.is_null() {
+            // SAFETY: the handle is open and closed right after.
+            let ended = unsafe { WaitForSingleObject(handle, 1000) } == WAIT_OBJECT_0;
+            unsafe { CloseHandle(handle) };
+            assert!(ended, "Git's descendant {pid} survived");
+        }
     }
 
     #[cfg(unix)]

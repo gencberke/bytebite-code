@@ -231,7 +231,7 @@ fn error_content(error: WorkspaceEntryError) -> Content {
         WorkspaceEntryError::Unavailable => Content::WorkspaceUnavailable,
         WorkspaceEntryError::Missing | WorkspaceEntryError::NotDirectory => Content::Missing,
         WorkspaceEntryError::Symlink => Content::Symlink,
-        WorkspaceEntryError::Special => Content::RestrictedPath,
+        WorkspaceEntryError::Special | WorkspaceEntryError::Restricted => Content::RestrictedPath,
         WorkspaceEntryError::IsDirectory => Content::IsDirectory,
         WorkspaceEntryError::TimedOut => Content::TimedOut,
         WorkspaceEntryError::Changed => Content::StaleCursor,
