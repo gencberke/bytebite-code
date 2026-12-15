@@ -6,13 +6,15 @@ license.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-libc = "0.2"
 serde_json.workspace = true
 tokio.workspace = true
 bytebite-code-acp = { path = "../bytebite-code-acp" }
 bytebite-code-contracts = { path = "../bytebite-code-contracts" }
 bytebite-code-provider = { path = "../bytebite-code-provider" }
 bytebite-code-runtime = { path = "../bytebite-code-runtime" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 rusqlite = { version = "=0.41.1", features = ["bundled"] }

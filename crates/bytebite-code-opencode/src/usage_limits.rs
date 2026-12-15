@@ -5,9 +5,12 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_provider::RuntimeRegistry;
 use serde_json::Value;
+#[cfg(unix)]
 use std::{
     io::ErrorKind,
     os::unix::fs::{DirBuilderExt, MetadataExt},
+};
+use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -19,6 +22,7 @@ const NOT_READ: &str = "OpenCode could not read usage.";
 /// OpenCode records a project for every folder one of its servers starts in.
 /// Passive checks and usage reads therefore share the same kept,
 /// empty folder, which OpenCode records once.
+#[cfg(unix)]
 pub(super) fn read_directory() -> Result<PathBuf, String> {
     // SAFETY: geteuid takes no arguments.
     let uid = unsafe { libc::geteuid() };
@@ -28,6 +32,14 @@ pub(super) fn read_directory() -> Result<PathBuf, String> {
     )
 }
 
+/// Without an owner and mode check the shared temporary folder could be
+/// redirected through a link or reparse point, so other platforms refuse.
+#[cfg(not(unix))]
+pub(super) fn read_directory() -> Result<PathBuf, String> {
+    Err("The OpenCode usage directory is currently supported only on Unix.".into())
+}
+
+#[cfg(unix)]
 fn kept_directory(path: PathBuf, uid: u32) -> Result<PathBuf, String> {
     let kept = match std::fs::DirBuilder::new().mode(0o700).create(&path) {
         Ok(()) => true,
@@ -122,6 +134,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[cfg(unix)]
     #[test]
     fn a_kept_directory_must_be_owned_and_not_a_link_or_writable_by_others() {
         let root = tempfile::tempdir().unwrap();
