@@ -60,12 +60,16 @@ const allowed = [
   new RegExp(`^Contents/MacOS/${escape(mainBinary())}$`),
   /^Contents\/MacOS\/bytebite-code-launcher$/,
   /^Contents\/Resources\/(AppIcon\.icns|icon\.icns|Assets\.car)$/,
-  /^Contents\/Resources\/THIRD_PARTY_NOTICES\.md$/,
+  /^Contents\/Resources\/(LICENSE|THIRD_PARTY_NOTICES\.md)$/,
   /^Contents\/_CodeSignature\/CodeResources$/
 ]
 const unexpected = files.filter((file) => !allowed.some((pattern) => pattern.test(file)))
 check('bundle files match the allowlist', unexpected.length === 0, unexpected.length ? unexpected : files)
-for (const required of ['Contents/MacOS/bytebite-code-launcher', 'Contents/Resources/THIRD_PARTY_NOTICES.md'])
+for (const required of [
+  'Contents/MacOS/bytebite-code-launcher',
+  'Contents/Resources/LICENSE',
+  'Contents/Resources/THIRD_PARTY_NOTICES.md'
+])
   check(`bundle contains ${required}`, files.includes(required))
 
 // 2. The embedded page is the app page only, built without the acceptance hooks.

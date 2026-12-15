@@ -2,6 +2,7 @@
 name = "bytebite-code-desktop"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
 acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:bytebite-code-provider-test-support", "bytebite-code-codex/acceptance"]

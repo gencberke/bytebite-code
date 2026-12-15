@@ -1,4 +1,12 @@
-# Documentation map
+# ByteBite Code documentation
+
+New here? [Install the app and try a session](../README.md#run-on-macos),
+[report a problem or contribute](../CONTRIBUTING.md), or follow a message
+through the [application layers](architecture.md#communication-paths).
+The links below include maintainer notes and private Linear records.
+You can run the app and contribute without a Linear account.
+
+## Documentation map
 
 Lookup index, not a startup reading list. [AGENTS](../AGENTS.md) routes each task;
 [status](status.md) gives today's handoff. Read the relevant section of the owning
@@ -49,7 +57,7 @@ Run from the repository root. Test selection and commands live in testing.
 | Command | Use |
 | --- | --- |
 | `pnpm install` | Install pinned workspace dependencies. |
-| `pnpm docs:check` | Validate navigation, anchors, plan lifecycle and spec structure. Pair with a whitespace check for docs-only changes. |
+| `pnpm docs:check` | Validate local links in the README and contribution guide, documentation navigation, anchors, plan lifecycle and spec structure. Pair with a whitespace check for docs-only changes. |
 | `pnpm check` | Run the aggregate quality, app and engine checks plus the default deterministic native run. Opens test windows and needs the owner's word. See [testing](testing.md#command-routes) for coverage and results. |
 | `pnpm check --quick` | Run the aggregate's 15 non-window checks, including the normal host compile. Omits the native app build and run, and the steps the uncommitted paths cannot affect; `pnpm check --quick --all` runs all 15. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
@@ -58,7 +66,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
 | `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. |
-| `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher and notices, and check it against the [original package contract](archive/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
+| `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher, MIT license and third-party notices, and check it against the [original package contract](archive/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
 | `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |
