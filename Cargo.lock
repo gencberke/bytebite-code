@@ -327,7 +327,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 
 [[package]]
 name = "bytebite-code-acp"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "base64 0.22.1",
  "bytebite-code-contracts",
@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-agent-endpoint"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-antigravity"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "bytebite-code-acp",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-checkpoint"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "bytebite-code-contracts",
  "libc",
@@ -382,7 +382,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-claude"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-codex"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-contracts"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "serde",
  "serde_json",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-desktop"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "block2",
@@ -463,7 +463,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-engine"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-opencode"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "bytebite-code-acp",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-provider"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-provider-test-support"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "bytebite-code-contracts",
@@ -536,14 +536,14 @@ dependencies = [
 
 [[package]]
 name = "bytebite-code-queue"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "bytebite-code-contracts",
 ]
 
 [[package]]
 name = "bytebite-code-runtime"
-version = "0.2.16"
+version = "0.2.18"
 dependencies = [
  "async-trait",
  "bytebite-code-provider",
