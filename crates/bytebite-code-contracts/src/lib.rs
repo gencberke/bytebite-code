@@ -1187,6 +1187,9 @@ pub enum Command {
         command_id: String,
         watching: bool,
     },
+    RefreshProviderUpdates {
+        command_id: String,
+    },
     UpdateProviders {
         command_id: String,
         provider_instance: Option<String>,
@@ -1434,6 +1437,7 @@ impl Command {
             | Self::RefreshUsageLimits { command_id, .. }
             | Self::WatchUsageLimits { command_id, .. }
             | Self::WatchResourceUsage { command_id, .. }
+            | Self::RefreshProviderUpdates { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
             | Self::SetProviderUpdateChecks { command_id, .. }
@@ -1518,6 +1522,7 @@ impl Command {
             | Self::RefreshUsageLimits { .. }
             | Self::WatchUsageLimits { .. }
             | Self::WatchResourceUsage { .. }
+            | Self::RefreshProviderUpdates { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }
@@ -1658,10 +1663,21 @@ pub struct ProviderManualUpdate {
     pub command: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderUpdateCheckState {
+    Checking,
+    Current,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUpdates {
     pub checks_enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub check_state: Option<ProviderUpdateCheckState>,
     pub entries: Vec<ProviderUpdate>,
     #[serde(default)]
     pub manual_commands: Vec<ProviderManualUpdate>,
@@ -1973,6 +1989,7 @@ pub fn typescript() -> String {
         ProviderUpdateState::decl(&config),
         ProviderUpdate::decl(&config),
         ProviderManualUpdate::decl(&config),
+        ProviderUpdateCheckState::decl(&config),
         ProviderUpdates::decl(&config),
         UsageWindowKind::decl(&config),
         UsageWindow::decl(&config),

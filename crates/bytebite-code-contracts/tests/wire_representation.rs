@@ -1,6 +1,6 @@
 use bytebite_code_contracts::{
-    AttachedMessageTarget, Command, ConnectionEvent, ProviderCapabilities, ProviderUpdates,
-    SettingsSnapshot, Snapshot,
+    AttachedMessageTarget, Command, ConnectionEvent, EngineUpdate, ProviderCapabilities,
+    ProviderUpdates, SettingsSnapshot, Snapshot,
 };
 use serde_json::json;
 
@@ -36,9 +36,15 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         json!({"kind":"answerQuestion","commandId":"16","sessionId":"s","requestId":"r","answers":[{"questionId":"q","optionIds":["o"],"text":""}]}),
         json!({"kind":"addProviderProfile","commandId":"profile","config":{"driver":"claude","displayName":"Work","configHome":"/config","executablePath":null}}),
         json!({"kind":"recheckProvider","commandId":"17","providerInstance":"codex-a"}),
+        json!({"kind":"refreshProviderUpdates","commandId":"refresh-releases"}),
     ] {
         let command: Command = serde_json::from_value(wire.clone()).unwrap();
         assert_eq!(serde_json::to_value(command).unwrap(), wire);
+    }
+    for state in ["checking", "current", "unavailable"] {
+        let wire = json!({"kind":"providerUpdatesChanged","updates":{"checksEnabled":false,"checkState":state,"entries":[],"manualCommands":[]}});
+        let update: EngineUpdate = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(update).unwrap(), wire);
     }
     assert_eq!(
         serde_json::to_value(ConnectionEvent::ResyncRequired).unwrap(),
@@ -63,6 +69,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             background_task_sessions: None,
             provider_updates: ProviderUpdates {
                 checks_enabled: true,
+                check_state: None,
                 entries: vec![],
                 manual_commands: vec![],
             },

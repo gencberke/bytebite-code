@@ -1,7 +1,7 @@
 use super::{Engine, Inner, State, StoreRuntimeRegistry};
 use bytebite_code_contracts::{
     EngineEvent, EngineUpdate, EntityUpdate, ProviderCompatibility, ProviderManualUpdate,
-    ProviderUpdate, ProviderUpdateState, ProviderUpdates,
+    ProviderUpdate, ProviderUpdateCheckState, ProviderUpdateState, ProviderUpdates,
 };
 use bytebite_code_provider::{Provider, RuntimeRegistry};
 use bytebite_code_provider::{
@@ -25,6 +25,7 @@ struct Installation {
     target: Arc<dyn ProviderInstallation>,
     current: String,
     latest: Option<String>,
+    manually_checked: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -73,15 +74,28 @@ impl ProbeStamp {
     }
 }
 
+struct InstallationProbe {
+    manual: bool,
+    handle: JoinHandle<()>,
+    finished: watch::Receiver<bool>,
+}
+
+struct ReleaseRefresh {
+    pending: HashSet<String>,
+    unavailable: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Maintenance {
     installations: BTreeMap<String, Installation>,
     // The CLI can still update when account inspection failed at sign-in.
     pub(super) signed_out_versions: HashMap<String, String>,
     notices: BTreeMap<String, ProviderUpdate>,
-    probing: HashMap<String, JoinHandle<()>>,
+    probing: HashMap<String, InstallationProbe>,
     probes: HashMap<String, ProbeStamp>,
     finishing_probes: Vec<JoinHandle<()>>,
+    refreshing: Option<ReleaseRefresh>,
+    last_refresh: Option<ProviderUpdateCheckState>,
     pub(super) poll: Option<JoinHandle<()>>,
     active: HashSet<String>,
     verifying: HashSet<String>,
@@ -270,6 +284,10 @@ impl State {
         }
     }
 
+    pub(super) fn refreshing_provider_updates(&self) -> bool {
+        self.maintenance.refreshing.is_some()
+    }
+
     pub(super) fn provider_updates(&self) -> ProviderUpdates {
         let mut entries = Vec::new();
         let mut manual_commands = Vec::new();
@@ -291,12 +309,12 @@ impl State {
                 entries.push(entry);
                 continue;
             }
-            if !checks_enabled {
-                continue;
-            }
             let Some(installed) = self.maintenance.installations.get(instance) else {
                 continue;
             };
+            if !checks_enabled && !installed.manually_checked {
+                continue;
+            }
             let command = installed.target.command();
             let Some(latest) = installed.latest.as_deref() else {
                 if !installed.target.can_update() {
@@ -324,6 +342,11 @@ impl State {
         }
         ProviderUpdates {
             checks_enabled,
+            check_state: if self.maintenance.refreshing.is_some() {
+                Some(ProviderUpdateCheckState::Checking)
+            } else {
+                self.maintenance.last_refresh
+            },
             entries,
             manual_commands,
         }
@@ -428,10 +451,39 @@ impl Engine {
     /// The completed provider check verifies the installed version even when
     /// installer ownership or a release lookup is unavailable. An active update
     /// publishes its own result after all of its verification checks settle.
-    pub(super) fn reconcile_update_notice(&self, state: &mut State, instance: &str, version: &str) {
+    pub(super) fn reconcile_checked_installation(&self, state: &mut State, instance: &str) {
         if state.provider_is_updating(instance) {
             return;
         }
+        let version = state.installed_version(instance).map(str::to_owned);
+        let manually_checked = state
+            .maintenance
+            .installations
+            .get(instance)
+            .is_some_and(|installed| installed.manually_checked);
+        let executable_changed = state
+            .provider_checks
+            .get(instance)
+            .and_then(|check| check.availability.as_ref())
+            .zip(state.maintenance.probes.get(instance))
+            .is_some_and(|(availability, probe)| availability.executable != probe.checked.path);
+        if (version.is_none() && !state.maintenance.notices.contains_key(instance))
+            || (manually_checked && (version.is_none() || executable_changed))
+        {
+            self.cancel_installation_probe(state, instance);
+            state.maintenance.probes.remove(instance);
+            state.maintenance.installations.remove(instance);
+        }
+        if let Some(version) = version {
+            if let Some(installation) = state.maintenance.installations.get_mut(instance) {
+                installation.current.clone_from(&version);
+            }
+            Self::reconcile_update_notice(state, instance, &version);
+        }
+        self.publish_provider_updates(state);
+    }
+
+    fn reconcile_update_notice(state: &mut State, instance: &str, version: &str) {
         let Some(current) = release(version) else {
             return;
         };
@@ -448,15 +500,11 @@ impl Engine {
         else {
             return;
         };
-        if let Some(installation) = state.maintenance.installations.get_mut(instance) {
-            installation.current = version.to_owned();
-        }
         if release(&notice.latest_version).is_some_and(|latest| current >= latest) {
             state.maintenance.notices.remove(instance);
         } else {
             notice.current_version = Some(display_version(version));
         }
-        self.publish_provider_updates(state);
     }
 
     pub(super) fn probe_installation(&self, state: &mut State, instance: &str) {
@@ -468,130 +516,276 @@ impl Engine {
                 .maintenance
                 .probing
                 .get(instance)
-                .is_some_and(|job| !job.is_finished())
+                .is_some_and(|probe| !probe.handle.is_finished())
         {
             return;
         }
-        let Some(version) = state.installed_version(instance).map(str::to_owned) else {
-            if !state.maintenance.notices.contains_key(instance) {
-                self.forget_installation(state, instance);
-            }
+        if state.installed_version(instance).is_some() {
+            self.start_installation_probe(state, instance, false);
+        }
+    }
+
+    pub(super) fn refresh_provider_updates(&self, state: &mut State) {
+        if state.refreshing_provider_updates() {
             return;
-        };
-        let Some(provider) = state.providers.adapter(instance) else {
+        }
+        let pending: HashSet<_> = state
+            .provider_checks
+            .keys()
+            .filter(|instance| {
+                state.installed_version(instance).is_some() && !state.provider_is_updating(instance)
+            })
+            .cloned()
+            .collect();
+        if pending.is_empty() {
+            state.maintenance.last_refresh = Some(ProviderUpdateCheckState::Unavailable);
+            self.publish_provider_updates(state);
+            return;
+        }
+        // An instance being inspected or installed has no settled input for this scan.
+        let unavailable = state
+            .provider_checks
+            .values()
+            .any(|check| check.checking || state.provider_is_updating(&check.provider_instance));
+        state.maintenance.refreshing = Some(ReleaseRefresh {
+            pending: pending.clone(),
+            unavailable,
+        });
+        for instance in pending {
+            self.start_installation_probe(state, &instance, true);
+        }
+        self.publish_provider_updates(state);
+    }
+
+    fn start_installation_probe(&self, state: &mut State, instance: &str, manual: bool) {
+        let Some((version, provider)) = state
+            .installed_version(instance)
+            .map(str::to_owned)
+            .zip(state.providers.adapter(instance))
+        else {
+            self.finish_release_refresh(state, instance, false);
             return;
         };
         let generation = state.provider_check_generations.get(instance).copied();
+        let revision = state.update_revision(instance);
         let executable = state.provider_checks[instance]
             .availability
             .as_ref()
             .map(|checked| checked.executable.clone())
             .unwrap_or_default();
         let previous = state.maintenance.probes.get(instance).cloned();
-        let instance = instance.to_owned();
-        let key = instance.clone();
+        // Let the cancelled passive probe clean up its process before starting
+        // fresh work. Its handle stays tracked independently for Quit.
+        let previous_job = self.cancel_installation_probe(state, instance);
+        let folder = state.providers.profile_folder(instance);
+        let key = instance.to_owned();
         let weak = Arc::downgrade(&self.0);
         let registry: Arc<dyn RuntimeRegistry> =
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), key.clone()));
+        let (finished, wait_for_finish) = watch::channel(false);
+        let completion = Completion(finished);
         let job = tokio::spawn(async move {
-            // Resolving the executable reads the disk: off the engine lock.
-            let Ok(checked) = tokio::task::spawn_blocking(move || {
-                CheckedExecutable::new(generation, &executable)
-            })
-            .await
-            else {
-                return;
-            };
-            if previous
-                .as_ref()
-                .is_some_and(|stamp| stamp.covers(&checked))
-            {
-                return;
+            let _completion = completion;
+            if let Some(mut previous_job) = previous_job {
+                let _ = previous_job.wait_for(|finished| *finished).await;
             }
-            let fresh = previous.is_some_and(|stamp| stamp.checked != checked);
-            let installed = match provider.installation(registry.clone()).await {
-                Some(target) => {
-                    let latest = target.latest(fresh, registry).await;
-                    Some(Installation {
+            let result = async {
+                // Resolving these paths reads the disk: off the engine lock.
+                let checked = tokio::task::spawn_blocking(move || {
+                    CheckedExecutable::new(generation, &executable)
+                })
+                .await
+                .ok()?;
+                if !manual
+                    && previous
+                        .as_ref()
+                        .is_some_and(|stamp| stamp.covers(&checked))
+                {
+                    return None;
+                }
+                if manual && !folder.unchanged().await {
+                    return Some((checked, None));
+                }
+                let fresh = manual || previous.is_some_and(|stamp| stamp.checked != checked);
+                let installed = match provider.installation(registry.clone()).await {
+                    Some(target) => Some(Installation {
+                        latest: target.latest(fresh, registry).await,
                         target,
                         current: version.clone(),
-                        latest,
-                    })
-                }
-                None => None,
-            };
+                        manually_checked: manual,
+                    }),
+                    None => None,
+                };
+                Some((checked, installed))
+            }
+            .await;
             let Some(inner) = weak.upgrade() else { return };
             let engine = Engine(inner);
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
             };
-            if state.closing
-                || !state.update_checks_enabled()
-                || state.provider_is_updating(&key)
-                || state.provider_check_generations.get(&key).copied() != checked.generation
-                || state.installed_version(&key) != Some(version.as_str())
+            if state
+                .maintenance
+                .probing
+                .get(&key)
+                .is_none_or(|probe| probe.handle.id() != tokio::task::id())
             {
                 return;
             }
-            let found = installed
-                .as_ref()
-                .is_some_and(|entry| entry.latest.is_some());
-            let retry_needed = !found
-                && installed
-                    .as_ref()
-                    .is_none_or(|entry| entry.target.can_update());
-            let probes = &mut state.maintenance.probes;
-            let stamp = ProbeStamp::new(checked, probes.get(&key), retry_needed);
-            probes.insert(key.clone(), stamp);
-            if let Some(installation) = installed {
-                state
-                    .maintenance
-                    .installations
-                    .insert(key.clone(), installation);
-                // A result that no longer applies stays gone even if the version changes back.
-                if state
-                    .maintenance
-                    .notices
-                    .get(&key)
-                    .is_some_and(|notice| !state.notice_applies(&key, notice))
-                {
-                    state.maintenance.notices.remove(&key);
+            state.maintenance.probing.remove(&key);
+            if state.closing {
+                return;
+            }
+            let mut found = false;
+            if let Some((checked, installed)) = result
+                && !Self::storage_failed(&state)
+                && (manual || state.update_checks_enabled())
+                && !state.provider_is_updating(&key)
+                && state.update_revision(&key) == revision
+                && state.provider_check_generations.get(&key).copied() == generation
+                && state.installed_version(&key) == Some(version.as_str())
+            {
+                found = engine.record_installation_probe(&mut state, &key, checked, installed);
+                if !manual {
+                    state.maintenance.last_refresh = None;
                 }
-            } else {
-                state.maintenance.installations.remove(&key);
+            }
+            if manual {
+                engine.finish_release_refresh(&mut state, &key, found);
             }
             engine.publish_provider_updates(&mut state);
         });
-        state.maintenance.probing.insert(instance, job);
+        state.maintenance.probing.insert(
+            instance.to_owned(),
+            InstallationProbe {
+                manual,
+                handle: job,
+                finished: wait_for_finish,
+            },
+        );
+    }
+
+    fn record_installation_probe(
+        &self,
+        state: &mut State,
+        instance: &str,
+        checked: CheckedExecutable,
+        installed: Option<Installation>,
+    ) -> bool {
+        let found = installed.as_ref().is_some_and(|entry| {
+            release(&entry.current).is_some() && entry.latest.as_deref().and_then(release).is_some()
+        });
+        let retry_needed = !found
+            && installed
+                .as_ref()
+                .is_none_or(|entry| entry.target.can_update());
+        let probes = &mut state.maintenance.probes;
+        let stamp = ProbeStamp::new(checked, probes.get(instance), retry_needed);
+        probes.insert(instance.to_owned(), stamp);
+        if let Some(mut installed) = installed {
+            // A failed manual lookup cannot contradict a release already seen for
+            // the same installation. A different owner must prove its own release.
+            if installed.manually_checked
+                && installed.latest.is_none()
+                && let Some(previous) = state.maintenance.installations.get(instance)
+                && previous.target.identity() == installed.target.identity()
+            {
+                installed.latest.clone_from(&previous.latest);
+            }
+            state
+                .maintenance
+                .installations
+                .insert(instance.to_owned(), installed);
+            if state
+                .maintenance
+                .notices
+                .get(instance)
+                .is_some_and(|notice| !state.notice_applies(instance, notice))
+            {
+                state.maintenance.notices.remove(instance);
+            }
+        } else {
+            state.maintenance.installations.remove(instance);
+        }
+        found
+    }
+
+    fn finish_release_refresh(&self, state: &mut State, instance: &str, found: bool) {
+        let Some(refreshing) = state.maintenance.refreshing.as_mut() else {
+            return;
+        };
+        if !refreshing.pending.remove(instance) {
+            return;
+        }
+        refreshing.unavailable |= !found;
+        if refreshing.pending.is_empty() {
+            state.maintenance.last_refresh = Some(if refreshing.unavailable {
+                ProviderUpdateCheckState::Unavailable
+            } else {
+                ProviderUpdateCheckState::Current
+            });
+            state.maintenance.refreshing = None;
+        }
+    }
+
+    /// A provider change makes the prior refresh incomplete for the new roster.
+    pub(super) fn invalidate_release_refresh(&self, state: &mut State) {
+        state.maintenance.last_refresh = None;
+        if let Some(refreshing) = state.maintenance.refreshing.as_mut() {
+            refreshing.unavailable = true;
+        }
+        self.publish_provider_updates(state);
+    }
+
+    fn cancel_installation_probe(
+        &self,
+        state: &mut State,
+        instance: &str,
+    ) -> Option<watch::Receiver<bool>> {
+        let probe = state.maintenance.probing.remove(instance)?;
+        probe.handle.abort();
+        state
+            .maintenance
+            .finishing_probes
+            .retain(|job| !job.is_finished());
+        state.maintenance.finishing_probes.push(probe.handle);
+        if probe.manual {
+            self.finish_release_refresh(state, instance, false);
+        }
+        Some(probe.finished)
     }
 
     pub(super) fn forget_installation(&self, state: &mut State, instance: &str) {
-        if let Some(probe) = state.maintenance.probing.remove(instance) {
-            probe.abort();
-            state
-                .maintenance
-                .finishing_probes
-                .retain(|job| !job.is_finished());
-            state.maintenance.finishing_probes.push(probe);
-        }
+        self.cancel_installation_probe(state, instance);
         state.maintenance.probes.remove(instance);
         state.maintenance.signed_out_versions.remove(instance);
-        let installation_removed = state.maintenance.installations.remove(instance).is_some();
-        let notice_removed = state.maintenance.notices.remove(instance).is_some();
-        if installation_removed || notice_removed {
-            self.publish_provider_updates(state);
-        }
+        state.maintenance.installations.remove(instance);
+        state.maintenance.notices.remove(instance);
+        self.publish_provider_updates(state);
     }
 
     pub(super) fn update_checks_changed(&self, state: &mut State) {
         if state.update_checks_enabled() {
             self.probe_installed_providers(state);
         } else {
-            for job in state.maintenance.probing.drain().map(|(_, job)| job) {
-                job.abort();
-                state.maintenance.finishing_probes.push(job);
+            let passive: Vec<_> = state
+                .maintenance
+                .probing
+                .iter()
+                .filter(|(_, probe)| !probe.manual)
+                .map(|(instance, _)| instance.clone())
+                .collect();
+            for instance in passive {
+                self.cancel_installation_probe(state, &instance);
             }
-            state.maintenance.probes.clear();
+            // Manual offers remain visible. Keep their executable identity so
+            // a later readiness check can retire a command for a replaced CLI.
+            let installations = &state.maintenance.installations;
+            state.maintenance.probes.retain(|instance, _| {
+                installations
+                    .get(instance)
+                    .is_some_and(|installation| installation.manually_checked)
+            });
         }
         self.publish_provider_updates(state);
     }
@@ -695,6 +889,7 @@ impl Engine {
                 Self::cancel_queued_admissions(state, &session.summary.id, None);
             }
             for instance in &target.instances {
+                self.cancel_installation_probe(state, instance);
                 self.stop_check_for_update(state, instance);
                 let current = state
                     .maintenance
@@ -1011,8 +1206,15 @@ impl Engine {
         // Quit aborts provider checks without publishing a completion event.
         // Wake verification only. A running installer still owns its job.
         state.maintenance.cancel_verification.send_replace(());
+        state.maintenance.refreshing = None;
         let mut jobs = std::mem::take(&mut state.maintenance.finishing_probes);
-        jobs.extend(state.maintenance.probing.drain().map(|(_, job)| job));
+        jobs.extend(
+            state
+                .maintenance
+                .probing
+                .drain()
+                .map(|(_, probe)| probe.handle),
+        );
         jobs.extend(state.maintenance.poll.take());
         for job in &jobs {
             job.abort();

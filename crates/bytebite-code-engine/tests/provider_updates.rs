@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use bytebite_code_contracts::{
     Command, EngineUpdate, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
-    ProviderDriver, ProviderProfileConfig, ProviderUpdate, ProviderUpdateState, TurnStatus,
+    ProviderDriver, ProviderProfileConfig, ProviderUpdate, ProviderUpdateCheckState,
+    ProviderUpdateState, TurnStatus,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider::{
@@ -28,6 +29,7 @@ struct Installed {
     calls: AtomicU32,
     discoveries: AtomicU32,
     unowned: AtomicBool,
+    moved: AtomicBool,
     offline: AtomicU32,
     failing_checks: AtomicU32,
     signed_out: AtomicBool,
@@ -216,7 +218,11 @@ impl Provider for Peer {
             self.installed.check_gate.notified().await;
         }
         Ok(ProviderAvailability {
-            executable: self.name.into(),
+            executable: if self.installed.moved.load(SeqCst) {
+                format!("elsewhere/{}", self.name)
+            } else {
+                self.name.into()
+            },
             version: format!("1.0.{}", self.version()),
             compatibility: Default::default(),
             title_unavailable_reason: None,
@@ -313,6 +319,13 @@ fn update(
         command_id: id.into(),
         provider_instance: instance.map(str::to_owned),
     })
+}
+
+fn refresh_releases(engine: &Engine, id: &str) {
+    let receipt = engine.dispatch(Command::RefreshProviderUpdates {
+        command_id: id.into(),
+    });
+    assert!(receipt.accepted, "{:?}", receipt.error);
 }
 
 fn entry(engine: &Engine, id: &str) -> Option<ProviderUpdate> {
@@ -562,6 +575,245 @@ async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry
     state(&engine, "codex", ProviderUpdateState::Available).await;
     assert_eq!(discoveries.load(SeqCst), 4);
     engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn manual_refresh_bypasses_the_release_cache_and_leaves_automatic_checks_disabled() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    let offer = state(&engine, "codex", ProviderUpdateState::Available).await;
+    let updates = || engine.subscribe().snapshot.provider_updates;
+    let mut events = engine.subscribe().events;
+    assert_eq!(updates().check_state, None);
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 1);
+
+    codex.installed.held_latest.store(1, SeqCst);
+    refresh_releases(&engine, "refresh");
+    wait(|| (codex.installed.held_latest.load(SeqCst) == 0).then_some(())).await;
+    assert_eq!(
+        updates().check_state,
+        Some(ProviderUpdateCheckState::Checking)
+    );
+    refresh_releases(&engine, "duplicate-refresh");
+    let bulk_update = update(&engine, "update-all-during-refresh", None);
+    assert!(!bulk_update.accepted);
+    assert_eq!(
+        bulk_update.error.as_deref(),
+        Some("Wait for the provider update check to finish.")
+    );
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "disable-automatic-release-checks".into(),
+                enabled: false,
+            })
+            .accepted
+    );
+    assert!(updates().entries.is_empty());
+    codex.installed.latest_gate.notify_one();
+    wait(|| (updates().check_state == Some(ProviderUpdateCheckState::Current)).then_some(())).await;
+    assert_eq!(updates().entries, vec![offer.clone()]);
+    assert!(!updates().checks_enabled);
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), 1);
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 2);
+
+    codex.installed.offline.store(1, SeqCst);
+    refresh_releases(&engine, "refresh-while-automatic-checks-disabled");
+    wait(|| (updates().check_state == Some(ProviderUpdateCheckState::Unavailable)).then_some(()))
+        .await;
+    assert_eq!(updates().entries, vec![offer]);
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), 2);
+    tokio::time::advance(Duration::from_secs(60 * 2)).await;
+    sleep(Duration::from_millis(1)).await;
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 3);
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(check(&engine, "codex").availability.is_some());
+
+    let check_states: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event.update {
+            EngineUpdate::ProviderUpdatesChanged { updates } => updates.check_state,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        check_states,
+        [
+            ProviderUpdateCheckState::Checking,
+            ProviderUpdateCheckState::Checking,
+            ProviderUpdateCheckState::Current,
+            ProviderUpdateCheckState::Checking,
+            ProviderUpdateCheckState::Unavailable,
+        ]
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_manual_offer_stays_with_its_executable_after_turning_off_automatic_checks() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", true);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    refresh_releases(&engine, "check-current-path");
+    wait(|| {
+        (engine.subscribe().snapshot.provider_updates.check_state
+            == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "disable-after-refresh".into(),
+                enabled: false,
+            })
+            .accepted
+    );
+    assert!(entry(&engine, "codex").unwrap().manual_command.is_some());
+
+    codex.installed.moved.store(true, SeqCst);
+    recheck(&engine, "verify-replacement", "codex");
+    wait(|| {
+        check(&engine, "codex")
+            .availability
+            .filter(|available| available.executable == "elsewhere/Codex")
+    })
+    .await;
+    assert!(entry(&engine, "codex").is_none());
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn provider_checks_reconcile_manual_offers_with_automatic_release_checks_disabled() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "disable-automatic-release-checks".into(),
+                enabled: false,
+            })
+            .accepted
+    );
+    refresh_releases(&engine, "show-available-release");
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+
+    codex.installed.version.store(2, SeqCst);
+    recheck(&engine, "verify-external-upgrade", "codex");
+    wait(|| {
+        check(&engine, "codex")
+            .availability
+            .filter(|available| available.version == "1.0.2")
+    })
+    .await;
+    assert!(entry(&engine, "codex").is_none());
+
+    codex.installed.version.store(1, SeqCst);
+    recheck(&engine, "verify-earlier-version", "codex");
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    codex.installed.failing_checks.store(1, SeqCst);
+    recheck(&engine, "cannot-verify-installation", "codex");
+    wait(|| check(&engine, "codex").error).await;
+    assert!(entry(&engine, "codex").is_none());
+    refresh_releases(&engine, "refresh-without-known-installation");
+    let updates = engine.subscribe().snapshot.provider_updates;
+    assert_eq!(
+        updates.check_state,
+        Some(ProviderUpdateCheckState::Unavailable)
+    );
+    assert!(updates.entries.is_empty());
+    assert_eq!(codex.installed.discoveries.load(SeqCst), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_removed_profile_cannot_publish_its_in_flight_release_refresh() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let default = Peer::new("Codex", false);
+    default.installed.version.store(2, SeqCst);
+    let named = Peer::new("Codex", false);
+    let registry = ProviderRegistry::new("codex", Arc::new(default))
+        .unwrap()
+        .with_named_provider_factory({
+            let named = named.clone();
+            move |_| Arc::new(named.clone())
+        });
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    wait(|| check(&engine, "codex").availability).await;
+    let added = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-profile".into(),
+        config: ProviderProfileConfig {
+            driver: ProviderDriver::Codex,
+            display_name: "Named".into(),
+            config_home: home.path().to_string_lossy().into_owned(),
+            executable_path: None,
+        },
+    });
+    assert!(added.accepted);
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    state(
+        &engine,
+        &profile.provider_instance,
+        ProviderUpdateState::Available,
+    )
+    .await;
+    named.installed.held_latest.store(1, SeqCst);
+    refresh_releases(&engine, "refresh-named-install");
+    wait(|| (named.installed.held_latest.load(SeqCst) == 0).then_some(())).await;
+
+    let removed = engine.dispatch(Command::RemoveProviderProfile {
+        command_id: "remove-during-refresh".into(),
+        profile_id: profile.id,
+        expected_revision: profile.revision,
+    });
+    assert!(removed.accepted);
+    named.installed.latest_gate.notify_one();
+    let updates = || engine.subscribe().snapshot.provider_updates;
+    wait(|| (updates().check_state == Some(ProviderUpdateCheckState::Unavailable)).then_some(()))
+        .await;
+    assert!(updates().entries.is_empty());
+    assert_eq!(named.installed.fresh_probes.load(SeqCst), 0);
+    refresh_releases(&engine, "refresh-remaining-install");
+    wait(|| (updates().check_state == Some(ProviderUpdateCheckState::Current)).then_some(())).await;
+    assert!(updates().entries.is_empty());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn quit_cancels_a_manual_release_refresh_before_its_probe_starts() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    codex.installed.held_latest.store(1, SeqCst);
+    refresh_releases(&engine, "refresh-before-quit");
+    wait(|| (codex.installed.held_latest.load(SeqCst) == 0).then_some(())).await;
+
+    timeout(Duration::from_secs(2), engine.shutdown())
+        .await
+        .expect("Quit cancels a release probe before launch");
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), 0);
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(owned_runtimes(&store).is_empty());
+    let refused = engine.dispatch(Command::RefreshProviderUpdates {
+        command_id: "refresh-after-quit".into(),
+    });
+    assert!(!refused.accepted);
 }
 
 #[tokio::test]

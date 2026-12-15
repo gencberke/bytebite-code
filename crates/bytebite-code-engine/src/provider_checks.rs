@@ -468,6 +468,7 @@ impl Engine {
         if state.defer_provider_inspection(instance) {
             return None;
         }
+        self.invalidate_release_refresh(state);
         state.cancel_provider_check(instance);
         state.provider_check_attempted.insert(instance.to_owned());
         let generation = state
@@ -629,14 +630,7 @@ impl Engine {
                         .signed_out_versions
                         .insert(job_instance.clone(), version.clone());
                 }
-                if let Some(version) = result
-                    .as_ref()
-                    .ok()
-                    .map(|value| &value.version)
-                    .or(signed_out_version.as_ref())
-                {
-                    engine.reconcile_update_notice(&mut state, &job_instance, version);
-                }
+                engine.reconcile_checked_installation(&mut state, &job_instance);
                 engine.probe_installation(&mut state, &job_instance);
                 if result.is_ok() {
                     engine.read_usage_limits(&mut state, &job_instance, true);
@@ -692,6 +686,7 @@ impl Engine {
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
+        self.reconcile_checked_installation(state, instance);
         self.recheck_command_catalogs(state, instance);
         // The draft of the check's generation, or one that switched to this
         // instance while the check ran and waits on it.

@@ -2301,18 +2301,28 @@ impl Engine {
                 Command::CancelProviderSignIn {
                     provider_instance, ..
                 } => self.cancel_sign_in(&mut state, &mut receipt, &provider_instance),
+                Command::RefreshProviderUpdates { .. } => {
+                    receipt.accepted = true;
+                    effect = Some(Effect::RefreshProviderUpdates);
+                }
                 Command::UpdateProviders {
                     provider_instance, ..
                 } => {
-                    let targets = self.select_updates(&state, provider_instance.as_deref());
-                    if targets.is_empty() && state.update_covers(provider_instance.as_deref()) {
-                        // The running update installs for every instance of the kind.
-                        receipt.accepted = true;
-                    } else if targets.is_empty() {
-                        receipt.error = Some("No eligible provider update is available.".into());
+                    if provider_instance.is_none() && state.refreshing_provider_updates() {
+                        receipt.error =
+                            Some("Wait for the provider update check to finish.".into());
                     } else {
-                        receipt.accepted = true;
-                        effect = Some(Effect::UpdateProviders { targets });
+                        let targets = self.select_updates(&state, provider_instance.as_deref());
+                        if targets.is_empty() && state.update_covers(provider_instance.as_deref()) {
+                            // The running update installs for every instance of the kind.
+                            receipt.accepted = true;
+                        } else if targets.is_empty() {
+                            receipt.error =
+                                Some("No eligible provider update is available.".into());
+                        } else {
+                            receipt.accepted = true;
+                            effect = Some(Effect::UpdateProviders { targets });
+                        }
                     }
                 }
                 Command::DismissProviderUpdate {
@@ -3686,6 +3696,7 @@ impl Engine {
     }
     fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {
         match effect {
+            Effect::RefreshProviderUpdates => self.refresh_provider_updates(state),
             Effect::UpdateProviders { targets } => self.launch_provider_updates(state, targets),
             Effect::DismissProviderUpdate { provider_instance } => {
                 self.dismiss_provider_update(state, &provider_instance)
@@ -4033,6 +4044,7 @@ impl Drop for AbortOnDrop {
     }
 }
 enum Effect {
+    RefreshProviderUpdates,
     UpdateProviders {
         targets: Vec<provider_maintenance::UpdateTarget>,
     },

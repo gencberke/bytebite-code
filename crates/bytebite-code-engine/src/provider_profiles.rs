@@ -312,6 +312,7 @@ impl Engine {
         current: Option<String>,
         launch_changed: bool,
     ) {
+        self.invalidate_release_refresh(state);
         if let Some(previous) = &previous {
             if launch_changed {
                 self.stale_attachments(state, true, |instance, _| instance == previous);
