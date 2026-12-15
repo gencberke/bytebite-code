@@ -475,12 +475,17 @@ shared code is unverified there, and the branch must pass
 | W1 | Private files | No change: app data lies under the user's profile. |
 | W2 | Owned provider processes (seam 1) | Done in `sphyrna-runtime/src/windows.rs` with 19 tests of real processes; reviewed independently and the findings fixed. Probe P1 with Claude Code: `claude.exe --version` and `--help` ran as job children with no breakaway; the only other member was the hidden console host. |
 | W2 | Provider executable search (seam 4) | Written: `.exe` before a `.cmd` shim, an npm shim resolved to its real executable, no `\\?\` prefix in the result. Found the real Claude Code on the Windows machine. |
-| W2 | Connection owner (seam 3) | Done: the TCP table names the process that opened a connection, and the root's descendants are walked by parent and creation time, with the bounds macOS uses. With it the engine's tests of the agent endpoint's gate, Session tools and delegated tasks run on Windows (350 engine unit tests, 204 before). Not reviewed independently. |
-| W2 | Process usage (seam 2) | Done for provider processes: CPU time and private committed memory of each owned job's members, and battery or mains. The app is read as its own process only; its WebView2 processes are not counted. Not reviewed independently. |
-| W2 | Install detection, one constructor for helper processes, sign-in without a POSIX shell (seams 5, 6) | Not started. |
+| W2 | Connection owner (seam 3) | Done: the TCP table names the process that opened a connection, and the root's descendants are walked by parent and creation time, with the bounds macOS uses. With it the engine's tests of the agent endpoint's gate, Session tools and delegated tasks run on Windows (350 engine unit tests, 204 before). Reviewed independently and the findings fixed; one limit stays open below. |
+| W2 | Process usage (seam 2) | Done for provider processes: CPU time and private committed memory of each owned job's members, and battery or mains. The app is read as its own process only; its WebView2 processes are not counted. Memory is the commit charge, which can read above what Task Manager shows by default. Reviewed independently and the findings fixed. |
+| W2 | Sign-in without a POSIX shell | Written: on Windows the sign-in command's two output streams share one pipe, so no shell joins them. Four tests with real processes (both streams in order, the failure line, cancel and the limit ending the whole job). No real sign-in ran. |
+| W2 | Install and update detection (seam 5) | Written for npm: the global layout is recognized by the provider's own shim beside `node_modules`, and npm is started as `node.exe` on its entry script, never through its `.cmd` shim. On the Windows machine the installed Claude Code resolved as npm's with its installed and latest versions; no update was run. pnpm, bun and volta installs get a truthful manual command; the providers' native Windows installers and yarn are not recognized, which shows no update notice. |
+| W3 | The Claude adapter against the scripted provider | Done: a test stages a scripted provider through one description, a shell script on Unix and the peer itself with a sidecar on Windows, and the adapter's suites run on Windows: 106 tests of Turns, approvals, questions, steering, limit recovery, the agent endpoint and inherited environment pass. Five tests stay Unix-only because their script does what no Windows provider does (a re-pointed symlink, job control, a trapped SIGTERM). No product defect appeared. The generated Unix scripts were compared with the old texts and run under Git's `sh`; not run on macOS. |
+| W3 | A real Turn with Claude Code | Not run: the installed Claude Code is not signed in on the Windows machine. The existing live test (`live_claude_calls_capabilities_as_its_own_session_without_a_request`, Haiku 5.5 at medium, no window) compiles on Windows and is the first run to make once it is. |
+| W3 | Codex, OpenCode and Antigravity against their scripted providers | Not started; their suites still stage shell scripts. Codex's scripted provider does not apply a sidecar yet. |
+| W2 | One constructor for helper processes (seam 6) | Not started. On Windows only providers start helper processes today and their start hides the console; Git, editors and link opening arrive with W4 and W5. |
 
 What a Windows run leaves out is listed by reason in
-`scripts/platform-seam-list.mjs`: 57 Rust files hold tests for one platform
+`scripts/platform-seam-list.mjs`: 54 Rust files hold tests for one platform
 family, most of them because they start a provider (W2, W3) or need pinned
 workspace access (W4).
 
@@ -502,6 +507,18 @@ Open questions from the review of the owned process tree:
 - Any process of the same user, the provider included, can open the named
   job and change its limits. The job is not a boundary against the
   provider, as the coalition is not on macOS.
+- The agent endpoint's check of which process holds a connection is weaker
+  on Windows than on macOS, by the review's reading of Win32 and not by a
+  run: a process of the same user that can open the provider's process can
+  start a connector with the provider as its recorded parent, or duplicate
+  the provider's open socket, and then pass the check with a stolen token.
+  The check still keeps out other users and sandboxed or low-integrity
+  processes. Hardening the provider process's access list is possible and
+  needs its own compatibility check. The owner decides whether this limit
+  is acceptable for a personal app.
+- An update replaces the provider's executable, which Windows keeps locked
+  while any process from that install runs. Whether the update gate ends
+  every runtime of that install first was not checked.
 
 Windows differences found by the tests and not fixed:
 
@@ -529,12 +546,13 @@ Limits found while building:
 
 ## Next step
 
-The session paused here at the owner's word, with the tree clean. In order:
-an independent review of the connection owner and process usage on Windows;
-what W2 still owes (sign-in without `/bin/sh`, install and update
-detection, one constructor for helper processes with no console window);
-then W3, a first Turn with Claude Code, which also answers probe P2 and the
-question of a browser the provider opens itself. Codex is not installed on
+In order: a real Turn with Claude Code through the existing live test,
+which needs the owner to sign the installed Claude Code in and also answers
+probe P2; the question of a browser the provider opens itself, which needs
+a look at what each CLI offers for not opening one; the other adapters'
+suites on Windows through the staged scripted provider (Codex first); the
+one Unix-only Claude test whose meaning carries over, a provider that keeps
+working after its input closes, to prove the exit grace on Windows. Codex is not installed on
 the Windows machine, so its half of P1 to P3 waits for an install.
 `pnpm dev`, a look at the window and every native case wait until the
 machine is free, because they open windows.
@@ -583,6 +601,23 @@ the branch on the Mac.
   variables compared with case; the launch-gate test could pass without
   proving anything; a wait blocked an async worker (no test); the job's id
   was not unique. The fixes are not reviewed.
+  A third review, on 2026-12-15 by another strict-review subagent of the
+  same session, read the Windows connection owner and process usage
+  (commit `b2244ea4`) and the engine's connection holder for tests; it ran
+  nothing. It found no way in the source for a process outside the root's
+  tree to be accepted, the readings attributed to the right job, and the
+  job registry free of lock and lifetime faults. Fixed afterwards: equal
+  creation times are accepted at both comparisons (measured: creation
+  times and connection timestamps are precise 100 ns values on the Windows
+  machine, so the case is theoretical); the table read is bounded by its
+  own buffer; rows without an owner or not established are passed over;
+  the bounds tests of the shared walk run on every platform; the decision
+  is tested with made-up rows and times; a dual-stack client is tested
+  (Windows lists it as an IPv4 connection); the CPU reading has a lower
+  bound; a member that ends during a pass counts as unread, as on macOS;
+  the holder's accept in the engine's tests is bounded. Not fixed: the
+  same-user limit named under the open questions above, and a test of it.
+  The fixes are not reviewed.
 - **Open findings:** none filed, because Linear was unreachable. Recorded
   here instead: (1) a release build has no console, and no code passes
   `CREATE_NO_WINDOW` yet, so each Git or provider start would flash a console
