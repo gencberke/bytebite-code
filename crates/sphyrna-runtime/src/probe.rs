@@ -78,7 +78,16 @@ pub async fn probe_bounded<T>(
         policy,
     )
     .await
-    .map_err(|error| describe(ProbeFailure::Start(error)))?;
+    .map_err(|error| {
+        // Where the platform starts the provider directly, a provider that is
+        // not there fails the start itself; it is still the provider that is
+        // missing, not the check that could not run.
+        describe(if executable.is_file() {
+            ProbeFailure::Start(error)
+        } else {
+            ProbeFailure::Launch(error)
+        })
+    })?;
     drop(input);
     let result = timeout(PROBE_TIMEOUT, async {
         let mut bytes = Vec::new();

@@ -1339,10 +1339,6 @@ async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[cfg_attr(
-    windows,
-    ignore = "product defect on Windows: the engine's canonical workspace is the verbatim \\\\?\\C:\\ spelling, which Codex is given as its cwd and history shows in change paths"
-)]
 async fn codex_history_keeps_titled_work_and_only_readable_reasoning() {
     use sphyrna_contracts::{HistoryItemCollection, HistoryWindow, ItemKind, ToolActionKind};
     let directory = TempDir::new().unwrap();

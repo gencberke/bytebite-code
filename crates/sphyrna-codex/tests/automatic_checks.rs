@@ -456,10 +456,6 @@ async fn oversized_version_output_is_rejected_and_cleaned_up() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[cfg_attr(
-    windows,
-    ignore = "product defect on Windows: a missing executable fails CreateProcess, which Codex reports as a start failure (\"Could not start owned Codex version check\") instead of \"Codex is not available\""
-)]
 async fn missing_version_executable_is_explained_and_cleaned_up() {
     let root = TempDir::new().unwrap();
     let engine = Engine::open(
