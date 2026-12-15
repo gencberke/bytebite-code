@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { chmod, copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -35,7 +36,9 @@ async function prepare(app, { initial = 'fail', claudeManual = true } = {}) {
   )
   for (const [cask, versions] of Object.entries(packages)) {
     const codexCask = cask === 'codex'
-    const binary = codexCask ? app.scriptedExecutable : join(dirname(app.binary), 'sphyrna-scripted-claude')
+    const binary = codexCask
+      ? app.scriptedExecutable
+      : join(dirname(app.binary), executableName('sphyrna-scripted-claude'))
     for (const version of codexCask ? [versions.installed, versions.latest] : [versions.installed]) {
       const dir = join(prefix, 'Caskroom', cask, version)
       const release = codexCask ? `codex-cli ${version}` : `${version} (Claude Code)`

@@ -12,7 +12,10 @@ const NATIVE_EXECUTABLE_NAMES = [
   'sphyrna-scripted-codex',
   'sphyrna-scripted-claude',
   'sphyrna-scripted-antigravity',
-  'sphyrna-scripted-opencode'
+  'sphyrna-scripted-opencode',
+  // Windows starts only native executables, so the Claude wire recorder is
+  // one there; macOS runs the Python script with the same behavior.
+  ...(process.platform === 'win32' ? ['sphyrna-wire-recorder'] : [])
 ].map(executableName)
 export const nativeExecutables = (profile, targetDirectory = 'target') =>
   NATIVE_EXECUTABLE_NAMES.map((name) => resolve(targetDirectory, profile, name))
@@ -41,7 +44,7 @@ export async function stageAcceptanceRelease(directory) {
 
   const records = identity.stage?.binaries
   if (!Array.isArray(records) || records.length !== NATIVE_EXECUTABLE_NAMES.length)
-    throw new Error(`The identity record of ${root} must list the seven acceptance executables`)
+    throw new Error(`The identity record of ${root} must list every acceptance executable`)
   const hashes = new Map()
   for (const record of records) {
     const name = typeof record?.staged === 'string' ? basename(record.staged) : ''

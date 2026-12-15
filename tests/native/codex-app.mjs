@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, writeFile, access } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -161,7 +162,7 @@ export function alive(pid) {
 export class CodexApp {
   constructor(service, binary, root, id, scenario, live = false) {
     Object.assign(this, { service, binary, id, scenario, live })
-    this.scriptedExecutable = join(dirname(binary), 'sphyrna-scripted-codex')
+    this.scriptedExecutable = join(dirname(binary), executableName('sphyrna-scripted-codex'))
     this.output = join(root, id)
     this.control = join(this.output, 'peer')
     this.trace = join(this.output, 'trace')
@@ -215,7 +216,7 @@ export class CodexApp {
     this.browser.options.connectionRetryCount = 0
     this.browser.options.connectionRetryTimeout = 5000
     this.result.origin = await this.browser.getUrl()
-    assert.match(this.result.origin, /^tauri:\/\/localhost/)
+    assert.match(this.result.origin, /^tauri:\/\/localhost|^https?:\/\/tauri\.localhost/)
     this.result.capabilities = this.browser.capabilities
     await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     // Restore a visible run after relaunch, while respecting a deliberately hidden host.

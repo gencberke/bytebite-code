@@ -93,7 +93,8 @@ const expectedExecutables = [
   'sphyrna-scripted-codex',
   'sphyrna-scripted-claude',
   'sphyrna-scripted-antigravity',
-  'sphyrna-scripted-opencode'
+  'sphyrna-scripted-opencode',
+  ...(process.platform === 'win32' ? ['sphyrna-wire-recorder'] : [])
 ].map(executableName)
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
@@ -125,7 +126,7 @@ function retainedStage(t) {
   return { root, bin, identityPath, identity, record, stage }
 }
 
-test('acceptance copies all six recorded executables out of the explicitly selected stage', async (t) => {
+test('acceptance copies every recorded executable out of the explicitly selected stage', async (t) => {
   const fixture = retainedStage(t)
   const stage = await fixture.stage()
   assert.notEqual(stage.root, fixture.root)
@@ -160,7 +161,7 @@ test('acceptance refuses a changed executable or an incomplete name set', async 
   const records = fixture.identity.stage.binaries
   const last = records.pop()
   fixture.record()
-  await assert.rejects(fixture.stage(), /must list the seven acceptance executables/)
+  await assert.rejects(fixture.stage(), /must list every acceptance executable/)
   records.push({ ...last, staged: records[0].staged })
   fixture.record()
   await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop(\.exe)?'/)

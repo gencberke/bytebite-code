@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { addProfile, closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
@@ -13,7 +14,7 @@ export async function prepareProviderChecks(app) {
   await mkdir(join(app.output, 'claude-peer'), { recursive: true })
   await mkdir(claudeHome(app), { recursive: true })
   const home = await realpath(claudeHome(app))
-  const target = join(dirname(app.binary), 'sphyrna-scripted-claude')
+  const target = join(dirname(app.binary), executableName('sphyrna-scripted-claude'))
   const executable = join(app.output, 'claude-check-fixture')
   // The named profile alone observes the controlled signed-out auth result.
   await writeFile(
