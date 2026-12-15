@@ -4,7 +4,8 @@ Status: active. The owner started the phase on 2026-12-14
 ([D-83](../decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase))
 as unattended work on a Windows 11 machine, with leave to install the compiler
 and what the build needs. Work is on the branch `windows-phase-w0`, cut from
-`main` `4d74d7f9` and not pushed; [progress](#progress) says what it holds.
+`main` `4d74d7f9` and pushed to the remote on the owner's word on 2026-12-15;
+[progress](#progress) says what it holds.
 Written 2026-12-13 from `main` `9d7bbbbb`. Everything under "proposed" is
 still a recommendation: starting the work accepted none of the
 [owner decisions](#owner-decisions) but the first. Linear was unreachable
@@ -535,8 +536,8 @@ On acceptance of the rules, and again at closeout:
 
 ## Progress
 
-State of the branch `windows-phase-w0` on 2026-12-14: W0, W1 and the first
-two seams of W2 are committed (from `ff0c4064`, not pushed); the worktree is
+State of the branch `windows-phase-w0` on 2026-12-15: W0 to W3 and three of
+the five parts of W4 are committed and pushed; the worktree is
 `../sphyrna-w0` on the Windows machine. Nothing here was run on macOS: every change to
 shared code is unverified there, and the branch must pass
 `pnpm check --quick --all` on the Mac before it merges.
@@ -716,8 +717,8 @@ The owner:
   2 and 5 add more shared-code change: nothing has been compiled there. The
   edits that change behavior on macOS, beyond moved code, are named in the
   commit messages of `4c79c22b`, `a12bf598` and the Turn Changes commit.
-- Decisions 2 and 8 to 11 below (9 decides whether this branch may be
-  pushed; 11 covers what was added: `windows-sys` in the engine, runtime,
+- Decisions 2 and 8 to 11 below (9: this branch was pushed once on the owner's word,
+  which is not yet a standing answer; 11 covers what was added: `windows-sys` in the engine, runtime,
   checkpoint and desktop host, `tauri-plugin-single-instance`, and the new
   workspace crate `sphyrna-owned-process`).
 - Product choices found on the way: whether a provider update waits for that

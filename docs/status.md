@@ -48,8 +48,8 @@ for the next batch.
 - [Delivery recovery](plans/delivery-recovery.md) covers interrupted results,
   replay and confirmation.
 - Handoff note, 2026-12-15, from a session on a Windows machine: the
-  [Windows phase](plans/windows-phase.md) is active (D-83) on the unpushed
-  branch `windows-phase-w0`, in the worktree `../sphyrna-w0` of that
+  [Windows phase](plans/windows-phase.md) is active (D-83) on the
+  branch `windows-phase-w0`, pushed on 2026-12-15, in the worktree `../sphyrna-w0` of that
   machine. Its [progress](plans/windows-phase.md#progress) table is the
   state and its [next step](plans/windows-phase.md#next-step) the order of
   what remains; nothing on the branch has run on macOS, and it must pass
