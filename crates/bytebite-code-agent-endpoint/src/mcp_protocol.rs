@@ -207,7 +207,7 @@ fn tools() -> Value {
         },
         {
             "name": "wait",
-            "description": "Wait for another Session's Turn to settle. On timed_out the work goes on; call again.",
+            "description": "Wait for another Session's Turn to settle. A timeout leaves the Turn running.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -221,7 +221,7 @@ fn tools() -> Value {
         },
         {
             "name": "stop_session",
-            "description": "Stop another Session's active Turn, as the user's Stop does. For a task you delegated, use task_cancel.",
+            "description": "Stop another Session's active Turn, as the user's Stop does. task_cancel cancels a delegated task by ID.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "session_id": session, "turn_id": turn },
@@ -249,7 +249,7 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Message a Session. Auto steers, starts a Turn or queues the message. For related work, reuse your child's session_id to keep context. Starting a Turn after its task ends returns a new task_id. A delegated child can address its parent as 'parent'.",
+            "description": "Message an existing Session. Auto steers, starts a Turn or queues the message. Starting a Turn on your child after its task ends preserves context and returns a new task_id. A child can address its parent as 'parent'.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -264,7 +264,7 @@ fn tools() -> Value {
         },
         {
             "name": "delegate",
-            "description": "Start a new child Session with only your brief. Prefer send_message for related follow-ups to keep context. wait: true waits for a result, Request or timeout. For parallel tasks omit wait and use task_wait when needed. Follow next to confirm received results.",
+            "description": "Start a new child Session with the brief and optional role, without the parent's history. Returns task_id and session_id. By default the call returns immediately. wait: true waits for a result, Request or timeout. The next field describes any required result confirmation.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -322,7 +322,7 @@ fn tools() -> Value {
         },
         {
             "name": "task_wait",
-            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all) or a child asks. Use task_answer for Requests. On timeout wait again if needed. When next asks you to confirm results from task_wait or delegate, call task_wait with acknowledge alone listing received task IDs from this Turn. Otherwise they replay.",
+            "description": "Wait for tasks (default: running or unread) until one ends (all: true waits for all), a child asks or the call times out. task_answer handles Requests. When next indicates confirmation is due, a task_wait call with only acknowledge confirms the listed task IDs received from task_wait or delegate this Turn. Unconfirmed results replay.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

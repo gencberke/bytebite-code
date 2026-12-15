@@ -1091,8 +1091,8 @@ fn a_pushed_approval_says_how_to_answer_or_that_only_the_user_can() {
 }
 
 /// Each agent is told where it runs, in the endpoint's `initialize` answer
-/// and with its launch. The user's Session works directly by default and
-/// a delegated child reports its result to the parent.
+/// and with its launch. The user's Session can discover app capabilities
+/// and a child Session can address its parent.
 #[tokio::test]
 async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
     let (fixture, _store) = checked_fixture().await;
@@ -1120,8 +1120,8 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
             .unwrap();
         told.push(fixture.engine.agent_introduction(&accepted).await.unwrap());
     }
-    assert!(told[0].contains("Work directly by default") && told[0].contains("do not poll"));
-    assert!(told[1].contains("another agent delegated") && told[1].contains("your report"));
+    assert!(told[0].contains("`capabilities`") && told[0].contains("[ByteBite Code]"));
+    assert!(told[1].contains("`send_message`") && told[1].contains("session_id \"parent\""));
     let launched: Vec<String> = fixture
         .script
         .grants

@@ -271,9 +271,9 @@ the task, so nothing is pushed before it; the caller's Stop, its Turn
 ending or a dropped connection ends it with nothing acknowledged, as
 `task_wait`. `wait` is no part of the request's identity: a replay with it
 starts no second child and waits on the task that exists. A provider that
-runs its tool calls one at a time would run several waiting `delegate`
-calls in turn, so the tool's text sends an agent with several tasks to
-`delegate` without `wait` and one `task_wait`.
+runs tool calls serially also runs waiting `delegate` calls serially.
+Without `wait`, several tasks can run concurrently and a single `task_wait`
+can watch them.
 
 Rules:
 
@@ -410,7 +410,7 @@ Rules:
   earlier task's result does not change (T3 `t3_thread_send`: "A send to a
   finished child thread starts a fresh task"). The child keeps its
   conversation, so the message is the whole brief and nothing is briefed
-  again; both tool descriptions say so. While the task runs, such a
+  again. While the task runs, such a
   message is ordinary input and the task stays the same: steered, it is read
   in the task's Turn; queued, it runs as the child's next Turn and the task
   ends with the reply to it. A message from anyone
@@ -1742,22 +1742,17 @@ switch and ignore the mark, as Antigravity does.
 ### What an agent is told about where it runs
 
 The [role introduction](../../crates/bytebite-code-engine/src/agent_introduction.rs)
-is short because it shares the model's context with the conversation.
-The [tool descriptions](../../crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs)
-carry the details of individual calls.
+and [tool descriptions](../../crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs)
+describe app capabilities and protocol requirements. They leave work style
+and report format to user and project instructions. They express no
+preference about starting or reusing native or delegated agents.
 
-- **A Session the user directs** works directly by default. It assesses the
-  task before starting a native or delegated subagent. Delegation needs an
-  explicit request, a required independent review or a clear benefit from
-  independent parallel work. Size alone is insufficient. Prefer the same
-  agent for related follow-ups.
-- For ByteBite tasks, `delegate` starts a child and `send_message` reuses
-  its Session. Unread results arrive automatically. Wait with `task_wait`
-  when blocked and follow `next` to confirm results returned by a wait.
-  The introduction identifies messages prefixed `[ByteBite Code]` as app messages.
-- **A delegated child** reports its result, checks and gaps to its parent
-  in its final message. It asks when blocked on a decision and can send
-  requested progress to `session_id: "parent"` with `send_message`.
+- **A Session the user directs** learns about Session management, messaging,
+  delegated tasks and `capabilities`. Unread task results arrive as messages.
+  The prefix `[ByteBite Code]` identifies app messages.
+- **A delegated child** learns that its final reply is the task result and
+  that `send_message` with `session_id: "parent"` sends a separate message
+  to the parent agent.
 
 The introduction travels as the `instructions` of the endpoint's `initialize` answer,
 which Claude Code, Codex and OpenCode put before the model (observed
