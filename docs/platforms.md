@@ -12,8 +12,10 @@ built or checked.
 ## Capability by platform
 
 Windows cells describe a development build (`pnpm dev`) of the
-`windows-phase-w0` branch on Windows 11 x64, 2026-12-14. Nothing here is from
-an installed Windows build, because none exists.
+`windows-phase-w0` branch on Windows 11 x64, 2026-12-15, and where a cell
+says "built app", the acceptance build of that branch driven by the native
+runner with scripted providers. Nothing here is from an installed Windows
+build, because none exists, and no real provider has run a Turn on Windows.
 
 | Capability | macOS | Windows | Windows slice |
 | --- | --- | --- | --- |
@@ -24,11 +26,12 @@ an installed Windows build, because none exists.
 | Local error log | Works | Works: errors are written and read back across a restart. | W1 |
 | Finding an installed provider | Works | Limited: PATH, then the profile's install folders and the npm folder; `<name>.exe` before a `<name>.cmd` shim, and an npm shim is resolved to the real executable it runs. A CLI that npm installs as a script run through `node` is reported as not startable yet. Checked on one machine with Claude Code 2.1.346 from npm; install and update detection still knows only POSIX paths. | W2 |
 | Provider update notice and update | Works | Limited: an npm install is recognized, its installed and latest versions are read, and the update is started as `node.exe` on npm's own script. Seen for the installed Claude Code on one machine; no update was run. Other package managers get a manual command; a native installer's install shows no notice. | W2 |
-| Starting a provider (a Session's Turns, provider checks, sign-in, installers) | Works | Limited: owned provider processes exist and their tests pass on Windows (the start waits for its record, descendants are owned, nothing survives a crash of the owner, leftovers are ended at the next start), and `claude.exe --version` ran through them. The Claude adapter's tests run Turns, approvals, questions, steering and the agent endpoint against a scripted provider on Windows. No Turn with a real provider and no real sign-in has run; the other adapters are untested there. | W2, W3 |
+| Starting a provider (a Session's Turns, provider checks, sign-in, installers) | Works | Limited: owned provider processes exist and their tests pass on Windows (the start waits for its record, descendants are owned, nothing survives a crash of the owner, leftovers are ended at the next start), and `claude.exe --version` ran through them. The Claude adapter's tests run Turns, approvals, questions, steering and the agent endpoint against a scripted provider on Windows. No Turn with a real provider and no real sign-in has run; the other adapters are untested there. In the built app with scripted providers: Claude's 14 cases (Turns, approvals, questions, Skills, subagents, a background task's continuation, hosted tools) and Codex's setup, streaming, approval, file change, question, background task, failure and subagent cases pass. | W2, W3 |
 | Ending a provider | Asked through closed input, then a terminate signal, then ended | Limited: asked only through closed input and the bounded wait, then the whole job is ended. Windows has no request to end for a process without a window, and a runtime dropped uncleaned (a Quit cut short) is ended at once. | W2 |
 | A browser or editor a provider opens itself | Not owned: it outlives the provider | Unverified, expected wrong: Windows starts such a program from the provider's own process, so it would belong to the provider's job and end with it, a sign-in's browser included, unless an already running browser takes the request. | W3 |
 | Agent endpoint (Session tools, delegated tasks) | Works | Limited: the check of which process holds a connection works, and the engine's tests of Session tools and delegated tasks pass on Windows with it. No real provider has called the endpoint. A rejected request with a large body can reach the caller as a reset connection instead of the refusal. A process of the same user that can open the provider's process may be able to pass the connection check with a stolen token; macOS has no such path. | W2, W3 |
 | Usage of a running provider (CPU, memory) | Works | Limited: CPU time and private committed memory are read for each provider's processes; not seen in the window. The app's own row counts the app process only, without its WebView2 processes. No thermal state. | W2 |
+| Paths shown and stored | Works | Works in the built app for a provider's file change: no `\\?\` spelling is stored, shown or passed on, a path inside the workspace is matched without regard to letter case and shown with `/`, and a file at a Windows absolute path is named by its file name. Limited: a Markdown link or image whose target is `C:\...` is not recognized as a file, and a side panel tab at such a path is kept across restarts. | W3, W4 |
 | Turn Changes | Works | Unavailable: Turn checkpoints need pinned workspace access. Each Turn says "capture failed" rather than that the workspace is unsupported. | W4 |
 | Workspace Changes panel | Works | Unavailable: the read answers unavailable. | W4 |
 | Files browser | Works | Unavailable. | W4 |
@@ -52,7 +55,11 @@ pass:
   list, grouped by reason, in `scripts/platform-seam-list.mjs`.
 - `tests/app/claude-proxy.test.mjs`, whose recorder runs under the macOS
   system Python.
-- Every native case: the native runner drives macOS only.
+- Native cases are not part of the quick check. The native runner drives
+  the built app on Windows for the skeleton, scripted Claude and scripted
+  Codex suites; cases that hide, restore or quit the window, read process
+  facts with macOS tools or need a symlink do not run there yet. The
+  [plan](plans/windows-phase.md#progress) holds the per-suite state.
 
 ## Building on Windows
 
@@ -67,8 +74,7 @@ Prerequisites, once per machine:
 The checkout must have LF line endings, which `.gitattributes` sets for a new
 clone. A checkout made before that file existed keeps CRLF files until it is
 checked out again. The [development commands](README.md#development-commands)
-are the same on both platforms; `pnpm package` and the native runner are
-macOS only for now. `node scripts/build-windows-icon.mjs` regenerates
+are the same on both platforms; `pnpm package` is macOS only for now. `node scripts/build-windows-icon.mjs` regenerates
 `icons/icon.ico` from the tracked `icon.png` on any platform.
 
 `cargo check --target aarch64-apple-darwin -p <crate>` on a Windows machine
