@@ -10,7 +10,9 @@ use bytebite_code_provider::{
     Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
     TurnRequest,
     catalog_cancel::CatalogCancel,
-    execution::run_single_turn,
+    execution::{
+        RuntimeTurnInput, drive_runtime_turn, end_runtime, publish_terminal, run_single_turn,
+    },
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use serde_json::Value;
@@ -22,6 +24,8 @@ const SESSION: &str = "scripted-session-1";
 type Controls = mpsc::UnboundedSender<ProviderControl>;
 type Events = mpsc::UnboundedReceiver<ProviderEvent>;
 type Task = tokio::task::JoinHandle<Result<(), String>>;
+/// A Turn's result and whether it left its runtime reusable.
+type ReusableTask = tokio::task::JoinHandle<(Result<(), String>, bool)>;
 
 struct Fixture {
     root: PathBuf,
@@ -133,6 +137,61 @@ impl Fixture {
             )
             .await
             .1
+        });
+        (controls, events, task)
+    }
+
+    /// Run one Turn on a runtime that is closed afterwards, reporting whether
+    /// the Turn left it reusable for another prompt.
+    fn start_reusable(&self) -> (Controls, Events, ReusableTask) {
+        let (controls, control_receiver) = mpsc::unbounded_channel();
+        let (event_sender, events) = mpsc::unbounded_channel();
+        let model_selection = ModelSelection {
+            provider: "antigravity".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        };
+        let launch = RuntimeLaunch {
+            provider_instance: "antigravity".into(),
+            generation: RuntimeGeneration::next(),
+            model_selection: model_selection.clone(),
+            work_modes: None,
+            workspace: self.workspace(),
+            conversation_reference: None,
+            runtime_registry: None,
+            agent_endpoint: None,
+        };
+        let request = TurnRequest {
+            skills: Vec::new(),
+            model_selection,
+            work_modes: None,
+            attachments: vec![],
+            text: "Hello".into(),
+            compaction: false,
+        };
+        let provider = self.provider.clone();
+        let task = tokio::spawn(async move {
+            let mut runtime = provider.open_runtime(launch, &event_sender).await?;
+            let (result, reusable) = drive_runtime_turn(
+                runtime.as_mut(),
+                true,
+                RuntimeTurnInput::Prompt(request),
+                control_receiver,
+                std::future::pending(),
+                &event_sender,
+            )
+            .await;
+            end_runtime(runtime, std::future::ready(())).await.1?;
+            if let Some(end) = result? {
+                publish_terminal(end, &event_sender);
+            }
+            Ok::<_, String>(reusable)
+        });
+        let task = tokio::spawn(async move {
+            match task.await.unwrap() {
+                Ok(reusable) => (Ok(()), reusable),
+                Err(error) => (Err(error), false),
+            }
         });
         (controls, events, task)
     }
@@ -1488,4 +1547,120 @@ async fn a_plan_turn_never_offers_steering() {
             .iter()
             .any(|event| matches!(event, ProviderEvent::SteeringReady))
     );
+}
+
+/// Wait for a reusable-runtime Turn to end and return every remaining event.
+async fn finish_reusable(
+    mut events: Events,
+    task: ReusableTask,
+) -> (Vec<ProviderEvent>, Result<(), String>, bool) {
+    let mut all = vec![];
+    while let Some(event) = timeout(Duration::from_secs(15), events.recv())
+        .await
+        .expect("the Turn did not end")
+    {
+        all.push(event);
+    }
+    let (result, reusable) = task.await.unwrap();
+    (all, result, reusable)
+}
+
+fn notices(events: &[ProviderEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                item_kind: ItemKind::Notice,
+                text,
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The running prompt ends at the model's output limit just as input is pushed
+/// into it: nothing hands over, and the agent may run the pushed prompt as a
+/// Turn of its own. It is cancelled and drained before the runtime is kept,
+/// and the Turn keeps its own result.
+#[tokio::test]
+async fn a_prompt_pushed_as_the_turn_ends_is_cancelled_before_the_runtime_is_kept() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(fixture.root.join("end-before-handover"), "max_tokens").unwrap();
+    let (controls, mut events, task) = fixture.start_reusable();
+    push(&controls, &mut events, "The child reported.").await;
+    let (events, result, reusable) = finish_reusable(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(reusable, "the drained runtime has no work left");
+    assert!(
+        matches!(receipt(&events), SteerResult::Uncertain { .. }),
+        "{:?}",
+        receipt(&events)
+    );
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        notices(&events),
+        ["Antigravity stopped at the model's output limit."]
+    );
+    // The original prompt's usage; the pushed prompt's cancel adds none.
+    assert_eq!(final_usage(&events), (Some(500), Some(70)));
+    assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+    assert!(!fixture.violated());
+}
+
+/// An agent that never answers the pushed prompt cannot keep it running: the
+/// Stop limit closes the runtime, and the Turn still settles with its result.
+#[tokio::test]
+async fn an_unanswered_pushed_prompt_closes_the_runtime_at_the_stop_limit() {
+    let fixture = Fixture::new("pushed-prompt");
+    std::fs::write(
+        fixture.root.join("end-before-handover"),
+        "max_turn_requests",
+    )
+    .unwrap();
+    std::fs::write(fixture.root.join("ignore-cancel"), "").unwrap();
+    let (controls, mut events, task) = fixture.start_reusable();
+    push(&controls, &mut events, "The child reported.").await;
+    let started = std::time::Instant::now();
+    let (events, result, reusable) = finish_reusable(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(
+        !reusable,
+        "a runtime that may still run the input is closed"
+    );
+    assert!(started.elapsed() < Duration::from_secs(14));
+    assert!(matches!(receipt(&events), SteerResult::Uncertain { .. }));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        notices(&events),
+        ["Antigravity stopped at its limit of model requests for one Turn."]
+    );
+    assert_eq!(final_usage(&events), (Some(500), Some(70)));
+}
+
+/// Stop while input pushed into the Turn is unanswered. Whichever prompt
+/// answers `cancelled` first, the Turn ends stopped only once both have, and
+/// the input's fate is unknown.
+#[tokio::test]
+async fn stop_with_a_push_in_flight_waits_for_both_prompts_in_either_order() {
+    for first in ["original", "pushed"] {
+        let fixture = Fixture::new("pushed-prompt");
+        std::fs::write(fixture.root.join("stop-with-push-in-flight"), first).unwrap();
+        let (controls, mut events, task) = fixture.start_reusable();
+        push(&controls, &mut events, "The child reported.").await;
+        controls.send(ProviderControl::Interrupt).unwrap();
+        let (events, result, reusable) = finish_reusable(events, task).await;
+        assert_eq!(result, Ok(()), "{first} first");
+        assert!(reusable, "{first} first: both prompts answered");
+        assert!(
+            matches!(receipt(&events), SteerResult::Uncertain { .. }),
+            "{first} first: {:?}",
+            receipt(&events)
+        );
+        assert!(
+            matches!(outcome(&events), Some(Outcome::Interrupted)),
+            "{first} first"
+        );
+        assert!(!fixture.violated());
+    }
 }

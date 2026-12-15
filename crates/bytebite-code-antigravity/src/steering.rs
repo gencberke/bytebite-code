@@ -55,6 +55,18 @@ impl PushedPrompt {
         self.report(events, SteerResult::Applied);
     }
 
+    /// The Turn ended without this prompt taking it over, while the agent may
+    /// already have begun it: whatever it answers, or if it never answers,
+    /// whether the input was read is unknown.
+    pub fn abandon(mut self, events: &mpsc::UnboundedSender<ProviderEvent>) {
+        self.report(
+            events,
+            SteerResult::Uncertain {
+                reason: "Antigravity ended the Turn before it took the input".into(),
+            },
+        );
+    }
+
     pub fn unconfirmed(
         mut self,
         result: &Result<Value, RpcError>,

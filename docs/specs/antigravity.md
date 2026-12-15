@@ -191,6 +191,13 @@ The app's own input was observed live with agy 1.5.25
   was.
 - **Unconfirmed.** No definitive receipt arrives within 5 seconds. The prompt stays
   tracked, so a later hand-over still moves the Turn to it.
+- **Not taken.** The Turn's own prompt ends any other way while the input is
+  unanswered (another stop reason, an error, or `cancelled` after Stop), so
+  agy may run the input as work of its own. The Turn keeps its own outcome
+  and usage (Interrupted after Stop), sends `session/cancel` and waits for the
+  input's prompt to answer within the Stop limit. The input is Uncertain.
+  Without an answer in time the runtime is closed; a runtime is never kept
+  while such a prompt is unsettled.
 - **The end.** The Turn ends with the response to the last prompt it was
   handed to, by every rule of the table above. Stop sends `session/cancel`
   as before, and that prompt answers `cancelled`.

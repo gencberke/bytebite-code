@@ -113,6 +113,7 @@ pub(crate) async fn run_turn(
         steering_allowed: !request.compaction && settings.mode != crate::Mode::Plan,
         steering_ready: false,
         pushed: None,
+        draining: None,
         counted_usage: None,
     };
     let end = turn.read(&mut attached.connection, prompt, controls).await;
@@ -174,6 +175,9 @@ struct Turn<'a> {
     /// A prompt written into this Turn that the agent has not yet taken or
     /// refused (D-79).
     pushed: Option<PushedPrompt>,
+    /// The Turn's end, kept while a pushed prompt the agent did not take is
+    /// cancelled and drained: the agent may run it as work of its own.
+    draining: Option<TurnEnd>,
     /// The usage of the prompts this Turn has run under so far; each
     /// prompt's result counts only its own part (observed).
     counted_usage: Option<TurnUsage>,
@@ -199,6 +203,57 @@ impl Turn<'_> {
     async fn read(
         &mut self,
         connection: &mut Connection,
+        prompt: u64,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    ) -> Result<Option<TurnEnd>, String> {
+        let mut end = self.read_events(connection, prompt, controls).await;
+        // A pushed prompt still unsettled may run in the agent outside this
+        // Turn and its Stop: the runtime is never kept for another prompt.
+        if let Some(pushed) = self.pushed.take() {
+            pushed.abandon(self.events);
+            if let Ok(Some(end)) = &mut end {
+                end.retain_runtime = false;
+                end.cessation_confirmed = false;
+            }
+        }
+        end
+    }
+
+    /// Whether Stop was sent or a pushed prompt is being drained: open
+    /// requests are cancelled and nothing more is answered.
+    fn quiet(&self) -> bool {
+        self.stopping || self.draining.is_some()
+    }
+
+    /// The kept end once its pushed prompt settled, Interrupted after a Stop.
+    fn drained(&mut self) -> Option<TurnEnd> {
+        let end = self.draining.take()?;
+        Some(if self.stopping {
+            TurnEnd {
+                outcome: Outcome::Interrupted,
+                ..end
+            }
+        } else {
+            end
+        })
+    }
+
+    /// The end when the agent did not confirm it stopped: its process tree
+    /// is ended. A drained Turn keeps its own outcome and usage.
+    fn closing(&mut self) -> TurnEnd {
+        match self.drained() {
+            Some(end) => TurnEnd {
+                cessation_confirmed: false,
+                retain_runtime: false,
+                ..end
+            },
+            None => TurnEnd::closing(Outcome::Interrupted),
+        }
+    }
+
+    async fn read_events(
+        &mut self,
+        connection: &mut Connection,
         // The prompt the Turn runs under: its response ends the Turn. A
         // pushed prompt the agent takes replaces it.
         mut prompt: u64,
@@ -216,7 +271,7 @@ impl Turn<'_> {
                 // Controls stay read while stopping, so Quit is not held up
                 // by the Stop limit.
                 control = controls.recv() => Event::Control(control),
-                _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
+                _ = at(stop_deadline), if stop_deadline.is_some() => Event::StopDeadline,
                 _ = at(push_deadline), if push_deadline.is_some() => Event::PushDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
@@ -228,12 +283,10 @@ impl Turn<'_> {
                         exit_deadline = Some(Instant::now() + EXIT_DRAIN);
                     }
                 }
-                Event::ExitDeadline if self.stopping => {
-                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
-                }
+                Event::ExitDeadline if self.quiet() => return Ok(Some(self.closing())),
                 Event::ExitDeadline => return Err("Antigravity ended without a result".into()),
                 // The agent did not confirm the stop; its process tree is ended.
-                Event::StopDeadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
+                Event::StopDeadline => return Ok(Some(self.closing())),
                 Event::PushDeadline => {
                     if let Some(pushed) = &mut self.pushed {
                         pushed.expire(self.events);
@@ -248,6 +301,11 @@ impl Turn<'_> {
                         | ProviderControl::Answer { .. }
                         | ProviderControl::AnswerQuestion { .. },
                     ) if self.stopping => {}
+                    // The cancel already went out with the drain; the Turn
+                    // now ends as stopped.
+                    Some(ProviderControl::Interrupt) if self.draining.is_some() => {
+                        self.stopping = true;
+                    }
                     Some(ProviderControl::Interrupt) => {
                         self.stopping = true;
                         stop_deadline = Some(Instant::now() + STOP_LIMIT);
@@ -272,7 +330,7 @@ impl Turn<'_> {
                         permit,
                         ..
                     }) => {
-                        if !self.steering_ready || self.stopping || self.pushed.is_some() {
+                        if !self.steering_ready || self.quiet() || self.pushed.is_some() {
                             steering::reject(
                                 self.events,
                                 command_id,
@@ -326,14 +384,14 @@ impl Turn<'_> {
                         }
                     }
                 },
-                Event::Frame(Err(_)) if self.stopping => {
-                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
-                }
+                Event::Frame(Err(_)) if self.quiet() => return Ok(Some(self.closing())),
                 Event::Frame(Err(error)) => return Err(error),
                 Event::Frame(Ok(Incoming::Response {
                     id,
                     result: Ok(result),
                 })) if id == prompt
+                    && !self.stopping
+                    && self.draining.is_none()
                     && result["stopReason"] == "end_turn"
                     && let Some(pushed) = self.pushed.take() =>
                 {
@@ -343,7 +401,22 @@ impl Turn<'_> {
                     prompt = pushed.request();
                     pushed.confirm(self.events);
                 }
-                Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
+                // The pushed prompt being drained settled: no work of it is left.
+                Event::Frame(Ok(Incoming::Response { id, .. }))
+                    if self.draining.is_some()
+                        && self
+                            .pushed
+                            .as_ref()
+                            .is_some_and(|pushed| pushed.request() == id) =>
+                {
+                    if let Some(pushed) = self.pushed.take() {
+                        pushed.abandon(self.events);
+                    }
+                    return Ok(self.drained());
+                }
+                Event::Frame(Ok(Incoming::Response { id, result }))
+                    if id == prompt && self.draining.is_none() =>
+                {
                     // A child's request still open when the prompt ends has no one left to
                     // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
                     for (_, request) in self.pending.drain() {
@@ -351,7 +424,25 @@ impl Turn<'_> {
                             .respond(&request.native_id, request.cancelled())
                             .await;
                     }
-                    return self.finish(result).map(Some);
+                    if self.pushed.is_none() {
+                        return self.finish(result).map(Some);
+                    }
+                    // The prompt ended without handing over: the agent may run
+                    // the pushed prompt as a Turn of its own. Keep this end and
+                    // cancel it, within the Stop limit (a Stop's own cancel and
+                    // deadline already cover it).
+                    let end = if self.stopping {
+                        Outcome::Interrupted.into()
+                    } else {
+                        self.finish(result)?
+                    };
+                    self.draining = Some(end);
+                    if !self.stopping {
+                        stop_deadline = Some(Instant::now() + STOP_LIMIT);
+                        if connection.cancel(self.session).await.is_err() {
+                            return Ok(Some(self.closing()));
+                        }
+                    }
                 }
                 // The pushed prompt answered while the Turn's own still
                 // runs: the agent refused it, and the Turn goes on as it was.
@@ -376,31 +467,31 @@ impl Turn<'_> {
                 }
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {
                     match method.as_str() {
-                        "session/request_permission" if self.stopping => {
+                        "session/request_permission" if self.quiet() => {
                             if connection
                                 .respond(&id, permission_cancelled())
                                 .await
                                 .is_err()
                             {
-                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                                return Ok(Some(self.closing()));
                             }
                         }
                         "session/request_permission" => {
                             self.permission(connection, &id, &params).await?;
                         }
-                        "elicitation/create" if self.stopping => {
+                        "elicitation/create" if self.quiet() => {
                             if connection
                                 .respond(&id, elicitation_cancelled())
                                 .await
                                 .is_err()
                             {
-                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                                return Ok(Some(self.closing()));
                             }
                         }
                         "elicitation/create" => self.form(connection, &id, &params).await?,
-                        _ if self.stopping => {
+                        _ if self.quiet() => {
                             if connection.reject_method(&id).await.is_err() {
-                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                                return Ok(Some(self.closing()));
                             }
                         }
                         _ => connection.reject_method(&id).await?,
@@ -792,7 +883,7 @@ impl Turn<'_> {
     /// The first update shows the prompt running: from here a second prompt
     /// steers it (D-79). Plan and compaction never take input.
     fn ready_to_steer(&mut self) {
-        if self.steering_allowed && !self.steering_ready && !self.stopping {
+        if self.steering_allowed && !self.steering_ready && !self.quiet() {
             self.steering_ready = true;
             let _ = self.events.send(ProviderEvent::SteeringReady);
         }
@@ -938,6 +1029,7 @@ mod tests {
             steering_allowed: true,
             steering_ready: false,
             pushed: None,
+            draining: None,
             counted_usage: None,
         }
     }

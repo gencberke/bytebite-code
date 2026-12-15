@@ -19,7 +19,11 @@
 //! `pushed-prompt` runs a command until a second prompt arrives and hands the
 //! Turn over to it (D-79); the control file `refuse-pushed-prompt` makes it
 //! refuse that prompt instead, and `hold-pushed-prompt` keeps the Turn open
-//! under it until a cancel.
+//! under it until a cancel. `end-before-handover` (its text a stop reason)
+//! ends the running prompt with that reason instead of handing over and runs
+//! the pushed prompt until a cancel, or forever with `ignore-cancel`.
+//! `stop-with-push-in-flight` (`original` or `pushed`) answers neither prompt
+//! until a cancel, then answers both `cancelled`, the named one first.
 //! `subagents` runs one child that asks for permission; `subagent-outlives` ends
 //! the prompt while that child's request is still open, and in `nested-launch`
 //! a child launches its own child while the parent's reply streams. `question` asks as
@@ -242,6 +246,14 @@ impl Peer {
     }
 
     /// Whether the control directory holds the file `name`.
+    /// The text of a control file, when it exists.
+    fn control_text(&self, name: &str) -> Option<String> {
+        let control = self.control.as_ref()?;
+        fs::read_to_string(control.join(name))
+            .ok()
+            .map(|text| text.trim().to_owned())
+    }
+
     fn controlled(&self, name: &str) -> bool {
         self.control
             .as_ref()
@@ -483,6 +495,20 @@ impl Peer {
             notify(text("agent_message_chunk", "Done."));
             self.end(id, "end_turn");
         }
+    }
+
+    /// A pushed prompt the agent began as its own Turn: it runs until a cancel
+    /// ends it, unless `ignore-cancel` leaves it unanswered.
+    fn settle_pushed_after_cancel(&mut self, pushed: &Value) {
+        loop {
+            let Some(frame) = self.receive() else { return };
+            if frame["method"] == "session/cancel" && !self.controlled("ignore-cancel") {
+                break;
+            }
+        }
+        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                      "status":"failed","rawOutput":"cancelled"}));
+        self.end(pushed, "cancelled");
     }
 
     fn end(&self, id: &Value, stop_reason: &str) {
@@ -745,6 +771,34 @@ impl Peer {
                     finish_command();
                     notify(text("agent_message_chunk", "Done."));
                     self.end(id, "end_turn");
+                    return;
+                }
+                // The running prompt ends on its own as the pushed one
+                // arrives, so nothing hands over; with `ignore-cancel` the
+                // pushed prompt is never answered.
+                if let Some(reason) = self.control_text("end-before-handover") {
+                    self.end(id, &reason);
+                    self.settle_pushed_after_cancel(&pushed["id"]);
+                    return;
+                }
+                // A Stop arrives while the pushed prompt is unanswered; the
+                // control's text names which prompt answers `cancelled` first.
+                if let Some(first) = self.control_text("stop-with-push-in-flight") {
+                    loop {
+                        let Some(frame) = self.receive() else { return };
+                        if frame["method"] == "session/cancel" {
+                            break;
+                        }
+                    }
+                    notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                  "status":"failed","rawOutput":"cancelled"}));
+                    if first == "pushed" {
+                        self.end(&pushed["id"], "cancelled");
+                        self.end(id, "cancelled");
+                    } else {
+                        self.end(id, "cancelled");
+                        self.end(&pushed["id"], "cancelled");
+                    }
                     return;
                 }
                 self.end(id, "end_turn");
