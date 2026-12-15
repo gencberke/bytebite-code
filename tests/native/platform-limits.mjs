@@ -12,7 +12,13 @@ const limits = {
     'N7-hidden-window':
       'Hiding the host window on Windows leaves its page visible and drawing: the window hide does not ' +
       'set the WebView2 controller to invisible, so the page keeps reporting visible and receiving ' +
-      'animation frames. A hidden host cannot stall a frame wait here, so the case cannot hide one.'
+      'animation frames. A hidden host cannot stall a frame wait here, so the case cannot hide one.',
+    N4:
+      'Workspace Changes are not available on Windows yet (docs/platforms.md): the panel says so and ' +
+      'shows no changed file, and the case asserts a shared edit in the Changes panel.',
+    PJ7:
+      'Session worktrees are not available on Windows yet (docs/platforms.md): New session offers no ' +
+      'New worktree, and the case starts its Sessions in worktrees.'
   }
 }
 

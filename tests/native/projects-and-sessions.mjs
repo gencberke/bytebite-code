@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { platformLimit, throwIfUnverified, unverifiedResult } from './platform-limits.mjs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename as renameFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -471,6 +472,12 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
   const failures = []
   const scenario = async (id, body, prepare) => {
     if (only && only !== id && !(only === 'PJMigration' && id.startsWith('PJMigration-'))) return
+    const limit = platformLimit(id)
+    if (limit) {
+      results.push(unverifiedResult(id, limit))
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+      return
+    }
     const app = new CodexApp(service, binary, run, id, 'ordinary')
     try {
       await prepare?.(app)
@@ -961,4 +968,5 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     error.code = 'NATIVE_INPUT_UNVERIFIED'
     throw error
   }
+  throwIfUnverified(results)
 }
