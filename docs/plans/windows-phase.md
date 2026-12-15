@@ -566,7 +566,7 @@ shared code is unverified there, and the branch must pass
 | W3 | Path spelling (seam 10) | Done in the engine: `path_spelling` in the contracts crate owns the canonical path in the spelling the app stores, shows and passes on, and how a reported path is shown beside the workspace (case-insensitive on Windows, joined with `/`). Verified in the built app that no `\\?\` path is shown. The UI still took a file's name by splitting on `/`; its own concept for Windows absolute paths is in work. Sessions saved on Windows before this hold verbatim paths and read as changed folders; only test stores exist. |
 | W3 | A missing provider executable | Fixed: where the start itself fails because the provider is not there, the check reports the provider as not available, as on macOS, instead of a failed start. |
 | W3 | Adapter suites on Windows | Claude: 106 tests and sign-in. Codex: 149 tests over 13 targets, none ignored for a Windows difference. Unix-only with reasons in the seam list: crashed-host recovery (the Job Object leaves nothing to recover), the two-step runtime record, symlink cases, `discovery_lifecycle`. OpenCode and Antigravity not started. |
-| W3 | Starting an npm-installed Codex | Not started. Codex 0.177.4 from npm is a script (`codex.js`) that `node` runs and that starts `codex.exe` from `@openai/codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin`; the executable search refuses script shims. OpenCode 1.19.6 from npm is a native executable behind its shim and is found. Both were installed on the Windows machine with the owner's word; `agy` was not, its source being unknown. |
+| W3 | Starting an npm-installed Codex | Done in source and checked by hand. A provider whose npm shim runs a Node script is found as that script and started as `node.exe` on it, the `node.exe` the shim would choose; Node is the job's root and `codex.exe` its child on the same pipes. T3 Code starts the same shim through `cmd.exe`. By hand with Codex 0.177.4, a fresh `CODEX_HOME` and no sign-in: the version through the owned probe, npm recognized as the installer, `codex app-server` answered `initialize` and ended with its input. Not run: a Turn, sign-in, Stop, an update, the agent endpoint with Node as root. Open: a profile's executable set to `codex.cmd` is still refused. An npm update replaces `codex.exe`, which Windows locks while it runs, so the update gate must end every runtime of that install first; unchecked. |
 | W3 | A real Turn with Claude Code | Not run: the installed Claude Code is not signed in on the Windows machine. The existing live test (`live_claude_calls_capabilities_as_its_own_session_without_a_request`, Haiku 5.5 at medium, no window) compiles on Windows and is the first run to make once it is. |
 | W3 | Codex, OpenCode and Antigravity against their scripted providers | Not started; their suites still stage shell scripts. Codex's scripted provider does not apply a sidecar yet. |
 | W2 | One constructor for helper processes (seam 6) | Not started. On Windows only providers start helper processes today and their start hides the console; Git, editors and link opening arrive with W4 and W5. |
@@ -677,9 +677,7 @@ Limits found while building:
 
 In order: the remaining native suites that need no live model (history,
 foundation, continuation, projects, work modes, paged history), each case
-recorded; seam 6, the one helper-process constructor; starting a Codex
-installed from npm, which is a script `node` runs around a native
-executable; the OpenCode and Antigravity suites through the staged
+recorded; seam 6, the one helper-process constructor; the OpenCode and Antigravity suites through the staged
 scripted provider; then W4. A real Turn with Claude Code through the
 existing live test needs the owner to sign the installed Claude Code in
 and also answers probe P2; Codex 0.177.4 and OpenCode 1.19.6 are installed
