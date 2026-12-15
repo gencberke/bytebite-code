@@ -308,7 +308,9 @@ fn launcher_target(launcher: &Path) -> Option<PathBuf> {
             .trim_start_matches('@')
             .strip_prefix('"')?;
         let relative = quoted[..quoted.find('"')?].strip_prefix("%~dp0")?;
+        // A rooted remainder would leave the launcher's folder when joined.
         if relative.contains('%')
+            || Path::new(relative).has_root()
             || !relative
                 .rsplit('.')
                 .next()
@@ -951,6 +953,17 @@ mod windows_tests {
                 format!("{}:25", file.display())
             ]
         );
+    }
+
+    #[test]
+    fn a_launcher_naming_a_rooted_path_names_nothing() {
+        let fixture = Fixture::new();
+        // The drive root's own Code.exe would be meant if the rooted remainder were joined.
+        let rooted = fixture.file("bin/code.cmd", "@\"%~dp0\\..\\Code.exe\" %*\r\n");
+        fixture.file("Code.exe", "");
+        assert_eq!(launcher_target(&rooted), None);
+        let beside = fixture.file("bin/cursor.cmd", "@\"%~dp0..\\Code.exe\" %*\r\n");
+        assert!(launcher_target(&beside).is_some());
     }
 
     #[test]

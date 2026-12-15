@@ -105,6 +105,9 @@ mod windows {
     /// names: without letter case, and with a verbatim prefix equal to the
     /// plain one it spells.
     fn within<'a>(path: &'a Path, folder: &Path) -> Option<&'a Path> {
+        if folder.as_os_str().is_empty() {
+            return None;
+        }
         let mut rest = path.components();
         for wanted in folder.components() {
             if !same_component(rest.next()?, wanted) {
@@ -317,6 +320,11 @@ mod tests {
                 shown(&format!(r"{text}\src\main.rs"), &verbatim_root),
                 "src/main.rs"
             );
+        }
+
+        #[test]
+        fn a_path_beside_no_folder_is_shown_whole() {
+            assert_eq!(shown(r"C:\x\y.txt", Path::new("")), r"C:\x\y.txt");
         }
 
         #[test]

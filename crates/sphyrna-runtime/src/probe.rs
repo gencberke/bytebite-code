@@ -16,6 +16,23 @@ pub struct ProbeOutput {
     pub bytes: Vec<u8>,
 }
 
+/// Windows starts the provider directly, so a provider that is not there
+/// fails the start itself; it is still the provider that is missing, not the
+/// check that could not run. Elsewhere a failed start is the launcher's.
+#[cfg(windows)]
+fn start_failure(executable: &Path, error: String) -> ProbeFailure {
+    if executable.is_file() {
+        ProbeFailure::Start(error)
+    } else {
+        ProbeFailure::Launch(error)
+    }
+}
+
+#[cfg(not(windows))]
+fn start_failure(_executable: &Path, error: String) -> ProbeFailure {
+    ProbeFailure::Start(error)
+}
+
 /// The stage at which a probe failed, for each provider to word in its own text.
 pub enum ProbeFailure {
     Start(String),
@@ -78,16 +95,7 @@ pub async fn probe_bounded<T>(
         policy,
     )
     .await
-    .map_err(|error| {
-        // Where the platform starts the provider directly, a provider that is
-        // not there fails the start itself; it is still the provider that is
-        // missing, not the check that could not run.
-        describe(if executable.is_file() {
-            ProbeFailure::Start(error)
-        } else {
-            ProbeFailure::Launch(error)
-        })
-    })?;
+    .map_err(|error| describe(start_failure(executable, error)))?;
     drop(input);
     let result = timeout(PROBE_TIMEOUT, async {
         let mut bytes = Vec::new();
