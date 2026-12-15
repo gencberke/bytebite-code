@@ -85,13 +85,21 @@ pub(crate) fn capture(
         .iter()
         .map(|entry| entry.physical.as_slice())
         .collect();
-    workspace_scan::check(
-        repository,
-        index,
-        ignored,
-        &physical.iter().copied().collect::<Vec<_>>(),
-    )?;
-    let listing = capture::list_paths(repository, index, ignored, false)?;
+    // Git for Windows enters a junction as if it were a folder, so there the
+    // workspace is listed through pinned handles instead of by Git
+    // (`path_spelling/windows.rs`).
+    #[cfg(unix)]
+    let listing = {
+        workspace_scan::check(
+            repository,
+            index,
+            ignored,
+            &physical.iter().copied().collect::<Vec<_>>(),
+        )?;
+        capture::list_paths(repository, index, ignored, false)?
+    };
+    #[cfg(windows)]
+    let listing = spellings.untracked(index, ignored, &physical)?;
     let mut untracked = BTreeSet::new();
     for path in listing
         .split(|byte| *byte == 0)

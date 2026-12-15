@@ -96,7 +96,37 @@ pub(crate) fn discovery_output(directory: &std::fs::File, args: &[&str]) -> Resu
         })
 }
 
-#[cfg(unix)]
+/// Discovery on Windows: Git started at the pinned folder `directory` by the
+/// app's process constructor, within the Turn's budget when one is running
+/// and otherwise within a limit of its own.
+#[cfg(windows)]
+pub(crate) fn discovery_output(directory: &std::fs::File, args: &[&str]) -> Result<Output> {
+    const DISCOVERY_BYTES: usize = 1024 * 1024;
+    let mut command = base_command();
+    at_directory(&mut command, directory);
+    command.args(["-c", "core.longpaths=true"]);
+    if crate::turn_budget::active() {
+        return crate::turn_budget::git(command, args, None);
+    }
+    let output = crate::git_read::execute(
+        command,
+        args,
+        None,
+        DISCOVERY_BYTES,
+        std::time::Instant::now() + std::time::Duration::from_secs(5),
+    )?;
+    if output.limited {
+        return Err(CheckpointError::Incomplete(
+            "Git discovery output limit exceeded".into(),
+        ));
+    }
+    Ok(Output {
+        status: output.status,
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
+}
+
 pub(crate) fn discovery_checked(directory: &std::fs::File, args: &[&str]) -> Result<Vec<u8>> {
     check(args.join(" "), discovery_output(directory, args)?)
 }
@@ -129,15 +159,59 @@ pub(crate) fn command(
         }
         Ok(command)
     }
-    #[cfg(not(unix))]
+    // Only a bounded Turn operation runs Git for a repository here: Git is
+    // started by the app's process constructor within the operation's budget,
+    // at the workspace root the operation keeps pinned, and with every Git
+    // directory named by the absolute path discovery bound.
+    #[cfg(windows)]
     {
-        let _ = (repository, location, index);
-        Err(CheckpointError::Unsupported(
-            "Checkpoint capture requires Unix file-descriptor APIs".into(),
-        ))
+        if !crate::turn_budget::active() {
+            return Err(CheckpointError::Unsupported(
+                "On Windows Git runs for a repository only within a Turn checkpoint operation"
+                    .into(),
+            ));
+        }
+        repository.identity.verify()?;
+        let root = repository.identity.pinned_root()?;
+        let mut command = base_command();
+        at_directory(&mut command, &root);
+        command.args(["-c", "core.longpaths=true"]);
+        let identity = &repository.identity;
+        match location {
+            Location::Worktree => {
+                command
+                    .env("GIT_DIR", &identity.git_path)
+                    .env("GIT_COMMON_DIR", &identity.common_path)
+                    .env("GIT_WORK_TREE", ".");
+            }
+            Location::Database => {
+                command
+                    .env("GIT_DIR", &identity.common_path)
+                    .env("GIT_COMMON_DIR", &identity.common_path);
+            }
+        }
+        if let Some(index) = index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        Ok(command)
     }
 }
 
+/// [`command`] run to its end within the Turn operation's budget.
+#[cfg(windows)]
+pub(crate) fn output(
+    repository: &GitRepository,
+    location: Location,
+    index: Option<&Path>,
+    args: &[&str],
+) -> Result<Output> {
+    let command = command(repository, location, index)?;
+    let output = crate::turn_budget::git(command, args, None)?;
+    repository.identity.verify()?;
+    Ok(output)
+}
+
+#[cfg(unix)]
 pub(crate) fn output(
     repository: &GitRepository,
     location: Location,
@@ -173,6 +247,7 @@ pub(crate) fn checked(
     check(args.join(" "), output(repository, location, index, args)?)
 }
 
+#[cfg(unix)]
 pub(crate) fn checked_with_objects(
     repository: &GitRepository,
     index: &Path,
@@ -193,6 +268,7 @@ pub(crate) fn checked_with_objects(
     check(args.join(" "), output)
 }
 
+#[cfg(unix)]
 pub(crate) fn with_input(
     repository: &GitRepository,
     index: &Path,
@@ -217,6 +293,7 @@ pub(crate) fn with_input(
     check(args.join(" "), output)
 }
 
+#[cfg(unix)]
 fn spool_input(index: &Path, input: &[u8]) -> Result<std::fs::File> {
     // Spool input in the private directory before starting Git so a large
     // input and a full output pipe cannot block each other.
@@ -240,7 +317,6 @@ fn spool_input(index: &Path, input: &[u8]) -> Result<std::fs::File> {
     Ok(input_file)
 }
 
-#[cfg(unix)]
 pub(crate) fn checked_turn(args: &[&str], output: Output) -> Result<Vec<u8>> {
     if output.status.success() && !output.stderr.is_empty() {
         return Err(CheckpointError::Incomplete(format!(
@@ -343,8 +419,20 @@ pub(crate) fn os_string(bytes: Vec<u8>) -> Result<OsString> {
 #[cfg(unix)]
 pub(crate) fn quote_path(path: &std::ffi::OsStr, output: &mut Vec<u8>) {
     use std::os::unix::ffi::OsStrExt;
+    quote_bytes(path.as_bytes(), output);
+}
+
+/// [`quote_path`] for Git for Windows, which reads a path as UTF-8. A path
+/// that is not Unicode cannot be named to it; its replacement characters
+/// name no file, so the Git command reading it fails.
+#[cfg(windows)]
+pub(crate) fn quote_path(path: &std::ffi::OsStr, output: &mut Vec<u8>) {
+    quote_bytes(path.to_string_lossy().as_bytes(), output);
+}
+
+fn quote_bytes(bytes: &[u8], output: &mut Vec<u8>) {
     output.push(b'"');
-    for &byte in path.as_bytes() {
+    for &byte in bytes {
         match byte {
             b'"' | b'\\' => output.extend_from_slice(&[b'\\', byte]),
             b' '..=b'~' => output.push(byte),

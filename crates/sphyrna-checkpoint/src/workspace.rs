@@ -1,5 +1,9 @@
 use crate::{CheckpointError, GitRepository, Result, git_process};
 use std::{io, path::Path, process::Stdio};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::read_entry;
 
 /// How a reader treats a directory found where it expected a file.
 #[derive(Clone, Copy, PartialEq, Eq)]

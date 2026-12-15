@@ -7,7 +7,7 @@ use uuid::Uuid;
 #[cfg(unix)]
 pub(crate) fn capture(repository: &GitRepository, ignored: IgnoredFiles) -> Result<Checkpoint> {
     repository.ensure_root_scope()?;
-    object_store::check_repository_permissions(repository)?;
+    check_repository_permissions(repository)?;
     let temporary = tempfile::tempdir().map_err(|source| CheckpointError::Io {
         operation: "create private checkpoint index".into(),
         source,
@@ -28,7 +28,36 @@ pub(crate) fn capture(repository: &GitRepository, ignored: IgnoredFiles) -> Resu
     })
 }
 
-#[cfg(unix)]
+pub(crate) fn check_repository_permissions(repository: &GitRepository) -> Result<()> {
+    let output = git_process::output(
+        repository,
+        git_process::Location::Worktree,
+        None,
+        &["config", "--null", "--get", "core.sharedRepository"],
+    )?;
+    match output.status.code() {
+        Some(1) if output.stdout.is_empty() => Ok(()),
+        Some(0) => {
+            let value = output
+                .stdout
+                .strip_suffix(&[0])
+                .ok_or_else(|| CheckpointError::Invalid("Invalid Git shared setting".into()))?;
+            if [b"false".as_slice(), b"no", b"off", b"0", b"umask"]
+                .iter()
+                .any(|allowed| value.eq_ignore_ascii_case(allowed))
+            {
+                Ok(())
+            } else {
+                Err(CheckpointError::Unsupported(
+                    "Checkpoint publication does not support shared Git repository permissions"
+                        .into(),
+                ))
+            }
+        }
+        _ => git_process::check("config core.sharedRepository".into(), output).map(|_| ()),
+    }
+}
+
 pub(crate) fn capture_tree(
     repository: &GitRepository,
     ignored: IgnoredFiles,
@@ -72,6 +101,19 @@ pub(crate) fn capture_tree(
     if crate::turn_budget::active() {
         return crate::turn_capture::capture(repository, ignored, directory, &read_index, &stages);
     }
+    published_tree(repository, ignored, directory, &read_index, &stages)
+}
+
+/// The tree of a checkpoint published into the repository itself, outside a
+/// bounded Turn operation.
+#[cfg(unix)]
+fn published_tree(
+    repository: &GitRepository,
+    ignored: IgnoredFiles,
+    directory: &Path,
+    read_index: &Path,
+    stages: &[u8],
+) -> Result<String> {
     let tracked = stages.split(|byte| *byte == 0).filter_map(|entry| {
         entry
             .iter()
@@ -85,8 +127,8 @@ pub(crate) fn capture_tree(
         physical_tracked.push(path);
     }
     let tracked_refs: Vec<&[u8]> = physical_tracked.iter().map(Vec::as_slice).collect();
-    workspace_scan::check(repository, &read_index, ignored, &tracked_refs)?;
-    let paths = list_paths(repository, &read_index, ignored, true)?;
+    workspace_scan::check(repository, read_index, ignored, &tracked_refs)?;
+    let paths = list_paths(repository, read_index, ignored, true)?;
     let mut selected = BTreeSet::new();
     for path in paths
         .split(|byte| *byte == 0)
@@ -129,6 +171,19 @@ pub(crate) fn capture_tree(
     )?)
 }
 
+/// A published checkpoint writes into the repository, which is not available
+/// here; only bounded Turn checkpoints, which write into their own store.
+#[cfg(not(unix))]
+fn published_tree(
+    _repository: &GitRepository,
+    _ignored: IgnoredFiles,
+    _directory: &Path,
+    _read_index: &Path,
+    _stages: &[u8],
+) -> Result<String> {
+    Err(unsupported())
+}
+
 #[cfg(unix)]
 pub(crate) fn list_paths(
     repository: &GitRepository,
@@ -160,7 +215,6 @@ pub(crate) fn list_paths(
     Ok(paths)
 }
 
-#[cfg(unix)]
 pub(crate) fn create_objects(directory: &Path) -> Result<std::path::PathBuf> {
     let objects = directory.join("objects");
     std::fs::create_dir(&objects).map_err(|source| CheckpointError::Io {
@@ -170,7 +224,6 @@ pub(crate) fn create_objects(directory: &Path) -> Result<std::path::PathBuf> {
     Ok(objects)
 }
 
-#[cfg(unix)]
 pub(crate) fn append_index_entry(entries: &mut Vec<u8>, path: &[u8], mode: u32, object: &str) {
     entries.extend_from_slice(format!("{mode:o} {object}\t").as_bytes());
     entries.extend_from_slice(path);
@@ -179,7 +232,14 @@ pub(crate) fn append_index_entry(entries: &mut Vec<u8>, path: &[u8], mode: u32, 
 
 #[cfg(not(unix))]
 pub(crate) fn capture(_repository: &GitRepository, _ignored: IgnoredFiles) -> Result<Checkpoint> {
-    Err(CheckpointError::Unsupported(
-        "Checkpoint capture requires Unix file-descriptor APIs".into(),
-    ))
+    Err(unsupported())
+}
+
+#[cfg(not(unix))]
+fn unsupported() -> CheckpointError {
+    CheckpointError::Unsupported(
+        "A checkpoint published into the repository is not available on this platform; \
+         Turn checkpoints are"
+            .into(),
+    )
 }

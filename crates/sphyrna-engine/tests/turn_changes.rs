@@ -1,6 +1,6 @@
-// Turn changes need Turn checkpoints, which need the Unix file APIs; Windows has
-// no checkpoint store until W4, so its Turns say their workspace is unsupported.
-// The in-process peer runs everywhere; the measuring tests are Unix-only.
+// Turn changes on every platform. A branch switch is Unix-only until Windows
+// has one, so its cases and their helpers are too; so is the case that needs a
+// mode bit.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use async_trait::async_trait;
 use sphyrna_contracts::{
@@ -25,7 +25,28 @@ use std::{
 use tempfile::TempDir;
 use tokio::sync::{mpsc, oneshot};
 
+#[cfg(windows)]
+#[path = "../../sphyrna-checkpoint/tests/junction/mod.rs"]
+mod junction;
+
 static CHECKPOINT_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A link at `link` to the folder `target`: a symbolic link on Unix, a
+/// junction on Windows.
+fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    junction::create(target, link);
+}
+
+/// Remove a link [`link_folder`] made, before the folders around it.
+fn unlink_folder(link: &Path) {
+    #[cfg(unix)]
+    std::fs::remove_file(link).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(link).unwrap();
+}
 
 struct Started {
     prompt: String,
@@ -282,7 +303,6 @@ fn measured(
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn git_turns_measure_net_changes_and_survive_a_cold_history_read() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -328,7 +348,6 @@ async fn git_turns_measure_net_changes_and_survive_a_cold_history_read() {
     assert_eq!(page.entries[0].changes, Some(added_summary));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_non_git_turn_settles_without_a_measurement() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -343,30 +362,6 @@ async fn a_non_git_turn_settles_without_a_measurement() {
     h.engine.shutdown().await;
 }
 
-/// Where no checkpoint store opens, the Turn says why rather than that capture failed.
-#[cfg(not(unix))]
-#[tokio::test]
-async fn a_git_turn_without_turn_checkpoints_says_its_workspace_is_unsupported() {
-    let _exclusive = CHECKPOINT_TESTS.lock().await;
-    let mut h = Harness::new(true);
-    let (session, started) = h.start("no checkpoints here").await;
-    let expected = TurnChanges::Unavailable {
-        reason: TurnChangesUnavailableReason::UnsupportedWorkspace,
-    };
-    assert_eq!(finish(&h.engine, &session, started).await, expected);
-    let page = h
-        .engine
-        .read_session_history(&session, HistoryWindow::Latest)
-        .unwrap();
-    assert_eq!(
-        page.entries[0].changes,
-        Some(expected),
-        "saved as published"
-    );
-    h.engine.shutdown().await;
-}
-
-#[cfg(unix)]
 #[tokio::test]
 async fn shared_worktree_admission_invalidates_both_turns_in_either_finish_order() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -402,7 +397,6 @@ fn ended_task(request_continuation: bool) -> ProviderEvent {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn an_older_background_writer_omits_the_measurement_and_the_queued_continuation_gets_a_baseline()
  {
@@ -445,7 +439,6 @@ async fn an_older_background_writer_omits_the_measurement_and_the_queued_continu
     h.engine.shutdown().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn autonomous_continuations_have_no_baseline_and_invalidate_a_proven_closed_overlap() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -521,7 +514,6 @@ async fn autonomous_continuations_have_no_baseline_and_invalidate_a_proven_close
     h.engine.shutdown().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn linked_worktrees_measure_independently_while_both_turns_run() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -574,7 +566,6 @@ async fn linked_worktrees_measure_independently_while_both_turns_run() {
     h.engine.shutdown().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_task_linked_to_the_turn_can_finish_before_the_terminal_boundary() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -613,8 +604,6 @@ async fn a_task_linked_to_the_turn_can_finish_before_the_terminal_boundary() {
     h.engine.shutdown().await;
 }
 
-#[cfg(unix)]
-#[cfg(unix)]
 #[tokio::test]
 async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -623,7 +612,7 @@ async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes(
         let nested = h.workspace.join("nested");
         std::fs::create_dir(&nested).unwrap();
         let alias = h._root.path().join("alias");
-        std::os::unix::fs::symlink(&nested, &alias).unwrap();
+        link_folder(&nested, &alias);
 
         let (owner, first) = h.start("original worktree").await;
         let background_work = TurnChanges::Unavailable {
@@ -682,10 +671,11 @@ async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes(
             );
         }
         h.engine.shutdown().await;
+        unlink_folder(&alias);
     }
 }
 
-#[cfg(unix)]
+/// Unix only: discovery is made to fail by taking a folder's mode bits.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repository_root() {
@@ -735,6 +725,7 @@ async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repositor
     h.engine.shutdown().await;
 }
 
+/// Unix only: Windows has no branch switch yet.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_branch_switch_under_an_open_window_is_not_measured_as_the_turns_edits() {
@@ -821,6 +812,7 @@ fn session_switch(session_id: &str, branch: &str, create: bool) -> SwitchBranchR
     }
 }
 
+/// Unix only: Windows has no branch switch yet.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_switch_that_changes_nothing_keeps_the_open_window_measured() {
@@ -934,6 +926,7 @@ impl Drop for LoggedGit {
     }
 }
 
+/// Unix only: Windows has no branch switch yet.
 #[cfg(unix)]
 #[tokio::test]
 async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {

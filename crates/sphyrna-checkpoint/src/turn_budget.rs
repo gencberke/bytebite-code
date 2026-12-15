@@ -1,10 +1,18 @@
 //! Limits shared by one synchronous Turn operation and its capture plumbing.
+//!
+//! Every Git run is bounded by the operation's deadline, fixed before Git is
+//! created. On Windows Git runs in its own job (`git_read/windows.rs`): it is
+//! ended at the deadline, and ending it and collecting its output take at
+//! most one second more. Unix also caps the size of each file Git writes;
+//! Windows has no such per-process limit, so there the inputs bound what
+//! Git can write and the merge scratch is inspected while Git runs.
 use crate::{CheckpointError, Result, git_read};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     cell::{Cell, RefCell},
     fs,
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Output},
     sync::{
@@ -212,6 +220,7 @@ fn git_with_output(
         // Hashing and remerge may write scratch objects. Cap every individual
         // Git write in addition to budgeting the bytes supplied to those commands.
         // SAFETY: this uses only async-signal-safe syscalls before exec.
+        #[cfg(unix)]
         unsafe {
             command.pre_exec(|| {
                 let mut limit = libc::rlimit {

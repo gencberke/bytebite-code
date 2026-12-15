@@ -1,7 +1,8 @@
 //! Provisional Git snapshot mechanics. This crate is not connected to Turns.
 // On Windows pinned workspace access (docs/plans/windows-phase.md, seam 8)
-// serves the Files browser and workspace Changes so far; the other capabilities answer
-// `Unsupported` or `Unavailable` and the Unix helpers behind them go unused.
+// serves the Files browser, workspace Changes and Turn checkpoints so far;
+// the other capabilities answer `Unsupported` or `Unavailable` and the Unix
+// helpers behind them go unused.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
 mod branches;
 mod capture;
@@ -15,37 +16,35 @@ mod object_store;
 #[cfg(unix)]
 mod path_spelling;
 #[cfg(windows)]
+#[path = "path_spelling/windows.rs"]
+mod path_spelling;
+#[cfg(windows)]
 mod pinned_folder;
 mod read_context;
 #[cfg(unix)]
 mod repository_identity;
+#[cfg(windows)]
+#[path = "repository_identity/windows.rs"]
+mod repository_identity;
 mod tree_git_directories;
-#[cfg(unix)]
 mod turn_budget;
-#[cfg(unix)]
 mod turn_capture;
-#[cfg(unix)]
 mod turn_checkpoint;
-#[cfg(unix)]
 pub use turn_budget::TurnCheckpointBudget;
-#[cfg(unix)]
 pub use turn_checkpoint::{
     TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointStore,
     compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
-};
-#[cfg(not(unix))]
-mod unavailable;
-#[cfg(not(unix))]
-pub use unavailable::{
-    TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointBudget, TurnCheckpointStore,
-    compare_turn_checkpoints, compare_turn_checkpoints_with_budget, worktrees,
 };
 mod working_changes;
 mod working_file;
 mod workspace;
 mod workspace_scan;
 pub mod workspace_tree;
+mod worktree_records;
 #[cfg(unix)]
+pub mod worktrees;
+#[cfg(not(unix))]
+#[path = "unavailable.rs"]
 pub mod worktrees;
 pub use branches::{
     BranchCheckout, CHECKOUT_LIMIT, CheckoutRun, PreparedSwitch, RunningCheckout, STOP_GRACE,
@@ -58,7 +57,6 @@ pub use working_changes::{
     read_workspace_changes,
 };
 
-#[cfg(unix)]
 use std::sync::Arc;
 use std::{
     fmt, io,
@@ -124,7 +122,6 @@ pub enum IgnoredFiles {
 pub struct GitRepository {
     workspace: PathBuf,
     root: PathBuf,
-    #[cfg(unix)]
     identity: Arc<repository_identity::RepositoryIdentity>,
 }
 
@@ -133,7 +130,6 @@ pub struct Checkpoint {
     root: PathBuf,
     reference: String,
     tree: String,
-    #[cfg(unix)]
     binding: repository_identity::Binding,
 }
 
@@ -151,29 +147,16 @@ impl GitRepository {
     /// Recognizes a repository without initializing one or changing its worktree.
     /// Discovery permits a nested workspace, but capture refuses to widen it.
     pub fn discover(workspace: &Path) -> Result<Option<Self>> {
-        #[cfg(unix)]
-        {
-            Ok(
-                repository_identity::RepositoryIdentity::discover(workspace)?.map(|identity| {
-                    Self {
-                        workspace: identity.workspace.clone(),
-                        root: identity.root.clone(),
-                        identity: Arc::new(identity),
-                    }
-                }),
-            )
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = workspace;
-            Err(CheckpointError::Unsupported(
-                "Checkpoint capture requires Unix file-descriptor APIs".into(),
-            ))
-        }
+        Ok(
+            repository_identity::RepositoryIdentity::discover(workspace)?.map(|identity| Self {
+                workspace: identity.workspace.clone(),
+                root: identity.root.clone(),
+                identity: Arc::new(identity),
+            }),
+        )
     }
 
     /// Bounded discovery for a worker preparing a Turn capture.
-    #[cfg(unix)]
     pub fn discover_for_turn(
         workspace: &Path,
         budget: &TurnCheckpointBudget,
@@ -198,7 +181,6 @@ impl GitRepository {
                 self.root.display()
             )));
         }
-        #[cfg(unix)]
         self.identity.verify()?;
         Ok(())
     }
@@ -235,7 +217,6 @@ impl GitRepository {
             root: self.root.clone(),
             reference: reference.into(),
             tree,
-            #[cfg(unix)]
             binding: self.identity.binding.clone(),
         })
     }
@@ -248,7 +229,6 @@ impl GitRepository {
                 "Checkpoints belong to a different Git workspace".into(),
             ));
         }
-        #[cfg(unix)]
         if before.binding != self.identity.binding || after.binding != self.identity.binding {
             return Err(CheckpointError::Invalid(
                 "Checkpoints belong to a different repository identity".into(),

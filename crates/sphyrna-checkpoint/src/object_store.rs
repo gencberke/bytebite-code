@@ -17,36 +17,6 @@ fn error(operation: &str, source: impl Into<io::Error>) -> CheckpointError {
     }
 }
 
-pub(crate) fn check_repository_permissions(repository: &GitRepository) -> Result<()> {
-    let output = git_process::output(
-        repository,
-        git_process::Location::Worktree,
-        None,
-        &["config", "--null", "--get", "core.sharedRepository"],
-    )?;
-    match output.status.code() {
-        Some(1) if output.stdout.is_empty() => Ok(()),
-        Some(0) => {
-            let value = output
-                .stdout
-                .strip_suffix(&[0])
-                .ok_or_else(|| CheckpointError::Invalid("Invalid Git shared setting".into()))?;
-            if [b"false".as_slice(), b"no", b"off", b"0", b"umask"]
-                .iter()
-                .any(|allowed| value.eq_ignore_ascii_case(allowed))
-            {
-                Ok(())
-            } else {
-                Err(CheckpointError::Unsupported(
-                    "Checkpoint publication does not support shared Git repository permissions"
-                        .into(),
-                ))
-            }
-        }
-        _ => git_process::check("config core.sharedRepository".into(), output).map(|_| ()),
-    }
-}
-
 fn verify_child(parent: &File, child: &File, name: &str) -> Result<()> {
     let name = CString::new(name)
         .map_err(|_| CheckpointError::Invalid("Invalid Git directory name".into()))?;

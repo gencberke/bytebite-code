@@ -43,14 +43,17 @@ export const SEAMS = [
       'crates/sphyrna-checkpoint/src/object_store.rs',
       'crates/sphyrna-checkpoint/src/pinned_folder.rs',
       'crates/sphyrna-checkpoint/src/repository_identity.rs',
+      'crates/sphyrna-checkpoint/src/repository_identity/windows.rs',
       'crates/sphyrna-checkpoint/src/tree_git_directories.rs',
       'crates/sphyrna-checkpoint/src/turn_budget.rs',
+      'crates/sphyrna-checkpoint/src/turn_capture.rs',
       'crates/sphyrna-checkpoint/src/turn_checkpoint.rs',
       'crates/sphyrna-checkpoint/src/unavailable.rs',
       'crates/sphyrna-checkpoint/src/working_changes.rs',
       'crates/sphyrna-checkpoint/src/working_changes/current/unix.rs',
       'crates/sphyrna-checkpoint/src/working_file.rs',
       'crates/sphyrna-checkpoint/src/workspace.rs',
+      'crates/sphyrna-checkpoint/src/workspace/windows.rs',
       'crates/sphyrna-checkpoint/src/workspace_scan.rs',
       'crates/sphyrna-checkpoint/src/workspace_tree.rs',
       'crates/sphyrna-checkpoint/src/workspace_tree/unix.rs',
@@ -69,7 +72,11 @@ export const SEAMS = [
   },
   {
     seam: 'Path spelling and display',
-    files: ['crates/sphyrna-checkpoint/src/path_spelling.rs', 'crates/sphyrna-contracts/src/path_spelling.rs']
+    files: [
+      'crates/sphyrna-checkpoint/src/path_spelling.rs',
+      'crates/sphyrna-checkpoint/src/path_spelling/windows.rs',
+      'crates/sphyrna-contracts/src/path_spelling.rs'
+    ]
   },
   {
     seam: 'Private files',
@@ -196,16 +203,19 @@ export const TESTS_OF_ONE_PLATFORM = [
   },
   {
     reason:
-      'exercise Turn checkpoints, worktrees or branch switching, which need pinned workspace access on Windows (W4)',
+      'exercise worktrees, branch switching or a checkpoint published into the repository, which Windows does not have yet (W4)',
     files: [
       'crates/sphyrna-checkpoint/tests/branches.rs',
       'crates/sphyrna-checkpoint/tests/real_git.rs',
-      'crates/sphyrna-checkpoint/tests/turn_checkpoints.rs',
       'crates/sphyrna-checkpoint/tests/worktrees.rs',
       'crates/sphyrna-engine/src/branches.rs',
-      'crates/sphyrna-engine/tests/session_worktrees.rs',
-      'crates/sphyrna-engine/tests/turn_changes.rs'
+      'crates/sphyrna-engine/tests/session_worktrees.rs'
     ]
+  },
+  {
+    reason:
+      'a few Turn Changes cases Windows cannot make (an executable bit, a symbolic link to a file, a folder made unreadable by its mode bits) or does not have yet (a branch switch), a junction standing in for a folder link, and the Windows cases: line endings converted at checkout, junctions, paths over 260 characters, a file held without sharing; the rest runs on both',
+    files: ['crates/sphyrna-checkpoint/tests/turn_checkpoints.rs', 'crates/sphyrna-engine/tests/turn_changes.rs']
   },
   {
     reason:

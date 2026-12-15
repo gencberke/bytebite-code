@@ -56,7 +56,10 @@ use windows_sys::{
             GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, OPEN_EXISTING,
             SYNCHRONIZE, VOLUME_NAME_DOS,
         },
-        System::IO::IO_STATUS_BLOCK,
+        System::{
+            IO::{DeviceIoControl, IO_STATUS_BLOCK},
+            Ioctl::FSCTL_GET_REPARSE_POINT,
+        },
     },
 };
 
@@ -478,6 +481,79 @@ pub(crate) fn read_file(
         return Err(OpenError::Changed);
     }
     Ok(Some(bytes))
+}
+
+/// What the open link `handle` names, read from the link itself without
+/// following it: a junction's or symbolic link's target as written, with
+/// every `\` as `/`, as Git records a link's target.
+pub(crate) fn link_target(handle: &File) -> io::Result<Vec<u8>> {
+    const MOUNT_POINT: u32 = 0xA000_0003;
+    const SYMLINK: u32 = 0xA000_000C;
+    /// A link the Windows Subsystem for Linux made: a version, then UTF-8.
+    const LX_SYMLINK: u32 = 0xA000_001D;
+    /// MAXIMUM_REPARSE_DATA_BUFFER_SIZE.
+    const LARGEST: usize = 16 * 1024;
+    let mut buffer = vec![0u8; LARGEST];
+    let mut returned = 0;
+    // SAFETY: the output buffer is writable for the length passed; there is
+    // no input buffer or overlapped structure.
+    let done = unsafe {
+        DeviceIoControl(
+            handle.as_raw_handle(),
+            FSCTL_GET_REPARSE_POINT,
+            null(),
+            0,
+            buffer.as_mut_ptr().cast(),
+            LARGEST as u32,
+            &mut returned,
+            null_mut(),
+        )
+    };
+    if done == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    buffer.truncate(returned as usize);
+    let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed link data");
+    let field = |at: usize| -> io::Result<usize> {
+        let bytes = buffer.get(at..at + 2).ok_or_else(malformed)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]).into())
+    };
+    let tag = u32::from_le_bytes(buffer.get(..4).ok_or_else(malformed)?.try_into().unwrap());
+    // The header is eight bytes; a link's data then names where its two
+    // names lie after its fixed fields.
+    let names = match tag {
+        MOUNT_POINT => 16,
+        SYMLINK => 20,
+        LX_SYMLINK => return buffer.get(12..).map(<[u8]>::to_vec).ok_or_else(malformed),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("a link of reparse tag {tag:#x} is not read"),
+            ));
+        }
+    };
+    let name = |offset: usize, length: usize| -> io::Result<String> {
+        let start = names + offset;
+        let bytes = buffer.get(start..start + length).ok_or_else(malformed)?;
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|unit| u16::from_le_bytes(*unit))
+            .collect();
+        String::from_utf16(&units).map_err(|_| malformed())
+    };
+    let substitute = name(field(8)?, field(10)?)?;
+    let print = name(field(12)?, field(14)?)?;
+    let target = if print.is_empty() {
+        substitute
+            .strip_prefix(r"\??\")
+            .unwrap_or(&substitute)
+            .to_owned()
+    } else {
+        print
+    };
+    Ok(target.replace('\\', "/").into_bytes())
 }
 
 /// The path of the open folder `folder`, in the plain spelling when that

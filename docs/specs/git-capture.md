@@ -20,8 +20,11 @@ The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from
 - A capture reads the selected, materialized working-tree files and symlink
   targets, not staged versions. It includes unstaged and untracked content,
   including content that predated the capture. Regular-file bytes are hashed
-  without Git clean filters or line-ending conversions. Symbolic links are
-  recorded as links and are not followed. Selected paths use the physical
+  without Git clean filters or line-ending conversions. On a checkout that
+  converts line endings, files therefore differ from their index blobs and
+  each capture hashes them; a Turn still compares its two checkpoints, so an
+  untouched file never appears. Symbolic links, and on Windows junctions and
+  mount points, are recorded as links and are not followed. Selected paths use the physical
   spelling of their directory entries, so an unstaged case-only rename is
   represented even on a case-insensitive filesystem. Ambiguous physical
   spelling fails capture. Empty files and executable modes are represented;
@@ -65,8 +68,9 @@ changes inside Git metadata. Git may read object-store alternates or follow
 symlinks within existing object storage while loading or comparing trees;
 repository metadata must be trusted. Before connecting it, the journey must
 define coordination and how to report uncertainty; one active provider Turn
-per workspace does not prevent other writers. The library requires a Unix host
-and a Git executable that supports `rev-parse --show-ref-format` and the
+per workspace does not prevent other writers. Turn checkpoints work on macOS and Windows;
+checkpoints published into the repository require a Unix host. The library
+requires a Git executable that supports `rev-parse --show-ref-format` and the
 `files` reference backend. Reftable and older Git versions without that query
 are refused. Capture also refuses repositories configured with non-default
 `core.sharedRepository` permissions effective in the selected worktree; the

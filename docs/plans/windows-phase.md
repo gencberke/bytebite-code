@@ -576,6 +576,7 @@ shared code is unverified there, and the branch must pass
 | W4    | Review of the Files browser                                                                            | Done once on `77c42a08`: no read left the workspace. Fixed with tests: `.git` reached by its 8.3 short name, a Git timeout that ended only the launcher, inherited `GIT_*` names in another letter case, an unbounded `packed-refs` copy, crash leftovers holding junctions into the repository. Fixed without a test (no such volume here): a mapped network drive, an empty FAT root folder. The listed folder is closed while Git runs; no test can pause Git there. Open: no explicit inherited-handle list (seam 6), `safe.directory` for the marks read, OneDrive placeholders read as special entries so a workspace under OneDrive is likely unavailable (unmeasured).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | All   | Outside assessment (Codex, GPT 6.3 Astra, high effort, read only, on `43606fbf` plus the Changes work) | Verdict: keep the structure, settle process creation, Git containment and operation lifetime before Turn Changes, branches and worktrees. Confirmed by reading and open: (1) Git's own status walk enters junctions, so names outside the workspace appear as unsupported rows and the walk can be large; a stamp taken before Git diffs a path does not prove Git read that file. (2) Git starts through the standard library: inheritable provider pipe ends can leak into it, the job is assigned after creation, and each start snapshots every thread of the system to resume one. (3) Deadlines start after the process is created and after the workspace is opened; waits after a kill and the untracked loop have none. (4) The crash sweep scans the whole temporary folder on the first read and trusts a name prefix and an age. (5) Files marks parse deletions under the Changes limit of 200 entries. Reported and not yet checked here: an update may run against a provider executable that is still running (owner's product choice on Windows); Changes trusts the saved path while Files binds the folder's identity (both platforms); 10 to 13 Git starts per Changes refresh; `packed-refs` copied per read; `owned_jobs` scans all jobs per lookup. Its order of work: one Windows process constructor for providers and Git (seam 6), then workspace identity and Git containment, then an operation barrier before any destructive Git, a Mac run, and measurements on a release build with large repositories. |
 | W4    | Acting on the outside assessment                                                                       | (2) is settled by seam 6, reviewed independently with its gaps closed. (1) Junction containment is in source: an exclude pathspec does not stop Git entering a tracked folder replaced by a junction (measured), so on Windows Git runs `status --untracked-files=no` and the read lists untracked entries itself through pinned handles, asking `git check-ignore` once per nesting level; this costs one index listing and those queries more per read (debug build, 3,300 untracked files: 914 to 1,275 ms; no release build or large repository measured). Tried and taken back: holding a file open while Git diffs it, because an atomic save onto that file, or a rename of any folder above it, would fail at random while the panel refreshes. So a file swapped away and restored within one diff can feed that patch wrong content undetected; a swap still present when the diff ends is refused. (4) Private Git folders sit in one app-owned temporary folder, swept only there and only when no read holds them. (5) Files marks have no row cap. Still open: (3) deadlines measured from admission; the Changes read keeps the workspace root pinned while Git runs, so the project folder cannot be renamed during a read; a Git read can wait behind a slow provider creation inside its own limit; processes the web view or the shell's open create are outside the creation lock.                                                                                                                                   |
+| W4    | Turn Changes                                                                                           | In source: Turn checkpoints are captured and compared on Windows by the same code as macOS, with the working tree read and listed through pinned handles, every Git process started through `sphyrna-owned-process` under the capture budget, and writes going only to the checkpoint store (a test compares every file under `.git` before and after). The root pin is held for one capture: at most the budget, 2 s before a Turn and 8 s after, plus one second. Checkpoint tests (24) and the engine's Turn Changes tests (8) pass on Windows. In the built app the native case `turn-changes` passes. Open fault: under `core.autocrlf=true` a converted text file never matches its index blob, so every capture stages and hashes all of them (50 files: 0.78 s on a debug build against the 2 s limit before a Turn) and each counts toward the 4096 changed-path limit; a checkout of ordinary size then records no Turn Changes. The fix is reuse keyed by a file's stamp rather than its index blob, not built. Also under conversion, the filter that drops clean imports after HEAD moved compares against HEAD and may keep imported files as Turn changes. A file held without sharing fails that capture. Worktrees, branch switching and checkpoints published into the repository stay unavailable.                                                                                                                                                                                                                    |
 | W5    | Web links, editor links, keep awake                                                                    | In source with tests; no real browser or editor was started and `powercfg /requests` was not read. The System editor is not offered on Windows yet (owner's choice).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | All   | Independent review of the product changes, read as macOS compiles them                                 | Done once (through `fa8acde0`); it found a Unix-only test that would not have compiled on macOS and three smaller faults, fixed in `fe364fc6`. The Files browser change is not reviewed. Open from it: a workspace on a mapped network or `subst` drive is stored under its share or target path, so a provider naming the drive letter is shown with its whole path.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
@@ -685,20 +686,45 @@ Limits found while building:
 
 ## Next step
 
-In order: the remaining native suites that need no live model (history,
-foundation, continuation, projects, work modes, paged history), each case
-recorded; seam 6, the one helper-process constructor; the OpenCode and Antigravity suites through the staged
-scripted provider; then W4. A real Turn with Claude Code through the
-existing live test needs the owner to sign the installed Claude Code in
-and also answers probe P2; Codex 0.177.4 and OpenCode 1.19.6 are installed
-on the Windows machine and unsigned. Open from W2: a browser the provider
-opens itself, and the one Unix-only Claude test whose meaning carries
-over, a provider that keeps working after its input closes.
+In order:
 
-The owner: decisions 2 and 8 to 11 below (9 decides whether this branch may
-be pushed, 11 covers the two dependencies already added: `windows-sys` in the
-engine and `tauri-plugin-single-instance` in the desktop host), and a run of
-the branch on the Mac.
+1. Turn Changes under line-ending conversion: reuse keyed by a file's stamp
+   (identity, size, write time) instead of its index blob, so a checkout with
+   `core.autocrlf=true` does not hash every text file on each capture or
+   count them toward the changed-path limit. Until then Turn Changes on
+   Windows is only good for small checkouts and for checkouts without
+   conversion.
+2. Operation lifetime: one deadline from admission for a Changes or Files
+   read, and a barrier per worktree that drains readers and confirms owned
+   processes have exited before any destructive Git. Branch switching and
+   Session worktrees are built on it, in that order, and not before it.
+3. A release build measured on Windows: clean and dirty repositories of about
+   100,000 files, small and large `packed-refs`, one and four Sessions; Git
+   starts, time to first row, time until handles are released.
+4. The native cases that waited on W4: Files (`workspace-files`), Turn
+   Changes (`turn-changes`), and the paged-history cases that failed.
+5. W5 (notifications, closing the last window, the hidden window's page, the
+   frame), then W6 (installer) and W7 (OpenCode and Antigravity suites
+   through the staged scripted provider, test debt).
+
+Not started and waiting on the owner: a real Turn with Claude Code or Codex
+needs the installed CLI signed in (also answers probe P2).
+
+The owner:
+
+- A run of the branch on the Mac before it merges and, better, before items
+  2 and 5 add more shared-code change: nothing has been compiled there. The
+  edits that change behavior on macOS, beyond moved code, are named in the
+  commit messages of `4c79c22b`, `a12bf598` and the Turn Changes commit.
+- Decisions 2 and 8 to 11 below (9 decides whether this branch may be
+  pushed; 11 covers what was added: `windows-sys` in the engine, runtime,
+  checkpoint and desktop host, `tauri-plugin-single-instance`, and the new
+  workspace crate `sphyrna-owned-process`).
+- Product choices found on the way: whether a provider update waits for that
+  provider's running processes to exit on Windows; whether a workspace under
+  OneDrive must work (its placeholder folders read as links today); the
+  System editor on Windows; clipboard text with CR LF; whether macOS takes
+  the narrower filter refusal and `core.safecrlf=false`.
 
 ## Implementation review
 
@@ -756,11 +782,18 @@ the branch on the Mac.
     the holder's accept in the engine's tests is bounded. Not fixed: the
     same-user limit named under the open questions above, and a test of it.
     The fixes are not reviewed.
+    Later on 2026-12-15, four more reads, each by a separate reviewer that
+    ran nothing: the six product commits through `fa8acde0` as macOS
+    compiles them (one Unix-only test that would not have built, three
+    smaller faults; fixed in `fe364fc6`); the Files browser `77c42a08`
+    (no read left the workspace; eight faults fixed in `4c79c22b`); the
+    process constructor `da7201f4` (no defect in production paths; gaps
+    closed in `9ef45a21`); and an outside assessment of the whole structure
+    by Codex with GPT 6.3 Astra, recorded in the Progress table. Not
+    reviewed: the junction containment `a12bf598` and Turn Changes.
 - **Open findings:** none filed, because Linear was unreachable. Recorded
-  here instead: (1) a release build has no console, and no code passes
-  `CREATE_NO_WINDOW` yet, so each Git or provider start would flash a console
-  window; seam 6 must land before a Windows release build is judged (W3
-  before the throwaway installer). (2) A second launch during the first
+  here instead: (1) settled by seam 6: every process the app starts on
+  Windows has no console window; a release build is still to be looked at. (2) A second launch during the first
   one's shutdown ends silently and shows nothing; accepted. (3) An elevated
   and a normal copy do not see each other; the store lock still refuses the
   second. (4) Outside the plan's rules a determined agent can evade the

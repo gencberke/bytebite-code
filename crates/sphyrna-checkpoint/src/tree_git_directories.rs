@@ -15,7 +15,7 @@ use std::{
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-use windows::{Node, marker, node};
+pub(crate) use windows::{Node, marker, node};
 
 pub(crate) fn changed(what: &str) -> String {
     format!("Repository identity changed: {what}")

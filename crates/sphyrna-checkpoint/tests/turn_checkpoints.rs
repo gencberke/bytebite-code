@@ -1,17 +1,24 @@
-#![cfg(unix)]
-
+//! Turn checkpoints against real Git on every platform. The fixtures keep
+//! Git's line-ending conversion off, so a case means the same on each; the
+//! cases of a checkout that converts them, and of what Windows has in place
+//! of symbolic links, are at the end.
 use sphyrna_checkpoint::{
     GitRepository, TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointBudget,
     TurnCheckpointStore, compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
+
+#[cfg(windows)]
+#[path = "junction/mod.rs"]
+mod junction;
 
 static FIXTURES: Mutex<()> = Mutex::new(());
 
@@ -26,12 +33,28 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::converting(false)
+    }
+
+    /// A repository whose checkout converts line endings, as Git for
+    /// Windows does by default, when `autocrlf` holds.
+    fn converting(autocrlf: bool) -> Self {
         let serial = FIXTURES.lock().unwrap_or_else(|error| error.into_inner());
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().canonicalize().unwrap().join("working tree");
-        let state = temp.path().join("state: temporary");
+        let root = sphyrna_contracts::path_spelling::canonical(temp.path())
+            .unwrap()
+            .join("working tree");
+        let state = temp.path().join(STATE);
         fs::create_dir(&root).unwrap();
         git(&root, &["init", "--quiet", "--initial-branch=main"]);
+        git(
+            &root,
+            &[
+                "config",
+                "core.autocrlf",
+                if autocrlf { "true" } else { "false" },
+            ],
+        );
         let repository = GitRepository::discover_for_turn(&root, &TurnCheckpointBudget::default())
             .unwrap()
             .unwrap();
@@ -44,6 +67,17 @@ impl Fixture {
             _temp: temp,
             _serial: serial,
         }
+    }
+
+    /// A link at `link`, from the working tree, to the folder `target`: a
+    /// symbolic link on Unix, a junction on Windows. Removed when dropped.
+    fn link(&self, target: &Path, link: impl AsRef<Path>) -> Link {
+        let link = self.root.join(link);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        #[cfg(windows)]
+        junction::create(target, &link);
+        Link(link)
     }
 
     fn put(&self, path: &str, bytes: impl AsRef<[u8]>) {
@@ -81,7 +115,7 @@ impl Fixture {
                     .as_ref()
                     .unwrap()
                     .file_name()
-                    .as_bytes()
+                    .as_encoded_bytes()
                     .starts_with(b"attempt-")
             })
             .count()
@@ -100,6 +134,18 @@ impl Fixture {
     }
 }
 
+/// A link a test made, removed before the folders around it.
+struct Link(PathBuf);
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = fs::remove_file(&self.0);
+        #[cfg(windows)]
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
 fn git(root: &Path, args: &[&str]) -> String {
     run_git(root, args, None)
 }
@@ -115,6 +161,8 @@ fn run_git(root: &Path, args: &[&str], date: Option<&str>) -> String {
             "user.email=turn@example.invalid",
             "-c",
             "commit.gpgSign=false",
+            "-c",
+            "core.longpaths=true",
         ])
         .args(args);
     if let Some(date) = date {
@@ -130,6 +178,17 @@ fn run_git(root: &Path, args: &[&str], date: Option<&str>) -> String {
     );
     String::from_utf8(output.stdout).unwrap()
 }
+
+/// The app state folder; a Windows name cannot hold a colon.
+#[cfg(unix)]
+const STATE: &str = "state: temporary";
+#[cfg(windows)]
+const STATE: &str = "state; temporary";
+/// A name Git must quote; Windows names cannot hold a tab, newline or `"`.
+#[cfg(unix)]
+const LITERAL: &str = "café \t with \"quotes\"\n";
+#[cfg(windows)]
+const LITERAL: &str = "café ; with 'quotes' #";
 
 const OLD: &str = "2001-01-01T12:00:00Z";
 const RECENT: &str = "2090-01-01T12:00:00Z";
@@ -177,7 +236,7 @@ fn unborn_endpoints_and_first_commit_preserve_untracked_and_literal_paths() {
     let before = f.snapshot();
     assert_eq!(before.head_oid(), None);
     f.put("ignored-large", "ignored\n");
-    let path = "café \t with \"quotes\"\n";
+    let path = LITERAL;
     f.put(path, "first\nsecond\n");
     let expected = summary(1, 2, 0, TurnChangesKind::Added, Some(path));
     assert_eq!(f.summary(&before), expected);
@@ -270,11 +329,12 @@ fn replacing_a_tracked_parent_with_a_symlink_removes_its_children() {
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("tracked"), "outside\nsecret\n").unwrap();
     fs::remove_dir_all(f.root.join("folder")).unwrap();
-    std::os::unix::fs::symlink(&outside, f.root.join("folder")).unwrap();
+    let link = f.link(&outside, "folder");
     assert_eq!(
         f.summary(&before),
         summary(2, 1, 1, TurnChangesKind::Edited, None)
     );
+    drop(link);
 }
 
 #[test]
@@ -296,6 +356,10 @@ fn many_clean_tracked_paths_leave_room_for_changes() {
     );
 }
 
+/// Unix only: an executable bit and a symbolic link to a file, neither of
+/// which a Windows checkout records (links there are junctions to folders,
+/// covered at the end).
+#[cfg(unix)]
 #[test]
 fn binaries_modes_symlinks_and_renames_use_git_tree_semantics() {
     let f = Fixture::new();
@@ -461,9 +525,10 @@ fn workspace_identity_rejects_unsupported_paths_and_distinguishes_linked_trees()
     f.put("tracked", "initial\n");
     f.commit("initial", OLD);
     let alias = f.root.parent().unwrap().join("alias");
-    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let link = f.link(&f.root, &alias);
     let alias_repository = GitRepository::discover(&alias).unwrap().unwrap();
     assert_eq!(alias_repository.root(), f.repository.root());
+    drop(link);
 
     let nested = f.root.join("nested");
     fs::create_dir(&nested).unwrap();
@@ -586,4 +651,277 @@ fn oversized_head_movement_fails_the_whole_comparison_and_reaps_its_scratch() {
     assert_eq!(f.user_state(&["tracked"]), state);
     drop((before, after));
     assert_eq!(f.attempts(), 0);
+}
+
+/// Set in the process [`the_store_of_a_killed_owner_is_refused_then_recovered`]
+/// starts: the app state folder it opens the store in.
+const OWNER_STATE: &str = "SPHYRNA_TEST_TURN_STORE_STATE";
+/// The workspace that process captures.
+const OWNER_WORKSPACE: &str = "SPHYRNA_TEST_TURN_STORE_WORKSPACE";
+
+/// Another app process that owns the store and is killed while it holds an
+/// endpoint: until it ends, opening the store is refused rather than let reap
+/// its attempts; once it is killed the lease is free, and opening the store
+/// reaps what it left.
+#[test]
+fn the_store_of_a_killed_owner_is_refused_then_recovered() {
+    if let Some(state) = std::env::var_os(OWNER_STATE) {
+        let workspace = PathBuf::from(std::env::var_os(OWNER_WORKSPACE).unwrap());
+        let budget = TurnCheckpointBudget::default();
+        let repository = GitRepository::discover_for_turn(&workspace, &budget)
+            .unwrap()
+            .unwrap();
+        let store = TurnCheckpointStore::open(Path::new(&state)).unwrap();
+        let _endpoint = store.capture(&repository, &budget).unwrap();
+        fs::write(Path::new(&state).join("ready"), "").unwrap();
+        std::thread::sleep(Duration::from_secs(120));
+        return;
+    }
+    let f = Fixture::new();
+    f.put("tracked", "initial\n");
+    f.commit("initial", OLD);
+    let state = f.root.parent().unwrap().join("other owner");
+    fs::create_dir(&state).unwrap();
+    let owner = Owner(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "the_store_of_a_killed_owner_is_refused_then_recovered",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(OWNER_STATE, &state)
+            .env(OWNER_WORKSPACE, &f.root)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let start = Instant::now();
+    while !state.join("ready").exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "owner never ready"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let store = state.join("turn-checkpoints");
+    let attempts = || {
+        fs::read_dir(&store)
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .as_encoded_bytes()
+                    .starts_with(b"attempt-")
+            })
+            .count()
+    };
+    assert_eq!(attempts(), 1);
+    assert!(TurnCheckpointStore::open(&state).is_err());
+    assert_eq!(attempts(), 1);
+
+    drop(owner);
+    let reopened = TurnCheckpointStore::open(&state).unwrap();
+    assert_eq!(attempts(), 0);
+    reopened
+        .capture(&f.repository, &TurnCheckpointBudget::default())
+        .unwrap();
+}
+
+/// The other owner's process, killed and collected when dropped.
+struct Owner(std::process::Child);
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What a checkout that converts line endings and the links Windows has in
+/// place of symbolic links mean to a Turn checkpoint. A checkpoint holds the
+/// working tree's raw bytes, so in a checkout whose index holds LF and whose
+/// files hold CRLF the files differ from the index, yet a Turn compares its
+/// two checkpoints, not either one with the index.
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// Every file under the repository's `.git`, by name, with its bytes.
+    fn git_files(f: &Fixture) -> Vec<(PathBuf, Vec<u8>)> {
+        let git = f.root.join(".git");
+        let mut files = Vec::new();
+        let mut pending = vec![git.clone()];
+        while let Some(folder) = pending.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    let bytes = fs::read(&path).unwrap();
+                    files.push((path.strip_prefix(&git).unwrap().to_owned(), bytes));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    fn crlf_checkout() -> Fixture {
+        let f = Fixture::converting(true);
+        f.put("a.txt", "one\r\ntwo\r\nthree\r\n");
+        f.put("b.txt", "alpha\r\nbeta\r\n");
+        f.commit("initial", OLD);
+        // Git stored LF; the files keep CRLF.
+        assert_eq!(f.git(&["cat-file", "blob", ":a.txt"]), "one\ntwo\nthree\n");
+        assert_eq!(
+            fs::read(f.root.join("a.txt")).unwrap(),
+            b"one\r\ntwo\r\nthree\r\n"
+        );
+        f
+    }
+
+    #[test]
+    fn a_crlf_checkout_measures_one_edited_line_of_one_file() {
+        let f = crlf_checkout();
+        let before = f.snapshot();
+        f.put("a.txt", "one\r\nTWO\r\nthree\r\n");
+        assert_eq!(
+            f.summary(&before),
+            summary(1, 1, 1, TurnChangesKind::Edited, Some("a.txt"))
+        );
+    }
+
+    /// Nothing the Turn did not change appears, and neither capture nor
+    /// comparison writes into the user's `.git`.
+    #[test]
+    fn a_crlf_turn_without_edits_records_no_change_and_leaves_git_untouched() {
+        let f = crlf_checkout();
+        f.put("b.txt", "alpha\r\nedited before the Turn\r\n");
+        f.put("untracked.txt", "new\r\n");
+        let git = git_files(&f);
+        let before = f.snapshot();
+        assert_eq!(f.summary(&before), TurnChangesSummary::default());
+        assert_eq!(git_files(&f), git);
+    }
+
+    /// A checkpoint holds raw bytes, so a file whose only change is its line
+    /// endings changed every line that changed them.
+    #[test]
+    fn a_change_of_line_endings_alone_edits_every_line() {
+        let f = crlf_checkout();
+        let before = f.snapshot();
+        f.put("a.txt", "one\ntwo\nthree\n");
+        assert_eq!(
+            f.summary(&before),
+            summary(1, 3, 3, TurnChangesKind::Edited, Some("a.txt"))
+        );
+    }
+
+    /// A junction is recorded as a link to its target and never entered:
+    /// what lies behind it does not count, before or after it changes.
+    #[test]
+    fn a_junction_made_during_the_turn_is_a_link_and_not_entered() {
+        let f = Fixture::new();
+        f.put("tracked", "initial\n");
+        f.commit("initial", OLD);
+        let outside = f.root.parent().unwrap().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("secret"), "one\ntwo\nthree\n").unwrap();
+        let before = f.snapshot();
+        let link = f.link(&outside, "linked");
+        let expected = summary(1, 1, 0, TurnChangesKind::Added, Some("linked"));
+        assert_eq!(f.summary(&before), expected);
+        let linked = f.snapshot();
+        fs::write(outside.join("secret"), "changed\n").unwrap();
+        fs::write(outside.join("more"), "added\n").unwrap();
+        assert_eq!(f.summary(&linked), TurnChangesSummary::default());
+        assert_eq!(f.summary(&before), expected);
+        drop(link);
+    }
+
+    #[test]
+    fn a_file_replaced_by_a_junction_becomes_a_link() {
+        let f = Fixture::new();
+        f.put("config", "one\ntwo\n");
+        f.commit("initial", OLD);
+        let outside = f.root.parent().unwrap().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("inside"), "behind the junction\n").unwrap();
+        let before = f.snapshot();
+        fs::remove_file(f.root.join("config")).unwrap();
+        let link = f.link(&outside, "config");
+        assert_eq!(
+            f.summary(&before),
+            summary(1, 1, 2, TurnChangesKind::Edited, Some("config"))
+        );
+        drop(link);
+    }
+
+    #[test]
+    fn paths_longer_than_260_characters_are_captured() {
+        let f = Fixture::new();
+        let folder = format!("{}/{}", "d".repeat(120), "e".repeat(120));
+        fs::create_dir_all(f.root.join(&folder)).unwrap();
+        let tracked = format!("{folder}/tracked-file.txt");
+        let added = format!("{folder}/added-file.txt");
+        assert!(f.root.join(&tracked).as_os_str().len() > 260);
+        f.put(&tracked, "old\n");
+        f.commit("initial", OLD);
+        let before = f.snapshot();
+        f.put(&tracked, "new\n");
+        f.put(&added, "added\n");
+        assert_eq!(
+            f.summary(&before),
+            summary(2, 2, 1, TurnChangesKind::Edited, None)
+        );
+    }
+
+    /// A file another program holds open without sharing, or locks, cannot
+    /// be read: the capture fails at once, as an unreadable entry does
+    /// (Turn changes unavailable: capture failure), without waiting for it
+    /// and without leaving scratch behind.
+    #[test]
+    fn a_file_held_exclusively_fails_capture_at_once() {
+        let f = Fixture::new();
+        f.put("tracked", "initial\n");
+        f.commit("initial", OLD);
+        let before = f.snapshot();
+        f.put("tracked", "edited\n");
+        let unshared = |path: &Path| {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(path)
+                .unwrap()
+        };
+        let locked = |path: &Path| {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap();
+            file.lock().unwrap();
+            file
+        };
+        let holders: [&dyn Fn(&Path) -> fs::File; 2] = [&unshared, &locked];
+        for hold in holders {
+            let holder = hold(&f.root.join("tracked"));
+            let start = Instant::now();
+            let result = f
+                .store
+                .capture(&f.repository, &TurnCheckpointBudget::default());
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("tracked"), "{error}");
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert_eq!(f.attempts(), 1);
+            drop(holder);
+        }
+        assert_eq!(
+            f.summary(&before),
+            summary(1, 1, 1, TurnChangesKind::Edited, Some("tracked"))
+        );
+    }
 }

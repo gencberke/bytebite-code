@@ -4,14 +4,17 @@ use crate::{
     repository_identity::Binding,
     turn_budget,
 };
+#[cfg(unix)]
+use std::os::unix::{
+    ffi::OsStringExt,
+    fs::{DirBuilderExt, OpenOptionsExt},
+};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
-    os::unix::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::{DirBuilderExt, OpenOptionsExt},
-    },
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -50,6 +53,13 @@ pub struct TurnChangesSummary {
 /// Application-owned scratch storage. Open once at startup under a private
 /// app state directory, outside any workspace. The lease stays alive as long
 /// as any endpoint exists. Opening the store reaps attempts from a dead owner.
+///
+/// The lease is an exclusive lock on the `lease` file, which the system
+/// releases when its owner ends, however it ends; a second owner is refused
+/// rather than let reap the first one's attempts. On Windows the lease file
+/// is also held open without delete sharing, so nobody can remove or replace
+/// it while it is locked. Private files follow the profile's own access
+/// control there; there are no mode bits.
 #[derive(Clone, Debug)]
 pub struct TurnCheckpointStore(Arc<Store>);
 
@@ -63,20 +73,31 @@ struct Store {
 impl TurnCheckpointStore {
     pub fn open(app_state: &Path) -> Result<Self> {
         let root = app_state.join("turn-checkpoints");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
+        let mut folder = fs::DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        folder.mode(0o700);
+        folder
             .create(&root)
             .map_err(|source| io("create Turn checkpoint store", source))?;
         let root = sphyrna_contracts::path_spelling::canonical(&root)
             .map_err(|source| io("resolve Turn checkpoint store", source))?;
-        let lease = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+        let mut lease = OpenOptions::new();
+        lease.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        lease.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        // Without delete sharing; a link in its place is opened itself, never
+        // followed.
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            };
+            lease
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
+        let lease = lease
             .open(root.join("lease"))
             .map_err(|source| io("open Turn checkpoint lease", source))?;
         lease.try_lock().map_err(|error| {
@@ -88,7 +109,7 @@ impl TurnCheckpointStore {
             let entry = entry.map_err(|source| io("read Turn checkpoint store entry", source))?;
             if entry
                 .file_name()
-                .as_bytes()
+                .as_encoded_bytes()
                 .starts_with(SCRATCH_PREFIX.as_bytes())
             {
                 let kind = entry
@@ -116,12 +137,15 @@ impl TurnCheckpointStore {
     ) -> Result<TurnCheckpoint> {
         turn_budget::run(budget, || {
             repository.ensure_root_scope()?;
+            // The workspace stays pinned until this capture ends.
+            #[cfg(windows)]
+            let _pin = repository.identity.pin()?;
             if self.0.root.starts_with(repository.root()) {
                 return Err(CheckpointError::Invalid(
                     "Turn checkpoint scratch is inside the workspace".into(),
                 ));
             }
-            crate::object_store::check_repository_permissions(repository)?;
+            capture::check_repository_permissions(repository)?;
             let captured_at_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_err(|_| invalid("System clock is before the Unix epoch"))?
@@ -600,12 +624,31 @@ pub(crate) fn quote_alternates<'a>(paths: impl IntoIterator<Item = &'a OsStr>) -
     let mut value = Vec::new();
     for path in paths {
         if !value.is_empty() {
-            value.push(b':');
+            value.push(ALTERNATES_SEPARATOR);
         }
         git_process::quote_path(path, &mut value);
     }
+    quoted_os_string(value)
+}
+
+#[cfg(unix)]
+fn quoted_os_string(value: Vec<u8>) -> OsString {
     OsString::from_vec(value)
 }
+
+/// Every byte is ASCII: the quoting escapes the rest.
+#[cfg(windows)]
+fn quoted_os_string(value: Vec<u8>) -> OsString {
+    String::from_utf8(value)
+        .expect("quoted paths are ASCII")
+        .into()
+}
+
+/// Git separates alternate object directories as it separates PATH entries.
+#[cfg(unix)]
+const ALTERNATES_SEPARATOR: u8 = b':';
+#[cfg(windows)]
+const ALTERNATES_SEPARATOR: u8 = b';';
 
 fn nul_records(output: &[u8]) -> Result<impl Iterator<Item = &[u8]>> {
     let records = if output.is_empty() {

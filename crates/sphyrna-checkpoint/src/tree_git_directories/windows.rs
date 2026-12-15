@@ -11,7 +11,7 @@ use std::{ffi::CStr, ffi::OsStr, fs::File, io::Read};
 /// A folder's or marker's identity. Not `Copy`, like the Unix node the shared
 /// classification clones.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Node(FileIdentity);
+pub(crate) struct Node(pub(crate) FileIdentity);
 
 const MARKER_BYTES: u64 = 65_536;
 
@@ -23,7 +23,7 @@ fn io(operation: &str, source: std::io::Error) -> CheckpointError {
 }
 
 /// The identity of `file`, which must be a folder.
-pub(super) fn node(file: &File) -> Result<Node> {
+pub(crate) fn node(file: &File) -> Result<Node> {
     let kind =
         pinned_folder::kind(file).map_err(|source| io("inspect repository directory", source))?;
     if kind != EntryKind::Directory {
@@ -39,7 +39,7 @@ pub(super) fn node(file: &File) -> Result<Node> {
 /// The entry `name` of `directory` as found. A link is recorded by its own
 /// identity and never read: any link marker leaves the tree without Git
 /// marks.
-pub(super) fn marker(directory: &File, name: &CStr) -> Result<Marker> {
+pub(crate) fn marker(directory: &File, name: &CStr) -> Result<Marker> {
     let name = OsStr::new(
         name.to_str()
             .map_err(|_| CheckpointError::Invalid("Invalid Git metadata name".into()))?,
