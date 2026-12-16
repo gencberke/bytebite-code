@@ -25,7 +25,36 @@ assembled app. Measure long-history navigation separately from the large
 output return window. Continue to track newly authorized agent chains,
 future resets and large-output RSS independently.
 
+## December 16 reliability pass
+
+The owner authorized duplicate and false-trigger prevention with no fixed
+cap on independent work. An exact repeated reciprocal message without
+intervening work is refused during a live chain. A new reset alone cannot
+rearm automatic recovery without evidence of progress. Neither guard
+detects arbitrary semantic loops. See [delivery](../specs/session-delegation.md)
+and [limit recovery](../specs/limit-recovery.md).
+
 ## Implementation review
+
+- **State:** corrections in source, with release verification separate.
+- **Last review:** December 16, independent QA and Product Design on
+  `17b209d3` with patch `bcd4e127`. QA found false refusals after Claude
+  tools, stale quota warnings cleared by partial reports, and misleading
+  retrieval advice for truncated results. Product Design called out false
+  save confirmation, ambiguous archive errors, onboarding length, recovery
+  timing and unpriced history. Corrections are in the staged native build
+  with source fingerprint `d8f42955`. QA verified its earlier fixes on
+  patch `4bde65cd` and identified missing ACP tool identity. A live probe
+  found that Antigravity 1.5.31 also prompted for the app's own tools.
+  With the wrapper recognized, one live Hydrogen Low call in Manual
+  completed with one endpoint answer, no Request and an identified MCP
+  item. OpenCode's opaque `execute` remains ambiguous. See GEN-70 for
+  follow-up evidence.
+- **Open findings:** memory retention (GEN-35) and Settings dismissal
+  latency (GEN-225) remain independent of the history scan measurements.
+  Owner acceptance and the decision to start M3 are separate.
+
+## December 14 review
 
 - **State:** no blocking findings in the December 14 provider update review.
 - **Last review:** independent Codex QA agent `limits`, December 14, on

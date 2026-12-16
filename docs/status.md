@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-15. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
+Updated 2026-12-16. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
 [stabilization before M3](roadmap.md#stabilization-before-m3).**
 For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
@@ -28,6 +28,10 @@ and [domain specs](specs/README.md) for provider differences.
   [plan](plans/opencode-adapter.md) distinguishes built and missing cases.
 
 ## Before resuming
+
+The December 16 candidate targets duplicate agent delivery, quota recovery,
+Steer, provider readiness, local Antigravity and OpenCode token counts and
+archive confirmation. GEN-70 records the verification scope for 0.2.19.
 
 The December 13 candidate builds on the December 12 conversation and delivery
 changes. It integrates the [selected designs](design/ui-implementation-checkpoint.md),
