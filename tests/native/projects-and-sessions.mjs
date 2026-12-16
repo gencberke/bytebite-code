@@ -393,16 +393,17 @@ async function sessionWorktrees(app) {
 
   // Deleting without removal keeps the folder and branch.
   await sessionAction(app, reusedId, reused.title, 'Delete…')
-  const dialog = app.browser.$('[role="dialog"]')
-  await dialog.$('[role="checkbox"]').waitForDisplayed()
-  assert.equal(await dialog.$('[role="checkbox"]').getAttribute('aria-checked'), 'false')
-  await dialog.$('button=Delete').click()
+  const keepDialog = app.browser.$('[role="dialog"]')
+  await keepDialog.$('[role="checkbox"]').waitForDisplayed()
+  assert.equal(await keepDialog.$('[role="checkbox"]').getAttribute('aria-checked'), 'false')
+  await keepDialog.$('button=Delete').click()
   await until(() => !sessions(app).some((session) => session.id === reusedId), 'reused Session deleted')
   assert.ok(await exists(linked), 'a worktree kept on delete stays')
 
   // Deleting with removal: the dialog counts what is lost; the folder goes and the branch stays.
   await writeFile(join(created.worktree.path, 'notes.txt'), 'scratch\n')
   await sessionAction(app, createdId, created.title, 'Delete…')
+  const dialog = app.browser.$('[role="dialog"]')
   await dialog.$('[role="checkbox"]').waitForDisplayed()
   await managedCapture(app, 'delete-dialog', '[role="dialog"]')
   await dialog.$('[role="checkbox"]').click()

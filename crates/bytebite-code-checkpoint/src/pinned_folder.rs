@@ -353,6 +353,13 @@ pub(crate) fn open_entry(folder: &File, name: &OsStr) -> Result<(File, EntryKind
     open_relative(folder, name, READ, SHARE_ALL)
 }
 
+/// Check DELETE access without deleting or following the entry. If another
+/// opener denies delete sharing, Git could otherwise remove half a tree.
+pub(crate) fn check_delete_access(folder: &File, name: &OsStr) -> Result<EntryKind, OpenError> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    open_relative(folder, name, DELETE | LOOK, SHARE_ALL).map(|(_, kind)| kind)
+}
+
 /// Open the folder at `path` without following its last name; earlier names
 /// are resolved as the system does. `exclusive` shares it with nobody, so the
 /// open fails while anyone else has it open; otherwise it is shared with

@@ -80,10 +80,10 @@ administration (see Differences).
 | Provisioning or `notCreated` | Queue a message | Refused: "Wait until the worktree is created to queue a message". A message queued then could not start if creation failed or stopped. Send works again once the Turn has settled. |
 | Provisioning | Git creates the branch at the base commit and adds the worktree at the reserved folder | Verify the folder is a registered worktree of the repository with the reserved branch checked out at the base commit. Save the binding `ready` before the provider is dispatched. The provider runtime starts in the Session workspace. |
 | Provisioning | Git refuses or fails | Remove only what this launch created, with Git, never by deleting a folder directly: the reserved folder when it is a registered worktree on the reserved branch at the base commit (forced `git worktree remove`), then the reserved branch when it still points at the base commit and no worktree has it checked out. What the launch made is proven by its reserved names, free in Git when reserved, and the branch still at the base commit: a branch Git refused as already existing is not the launch's, and a worktree at the reserved folder without the launch's branch is left and named in the Turn's error. The Turn fails with "The worktree could not be created." and Git's message as its failure detail, behind Details. The binding becomes `notCreated`; history and the message stay. See Open questions 2 for the next Send. |
-| Provisioning | Stop | No provider Turn starts. A running `git worktree add` is asked to stop (SIGTERM to its process group), never killed. Once Git exits, clean up as on failure. The Turn settles as stopped. |
-| Provisioning | Git runs for 10 minutes | Asked to stop as on Stop, then handled as a failure whose detail says Git did not finish in 10 minutes. |
+| Provisioning | Stop | No provider Turn starts. On Unix a running `git worktree add` gets SIGTERM. On Windows it has up to ten seconds to finish on its own. Neither platform forces it to exit. Once Git exits, clean up as on failure. The Turn settles as stopped. |
+| Provisioning | Git runs for 10 minutes | On Unix ask Git to stop. Report a failure with the time limit. Leave any still-running writer alone and name its folder. |
 | Provisioning | A provider update starts, or the Session's provider profile changes its launch, while Git runs | As for an admitted Turn waiting for its runtime: the update waits for the Turn to start (and fails with "A running Turn is still starting. Retry when it is ready." if the Turn has not started within 45 s), so the Turn never starts during the install; after a profile change the Turn fails once the worktree is ready, with "The Session's provider profile changed while this Turn was waiting. Send the message again.", and no provider starts. The binding stays `ready`. |
-| Provisioning | The app quits | Git is asked to stop as on Stop. Quitting waits for it to exit alongside the rest of shutdown, so it writes nothing after the app is gone: at most 15 s for all launches together, and never past Quit's own limit (10 s unless an accepted installer is still running). One still running then is left to startup recovery. The Turn is interrupted as for any active Turn. |
+| Provisioning | The app quits | Request Stop as above. Quitting waits for Git alongside the rest of shutdown, at most 15 s for all launches together, and never past Quit's own limit (10 s unless an accepted installer is still running). One still running then is left to startup recovery. The Turn is interrupted as for any active Turn. |
 | Provisioning | The app stops before the binding is `ready` | Startup recovery interrupts the Turn as for any active Turn. See Open questions 4 for the worktree left behind. Until that cleanup ends, a message to the Session is refused with "This Session is still working or cleaning up", and Delete, Archive and a branch switch with "This Session is still cleaning up its worktree. Try again in a moment.", so nothing races its Git or drops what it says was left; afterwards a message makes a new worktree. |
 | Provisioning or `notCreated` | Branch switch in the Session | Refused: "Wait until the worktree is created to switch its branch." |
 | Ready | Send, queue head, restart, reopen | Before each start, the follow-up admission check every Session has applies: the Session workspace is still present and is the same folder. If not, refuse to start with "The Session workspace no longer exists or has changed: <path>". History stays readable. Work never moves to the Project folder. Git registration is checked at removal, not on each Send. |
@@ -152,6 +152,26 @@ keeps it.
    included: `opencode acp` starts in the worktree and opens its
    conversation there, never in the Project's folder (GEN-302 slice 8,
    `bytebite-code-opencode::engine_sessions`).
+
+### Removal and Windows file access
+
+Session deletion, startup recovery and cleanup of an unfinished launch claim
+the worktree before removal. Overlapping Files, Changes and Turn snapshot
+workers must drain within 15 seconds. Otherwise keep the folder. A new read
+cannot start inside the claim or in a folder containing it.
+
+On Windows the app pins the parent of a new worktree and checks that the
+Git metadata names the expected checkout. Before removal, check the tree
+and Git's worktree records without following reparse points. Git for Windows
+can follow a junction during recursive deletion. Refuse removal on any such
+entry, including ignored folders, on inaccessible paths or when an existing
+handle denies delete access. A handle or junction that appears after the
+checks can still interfere. These checks do not lock out external writers.
+
+Read commands run in bounded Windows jobs. A writing Git may outlive Stop
+or Quit. When creation outlasts the wait, the Turn names the folder left
+behind and no provider starts. Background removal keeps the claim while
+the Git job runs, including after the normal two-minute limit.
 
 ## Failure modes
 

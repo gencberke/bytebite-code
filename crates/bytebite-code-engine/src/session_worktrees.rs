@@ -18,6 +18,7 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_provider::{RuntimeLaunch, TurnRequest};
 use std::{
+    ops::DerefMut,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -36,19 +37,10 @@ const SHARED: &str = "Another Session uses this worktree, so it was kept.";
 const UNFINISHED: &str = "Another Session has not finished creating this worktree.";
 pub(super) const CLEANING_UP_WORKTREE: &str =
     "This Session is still cleaning up its worktree. Try again in a moment.";
-
-/// Why this platform cannot put a Session in a worktree, where it cannot
-/// (pinned workspace access, docs/plans/windows-phase.md seam 8).
-pub(super) fn platform_unavailable() -> Option<String> {
-    #[cfg(unix)]
-    {
-        None
-    }
-    #[cfg(not(unix))]
-    {
-        Some(worktrees::UNAVAILABLE.into())
-    }
-}
+/// A removal waits for reads in the worktree to end; one that outlives the
+/// wait keeps the worktree (on Windows an open handle would make Git's
+/// removal fail part way, leaving some files deleted and the rest kept).
+const STILL_READ: &str = "The worktree is still being read, so it was kept.";
 
 /// What the draft's choice resolved to, read before the engine lock.
 #[derive(Clone, Debug)]
@@ -607,15 +599,7 @@ impl Engine {
                 true,
             ) {
                 // The binding was never saved ready: clean up as on failure.
-                drop(state);
-                let left = match worktrees::discard_created_worktree(
-                    &launch.repository.common_dir,
-                    &launch.plan,
-                    true,
-                ) {
-                    Discard::Cleaned => None,
-                    Discard::Left(reason) => Some(reason),
-                };
+                let left = self.discard_launch(state, &launch, true);
                 if let Ok(mut state) = self.0.lock_state()
                     && !state.closing
                 {
@@ -657,7 +641,6 @@ impl Engine {
             );
             return;
         }
-        drop(state);
         // Whatever Git got to, only what this launch created is removed; while
         // Git may still write, nothing is, and the folder is named instead.
         let (error, branch_created, running) = match result {
@@ -669,9 +652,40 @@ impl Engine {
             ),
         };
         let left = if running {
+            drop(state);
             Some(format!(
                 "{} may remain; it was left as it is.",
                 launch.plan.folder.display()
+            ))
+        } else {
+            self.discard_launch(state, &launch, branch_created)
+        };
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
+        if state.closing {
+            return;
+        }
+        self.worktree_not_created(&mut state, session_id, error, left);
+    }
+
+    /// Removes what a stopped or failed launch made, with its folder claimed
+    /// as a removal so no work or read starts in it, and once the reads
+    /// already in it have ended. Takes the state lock and releases it while
+    /// Git runs; says what was left.
+    fn discard_launch(
+        &self,
+        mut state: impl DerefMut<Target = State>,
+        launch: &WorktreeLaunch,
+        branch_created: bool,
+    ) -> Option<String> {
+        let folder = &launch.plan.folder;
+        state.removing_worktrees.push(folder.clone());
+        drop(state);
+        let left = if self.0.workspace_readers.drain(folder).is_err() {
+            Some(format!(
+                "{} was left as it is: it was still being read.",
+                folder.display()
             ))
         } else {
             match worktrees::discard_created_worktree(
@@ -683,13 +697,10 @@ impl Engine {
                 Discard::Left(reason) => Some(reason),
             }
         };
-        let Ok(mut state) = self.0.lock_state() else {
-            return;
-        };
-        if state.closing {
-            return;
+        if let Ok(mut state) = self.0.lock_state() {
+            state.release_removal(folder);
         }
-        self.worktree_not_created(&mut state, session_id, error, left);
+        left
     }
 
     /// Settles a launch whose worktree was not made: a stopped Turn as
@@ -812,13 +823,23 @@ impl Engine {
             .collect();
         state.removing_worktrees.extend(claimed.iter().cloned());
         let engine = Arc::downgrade(&self.0);
+        let readers = self.0.workspace_readers.clone();
         let spawned = std::thread::Builder::new()
             .name("worktree-recovery".into())
             .spawn(move || {
                 for (session_id, binding) in pending {
-                    let left = match Self::discard_binding(&binding) {
-                        Some(Discard::Left(reason)) => Some(reason),
-                        _ => None,
+                    // A read that began before the claim ends first: Git
+                    // never removes a folder something still has open.
+                    let left = if readers.drain(Path::new(&binding.path)).is_err() {
+                        Some(format!(
+                            "{} was left as it is: it was still being read.",
+                            binding.path
+                        ))
+                    } else {
+                        match Self::discard_binding(&binding) {
+                            Some(Discard::Left(reason)) => Some(reason),
+                            _ => None,
+                        }
                     };
                     let Some(inner) = engine.upgrade() else {
                         return;
@@ -828,14 +849,7 @@ impl Engine {
                         return;
                     };
                     state.recovering_worktrees.remove(&session_id);
-                    let claimed = Path::new(&binding.path);
-                    if let Some(index) = state
-                        .removing_worktrees
-                        .iter()
-                        .position(|path| path == claimed)
-                    {
-                        state.removing_worktrees.remove(index);
-                    }
+                    state.release_removal(Path::new(&binding.path));
                     if state.closing {
                         return;
                     }
@@ -879,13 +893,7 @@ impl Engine {
         if spawned.is_err() {
             state.recovering_worktrees.clear();
             for path in claimed {
-                if let Some(index) = state
-                    .removing_worktrees
-                    .iter()
-                    .position(|held| *held == path)
-                {
-                    state.removing_worktrees.remove(index);
-                }
+                state.release_removal(&path);
             }
         }
     }
@@ -1176,17 +1184,24 @@ impl Engine {
             return;
         }
         let engine = Arc::downgrade(&self.0);
+        let readers = self.0.workspace_readers.clone();
         let session_id = session_id.to_string();
         let claimed = PathBuf::from(&binding.path);
         let release = claimed.clone();
+        // From here no work or read starts in the worktree, nor a read of a
+        // folder holding it; one begun before is waited for below.
         state.removing_worktrees.push(claimed.clone());
         let spawned = std::thread::Builder::new()
             .name("worktree-removal".into())
             .spawn(move || {
-                let result = worktrees::remove_worktree(
-                    Path::new(&binding.common_dir),
-                    Path::new(&binding.path),
-                );
+                let result = match readers.drain(&claimed) {
+                    Ok(()) => worktrees::remove_worktree(
+                        Path::new(&binding.common_dir),
+                        Path::new(&binding.path),
+                    )
+                    .map(drop),
+                    Err(_) => Err(STILL_READ.to_owned()),
+                };
                 let Some(inner) = engine.upgrade() else {
                     return;
                 };
@@ -1194,7 +1209,7 @@ impl Engine {
                 let Ok(mut state) = engine.0.lock_state() else {
                     return;
                 };
-                state.removing_worktrees.retain(|path| *path != claimed);
+                state.release_removal(&claimed);
                 let outcome = WorktreeRemovalOutcome {
                     session_id,
                     name: binding.name.clone(),
@@ -1205,12 +1220,19 @@ impl Engine {
                 engine.publish_projection(&mut state, EngineUpdate::WorktreeRemoval { outcome });
             });
         if spawned.is_err() {
-            state.removing_worktrees.retain(|path| *path != release);
+            state.release_removal(&release);
         }
     }
 }
 
 impl State {
+    /// Ends one removal claim on `path`; another claim on it stays.
+    fn release_removal(&mut self, path: &Path) {
+        if let Some(index) = self.removing_worktrees.iter().position(|held| held == path) {
+            self.removing_worktrees.remove(index);
+        }
+    }
+
     /// Whether `path` is the folder of a worktree a launch is making, or of
     /// a binding not ready yet, which only that launch's cleanup may touch.
     fn unfinished_worktree(&self, path: &Path) -> bool {
@@ -1251,20 +1273,20 @@ fn git_detail(error: &str) -> Option<String> {
     (!detail.is_empty()).then(|| detail.to_owned())
 }
 
-#[cfg(all(test, not(unix)))]
-mod platform_tests {
+#[cfg(test)]
+mod removal_tests {
     use super::*;
     use async_trait::async_trait;
-    use bytebite_code_contracts::Command;
     use bytebite_code_provider::{
         Provider, ProviderDescriptor, ProviderRuntime, protocol::ProviderEvent,
     };
+    use tokio::time::{Duration, sleep, timeout};
 
-    /// Needs setup, so the engine keeps a New session draft.
-    struct DraftPeer;
+    /// Runs no Turn: removal needs none.
+    struct IdlePeer;
 
     #[async_trait]
-    impl Provider for DraftPeer {
+    impl Provider for IdlePeer {
         fn for_turn(&self) -> Arc<dyn Provider> {
             Arc::new(Self)
         }
@@ -1287,49 +1309,107 @@ mod platform_tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_git_draft_offers_no_worktree_where_the_platform_has_none_and_refuses_one() {
-        let directory = tempfile::tempdir().unwrap();
-        let workspace = directory.path().join("project");
-        std::fs::create_dir(&workspace).unwrap();
-        let init = std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(&workspace)
+    fn git(directory: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .current_dir(directory)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
             .status()
             .unwrap();
-        assert!(init.success());
-        let workspace = path_spelling::canonical(&workspace).unwrap();
-        let engine = Engine::open(
-            workspace.clone(),
-            Arc::new(DraftPeer),
-            directory.path().join("store"),
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// On Windows a read's open handle makes Git's removal fail part way, so
+    /// a removal waits for reads already in the worktree, and no new one, in
+    /// it or in a folder holding it, starts until the removal has reported.
+    #[tokio::test]
+    async fn a_removal_waits_for_reads_in_the_worktree_and_admits_none_meanwhile() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = path_spelling::canonical(directory.path()).unwrap();
+        let repo = root.join("ledger");
+        std::fs::create_dir(&repo).unwrap();
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(repo.join("file.txt"), "base\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "--quiet", "-m", "base"]);
+        let linked = root.join("ledger-side");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "side",
+                linked.to_str().unwrap(),
+            ],
         );
-        let draft = engine.subscribe().snapshot.draft.unwrap();
-        assert!(draft.checkout.is_some(), "a Git folder has a checkout");
-        assert_eq!(
-            draft.worktrees_unavailable.as_deref(),
-            Some("Worktrees are not available on Windows yet.")
-        );
-        for choice in [
-            WorkspaceChoice::NewWorktree {
-                base: "main".into(),
-            },
-            WorkspaceChoice::ExistingWorktree {
-                path: workspace.to_string_lossy().into_owned(),
-            },
-        ] {
-            let receipt = engine.dispatch(Command::ChooseDraftWorkspace {
-                command_id: id(),
-                choice,
-                expected_draft_revision: draft.work_mode_revision.clone(),
-            });
-            assert!(!receipt.accepted, "{receipt:?}");
-            assert_eq!(receipt.error, draft.worktrees_unavailable);
+        let repository = worktrees::locate(&repo).unwrap();
+        let engine = Engine::open(repo.clone(), Arc::new(IdlePeer), root.join("store"));
+        let mut events = engine.subscribe().events;
+        let inside = linked.to_string_lossy().into_owned();
+        let read = engine.begin_workspace_read(&inside).unwrap();
+        let binding = SessionWorktree {
+            name: folder_name(&linked),
+            path: inside.clone(),
+            common_dir: repository.common_dir.to_string_lossy().into_owned(),
+            subfolder: String::new(),
+            checkout_folder: repo.to_string_lossy().into_owned(),
+            provenance: WorktreeProvenance::Reused,
+            state: SessionWorktreeState::Ready,
+        };
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            engine.remove_deleted_worktree(&mut state, "deleted", binding);
         }
-        assert_eq!(
-            engine.subscribe().snapshot.draft.unwrap().workspace_choice,
-            None
+        for refused in [linked.join("sub"), root.clone()] {
+            assert_eq!(
+                engine
+                    .begin_workspace_read(&refused.to_string_lossy())
+                    .err()
+                    .as_deref(),
+                Some(crate::branches::REMOVING_WORKTREE),
+                "{}",
+                refused.display()
+            );
+        }
+        // A folder beside the worktree is read as before.
+        drop(
+            engine
+                .begin_workspace_read(&repo.to_string_lossy())
+                .unwrap(),
         );
+        sleep(Duration::from_millis(500)).await;
+        assert!(
+            linked.join("file.txt").exists(),
+            "Git waits for the read in the worktree"
+        );
+        drop(read);
+        let outcome = timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(event) = events.recv().await
+                    && let EngineUpdate::WorktreeRemoval { outcome } = event.update
+                {
+                    return outcome;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(outcome.removed, "{outcome:?}");
+        assert!(!linked.exists());
+        engine.begin_workspace_read(&inside).unwrap();
         engine.shutdown().await;
     }
 }

@@ -702,6 +702,23 @@ Git writing past two minutes reports interruption and keeps its claim
 until the Windows job empties. Closing the job no longer kills a writer.
 The guard is in memory and does not carry over to a new app process.
 
+### Windows Session worktrees on December 16 (GEN-332)
+
+All five W4 capabilities now have Windows implementations. In the assembled
+app PJ7 started scripted Codex in a new and an existing worktree, checked
+the working directories and main branch, kept one folder by default and
+removed the other after showing the loss count. Its branch stayed.
+Engine coverage includes Stop, recovery, provider changes while provisioning
+and waiting for readers. Live providers and a real Mac run remain unverified.
+
+An isolated forced Git removal followed a junction and deleted the outside
+test file. A separate locked-file regression lost the checkout marker
+before Git reported failure. Windows now refuses deletion when the scan
+finds reparse points or a conflicting open handle, even in ignored folders.
+This can keep a worktree containing pnpm junctions. A large tree may exceed
+the scan budget. The checks cannot prevent changes made by another process
+after the final scan. See [Session worktrees](../specs/session-worktrees.md#removal-and-windows-file-access).
+
 ## Next step
 
 In order:
@@ -712,10 +729,9 @@ In order:
    write time are restored. A file stamp alone cannot prove equality. Each
    capture still reads and hashes converted files within its byte and time
    limits. Measure before adding any reuse of verified content.
-2. Apply the read barrier to Session worktrees before enabling them on
-   Windows. Verify creation, cleanup, deletion and recovery, including
-   folders held by an idle provider. Local branch switching is covered
-   above.
+2. Measure worktree removal with large build outputs and check an idle
+   live provider holding the worktree open when live runs are authorized.
+   Keep the folder on a sharing violation.
 3. A release build measured on Windows: clean and dirty repositories of about
    100,000 files, small and large `packed-refs`, one and four Sessions; Git
    starts, time to first row, time until handles are released.
@@ -750,6 +766,12 @@ The owner:
 - **State:** review required for the guard fixes and for everything outside
   the three reviewed parts; no blocking findings in the store lock and the
   single-instance guard.
+- **Session worktrees review, 2026-12-16:** Independent read-only Opus
+  5.5 review of GEN-332 on `e8ce2e5c`. Junction handling stays conservative
+  after the forced-removal experiment above. Reads use the canonical
+  Session binding. External replacements after a scan remain a risk.
+  Review required for the later delete-access checks, private Git folder
+  check and holding the removal claim for late Git exit.
 - **Branch switching review, 2026-12-16:** Independent Opus 5.5 review
   of the GEN-331 changes over `f369cf00`, read-only. The checkout job
   originally killed a writer when the app quit. Fixed and covered by a

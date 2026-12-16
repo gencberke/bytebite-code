@@ -253,7 +253,9 @@ struct State {
     branch_switches: Vec<PathBuf>,
     /// New worktrees being made for a Session's Turn, by Session (GEN-74).
     worktree_launches: HashMap<String, session_worktrees::WorktreeLaunch>,
-    /// Worktrees Git is removing after a deletion; no work starts in them.
+    /// Worktrees Git is removing: after a deletion, a stopped launch or at
+    /// startup recovery. No work or workspace read starts in them, nor a read
+    /// of a folder holding one, and Git waits for reads already there.
     removing_worktrees: Vec<PathBuf>,
     /// Sessions whose unfinished new worktree startup is still cleaning up;
     /// no Turn starts in them until it ends (GEN-74).
@@ -937,7 +939,7 @@ impl Engine {
             checkout: draft::checkout_for(&workspace_text),
             workspace_choice: None,
             launch_workspace: None,
-            worktrees_unavailable: session_worktrees::platform_unavailable(),
+            worktrees_unavailable: None,
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
             workspace: workspace_text,

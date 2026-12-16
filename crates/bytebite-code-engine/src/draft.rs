@@ -1,5 +1,5 @@
 use super::folder_reads::FolderReads;
-use super::{Effect, Engine, State, default_runtime_mode, id, model_memory, session_worktrees};
+use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
 use bytebite_code_contracts::{
     CommandReceipt, DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout,
 };
@@ -123,7 +123,7 @@ impl Engine {
             checkout,
             workspace_choice,
             launch_workspace,
-            worktrees_unavailable: session_worktrees::platform_unavailable(),
+            worktrees_unavailable: None,
             provider_instance: instance.clone(),
             project_id,
             workspace,

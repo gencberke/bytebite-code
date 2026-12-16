@@ -1807,7 +1807,6 @@ async fn a_panicking_update_does_not_leave_the_provider_updating() {
 
 /// A Git project whose checkout waits until the test releases it, so a new
 /// worktree's Turn stays parked while `git worktree add` runs (GEN-74).
-#[cfg(unix)]
 struct HeldCheckout {
     _root: tempfile::TempDir,
     repo: PathBuf,
@@ -1815,7 +1814,6 @@ struct HeldCheckout {
     release: PathBuf,
 }
 
-#[cfg(unix)]
 impl HeldCheckout {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -1922,14 +1920,12 @@ impl HeldCheckout {
     }
 }
 
-#[cfg(unix)]
 impl Drop for HeldCheckout {
     fn drop(&mut self) {
         let _ = std::fs::write(&self.release, "");
     }
 }
 
-#[cfg(unix)]
 fn worktree_state(engine: &Engine, session: &str) -> bytebite_code_contracts::SessionWorktreeState {
     engine
         .read_session_control(session)
@@ -1940,7 +1936,6 @@ fn worktree_state(engine: &Engine, session: &str) -> bytebite_code_contracts::Se
         .state
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn an_update_waits_for_a_turn_parked_for_its_new_worktree() {
     let store = tempfile::tempdir().unwrap();
@@ -1974,7 +1969,6 @@ async fn an_update_waits_for_a_turn_parked_for_its_new_worktree() {
     engine.shutdown().await;
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_profile_change_fails_a_turn_parked_for_its_new_worktree() {
     let store = tempfile::tempdir().unwrap();

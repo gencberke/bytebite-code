@@ -472,7 +472,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `history_read`, `history_live` | Bounded history pages, merged with unsaved live work | store, sessions, runtimes, sequence, epoch | nothing |
 | `session_preview`, `workspace_changes`, `editor` | Session preview text, workspace change reads, opening an editor | sessions, settings, store | nothing |
 | `workspace_files` | Bounded read-only workspace tree and file reads for the side panel, outside the lock, with each Session's first folder identity | sessions, epoch | nothing; its own read permits and identities |
-| `workspace_readers` | Registers blocking reads under the checkout claim lock and drains overlapping workers before a branch switch |
+| `workspace_readers` | Registers blocking reads under the checkout claim lock and drains overlapping workers before a branch switch or worktree removal |
 | `local_errors` | The classified local error log | nothing | its own log file |
 | `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
 | `bin/bytebite-code-measure-store` | Builds generated stores for the measurement workloads | measurement store generator | generated store files |
@@ -660,6 +660,7 @@ its public entry and the modules listed after it.
 | `turn_checkpoint`, `turn_capture`, `turn_budget` | Per-Turn checkpoints in app-owned scratch storage, their capture from a private index and their shared deadline |
 | `branches` | Local branch list, switch and create; never stashes, forces or touches remotes |
 | `checkout` | Fast checkout inspection (branch, detached HEAD, linked worktree) from `.git` metadata without a subprocess |
+| `worktrees` | Lists and validates linked worktrees, adds them and removes them through Git. The Windows implementation checks for redirected or locked paths and supervises writes in jobs. |
 | `workspace_tree` | Descriptor-relative access to a saved workspace for the Files tree and viewer |
 
 **`bytebite-code-queue`** has one module, `lib.rs`: queue proposals from explicit

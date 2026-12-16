@@ -51,7 +51,6 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/turn_budget.rs',
       'crates/bytebite-code-checkpoint/src/turn_capture.rs',
       'crates/bytebite-code-checkpoint/src/turn_checkpoint.rs',
-      'crates/bytebite-code-checkpoint/src/unavailable.rs',
       'crates/bytebite-code-checkpoint/src/working_changes.rs',
       'crates/bytebite-code-checkpoint/src/working_changes/current/unix.rs',
       'crates/bytebite-code-checkpoint/src/working_file.rs',
@@ -60,7 +59,8 @@ export const SEAMS = [
       'crates/bytebite-code-checkpoint/src/workspace_scan.rs',
       'crates/bytebite-code-checkpoint/src/workspace_tree.rs',
       'crates/bytebite-code-checkpoint/src/workspace_tree/unix.rs',
-      'crates/bytebite-code-checkpoint/src/worktrees.rs'
+      'crates/bytebite-code-checkpoint/src/worktrees.rs',
+      'crates/bytebite-code-checkpoint/src/worktrees/windows.rs'
     ]
   },
   {
@@ -129,11 +129,6 @@ export const CONFINED_LATER = [
   {
     file: 'crates/bytebite-code-claude/src/runtime.rs',
     reason: 'a test module gated to macOS inside the adapter; belongs with the owned process tree tests'
-  },
-  {
-    file: 'crates/bytebite-code-engine/src/session_worktrees.rs',
-    reason:
-      'tells a draft that worktrees are unavailable off Unix, with a Windows test of it; belongs to pinned workspace access, as one answer of the checkpoint crate’s worktrees module'
   }
 ]
 
@@ -216,9 +211,12 @@ export const TESTS_OF_ONE_PLATFORM = [
     files: ['crates/bytebite-code-codex/tests/discovery_lifecycle.rs']
   },
   {
-    reason: 'exercise worktrees or a checkpoint published into the repository, which Windows does not have yet (W4)',
+    reason: 'exercise a checkpoint published into the repository, which Windows does not have yet',
+    files: ['crates/bytebite-code-checkpoint/tests/real_git.rs']
+  },
+  {
+    reason: 'worktree tests use junctions on Windows, symbolic links and a FIFO on Unix',
     files: [
-      'crates/bytebite-code-checkpoint/tests/real_git.rs',
       'crates/bytebite-code-checkpoint/tests/worktrees.rs',
       'crates/bytebite-code-engine/tests/session_worktrees.rs'
     ]

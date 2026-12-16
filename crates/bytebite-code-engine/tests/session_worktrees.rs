@@ -1,11 +1,10 @@
 //! Session worktrees on a real store with real Git and the scripted peer
 //! (`docs/specs/session-worktrees.md`, GEN-74).
-#![cfg(unix)]
 use async_trait::async_trait;
 use bytebite_code_contracts::{
     BranchSwitchOutcome, BranchTarget, Command, CommandReceipt, EngineUpdate, ModelInfo,
-    ProviderAvailability, SessionSummary, SessionWorktreeState, SwitchBranchRequest, TurnStatus,
-    WorkspaceChoice, WorktreeProvenance,
+    ProviderAvailability, SessionSummary, SessionWorktreeState, SwitchBranchRequest, TurnChanges,
+    TurnStatus, WorkspaceChoice, WorktreeProvenance,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
@@ -19,6 +18,18 @@ use std::{
 };
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
+
+#[cfg(windows)]
+mod junction;
+
+/// A link at `link` to the folder `target`: a symbolic link on Unix, a
+/// junction on Windows, where a symbolic link needs a privilege.
+fn link_folder(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    junction::create(target, link);
+}
 
 struct Fixture {
     _temp: TempDir,
@@ -37,6 +48,7 @@ impl Fixture {
         fs::create_dir_all(repo.join("apps")).unwrap();
         fs::create_dir(&control).unwrap();
         git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        git(&repo, &["config", "core.autocrlf", "false"]);
         fs::write(repo.join("apps/file.txt"), "base\n").unwrap();
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "--quiet", "-m", "base"]);
@@ -83,7 +95,15 @@ impl Fixture {
         fs::write(self.repo.join("apps/big.slow"), "slow\n").unwrap();
         git(
             &self.repo,
-            &["config", "filter.slow.smudge", "sleep 20; cat"],
+            &[
+                "config",
+                "filter.slow.smudge",
+                if cfg!(windows) {
+                    "sleep 2; cat"
+                } else {
+                    "sleep 20; cat"
+                },
+            ],
         );
         git(&self.repo, &["config", "filter.slow.clean", "cat"]);
         git(&self.repo, &["add", "-A"]);
@@ -306,6 +326,32 @@ async fn complete(fixture: &Fixture, engine: &Engine, session_id: &str, text: &s
         control.summary.latest_turn_status == TurnStatus::Completed && !control.runtime_present
     })
     .await;
+}
+
+/// These tests remove a checkout outside the engine, bypassing its removal
+/// claim. A completed Turn can still be reading it for the after snapshot.
+async fn complete_before_external_removal(
+    fixture: &Fixture,
+    engine: &Engine,
+    session: &str,
+    text: &str,
+) {
+    let mut events = engine.subscribe().events;
+    complete(fixture, engine, session, text).await;
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let EngineUpdate::TurnChanged { session_id, turn } =
+                events.recv().await.unwrap().update
+                && session_id == session
+                && turn.status == TurnStatus::Completed
+                && !matches!(turn.changes, Some(TurnChanges::Pending))
+            {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("worktree snapshot finished");
 }
 
 fn branch_of(summary: &SessionSummary) -> String {
@@ -532,7 +578,15 @@ async fn a_failed_creation_fails_the_turn_and_the_next_send_makes_it_again() {
         "{header}"
     );
     let detail = header["failureDetail"].as_str().unwrap_or_default();
-    assert!(detail.contains("fatal"), "{header}");
+    // Windows checks the parent before Git starts. Unix gets Git's own refusal.
+    assert!(
+        detail.contains(if cfg!(windows) {
+            "not a plain folder"
+        } else {
+            "fatal"
+        }),
+        "{header}"
+    );
     assert!(!header["error"].to_string().contains("fatal"), "{header}");
 }
 
@@ -576,7 +630,7 @@ async fn a_worktree_root_reached_through_a_link_works() {
     let fixture = Fixture::new();
     let linked = fixture.root.join("linked-store");
     fs::create_dir_all(&fixture.store).unwrap();
-    std::os::unix::fs::symlink(&fixture.store, &linked).unwrap();
+    link_folder(&fixture.store, &linked);
     let engine = fixture.engine_at(linked);
     open_project(&engine, &fixture.repo);
     ready(&engine).await;
@@ -775,7 +829,7 @@ async fn a_worktree_another_session_is_still_creating_is_not_offered_or_taken() 
         fixture
             .registered()
             .iter()
-            .any(|line| line.ends_with(&path))
+            .any(|line| Path::new(line) == Path::new(&path))
             && Path::new(&path).join(".git").exists()
     })
     .await;
@@ -809,12 +863,15 @@ async fn a_worktree_another_session_is_still_creating_is_not_offered_or_taken() 
     engine.shutdown().await;
 }
 
+/// Unix only: it needs a named pipe.
+#[cfg(unix)]
 struct GitGate {
     config: PathBuf,
     original: String,
     fifo: PathBuf,
 }
 
+#[cfg(unix)]
 impl GitGate {
     fn close(fixture: &Fixture) -> Self {
         let fifo = fixture.root.join("git-gate");
@@ -860,6 +917,7 @@ impl GitGate {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_again() {
     let fixture = Fixture::new();
@@ -1033,7 +1091,7 @@ async fn a_restart_leaves_a_worktree_with_new_commits_and_names_it() {
     // The interrupted Turn names the folder it left behind.
     let header = fixture.turn_header(&session_id, 0);
     assert_eq!(header["status"], "interrupted", "{header}");
-    let error = header["error"].to_string();
+    let error = header["error"]["preview"].as_str().unwrap();
     assert!(
         error.contains("Application closed during this Turn"),
         "{error}"
@@ -1050,7 +1108,7 @@ async fn a_missing_worktree_refuses_work_and_never_moves_to_the_project() {
     assert!(choose(&engine, "choose", new_worktree()).accepted);
     let session_id = accepted(&first(&engine, "first", "Gone apart"));
     wait(|| fixture.input_cwd("Gone apart").is_some()).await;
-    complete(&fixture, &engine, &session_id, "Gone apart").await;
+    complete_before_external_removal(&fixture, &engine, &session_id, "Gone apart").await;
     let workspace = summary_of(&engine, &session_id).workspace;
     engine.shutdown().await;
     drop(engine);
@@ -1240,10 +1298,15 @@ async fn a_gone_or_replaced_worktree_folder_previews_only_what_removal_can_do() 
         let text = format!("Gone {index}");
         let session_id = accepted(&first(&engine, &format!("first {index}"), &text));
         wait(|| fixture.input_cwd(&text).is_some()).await;
-        complete(&fixture, &engine, &session_id, &text).await;
+        complete_before_external_removal(&fixture, &engine, &session_id, &text).await;
         sessions.push(session_id);
     }
 
+    // Release the last provider's working directory before simulating changes
+    // made outside the app. Windows keeps the folder open while it runs.
+    engine.shutdown().await;
+    drop(engine);
+    let engine = fixture.engine();
     // Gone but still registered and locked: removal refuses it, so the
     // dialog names the branch and the lock.
     git(
@@ -1278,7 +1341,7 @@ async fn a_gone_or_replaced_worktree_folder_previews_only_what_removal_can_do() 
 
     // Still registered, but its folder replaced by a link: never removed.
     fs::remove_dir_all(&linked_away).unwrap();
-    std::os::unix::fs::symlink(&fixture.repo, &linked_away).unwrap();
+    link_folder(&fixture.repo, &linked_away);
     let preview = engine
         .preview_session_deletion(sessions[2].clone())
         .unwrap();
@@ -1310,7 +1373,7 @@ async fn a_gone_worktree_is_previewed_even_when_the_project_folder_is_gone_too()
     assert!(choose(&engine, "choose", choice).accepted);
     let session_id = accepted(&first(&engine, "first", "In sub"));
     wait(|| fixture.input_cwd("In sub").is_some()).await;
-    complete(&fixture, &engine, &session_id, "In sub").await;
+    complete_before_external_removal(&fixture, &engine, &session_id, "In sub").await;
     // The Project's folder and the worktree's are both gone; Git still
     // registers the worktree, so removal can prune it.
     fs::remove_dir_all(fixture.repo.join("apps")).unwrap();

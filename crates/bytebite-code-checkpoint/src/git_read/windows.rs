@@ -136,6 +136,16 @@ pub(crate) fn run_checkout(
     command: Command,
     limit: Duration,
 ) -> std::result::Result<CheckoutExit, String> {
+    run_writer(command, limit, None)
+}
+
+/// Windows has no graceful signal for a console-less Git. Stop limits how
+/// long we wait, but a writer must be allowed to close its own lock files.
+pub(crate) fn run_writer(
+    command: Command,
+    limit: Duration,
+    stop: Option<&AtomicBool>,
+) -> std::result::Result<CheckoutExit, String> {
     let until = Instant::now() + limit;
     let Git {
         tree,
@@ -147,7 +157,24 @@ pub(crate) fn run_checkout(
     let exceeded = Arc::new(AtomicBool::new(false));
     let output = Collector::start(stdout, 4 * 1024 * 1024, exceeded.clone());
     let errors = Collector::start(stderr, 32 * 1024, exceeded.clone());
-    if !tree.exited_by(until) {
+    let mut deadline = until;
+    let mut stopping = false;
+    loop {
+        let poll = if stop.is_some() && !stopping {
+            deadline.min(Instant::now() + Duration::from_millis(50))
+        } else {
+            deadline
+        };
+        if tree.exited_by(poll) {
+            break;
+        }
+        if Instant::now() < deadline {
+            if !stopping && stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                stopping = true;
+                deadline = deadline.min(Instant::now() + crate::STOP_GRACE);
+            }
+            continue;
+        }
         let (done, waited) = mpsc::channel();
         thread::spawn(move || {
             while !tree.exited_by(Instant::now() + Duration::from_secs(1)) {}

@@ -1,5 +1,14 @@
 //! Real-Git Session worktrees (`docs/specs/session-worktrees.md`).
-#![cfg(unix)]
+use bytebite_code_contracts::path_spelling::canonical;
+#[cfg(windows)]
+#[path = "junction/mod.rs"]
+mod junction;
+fn link(target: &Path, path: &Path) {
+    #[cfg(windows)]
+    junction::create(target, path);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, path).unwrap();
+}
 use bytebite_code_checkpoint::worktrees::{
     Discard, NewWorktree, Removal, create_worktree, discard_created_worktree,
     discard_leftover_worktree, list_worktrees, locate, remove_worktree, resolve_base,
@@ -22,7 +31,7 @@ struct Repo {
 impl Repo {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = canonical(dir.path()).unwrap();
         let path = root.join("ledger");
         fs::create_dir(&path).unwrap();
         let repo = Self {
@@ -31,6 +40,7 @@ impl Repo {
             path,
         };
         repo.git(&["init", "--quiet", "--initial-branch=main"]);
+        repo.git(&["config", "core.autocrlf", "false"]);
         fs::create_dir(repo.path.join("apps")).unwrap();
         repo.write("apps/file.txt", "base\n");
         repo.git(&["add", "-A"]);
@@ -116,7 +126,7 @@ fn locate_names_the_checkout_root_and_the_subfolder() {
     assert_eq!(location.name(), "ledger");
     let plain = tempfile::tempdir().unwrap();
     assert_eq!(
-        locate(&plain.path().canonicalize().unwrap()).unwrap_err(),
+        locate(&canonical(plain.path()).unwrap()).unwrap_err(),
         "Not a Git repository."
     );
 }
@@ -159,7 +169,7 @@ fn a_new_worktree_starts_at_the_base_and_leaves_the_checkout_alone() {
     let listed = list_worktrees(&repo.path).unwrap();
     assert_eq!(listed.worktrees.len(), 1, "the main checkout is not listed");
     let worktree = &listed.worktrees[0];
-    assert_eq!(worktree.path, plan.folder.canonicalize().unwrap());
+    assert_eq!(worktree.path, canonical(&plan.folder).unwrap());
     assert_eq!(worktree.branch.as_deref(), Some("bytebite/1a2b3c4d"));
     assert_eq!(worktree.head, base);
     let repository = locate(&repo.path).unwrap();
@@ -419,7 +429,7 @@ fn removal_refuses_a_worktree_replaced_by_a_link() {
     let plan = repo.create("34343434");
     let moved = repo.root.join("moved");
     fs::rename(&plan.folder, &moved).unwrap();
-    std::os::unix::fs::symlink(&repo.path, &plan.folder).unwrap();
+    link(&repo.path, &plan.folder);
     assert!(remove_worktree(&repository.common_dir, &plan.folder).is_err());
     assert!(repo.path.join("apps/file.txt").exists());
     assert!(moved.join("apps/file.txt").exists());
@@ -489,7 +499,7 @@ fn a_registered_worktree_replaced_by_a_link_is_not_its_target() {
     let elsewhere = repo.path.parent().unwrap().join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
     fs::rename(&plan.folder, repo.path.parent().unwrap().join("moved")).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &plan.folder).unwrap();
+    link(&elsewhere, &plan.folder);
     let listed = list_worktrees(&repo.path).unwrap();
     assert_eq!(
         listed.worktrees[0].path, plan.folder,
@@ -507,4 +517,95 @@ fn verify_refuses_the_main_checkout_and_another_repository() {
     let other_plan = other.create("90909090");
     assert!(verify_worktree(&repository.common_dir, &repo.path).is_err());
     assert!(verify_worktree(&repository.common_dir, &other_plan.folder).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn creation_refuses_a_junction_in_the_app_worktrees_folder() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.plan("a11ceabc");
+    let outside = repo.root.join("other");
+    fs::create_dir(&outside).unwrap();
+    fs::create_dir_all(repo.worktrees_root().parent().unwrap()).unwrap();
+    link(&outside, &repo.worktrees_root());
+
+    assert!(create_worktree(&repository, &plan, &AtomicBool::new(false)).is_err());
+    assert!(!branch_exists(&repository.common_dir, &plan.branch).unwrap());
+    assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn removal_refuses_a_nested_junction_even_after_a_clean_preview() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("b11ceabc");
+    assert_eq!(worktree_dirt(&plan.folder).unwrap().untracked, 0);
+    link(&repo.path, &plan.folder.join("apps/redirect"));
+    assert!(worktree_dirt(&plan.folder).is_err());
+    assert!(remove_worktree(&repository.common_dir, &plan.folder).is_err());
+    assert!(repo.path.join("apps/file.txt").exists());
+    assert!(plan.folder.join("apps/file.txt").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn removal_keeps_a_plain_folder_replacing_the_registered_worktree() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("c11ceabc");
+    fs::rename(&plan.folder, repo.root.join("original")).unwrap();
+    fs::create_dir(&plan.folder).unwrap();
+    fs::write(plan.folder.join("keep.txt"), "unrelated").unwrap();
+    assert!(remove_worktree(&repository.common_dir, &plan.folder).is_err());
+    assert_eq!(
+        fs::read_to_string(plan.folder.join("keep.txt")).unwrap(),
+        "unrelated"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn an_open_file_prevents_removal_before_other_files_are_lost() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("d11ceabc");
+    fs::write(plan.folder.join("other.txt"), "keep").unwrap();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(plan.folder.join("apps/file.txt"))
+        .unwrap();
+    let removed = remove_worktree(&repository.common_dir, &plan.folder);
+    drop(file);
+    assert!(removed.is_err());
+    assert_eq!(
+        fs::read_to_string(plan.folder.join("other.txt")).unwrap(),
+        "keep"
+    );
+    verify_worktree(&repository.common_dir, &plan.folder).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn removal_checks_the_private_git_folder_too() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("e11ceabc");
+    let admin = repository
+        .common_dir
+        .join("worktrees")
+        .join(plan.folder.file_name().unwrap());
+    let outside = repo.root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "keep").unwrap();
+    link(&outside, &admin.join("redirect"));
+    assert!(remove_worktree(&repository.common_dir, &plan.folder).is_err());
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.txt")).unwrap(),
+        "keep"
+    );
+    assert!(plan.folder.join("apps/file.txt").exists());
 }

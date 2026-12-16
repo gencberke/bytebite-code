@@ -25,8 +25,9 @@ impl Engine {
         &self,
         workspace: &str,
     ) -> Result<WorkspaceReadGuard, String> {
-        // Register under the switch claim lock. Either the reader sees the
-        // claim or the switch sees the reader when it starts waiting.
+        // Register under the claim lock. Either the reader sees a switch's or
+        // a worktree removal's claim, or the claimant sees the reader when it
+        // starts waiting.
         let state = self.0.lock_state()?;
         state.admit_during_branch_switch(workspace)?;
         let path = PathBuf::from(workspace);
@@ -36,6 +37,15 @@ impl Engine {
             .any(|root| root.starts_with(&path))
         {
             return Err(super::branches::SWITCHING.into());
+        }
+        // Likewise a removal waits for reads in and above its worktree, and
+        // none starts there until it reports.
+        if state
+            .removing_worktrees
+            .iter()
+            .any(|worktree| worktree.starts_with(&path))
+        {
+            return Err(super::branches::REMOVING_WORKTREE.into());
         }
         let readers = &self.0.workspace_readers;
         *readers

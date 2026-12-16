@@ -4,18 +4,19 @@
 //! and remove it. Every change goes through Git; nothing here deletes a folder
 //! itself. Git runs with the checkpoint library's process settings (inherited
 //! `GIT_*` cleared, hooks and fsmonitor off).
-use crate::git_process::{self, PipeCapture};
+use crate::git_process;
+#[cfg(unix)]
+use crate::git_process::PipeCapture;
+#[cfg(unix)]
+use std::{os::unix::process::CommandExt, process::Stdio, sync::mpsc, thread};
+#[cfg(windows)]
+mod windows;
 pub use crate::worktree_records::*;
 use std::{
     collections::HashSet,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    thread,
+    process::{Command, ExitStatus},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -126,6 +127,8 @@ fn locate_listed(workspace: &Path) -> Result<(RepositoryLocation, Vec<Registered
 /// relative to it (`git rev-parse`).
 fn checkout_of(workspace: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let workspace = plain_directory(workspace)?;
+    #[cfg(windows)]
+    let _workspace = windows::pin(&workspace)?;
     let output = probe(
         Some(&workspace),
         None,
@@ -151,6 +154,8 @@ fn checkout_of(workspace: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> 
     };
     let common_dir = canonical(Path::new(common))?;
     let root = canonical(Path::new(root))?;
+    #[cfg(windows)]
+    windows::verify(&root, &common_dir, false)?;
     let subfolder = workspace
         .strip_prefix(&root)
         .map_err(|_| "The folder is not inside its Git checkout.".to_string())?
@@ -257,6 +262,14 @@ pub fn create_worktree(
             ),
         message,
         git_running: false,
+    };
+    #[cfg(windows)]
+    let _parent = {
+        let admin = repository.common_dir.join("worktrees");
+        if admin.try_exists().map_err(|e| refused(e.to_string()))? {
+            windows::pin(&admin).map_err(refused)?;
+        }
+        windows::prepare_parent(&plan.folder).map_err(refused)?
     };
     let folder = plan.folder.to_string_lossy();
     let mut command = git(None, Some(&repository.common_dir));
@@ -381,11 +394,9 @@ fn discard(common_dir: &Path, plan: &NewWorktree, branch_created: bool, force: b
             Ok(None) => None,
             Ok(Some(tip)) if tip == plan.base_commit => {
                 let reference = format!("refs/heads/{}", plan.branch);
-                match probe(
-                    None,
-                    Some(common_dir),
-                    &["update-ref", "-d", &reference, &plan.base_commit],
-                ) {
+                let mut command = git(None, Some(common_dir));
+                command.args(["update-ref", "-d", &reference, &plan.base_commit]);
+                match supervised(command, None, PROBE_LIMIT).map_err(Unfinished::message) {
                     Ok(output) if output.status.success() => None,
                     Ok(output) => Some(git_process::failure_message(&output.stderr)),
                     Err(error) => Some(error),
@@ -450,6 +461,8 @@ fn checked_out_at(common_dir: &Path, folder: &Path) -> Result<(), String> {
 /// `status.showUntrackedFiles` says, so a removal warning never undercounts.
 pub fn worktree_dirt(path: &Path) -> Result<WorktreeDirt, String> {
     let folder = plain_directory(path)?;
+    #[cfg(windows)]
+    windows::check_contents(&folder, false)?;
     let output = probe(
         Some(&folder),
         None,
@@ -523,7 +536,8 @@ fn remove_registered(
     locked: bool,
     force: bool,
 ) -> Result<Removal, String> {
-    let gone = missing && std::fs::symlink_metadata(path).is_err();
+    let gone = missing
+        && matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
     if gone && locked {
         return Err(format!("{} is locked in Git; it was kept.", path.display()));
     }
@@ -533,6 +547,8 @@ fn remove_registered(
             .filter(|folder| folder == path)
             .ok_or_else(|| format!("{} was replaced; it was left as it is.", path.display()))?;
     }
+    #[cfg(windows)]
+    let _parent = windows::before_removal(common_dir, path, gone)?;
     let target = path.to_string_lossy();
     let mut command = git(None, Some(common_dir));
     command.args([
@@ -740,13 +756,17 @@ fn probe(
 ) -> Result<Supervised, String> {
     let mut command = git(directory, git_dir);
     command.args(args);
+    #[cfg(unix)]
     let output = supervised(command, None, PROBE_LIMIT).map_err(Unfinished::message)?;
+    #[cfg(windows)]
+    let output = windows::probe_command(command)?;
     if output.stopped {
         return Err("Git did not answer in time.".into());
     }
     Ok(output)
 }
 
+#[cfg(unix)]
 /// Runs Git in its own process group. When `stop` is set or `limit` passes,
 /// the group gets SIGTERM, on which Git removes its own lock files; it is
 /// never killed. Waits up to [`STOP_GRACE`] after that, then reports. Without
@@ -835,11 +855,20 @@ fn supervised(
     })
 }
 
+#[cfg(windows)]
+fn supervised(
+    command: Command,
+    stop: Option<&AtomicBool>,
+    limit: Duration,
+) -> Result<Supervised, Unfinished> {
+    windows::write(command, stop, limit)
+}
+
 fn utf8(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Git returned a non-UTF-8 path.".to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

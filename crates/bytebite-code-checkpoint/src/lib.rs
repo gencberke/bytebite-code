@@ -1,6 +1,6 @@
 //! Git checkpoints, workspace reads and checkout operations.
 // On Windows pinned workspace access (docs/plans/windows-phase.md, seam 8)
-// serves Files, workspace Changes, Turn checkpoints and local branches;
+// serves Files, Changes, local branches and Session worktrees;
 // the other capabilities answer `Unsupported` or `Unavailable` and the Unix
 // helpers behind them go unused.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
@@ -41,10 +41,6 @@ mod workspace;
 mod workspace_scan;
 pub mod workspace_tree;
 mod worktree_records;
-#[cfg(unix)]
-pub mod worktrees;
-#[cfg(not(unix))]
-#[path = "unavailable.rs"]
 pub mod worktrees;
 pub use branches::{
     BranchCheckout, CHECKOUT_LIMIT, CheckoutRun, PreparedSwitch, RunningCheckout, STOP_GRACE,
