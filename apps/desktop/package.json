@@ -2,7 +2,7 @@
   "name": "@bytebite-code/desktop",
   "private": true,
   "license": "MIT",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
