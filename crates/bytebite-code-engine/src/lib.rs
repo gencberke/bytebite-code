@@ -265,9 +265,8 @@ struct State {
     // Fences: counters that let work started earlier see that its inputs changed.
     draft_generation: u64,
     provider_check_generations: HashMap<String, u64>,
-    // Sign-ins started from the app, by instance, and the last run number (GEN-223).
+    // Sign-ins started from the app, by instance (GEN-223).
     sign_ins: HashMap<String, provider_sign_in::SignInRun>,
-    sign_in_runs: u64,
     provider_observed_versions: HashMap<String, (u64, String)>,
     /// The models each instance's last check listed, before what Sessions
     /// reported is merged in (GEN-302 slice 5).
@@ -293,6 +292,9 @@ impl State {
         }
         if let Some(job) = self.startup_check_waiter.take() {
             job.abort();
+        }
+        for sign_in in self.sign_ins.values_mut() {
+            sign_in.cancel();
         }
         self.usage.stop();
         self.resource_usage.stop();
@@ -963,7 +965,6 @@ impl Engine {
             usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
             sign_ins: HashMap::new(),
-            sign_in_runs: 0,
             provider_observed_versions: HashMap::new(),
             listed_models: HashMap::new(),
             provider_check_attempted: HashSet::new(),
@@ -3827,7 +3828,7 @@ impl Engine {
             check_jobs,
             finishing_check_jobs,
             usage_jobs,
-            catalog_reads,
+            setup_jobs,
             title_jobs,
             startup_check_waiter,
             admissions,
@@ -3909,6 +3910,7 @@ impl Engine {
                     .command_catalogs
                     .take_jobs()
                     .into_iter()
+                    .chain(state.sign_ins.drain().map(|(_, run)| run.stop()))
                     .map(AbortOnDrop)
                     .collect::<Vec<_>>(),
                 std::mem::take(&mut state.finishing_title_jobs),
@@ -3920,9 +3922,8 @@ impl Engine {
                 worktree_launches,
             )
         };
-        // Git and slash menu reads were asked to stop above. They wind down
-        // alongside the rest, so neither waits on the other nor on provider
-        // cleanup, and all of it stays within one Quit (GEN-309).
+        // Git, sign-ins and slash menu reads were asked to stop above. They
+        // wind down alongside the rest within one Quit (GEN-309).
         let git = async move {
             // A `git worktree add` past its grace is left to startup recovery.
             let deadline = tokio::time::Instant::now() + WORKTREE_STOP_WAIT;
@@ -3930,23 +3931,20 @@ impl Engine {
                 let _ = tokio::time::timeout_at(deadline, launch.wait_for(|ended| *ended)).await;
             }
         };
-        let catalogs = async move {
-            // Their answers are not needed; each cleans up what it started
+        let setup = async move {
+            // Cancelled sign-ins and slash menu reads clean up what they started
             // (Antigravity closes its probe conversation, OpenCode deletes its
             // own within the grace). One still running at the grace, or when
             // the host stops waiting for shutdown, is aborted, and its abort
             // awaited: a process it was ending by itself, a Claude one given
             // its exit grace, is waited for, so Quit leaves none behind
             // (GEN-298, sixth outside review).
-            let mut reads = catalog_reads;
-            let deadline = tokio::time::Instant::now() + CATALOG_READ_GRACE;
-            for read in &mut reads {
-                if tokio::time::timeout_at(deadline, &mut read.0)
-                    .await
-                    .is_err()
-                {
-                    read.0.abort();
-                    let _ = (&mut read.0).await;
+            let mut jobs = setup_jobs;
+            let deadline = tokio::time::Instant::now() + SETUP_JOB_GRACE;
+            for job in &mut jobs {
+                if tokio::time::timeout_at(deadline, &mut job.0).await.is_err() {
+                    job.0.abort();
+                    let _ = (&mut job.0).await;
                 }
             }
         };
@@ -4027,11 +4025,11 @@ impl Engine {
                 }
             }
         };
-        tokio::join!(rest, git, catalogs);
+        tokio::join!(rest, git, setup);
     }
 }
-/// How long shutdown waits for stopped slash menu reads to clean up.
-const CATALOG_READ_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long shutdown waits for cancelled sign-ins and slash menu reads to clean up.
+const SETUP_JOB_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 /// How long shutdown waits for a stopped `git worktree add` to exit; Git has a
 /// shorter grace of its own after it is asked to stop.
 const WORKTREE_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);

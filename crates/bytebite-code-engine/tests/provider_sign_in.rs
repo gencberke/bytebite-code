@@ -25,6 +25,10 @@ struct Account {
     signed_in: AtomicBool,
     fail: AtomicBool,
     finish: Notify,
+    cancelling: AtomicBool,
+    cleanup: Notify,
+    cleaned: AtomicBool,
+    ended: AtomicBool,
     emails: Mutex<Vec<Option<String>>>,
 }
 
@@ -70,6 +74,13 @@ impl Provider for Peer {
         })
     }
     async fn sign_in(&self, mut request: SignInRequest) -> Result<(), String> {
+        struct Login<'a>(&'a AtomicBool);
+        impl Drop for Login<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let _login = Login(&self.0.ended);
         self.0.emails.lock().unwrap().push(request.email.clone());
         if self.0.fail.load(Ordering::SeqCst) {
             return Err("The browser sign-in was declined.".into());
@@ -80,7 +91,12 @@ impl Provider for Peer {
                 self.0.signed_in.store(true, Ordering::SeqCst);
                 Ok(())
             }
-            _ = &mut request.cancel => Err("Sign-in cancelled.".into()),
+            _ = &mut request.cancel => {
+                self.0.cancelling.store(true, Ordering::SeqCst);
+                self.0.cleanup.notified().await;
+                self.0.cleaned.store(true, Ordering::SeqCst);
+                Err("Sign-in cancelled.".into())
+            },
         }
     }
     async fn open_runtime(
@@ -230,6 +246,9 @@ async fn a_cancelled_sign_in_clears_and_a_failed_one_keeps_its_reason() {
             })
             .accepted
     );
+    wait(|| account.cancelling.load(Ordering::SeqCst)).await;
+    assert!(!sign_in(&engine, &instance, None).accepted);
+    account.cleanup.notify_one();
     wait(|| check(&engine, &instance).sign_in.is_none()).await;
     assert!(!account.signed_in.load(Ordering::SeqCst));
 
@@ -244,5 +263,113 @@ async fn a_cancelled_sign_in_clears_and_a_failed_one_keeps_its_reason() {
     // A failed sign-in can be tried again.
     account.fail.store(false, Ordering::SeqCst);
     assert!(sign_in(&engine, &instance, None).accepted);
+    account.cleanup.notify_one();
     engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn signing_in_the_selected_account_refreshes_the_draft() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let registry = ProviderRegistry::new("default", Arc::new(Peer(account.clone()))).unwrap();
+    let engine = Engine::open_with_registry(std::env::temp_dir(), registry, data.path().into());
+    engine.start_provider_checks();
+    wait(|| engine.subscribe().snapshot.draft.unwrap().error.is_some()).await;
+    assert!(sign_in(&engine, "default", None).accepted);
+    account.finish.notify_one();
+    wait(|| check(&engine, "default").availability.is_some()).await;
+    let draft = engine.subscribe().snapshot.draft.unwrap();
+    assert_eq!(draft.error, None);
+    assert_eq!(draft.selection.unwrap().model, "m");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_profile_keeps_its_sign_in_controls_until_cleanup_finishes() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    wait(|| {
+        check(&engine, &instance)
+            .sign_in
+            .is_some_and(|s| s.url.is_some())
+    })
+    .await;
+    let edit = engine.dispatch(Command::EditProviderProfile {
+        command_id: uuid(),
+        profile_id: profile.id.clone(),
+        expected_revision: profile.revision.clone(),
+        config: ProviderProfileConfig {
+            driver: profile.driver,
+            display_name: "Renamed".into(),
+            config_home: profile.config_home,
+            executable_path: None,
+        },
+    });
+    assert!(!edit.accepted);
+    let remove = || {
+        engine.dispatch(Command::RemoveProviderProfile {
+            command_id: uuid(),
+            profile_id: profile.id.clone(),
+            expected_revision: profile.revision.clone(),
+        })
+    };
+    assert!(!remove().accepted);
+    assert!(check(&engine, &instance).sign_in.unwrap().url.is_some());
+    assert!(
+        engine
+            .dispatch(Command::CancelProviderSignIn {
+                command_id: uuid(),
+                provider_instance: instance.clone(),
+            })
+            .accepted
+    );
+    wait(|| account.cancelling.load(Ordering::SeqCst)).await;
+    assert!(!remove().accepted);
+    account.cleanup.notify_one();
+    wait(|| check(&engine, &instance).sign_in.is_none()).await;
+    assert!(remove().accepted);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn quit_cancels_a_browser_sign_in_and_waits_for_cleanup() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    wait(|| {
+        check(&engine, &instance)
+            .sign_in
+            .is_some_and(|s| s.url.is_some())
+    })
+    .await;
+    let shutdown = tokio::spawn(engine.shutdown_within(Duration::from_secs(5)));
+    wait(|| shutdown.is_finished() || account.cancelling.load(Ordering::SeqCst)).await;
+    assert!(account.cancelling.load(Ordering::SeqCst));
+    assert!(!shutdown.is_finished());
+    account.cleanup.notify_one();
+    assert!(shutdown.await.unwrap());
+    assert!(account.cleaned.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn quit_ends_a_stalled_sign_in_before_the_host_deadline() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    wait(|| {
+        check(&engine, &instance)
+            .sign_in
+            .is_some_and(|s| s.url.is_some())
+    })
+    .await;
+    // Never release cleanup. Quit must stop the task before the host gives up.
+    tokio::time::pause();
+    assert!(engine.shutdown_within(Duration::from_secs(5)).await);
+    assert!(account.cancelling.load(Ordering::SeqCst));
+    assert!(account.ended.load(Ordering::SeqCst));
 }

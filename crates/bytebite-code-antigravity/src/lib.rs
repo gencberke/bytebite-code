@@ -358,6 +358,16 @@ impl Provider for AntigravityProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        self.inspect_with_version(workspace, registry, &mut None)
+            .await
+    }
+
+    async fn inspect_with_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        installed: &mut Option<String>,
+    ) -> Result<ProviderAvailability, String> {
         let (generation, path) = {
             let mut selected = self.selected.lock().unwrap();
             selected.generation = selected
@@ -378,6 +388,7 @@ impl Provider for AntigravityProvider {
             },
         };
         let version = version(&path, &workspace, registry.clone()).await?;
+        *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
         let models = if compatibility.refusal().is_some() {
             Vec::new()

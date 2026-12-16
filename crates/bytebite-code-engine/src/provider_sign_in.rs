@@ -4,10 +4,23 @@ use bytebite_code_provider::{RuntimeRegistry, sign_in::SignInRequest};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 
-/// A running sign-in: its run number, so a late finish cannot clear a newer run, and its cancel.
+/// Keep the instance occupied until its CLI has finished cleanup, even after Cancel.
 pub(super) struct SignInRun {
-    run: u64,
-    cancel: oneshot::Sender<()>,
+    cancel: Option<oneshot::Sender<()>>,
+    job: tokio::task::JoinHandle<()>,
+}
+
+impl SignInRun {
+    pub(super) fn cancel(&mut self) {
+        if let Some(cancel) = self.cancel.take() {
+            let _ = cancel.send(());
+        }
+    }
+
+    pub(super) fn stop(mut self) -> tokio::task::JoinHandle<()> {
+        self.cancel();
+        self.job
+    }
 }
 
 /// Signing an instance in with the provider's own CLI (GEN-223). The sign-in shows on the
@@ -65,8 +78,8 @@ impl Engine {
         receipt: &mut CommandReceipt,
         instance: &str,
     ) {
-        if let Some(run) = state.sign_ins.remove(instance) {
-            let _ = run.cancel.send(());
+        if let Some(run) = state.sign_ins.get_mut(instance) {
+            run.cancel();
         }
         receipt.accepted = true;
     }
@@ -77,17 +90,11 @@ impl Engine {
             self.finish_sign_in(
                 state,
                 &instance,
-                None,
                 Err("The provider configuration directory no longer exists or has changed".into()),
             );
             return;
         };
-        state.sign_in_runs += 1;
-        let run = state.sign_in_runs;
         let (cancel, cancelled) = oneshot::channel();
-        state
-            .sign_ins
-            .insert(instance.clone(), SignInRun { run, cancel });
         let weak = Arc::downgrade(&self.0);
         let registry: Arc<dyn RuntimeRegistry> =
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.clone()));
@@ -104,7 +111,7 @@ impl Engine {
             if state
                 .sign_ins
                 .get(&url_instance)
-                .is_none_or(|s| s.run != run)
+                .is_none_or(|s| s.cancel.is_none())
             {
                 return;
             }
@@ -116,7 +123,8 @@ impl Engine {
                 engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
             }
         });
-        tokio::spawn(async move {
+        let key = instance.clone();
+        let job = tokio::spawn(async move {
             let result = provider
                 .sign_in(SignInRequest {
                     email,
@@ -132,43 +140,40 @@ impl Engine {
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
             };
-            engine.finish_sign_in(&mut state, &instance, Some(run), result);
+            engine.finish_sign_in(&mut state, &instance, result);
         });
+        state.sign_ins.insert(
+            key,
+            SignInRun {
+                cancel: Some(cancel),
+                job,
+            },
+        );
     }
 
-    fn finish_sign_in(
-        &self,
-        state: &mut State,
-        instance: &str,
-        run: Option<u64>,
-        result: Result<(), String>,
-    ) {
+    fn finish_sign_in(&self, state: &mut State, instance: &str, result: Result<(), String>) {
         if state.closing || Self::storage_failed(state) {
             return;
         }
-        // Cancel removed the run, a newer run replaced it, or this is the run that ended.
-        let current = state.sign_ins.get(instance).map(|s| s.run);
-        if run.is_some() && current != run {
-            if current.is_none()
-                && let Some(mut check) = state.provider_checks.get(instance).cloned()
-                && check.sign_in.take().is_some()
-            {
-                self.publish(state, EntityUpdate::ProviderCheckChanged { check });
-            }
-            return;
-        }
-        state.sign_ins.remove(instance);
+        let cancelled = state
+            .sign_ins
+            .remove(instance)
+            .is_some_and(|run| run.cancel.is_none());
         let Some(mut check) = state.provider_checks.get(instance).cloned() else {
             return;
         };
-        check.sign_in = result.as_ref().err().map(|error| ProviderSignIn {
-            running: false,
-            url: None,
-            error: Some(error.clone()),
-        });
+        check.sign_in = result
+            .as_ref()
+            .err()
+            .filter(|_| !cancelled)
+            .map(|error| ProviderSignIn {
+                running: false,
+                url: None,
+                error: Some(error.clone()),
+            });
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
-        if result.is_ok() {
-            self.inspect_instance(state, instance.to_owned(), None, None, None, None);
+        if result.is_ok() && !cancelled {
+            self.start_unchecked_instance(state, instance.to_owned());
         }
     }
 }

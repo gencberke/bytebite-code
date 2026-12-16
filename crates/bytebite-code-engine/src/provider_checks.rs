@@ -127,10 +127,9 @@ impl Engine {
             state
                 .provider_observed_versions
                 .insert(instance.into(), (generation, version.into()));
-        } else if check
-            .availability
-            .as_ref()
-            .is_some_and(|availability| availability.version != version)
+        } else if state
+            .installed_version(instance)
+            .is_some_and(|checked| checked != version)
         {
             self.start_unchecked_instance(state, instance.into());
         }
@@ -478,7 +477,7 @@ impl Engine {
         *generation += 1;
         let generation = *generation;
         state.provider_observed_versions.remove(instance);
-        state.maintenance.signed_out_versions.remove(instance);
+        state.maintenance.versions_without_catalog.remove(instance);
         let mut check = state.provider_checks.get(instance).cloned()?;
         check.checking = true;
         check.availability = None;
@@ -543,11 +542,6 @@ impl Engine {
                 }
                 Err(error) => Err(error),
             };
-            let signed_out_version = installed.filter(|_| {
-                result
-                    .as_ref()
-                    .is_err_and(|error| bytebite_code_provider::sign_in::reports_signed_out(error))
-            });
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -564,14 +558,20 @@ impl Engine {
                 if !current(&state) {
                     return;
                 }
-                if let Ok(availability) = &result
+                let checked_version = result
+                    .as_ref()
+                    .ok()
+                    .map(|availability| &availability.version)
+                    .or(installed.as_ref());
+                if let Some(version) = checked_version
                     && state
                         .provider_observed_versions
                         .get(&job_instance)
                         .is_some_and(|(observed_generation, observed)| {
-                            *observed_generation == generation && *observed != availability.version
+                            *observed_generation == generation && observed != version
                         })
                 {
+                    installed = None;
                     result = Err("Provider version changed during the check; retry".into());
                 }
                 // What Sessions reported joins the listed models; a model the
@@ -624,11 +624,13 @@ impl Engine {
                     }
                 }
                 engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
-                if let Some(version) = signed_out_version.as_ref() {
+                if result.is_err()
+                    && let Some(version) = installed
+                {
                     state
                         .maintenance
-                        .signed_out_versions
-                        .insert(job_instance.clone(), version.clone());
+                        .versions_without_catalog
+                        .insert(job_instance.clone(), version);
                 }
                 engine.reconcile_checked_installation(&mut state, &job_instance);
                 engine.probe_installation(&mut state, &job_instance);

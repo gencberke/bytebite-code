@@ -85,12 +85,18 @@ struct ReleaseRefresh {
     unavailable: bool,
 }
 
+struct UpdateNotice {
+    // Only a comparison key. A retry must rediscover the installer for every profile.
+    identity: String,
+    entry: ProviderUpdate,
+}
+
 #[derive(Default)]
 pub(super) struct Maintenance {
     installations: BTreeMap<String, Installation>,
-    // The CLI can still update when account inspection failed at sign-in.
-    pub(super) signed_out_versions: HashMap<String, String>,
-    notices: BTreeMap<String, ProviderUpdate>,
+    // A verified CLI version outlives a later account or catalog error in the same check.
+    pub(super) versions_without_catalog: HashMap<String, String>,
+    notices: BTreeMap<String, UpdateNotice>,
     probing: HashMap<String, InstallationProbe>,
     probes: HashMap<String, ProbeStamp>,
     finishing_probes: Vec<JoinHandle<()>>,
@@ -110,7 +116,7 @@ pub(super) struct Maintenance {
 pub(super) struct UpdateTarget {
     instance: String,
     kind: String,
-    installed: Installation,
+    identity: String,
     latest: String,
     instances: Vec<String>,
 }
@@ -121,8 +127,8 @@ impl UpdateTarget {
         &self,
         weak: &Weak<Inner>,
     ) -> Result<Arc<dyn ProviderInstallation>, String> {
-        const CHANGED: &str = "The provider installation changed. Check again and retry.";
-        let identity = self.installed.target.identity();
+        const CHANGED: &str =
+            "The provider installation changed. Refresh provider updates before trying again.";
         let mut selected = None;
         for instance in &self.instances {
             let (folder, adapter) = {
@@ -142,7 +148,7 @@ impl UpdateTarget {
                 instance.clone(),
             ));
             let current = adapter.installation(registry).await.ok_or(CHANGED)?;
-            if !current.can_update() || current.identity() != identity {
+            if !current.can_update() || current.identity() != self.identity {
                 return Err(CHANGED.into());
             }
             if *instance == self.instance {
@@ -161,19 +167,15 @@ impl Drop for Completion {
 }
 
 impl State {
-    fn installed_version(&self, instance: &str) -> Option<&str> {
+    pub(super) fn installed_version(&self, instance: &str) -> Option<&str> {
         let check = self.provider_checks.get(instance)?;
         if let Some(available) = &check.availability {
             return Some(&available.version);
         }
-        if check
-            .error
-            .as_deref()
-            .is_some_and(bytebite_code_provider::sign_in::reports_signed_out)
-        {
+        if check.error.is_some() {
             return self
                 .maintenance
-                .signed_out_versions
+                .versions_without_catalog
                 .get(instance)
                 .map(String::as_str);
         }
@@ -293,11 +295,18 @@ impl State {
         let mut manual_commands = Vec::new();
         let checks_enabled = self.update_checks_enabled();
         for (instance, check) in &self.provider_checks {
-            if let Some(notice) = self.maintenance.notices.get(instance)
+            if let Some(notice) = self
+                .maintenance
+                .notices
+                .get(instance)
+                .map(|notice| &notice.entry)
                 && self.notice_applies(instance, notice)
                 && (checks_enabled || notice.state != ProviderUpdateState::Available)
             {
                 let mut entry = notice.clone();
+                if !self.maintenance.installations.contains_key(instance) {
+                    entry.fallback_command = None;
+                }
                 if entry.state == ProviderUpdateState::Outdated && entry.current_version.is_none() {
                     let reason =
                         "The installer finished, but the installed version could not be verified.";
@@ -461,14 +470,17 @@ impl Engine {
             .installations
             .get(instance)
             .is_some_and(|installed| installed.manually_checked);
-        let executable_changed = state
+        // A failed catalog returns a version but no executable path. Never
+        // pair that version with the installer from an earlier check.
+        let availability = state
             .provider_checks
             .get(instance)
-            .and_then(|check| check.availability.as_ref())
+            .and_then(|check| check.availability.as_ref());
+        let executable_changed = availability
             .zip(state.maintenance.probes.get(instance))
             .is_some_and(|(availability, probe)| availability.executable != probe.checked.path);
-        if (version.is_none() && !state.maintenance.notices.contains_key(instance))
-            || (manually_checked && (version.is_none() || executable_changed))
+        if (availability.is_none() && !state.maintenance.notices.contains_key(instance))
+            || (manually_checked && (availability.is_none() || executable_changed))
         {
             self.cancel_installation_probe(state, instance);
             state.maintenance.probes.remove(instance);
@@ -491,6 +503,7 @@ impl Engine {
             .maintenance
             .notices
             .get_mut(instance)
+            .map(|notice| &mut notice.entry)
             .filter(|notice| {
                 matches!(
                     notice.state,
@@ -542,11 +555,11 @@ impl Engine {
             self.publish_provider_updates(state);
             return;
         }
-        // An instance being inspected or installed has no settled input for this scan.
+        // A partial scan cannot establish that every installation is current.
         let unavailable = state
             .provider_checks
             .values()
-            .any(|check| check.checking || state.provider_is_updating(&check.provider_instance));
+            .any(|check| check.check_required && !pending.contains(&check.provider_instance));
         state.maintenance.refreshing = Some(ReleaseRefresh {
             pending: pending.clone(),
             unavailable,
@@ -613,7 +626,7 @@ impl Engine {
                 {
                     return None;
                 }
-                if manual && !folder.unchanged().await {
+                if !folder.unchanged().await {
                     return Some((checked, None));
                 }
                 let fresh_since = refresh.or_else(|| {
@@ -758,6 +771,16 @@ impl Engine {
             {
                 installed.latest.clone_from(&previous.latest);
             }
+            // A replacement can report the same version. The previous
+            // installer's result and retry still belong to its old target.
+            if state
+                .maintenance
+                .notices
+                .get(instance)
+                .is_some_and(|notice| notice.identity != installed.target.identity())
+            {
+                state.maintenance.notices.remove(instance);
+            }
             let current = installed.current.clone();
             state
                 .maintenance
@@ -770,7 +793,7 @@ impl Engine {
                 .maintenance
                 .notices
                 .get(instance)
-                .is_some_and(|notice| !state.notice_applies(instance, notice))
+                .is_some_and(|notice| !state.notice_applies(instance, &notice.entry))
             {
                 state.maintenance.notices.remove(instance);
             }
@@ -828,7 +851,7 @@ impl Engine {
     pub(super) fn forget_installation(&self, state: &mut State, instance: &str) {
         self.cancel_installation_probe(state, instance);
         state.maintenance.probes.remove(instance);
-        state.maintenance.signed_out_versions.remove(instance);
+        state.maintenance.versions_without_catalog.remove(instance);
         state.maintenance.installations.remove(instance);
         state.maintenance.notices.remove(instance);
         self.publish_provider_updates(state);
@@ -906,19 +929,33 @@ impl Engine {
             else {
                 continue;
             };
-            let Some(installed) = state
+            if state.maintenance.active.contains(kind) || kinds.contains(kind) {
+                continue;
+            }
+            let identity = match state
                 .maintenance
                 .installations
                 .get(&entry.provider_instance)
-            else {
-                continue;
-            };
-            if state.maintenance.active.contains(kind)
-                || !state.group_can_update(kind, installed.target.as_ref())
-                || !kinds.insert(kind.clone())
             {
-                continue;
-            }
+                Some(install) if state.group_can_update(kind, install.target.as_ref()) => {
+                    install.target.identity()
+                }
+                // A signed-out recheck can invalidate the cached installer. A
+                // retry still knows which installation it must verify afresh.
+                _ if matches!(
+                    entry.state,
+                    ProviderUpdateState::Failed | ProviderUpdateState::Outdated
+                ) =>
+                {
+                    let Some(notice) = state.maintenance.notices.get(&entry.provider_instance)
+                    else {
+                        continue;
+                    };
+                    notice.identity.clone()
+                }
+                _ => continue,
+            };
+            kinds.insert(kind.clone());
             targets.push(UpdateTarget {
                 instances: state
                     .same_provider_instances(kind)
@@ -926,7 +963,7 @@ impl Engine {
                     .collect(),
                 instance: entry.provider_instance,
                 kind: kind.clone(),
-                installed: installed.clone(),
+                identity,
                 latest: entry.latest_version,
             });
         }
@@ -965,18 +1002,22 @@ impl Engine {
                     .maintenance
                     .installations
                     .get(instance)
-                    .map(|installation| installation.current.clone())
-                    .unwrap_or_else(|| target.installed.current.clone());
+                    .map(|installation| installation.current.as_str())
+                    .or_else(|| state.installed_version(instance))
+                    .map(display_version);
                 state.maintenance.notices.insert(
                     instance.clone(),
-                    ProviderUpdate {
-                        provider_instance: instance.clone(),
-                        state: ProviderUpdateState::Updating,
-                        current_version: Some(display_version(&current)),
-                        latest_version: target.latest.clone(),
-                        output: None,
-                        manual_command: None,
-                        fallback_command: None,
+                    UpdateNotice {
+                        identity: target.identity.clone(),
+                        entry: ProviderUpdate {
+                            provider_instance: instance.clone(),
+                            state: ProviderUpdateState::Updating,
+                            current_version: current,
+                            latest_version: target.latest.clone(),
+                            output: None,
+                            manual_command: None,
+                            fallback_command: None,
+                        },
                     },
                 );
             }
@@ -987,7 +1028,6 @@ impl Engine {
             tokio::spawn(async move {
                 let _completion = Completion(completion);
                 let kind = target.kind.clone();
-                let fallback = target.installed.target.command();
                 let run = tokio::spawn(Self::run_provider_update(
                     weak.clone(),
                     provider,
@@ -996,7 +1036,7 @@ impl Engine {
                 ));
                 // Recover here, after the unwind: a guard must not lock while unwinding.
                 if run.await.is_err() {
-                    Self::recover_stopped_update(&weak, &kind, fallback);
+                    Self::recover_stopped_update(&weak, &kind);
                 }
             });
         }
@@ -1053,7 +1093,7 @@ impl Engine {
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
             };
-            for notice in state.maintenance.notices.values_mut() {
+            for UpdateNotice { entry: notice, .. } in state.maintenance.notices.values_mut() {
                 if notice.state == ProviderUpdateState::Updating
                     && reported_instances.contains(&notice.provider_instance)
                 {
@@ -1062,10 +1102,12 @@ impl Engine {
             }
             engine.publish_provider_updates(&mut state);
         };
+        let mut fallback = None;
         let run = async {
             update_may_start(&weak)?;
             report("Checking the latest version…".to_owned());
             let current = target.verify_installations(&weak).await?;
+            fallback = Some(current.command());
             update_may_start(&weak)?;
             let fresh = current.latest(Some(Instant::now()), registry.clone()).await;
             update_may_start(&weak)?;
@@ -1092,7 +1134,9 @@ impl Engine {
             update_may_start(&weak)?;
             // A slow release probe, an active Turn or another installer may have
             // kept us waiting while a profile changed outside the application.
+            fallback = None;
             let current = target.verify_installations(&weak).await?;
+            fallback = Some(current.command());
             update_may_start(&weak)?;
             report(format!("Running {}…", current.command()));
             current.update(registry, &mut report).await
@@ -1167,7 +1211,6 @@ impl Engine {
                     verification_instances.contains(&instance) && release(version).is_some()
                 })
                 .map(str::to_owned);
-            let fallback = target.installed.target.command();
             let outcome = match (&run, current.as_deref()) {
                 (Err(_), _) => ProviderUpdateState::Failed,
                 (Ok(_), Some(current)) if !behind(current, &latest) => ProviderUpdateState::Updated,
@@ -1185,14 +1228,19 @@ impl Engine {
             }
             state.maintenance.notices.insert(
                 instance.clone(),
-                ProviderUpdate {
-                    provider_instance: instance,
-                    state: outcome,
-                    current_version: current.as_deref().map(display_version),
-                    latest_version: latest.clone(),
-                    output,
-                    manual_command: None,
-                    fallback_command: (outcome != ProviderUpdateState::Updated).then_some(fallback),
+                UpdateNotice {
+                    identity: target.identity.clone(),
+                    entry: ProviderUpdate {
+                        provider_instance: instance,
+                        state: outcome,
+                        current_version: current.as_deref().map(display_version),
+                        latest_version: latest.clone(),
+                        output,
+                        manual_command: None,
+                        fallback_command: fallback
+                            .clone()
+                            .filter(|_| outcome != ProviderUpdateState::Updated),
+                    },
                 },
             );
         }
@@ -1227,7 +1275,7 @@ impl Engine {
 
     /// An update task that panicked must not leave its provider updating for the
     /// rest of the run: its Updating results become Failed and checks run again.
-    fn recover_stopped_update(weak: &Weak<Inner>, kind: &str, fallback: String) {
+    fn recover_stopped_update(weak: &Weak<Inner>, kind: &str) {
         let Some(inner) = weak.upgrade() else { return };
         let engine = Engine(inner);
         // A panic under the state lock leaves the engine failed; nothing to settle.
@@ -1241,15 +1289,21 @@ impl Engine {
             .map(str::to_owned)
             .collect();
         for instance in &instances {
+            let fallback = state
+                .maintenance
+                .installations
+                .get(instance)
+                .map(|install| install.target.command());
             if let Some(notice) = state
                 .maintenance
                 .notices
                 .get_mut(instance)
+                .map(|notice| &mut notice.entry)
                 .filter(|notice| notice.state == ProviderUpdateState::Updating)
             {
                 notice.state = ProviderUpdateState::Failed;
                 notice.output = Some(STOPPED_MESSAGE.into());
-                notice.fallback_command = Some(fallback.clone());
+                notice.fallback_command = fallback;
             }
             if !state.closing
                 && let Some(adapter) = state.providers.adapter(instance)

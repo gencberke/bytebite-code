@@ -32,6 +32,7 @@ struct Installed {
     moved: AtomicBool,
     offline: AtomicU32,
     failing_checks: AtomicU32,
+    catalog_failed: AtomicBool,
     signed_out: AtomicBool,
     held_checks: AtomicU32,
     check_gate: Notify,
@@ -256,6 +257,9 @@ impl Provider for Peer {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, String> {
+        if take_one(&self.installed.failing_checks) {
+            return Err("The provider version check failed once".into());
+        }
         *installed = Some(format!("1.0.{}", self.version()));
         self.inspect(workspace, registry).await
     }
@@ -268,8 +272,8 @@ impl Provider for Peer {
         if self.installed.signed_out.load(SeqCst) {
             return Err("Codex is not signed in.".into());
         }
-        if take_one(&self.installed.failing_checks) {
-            return Err("The provider check failed once".into());
+        if self.installed.catalog_failed.load(SeqCst) {
+            return Err("Model listing failed".into());
         }
         if take_one(&self.installed.held_checks) {
             // Only cancellation ends a held check.
@@ -416,6 +420,177 @@ async fn wait<T>(mut read: impl FnMut() -> Option<T>) -> T {
 
 async fn state(engine: &Engine, id: &str, desired: ProviderUpdateState) -> ProviderUpdate {
     wait(|| entry(engine, id).filter(|entry| entry.state == desired)).await
+}
+
+#[tokio::test]
+async fn a_catalog_failure_keeps_release_checks_separate_from_readiness() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let agy = Peer::new("Antigravity", false);
+    let opencode = Peer::new("OpenCode", true);
+    let codex = Peer::new("Codex", false);
+    codex.installed.version.store(2, SeqCst);
+    agy.installed.catalog_failed.store(true, SeqCst);
+    opencode.installed.catalog_failed.store(true, SeqCst);
+    let mut registry = ProviderRegistry::new("codex", Arc::new(codex)).unwrap();
+    registry.register("agy", Arc::new(agy.clone())).unwrap();
+    registry
+        .register("opencode", Arc::new(opencode.clone()))
+        .unwrap();
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "off".into(),
+                enabled: false,
+            })
+            .accepted
+    );
+    engine.start_provider_checks();
+    wait(|| check(&engine, "codex").availability).await;
+    for (id, peer) in [("agy", &agy), ("opencode", &opencode)] {
+        wait(|| check(&engine, id).error).await;
+        assert_eq!(peer.installed.discoveries.load(SeqCst), 0);
+    }
+    let settled = || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_updates
+            .check_state
+            .filter(|status| *status != ProviderUpdateCheckState::Checking)
+    };
+    refresh_releases(&engine, "include-unready");
+    assert_eq!(wait(settled).await, ProviderUpdateCheckState::Current);
+    for (id, peer) in [("agy", &agy), ("opencode", &opencode)] {
+        assert_eq!(peer.installed.fresh_probes.load(SeqCst), 1, "{id}");
+        let offer = entry(&engine, id).unwrap();
+        assert_eq!(offer.current_version.as_deref(), Some("1.0.1"));
+        assert_eq!(offer.manual_command.is_some(), peer.manual);
+        assert_eq!(peer.installed.calls.load(SeqCst), 0);
+        assert!(check(&engine, id).availability.is_none());
+        assert_eq!(
+            check(&engine, id).error.as_deref(),
+            Some("Model listing failed")
+        );
+    }
+    // A later failed version probe leaves no verified installation for that row.
+    agy.installed.failing_checks.store(1, SeqCst);
+    recheck(&engine, "version-gone", "agy");
+    wait(|| check(&engine, "agy").error).await;
+    refresh_releases(&engine, "partial");
+    assert_eq!(wait(settled).await, ProviderUpdateCheckState::Unavailable);
+    assert!(entry(&engine, "agy").is_none());
+    assert_eq!(agy.installed.fresh_probes.load(SeqCst), 1);
+    assert_eq!(opencode.installed.fresh_probes.load(SeqCst), 2);
+
+    // The CLI resolved by the installer changed after the readiness check.
+    // A catalog failure gives no path to match to the previous manual offer.
+    let replacement = workspace.path().join("opencode");
+    std::fs::write(&replacement, "echo 1.0.0").unwrap();
+    *opencode.installed.active.lock().unwrap() = Some(replacement.clone());
+    recheck(&engine, "different-install", "opencode");
+    wait(|| check(&engine, "opencode").error).await;
+    assert!(entry(&engine, "opencode").is_none());
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "on".into(),
+                enabled: true,
+            })
+            .accepted
+    );
+    let offer = state(&engine, "opencode", ProviderUpdateState::Available).await;
+    assert_eq!(offer.current_version.as_deref(), Some("1.0.0"));
+    assert_eq!(
+        opencode
+            .installed
+            .probed_executables
+            .lock()
+            .unwrap()
+            .as_slice(),
+        &[replacement]
+    );
+    assert!(check(&engine, "opencode").availability.is_none());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_replacement_gets_its_own_offer_instead_of_the_previous_installers_retry() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(1, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "first", Some("codex")).accepted);
+    state(&engine, "codex", ProviderUpdateState::Failed).await;
+
+    let replacement = workspace.path().join("new-codex");
+    std::fs::write(&replacement, "echo 1.0.1").unwrap();
+    *codex.installed.active.lock().unwrap() = Some(replacement);
+    refresh_releases(&engine, "replacement");
+    wait(|| {
+        (engine.subscribe().snapshot.provider_updates.check_state
+            == Some(ProviderUpdateCheckState::Current))
+        .then_some(())
+    })
+    .await;
+    let offer = entry(&engine, "codex").unwrap();
+    assert_eq!(offer.state, ProviderUpdateState::Available);
+    assert!(offer.output.is_none());
+    assert_eq!(codex.installed.calls.load(SeqCst), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn retry_after_a_signed_out_recheck_requires_the_same_installer() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.signed_out.store(true, SeqCst);
+    codex.installed.mode.store(1, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "off".into(),
+                enabled: false,
+            })
+            .accepted
+    );
+    wait(|| check(&engine, "codex").error).await;
+    refresh_releases(&engine, "refresh");
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "first", Some("codex")).accepted);
+    state(&engine, "codex", ProviderUpdateState::Failed).await;
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    recheck(&engine, "still-signed-out", "codex");
+    wait(|| check(&engine, "codex").error).await;
+    assert_eq!(codex.installed.discoveries.load(SeqCst), discoveries);
+
+    // Retry must discover the install again, without running a replacement.
+    *codex.installed.active.lock().unwrap() = Some(workspace.path().join("another-codex"));
+    let retry = update(&engine, "changed", Some("codex"));
+    assert!(retry.accepted, "{:?}", retry.error);
+    let changed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert!(changed.output.unwrap().contains("Refresh"));
+    assert!(changed.fallback_command.is_none());
+    assert_eq!(codex.installed.calls.load(SeqCst), 1);
+
+    *codex.installed.active.lock().unwrap() = None;
+    codex.installed.mode.store(0, SeqCst);
+    assert!(update(&engine, "retry", Some("codex")).accepted);
+    codex.installed.hold.notify_one();
+    state(&engine, "codex", ProviderUpdateState::Updated).await;
+    assert_eq!(codex.installed.calls.load(SeqCst), 2);
+    assert!(!engine.subscribe().snapshot.provider_updates.checks_enabled);
+    assert!(check(&engine, "codex").availability.is_none());
+    engine.shutdown().await;
 }
 
 #[tokio::test]
@@ -1876,10 +2051,15 @@ async fn refresh_reads_the_version_of_the_cli_it_resolves() {
         .then_some(())
     })
     .await;
-    let failed = entry(&engine, "codex").unwrap();
-    assert_eq!(failed.state, ProviderUpdateState::Failed);
+    let offer = entry(&engine, "codex").unwrap();
     assert_eq!(
-        failed.current_version.as_deref(),
+        offer.state,
+        ProviderUpdateState::Available,
+        "the old installer's failure cannot follow a different executable"
+    );
+    assert!(offer.output.is_none());
+    assert_eq!(
+        offer.current_version.as_deref(),
         Some("1.0.1"),
         "the result follows the version of the CLI Refresh resolved"
     );
@@ -1887,9 +2067,6 @@ async fn refresh_reads_the_version_of_the_cli_it_resolves() {
         codex.installed.probed_executables.lock().unwrap().last(),
         Some(&new)
     );
-    assert!(dismiss(&engine, "dismiss", "codex").accepted);
-    let offer = state(&engine, "codex", ProviderUpdateState::Available).await;
-    assert_eq!(offer.current_version.as_deref(), Some("1.0.1"));
     assert_eq!(
         check(&engine, "codex").availability.unwrap().executable,
         old.display().to_string(),

@@ -141,8 +141,17 @@ a local auth report. The real provider Settings source maps both Codex and
 Claude checks, and the host registers the `claude` instance beside `default`.
 
 The ordinary desktop host supports named profiles. Committing an add or a
-configuration edit triggers a check for that instance. Removal retires its
-binding, fences outstanding checks and clears the old check row. A running
+configuration edit triggers a check for that instance. A successful
+[sign-in](provider-registry.md#signing-in-from-the-app) rechecks the instance
+and refreshes the New Session draft if it still uses that instance. The check
+validates the draft folder and keeps the selected model and effort as on Retry.
+Until the sign-in finishes, including cleanup after Cancel, the same account
+cannot start another sign-in or be edited or removed. Quit cancels sign-ins
+and waits for cleanup within the same two-second grace as slash menu reads,
+then aborts and awaits any remaining jobs.
+
+Removing a profile retires its binding, fences outstanding checks and clears
+the old check row. A running
 Turn keeps its adapter. An admission already checking an edited binding
 revalidates its revision before it can start. Other instances keep their
 checks. A profile edit that selects a different driver
@@ -156,6 +165,9 @@ and their named profiles. The real connection applies provider-check updates
 under its existing snapshot/event sequence and reconnect fences. Settings exposes actual checking,
 ready, older, incompatible and failed results with retry. Errors show their
 actual explanation.
+On first run and in Settings, a successful OpenCode check says “Models listed”. The CLI can list
+free models without a sign-in. Access to the chosen model is checked when
+the user sends a message.
 A result not yet checked is labelled Not checked. The adapters' explicit
 missing executable and signed-out explanations have their own labels. Other
 errors show their reason under Check failed. A failed row can retry its own
@@ -163,6 +175,11 @@ check; the Providers header rechecks the checkable instances.
 
 The result for the provider instance determines the version and its warning.
 The last-successful catalog is labelled stale and cannot supply a usable selection.
+In the model picker, previewing an unavailable account shows its reason
+without changing the selected account. Choosing the selected account again,
+or the previewed account recovering or disappearing, ends that preview.
+A saved Session shows only its own provider mark. The picker still names
+the account when several accounts use the same provider.
 Capabilities come from the adapter; plan support comes from its work-mode catalog.
 Named-profile creation, editing and removal use the same check projection.
 The launch Check action validates an edited or unconfirmed workspace and
@@ -192,9 +209,12 @@ sign-in. A stale catalog stays available behind its model count.
 
 The ordinary check discovers the installed executable and its version. An
 independent update check then resolves ownership from that executable and
-checks its package manager or vendor release channel. When account inspection
-reports a signed-out CLI, the version already read during that check lets
-the update scan proceed without a model catalog or another CLI launch. Checks default to on and
+checks its package manager or vendor release channel. If account inspection
+or model listing fails after reading the CLI version, the update scan can
+still check that installation. The provider remains unavailable for work.
+Without a catalog the check provides no executable path, so the scan reads
+the version of the executable the installer resolved before comparing releases.
+Checks default to on and
 can be disabled in Providers. Successful release lookups and unchanged
 installer ownership, including manual-only installations, are reused for
 an hour. A failed release lookup retries after one minute, then doubles
@@ -212,8 +232,9 @@ version; an unreadable version leaves no offer. Automatic checks reuse the
 checked version only for that same executable. This changes no preference
 and starts no installer. The ongoing scan is shared across repeated requests.
 `ProviderUpdates.checkState` distinguishes checking, a completed scan and
-unavailable results. No checkable install or a failed lookup cannot establish
-that everything is current. A dot marks available releases. During a scan,
+unavailable results. A missing version for a required check or a failed
+lookup leaves the scan incomplete, even if other installations are current.
+A dot marks available releases. During a scan,
 Update all waits for the whole list. A later readiness check invalidates
 obsolete manual offers when an installation changes or disappears.
 
@@ -290,8 +311,12 @@ target, including when automatic update checks are off or the installer cannot b
 its bounded output. A failed cleanup of the installer's processes is added
 to that result and never replaces it: a failure keeps its output, and a
 successful installer is still verified as Updated or Outdated. Failed and
-outdated notices can be retried if their installer is runnable, or
-dismissed. A fallback command can be copied from the notice.
+outdated notices can be retried or dismissed. If a later readiness check
+loses the installer path, the notice keeps its installation identity for
+comparison and hides the old fallback command. Try again rediscovers the
+installer for every profile even when automatic release checks are off.
+If the identities no longer match, no installer runs and the notice directs
+the user to Refresh provider updates. A new probe that identifies a replacement drops the earlier installation’s result even when both versions are equal.
 
 One update covers every instance of the provider kind. A request to update
 a provider that is already updating, whether another instance of the same

@@ -203,6 +203,14 @@ impl Engine {
             if active[index].revision != expected_revision {
                 return Err("Provider profile changed; reload it and try again".into());
             }
+            if state
+                .sign_ins
+                .contains_key(&active[index].provider_instance)
+            {
+                return Err(
+                    "Finish or cancel sign-in before editing or removing this account.".into(),
+                );
+            }
             Some(index)
         } else {
             None
