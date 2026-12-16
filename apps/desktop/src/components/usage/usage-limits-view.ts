@@ -9,6 +9,7 @@ export type UsageMeterView = {
   id?: string
   /** Names the account or model when a window holds more than one, e.g. "Work" or "Opus". */
   label?: string
+  stale?: boolean
   left: number
   /** When the window refills, e.g. "1h 38m". */
   resetLabel?: string
@@ -33,7 +34,7 @@ export type ProviderUsageView = {
   /** The account's plan as the provider names it. */
   plan?: string
   windows: UsageWindowView[]
-  /** Why the provider reports no limits, such as an API-key account or a failed read. */
+  /** Account notices, including a failed refresh with earlier meters still shown. */
   unavailable?: string
 }
 

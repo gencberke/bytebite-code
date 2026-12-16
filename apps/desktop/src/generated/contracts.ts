@@ -260,7 +260,11 @@ provider: string,
  */
 sessions: number, totals: UsageTotals, sources: Array<UsageSource>, };
 
-export type UsageBucketProvider = { provider: string, tokens: UsageTokenTotals, costUsd: number, };
+export type UsageBucketProvider = { provider: string, tokens: UsageTokenTotals,
+/**
+ * Null if this provider had no priced usage in this bucket.
+ */
+costUsd: number | null, };
 
 export type UsageHistoryBucket = {
 /**

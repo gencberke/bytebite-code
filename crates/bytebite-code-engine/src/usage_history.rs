@@ -7,9 +7,10 @@
 use super::usage_pricing::ModelPrice;
 use super::{Engine, now};
 use bytebite_code_contracts::{
-    UsageBucketProvider, UsageBucketSize, UsageCostSplit, UsageHistory, UsageHistoryBucket,
-    UsageHistoryQuery, UsageModelHistory, UsagePeriod, UsageProviderHistory, UsageSource,
-    UsageSourceState, UsageTokenTotals, UsageTotals,
+    TurnUsage, TurnUsageCoverage, TurnUsageSource, UsageBucketProvider, UsageBucketSize,
+    UsageCostSplit, UsageHistory, UsageHistoryBucket, UsageHistoryQuery, UsageModelHistory,
+    UsagePeriod, UsageProviderHistory, UsageSource, UsageSourceState, UsageTokenTotals,
+    UsageTotals,
 };
 use bytebite_code_provider::usage_history::{UsageHistorySource, UsageRecord, UsageTokens};
 use chrono::{Datelike, Duration as Days, LocalResult, NaiveDate, TimeZone};
@@ -53,7 +54,7 @@ impl Engine {
     /// Read token use and estimated cost for a period ending now, in the
     /// machine's local time. Blocking: call it off the UI thread.
     pub fn read_usage_history(&self, query: UsageHistoryQuery) -> Result<UsageHistory, String> {
-        let (adapters, cache) = {
+        let (adapters, cache, store) = {
             let state = self.0.lock_state()?;
             let adapters = state
                 .providers
@@ -61,7 +62,11 @@ impl Engine {
                 .into_iter()
                 .filter_map(|instance| Some((state.providers.adapter(&instance)?, instance)))
                 .collect::<Vec<_>>();
-            (adapters, state.usage_history.clone())
+            (
+                adapters,
+                state.usage_history.clone(),
+                state.store.as_ref().map(|store| store.path.clone()),
+            )
         };
         // Resolving a history directory touches the file system: not under the lock.
         let sources = adapters
@@ -74,13 +79,16 @@ impl Engine {
                 })
             })
             .collect();
-        Ok(read(
-            sources,
-            &cache,
-            query.period,
-            now() as i64,
-            &chrono::Local,
-        ))
+        let window = Window::new(query.period, now() as i64, &chrono::Local);
+        let local = match store
+            .as_deref()
+            .filter(|path| *path != Path::new(":memory:"))
+        {
+            Some(path) => prompt_reports(path, &window)
+                .map_err(|error| format!("Could not read saved Turn usage. {error}"))?,
+            None => vec![],
+        };
+        Ok(read_sources(sources, &cache, query.period, window, local))
     }
 }
 
@@ -181,7 +189,8 @@ type ReadTranscript = (PathBuf, Arc<Vec<UsageRecord>>);
 /// One history directory after its scan.
 struct ScannedSource {
     provider: String,
-    directory: PathBuf,
+    // Only CLI transcripts have a history directory and per-request prices.
+    directory: Option<PathBuf>,
     instances: Vec<String>,
     shared_sessions: bool,
     state: UsageSourceState,
@@ -200,7 +209,9 @@ impl ScannedSource {
             && self.files.len() == other.files.len()
             && self.files.iter().zip(&other.files).all(
                 |((path, records), (other_path, other_records))| {
-                    path == other_path && Arc::ptr_eq(records, other_records)
+                    path == other_path
+                        && (Arc::ptr_eq(records, other_records)
+                            || (self.directory.is_none() && records == other_records))
                 },
             )
     }
@@ -259,6 +270,14 @@ fn parse_transcript(
     let mut records = Vec::new();
     let mut line = Vec::new();
     loop {
+        let prefix = reader.fill_buf()?;
+        if prefix.is_empty() {
+            break;
+        }
+        if parser.skip_line(prefix) {
+            reader.skip_until(b'\n')?;
+            continue;
+        }
         line.clear();
         if reader.read_until(b'\n', &mut line)? == 0 {
             break;
@@ -442,14 +461,93 @@ fn sessions_in_several_files(scanned: &[ScannedSource]) -> HashSet<(&str, &str)>
     shared
 }
 
-pub(super) fn read<Tz: TimeZone>(
+/// Only the ACP prompt totals are local to ByteBite. Never add Codex or
+/// Claude Turns to their transcripts, or use context size as token usage.
+/// A separate reader lets streaming writes continue without the engine lock.
+fn prompt_reports(path: &Path, window: &Window) -> rusqlite::Result<Vec<ScannedSource>> {
+    use rusqlite::{Connection, OpenFlags};
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut query = db.prepare(
+        "SELECT session_id, json_extract(header,'$.settledAtMs'),
+                json_extract(header,'$.modelProvider.preview'),
+                coalesce(nullif(json_extract(header,'$.resolvedModel'),''),
+                         json_extract(header,'$.modelId.preview')),
+                json_extract(header,'$.progress.usage')
+         FROM paging_turns
+         WHERE (instr(header,'antigravityPromptResult') OR instr(header,'openCodePromptResult'))
+           AND json_extract(header,'$.settledAtMs') >= ?1
+           AND json_extract(header,'$.settledAtMs') < ?2
+           AND json_type(header,'$.progress.usage')='object'
+         ORDER BY rowid",
+    )?;
+    let mut rows = query.query([window.since_ms, window.until_ms])?;
+    let mut reports = BTreeMap::<String, Vec<UsageRecord>>::new();
+    while let Some(row) = rows.next()? {
+        let Some(provider) = row.get::<_, Option<String>>(2)? else {
+            continue;
+        };
+        let Some(model) = row
+            .get::<_, Option<String>>(3)?
+            .filter(|model| !model.is_empty())
+        else {
+            continue;
+        };
+        let Ok(report) = serde_json::from_str::<TurnUsage>(&row.get::<_, String>(4)?) else {
+            continue;
+        };
+        if report.coverage != TurnUsageCoverage::Complete
+            || !report.is_valid()
+            || !matches!(
+                (provider.as_str(), report.source),
+                ("Antigravity", TurnUsageSource::AntigravityPromptResult)
+                    | ("OpenCode", TurnUsageSource::OpenCodePromptResult)
+            )
+        {
+            continue;
+        }
+        let counts = report.counts;
+        let cache_read = u64::from(counts.cached_input_tokens.unwrap_or_default());
+        let cache_write = u64::from(counts.cache_creation_input_tokens.unwrap_or_default());
+        let Some(input) = u64::from(counts.input_tokens.unwrap_or_default())
+            .checked_sub(cache_read + cache_write)
+        else {
+            continue;
+        };
+        reports.entry(provider).or_default().push(UsageRecord {
+            session_id: row.get(0)?,
+            timestamp_ms: row.get::<_, f64>(1)? as i64,
+            model,
+            tokens: UsageTokens {
+                input,
+                cache_read,
+                cache_write,
+                cache_write_1h: 0,
+                output: u64::from(counts.output_tokens.unwrap_or_default()),
+                reasoning: u64::from(counts.reasoning_output_tokens.unwrap_or_default()),
+            },
+            dedupe_key: None,
+        });
+    }
+    Ok(reports
+        .into_iter()
+        .map(|(provider, records)| ScannedSource {
+            provider,
+            directory: None,
+            instances: vec![],
+            shared_sessions: false,
+            state: UsageSourceState::Complete,
+            files: vec![(path.to_owned(), Arc::new(records))],
+        })
+        .collect())
+}
+
+fn read_sources(
     sources: Vec<InstanceSource>,
     cache: &TranscriptCache,
     period: UsagePeriod,
-    now_ms: i64,
-    zone: &Tz,
+    window: Window,
+    local: Vec<ScannedSource>,
 ) -> UsageHistory {
-    let window = Window::new(period, now_ms, zone);
     // Instances sharing a history directory count once.
     let mut directories: Vec<(String, PathBuf, Vec<String>, UsageHistorySource)> = Vec::new();
     for InstanceSource {
@@ -480,13 +578,14 @@ pub(super) fn read<Tz: TimeZone>(
             let (state, files) = scan_directory(&directory, &source, window.since_ms, &mut cache);
             ScannedSource {
                 provider,
-                directory,
+                directory: Some(directory),
                 instances,
                 shared_sessions: source.sessions_shared_across_files,
                 state,
                 files,
             }
         })
+        .chain(local)
         .collect();
     if let Some((previous, sources, report)) = &cache.last
         && report.period == period
@@ -551,7 +650,11 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
                 let usage = models.entry((name, model)).or_insert_with(|| ModelUsage {
                     tally: Tally::default(),
                     sessions: HashSet::new(),
-                    price: ModelPrice::lookup(model),
+                    // A Turn can cover several requests with distinct prices.
+                    price: source
+                        .directory
+                        .as_ref()
+                        .and_then(|_| ModelPrice::lookup(model)),
                 });
                 let priced = usage
                     .price
@@ -608,11 +711,13 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
                 sources: scanned
                     .iter()
                     .filter(|source| source.provider == name)
-                    .map(|source| UsageSource {
-                        directory: source.directory.display().to_string(),
-                        provider_instances: source.instances.clone(),
-                        state: source.state.clone(),
-                        files: u32::try_from(source.files.len()).unwrap_or(u32::MAX),
+                    .filter_map(|source| {
+                        Some(UsageSource {
+                            directory: source.directory.as_ref()?.display().to_string(),
+                            provider_instances: source.instances.clone(),
+                            state: source.state.clone(),
+                            files: u32::try_from(source.files.len()).unwrap_or(u32::MAX),
+                        })
                     })
                     .collect(),
                 provider: name.to_owned(),
@@ -638,7 +743,7 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
                         .map(|(provider, tally)| UsageBucketProvider {
                             provider: provider.to_owned(),
                             tokens: tally.token_totals(),
-                            cost_usd: tally.cost_usd(),
+                            cost_usd: tally.priced.then(|| tally.cost_usd()),
                         })
                         .collect(),
                 }

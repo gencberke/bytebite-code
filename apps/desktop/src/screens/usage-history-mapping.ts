@@ -41,6 +41,7 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
   )
   return {
     bucketSize: history.bucketSize,
+    scannedAtMs: history.scannedAtMs,
     sessions: history.providers.reduce((sum, entry) => sum + entry.sessions, 0),
     costUsd: totals.costUsd,
     tokens: { total: totals.tokens.totalTokens, ...tokenTypes(totals.tokens) },
@@ -51,6 +52,7 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
       provider: providerMark(entry.provider),
       sessions: entry.sessions,
       costUsd: entry.totals.costUsd,
+      unpricedTokens: entry.totals.unpricedTokens,
       tokens: entry.totals.tokens.totalTokens,
       costShare: share(entry.totals.costUsd, totals.costUsd),
       tokenShare: share(entry.totals.tokens.totalTokens, totals.tokens.totalTokens)
@@ -61,7 +63,7 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
         startMs: bucket.startMs,
         costUsd: bucket.costUsd,
         tokens: bucket.tokens.totalTokens,
-        costByProvider: byProvider.map((part) => part?.costUsd ?? 0),
+        costByProvider: byProvider.map((part) => (part ? (part.costUsd ?? undefined) : 0)),
         tokensByProvider: byProvider.map((part) => part?.tokens.totalTokens ?? 0)
       }
     }),

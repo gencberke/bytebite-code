@@ -13,10 +13,10 @@ source.
 
 ## Purpose
 
-Show, for a chosen period, how many tokens the Codex and Claude Code
-providers used on this machine and what that would have cost through each
-provider's API at public list prices. The numbers come from the providers' own
-session history files, so they include work done outside ByteBite Code. The cost is
+Show tokens over a chosen period and estimated cost where per-request
+prices are available. Codex and Claude Code include local history from
+other apps. Antigravity and OpenCode count only saved main agent reports
+in ByteBite Code. Both tabs state these different scopes. The cost is
 an **estimate of API-equivalent cost, never a bill**: subscriptions, plan
 limits and discounts are not modelled. Plan allowance windows are
 [usage limits](usage-limits.md); one Turn's tokens and context are
@@ -61,6 +61,18 @@ and cannot move usage into another day.
   from the app's environment, else `~/.claude`.
 - A relative home resolves against the user's home directory. Instances whose
   directories resolve to the same real path count once and are listed together.
+
+### Antigravity and OpenCode prompt results
+
+A separate read-only connection reads settled Turn headers outside the
+engine lock. Count each complete main agent prompt result once at settlement,
+including in archived Sessions. Prefer the resolved model and otherwise the
+selected model. Exclude missing, partial, invalid or mismatched reports and
+context sizes. Subtract cache reads and writes from inclusive input, and keep
+reasoning inside output. Turn totals combine requests whose individual prices
+are unknown, even for a familiar model name. They count as unpriced and have
+no transcript directory. Cost shows the excluded token count, marks providers
+with no priced tokens Unpriced, and omits the cost chart when all are unpriced.
 
 ### Codex rollouts
 
@@ -159,7 +171,7 @@ Updating a price is a code change to that table.
 
 ## Bounded reading
 
-Settings reads history when Cost or Tokens is first shown on a visit. Opening Limits alone only refreshes plan limits.
+Settings reads history when Cost or Tokens is first shown on a visit. Opening Limits alone only refreshes plan limits. The figures include the local date and time of the last successful read. A failed refresh keeps that time.
 
 - Only transcripts whose modification time is no earlier than one hour before
   the window start are opened; a file not written since cannot hold a later
@@ -185,15 +197,17 @@ Each source reports `state`:
 - `unreadable { message }`: listing the history root failed for a reason
   other than a missing path, including a permissions error or a non-directory.
 
-A source's problem never fails the query. The query fails only when the engine
-itself is unavailable.
+A transcript source's problem never fails the query. A failure to open or
+read the engine's own store fails the query so earlier totals stay visible.
 
 ## Invariants
 
 - Only local files are read; nothing is written, sent or saved.
 - A request copied into several transcripts counts once.
 - Every bucket of the period is present, and bucket totals add up to `totals`.
-- An unpriced model's tokens are counted; it never contributes cost.
+- An unpriced model contributes tokens and no cost. Each provider's bucket
+  reports a null cost if none of its usage was priced in that hour or day.
+  The time table shows a dash for such cells, even if other days had a price.
 - An unchanged transcript is not parsed twice in one application run.
 
 ## Out of scope

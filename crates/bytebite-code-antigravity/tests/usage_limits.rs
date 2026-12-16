@@ -3,7 +3,9 @@
 //! only the `agy` executable scripted.
 
 use bytebite_code_antigravity::AntigravityProvider;
-use bytebite_code_contracts::{Command, ProviderUsageLimits, UsageWindowKind};
+use bytebite_code_contracts::{
+    Command, ProviderUsageLimits, UsageLimitsUnavailable, UsageWindowKind,
+};
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -174,7 +176,11 @@ async fn a_successful_check_reads_each_quota_group_and_a_failed_refresh_keeps_th
         provider_instance: None,
     });
     assert!(refresh.accepted, "{refresh:?}");
-    let kept = wait_for(&engine, |limits| !limits.reading && reads(&control) == 2).await;
+    let mut kept = wait_for(&engine, |limits| !limits.reading && reads(&control) == 2).await;
+    assert!(matches!(
+        kept.unavailable.take(),
+        Some(UsageLimitsUnavailable::ReadFailed { .. })
+    ));
     assert_eq!(kept, limits);
     engine.shutdown().await;
 }

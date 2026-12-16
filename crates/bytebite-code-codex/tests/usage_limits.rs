@@ -132,6 +132,23 @@ async fn a_successful_check_reads_codex_limits_and_a_turn_updates_them() {
         ]
     );
 
+    // A failed read keeps the account stale. A partial Turn report can
+    // refresh its own window without confirming the other one.
+    std::fs::write(control.join("usage-failure"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(Command::RefreshUsageLimits {
+                command_id: "fail-before-turn".into(),
+                provider_instance: None,
+            })
+            .accepted
+    );
+    wait_for(&engine, |limits| {
+        !limits.reading && limits.unavailable.is_some()
+    })
+    .await;
+    std::fs::remove_file(control.join("usage-failure")).unwrap();
+
     // A Turn reports a sparse update: only the five-hour share moves and the
     // known reset time stays.
     let started = engine.dispatch(Command::StartSession {
@@ -150,6 +167,11 @@ async fn a_successful_check_reads_codex_limits_and_a_turn_updates_them() {
     assert_eq!(updated.windows[0].resets_at_ms, Some(1_900_000_000_000.0));
     assert_eq!(updated.windows[1].used_percent, 7.0);
     assert_eq!(updated.plan.as_deref(), Some("plus"));
+    assert!(matches!(
+        updated.unavailable,
+        Some(UsageLimitsUnavailable::ReadFailed { .. })
+    ));
+    assert_eq!(updated.checked_at_ms, limits.checked_at_ms);
     let session = started.session_id.unwrap();
     timeout(Duration::from_secs(10), async {
         while !engine
@@ -169,10 +191,11 @@ async fn a_successful_check_reads_codex_limits_and_a_turn_updates_them() {
         provider_instance: None,
     });
     assert!(refresh.accepted, "{refresh:?}");
-    wait_for(&engine, |limits| {
+    let refreshed = wait_for(&engine, |limits| {
         !limits.reading && limits.windows[0].used_percent == 42.0
     })
     .await;
+    assert_eq!(refreshed.unavailable, None);
     assert_eq!(requests(&control, "account/rateLimits/read"), reads + 1);
     engine.shutdown().await;
 }
@@ -232,7 +255,10 @@ async fn a_failed_read_keeps_the_last_windows_or_says_why_there_are_none() {
     .await;
     assert_eq!(kept.windows, read.windows);
     assert_eq!(kept.checked_at_ms, read.checked_at_ms);
-    assert_eq!(kept.unavailable, None);
+    assert!(matches!(
+        kept.unavailable,
+        Some(UsageLimitsUnavailable::ReadFailed { .. })
+    ));
     engine.shutdown().await;
 
     // The diagnostic log can establish that both probes ran without

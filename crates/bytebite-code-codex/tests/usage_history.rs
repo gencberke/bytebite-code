@@ -44,13 +44,20 @@ async fn usage_history_reads_each_instances_native_history() {
         .unwrap()
         .as_millis()
         - 3_600_000);
+    // A large tool output ends just short of a buffer boundary. The next
+    // counter has a split tag and its payload fields come in another order.
+    let output = format!(
+        r#"{{"timestamp":"{hour_ago}","type":"response_item","payload":{{"type":"function_call_output","output":"token_count {}"}}}}"#,
+        "x".repeat(128 * 1024 - 360)
+    );
     write(
         &codex_home.join("sessions/2026/11/20/rollout-a.jsonl"),
         [
             format!(r#"{{"timestamp":"{hour_ago}","type":"session_meta","payload":{{"id":"codex-a"}}}}"#),
             format!(r#"{{"timestamp":"{hour_ago}","type":"turn_context","payload":{{"model":"gpt-6.2-sol"}}}}"#),
+            output,
             format!(
-                r#"{{"timestamp":"{hour_ago}","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":200,"total_tokens":1200}},"last_token_usage":{{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":200,"total_tokens":1200}}}}}}}}"#
+                r#"{{"timestamp":"{hour_ago}","type":"event_msg","payload":{{"info":{{"total_token_usage":{{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":200,"total_tokens":1200}},"last_token_usage":{{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":200,"total_tokens":1200}}}},"type":"token_count"}}}}"#
             ),
         ]
         .join("\n"),

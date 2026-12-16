@@ -416,6 +416,7 @@ dependencies = [
  "bytebite-code-runtime",
  "libc",
  "rusqlite",
+ "serde",
  "serde_json",
  "shlex",
  "tempfile",

@@ -75,7 +75,11 @@ test('a model-scoped week names the unscoped one, and an API-key account says it
   const view = usageView(
     [
       limits('claude', 'Claude', [window('weekly', 47, 81, 10080), window('weekly', 29, 81, 10080, 'Opus')]),
-      limits('codex-work', 'Codex', [], { plan: null, unavailable: { kind: 'unsupported' } })
+      limits('codex-work', 'Codex', [], {
+        plan: null,
+        checkedAtMs: now - 9 * hour,
+        unavailable: { kind: 'unsupported' }
+      })
     ],
     instances,
     now
@@ -90,6 +94,7 @@ test('a model-scoped week names the unscoped one, and an API-key account says it
   assert.deepEqual(codex.windows, [])
   assert.equal(codex.unavailable, 'No plan limits for this account.')
   assert.equal(codex.plan, undefined)
+  assert.equal(view.updatedLabel, 'Updated 2m ago', 'unsupported accounts do not age active balances')
 })
 
 test('a nearly spent account-wide week is not hidden by an unused model-only week', () => {
@@ -181,4 +186,26 @@ test('a window past its reset reads full, without a refill time, and turns nothi
   assert.equal(session.meters[0].resetLabel, undefined)
   assert.equal(session.meters[0].elapsed, undefined)
   assert.equal(week.meters[0].resetLabel, '3d 9h', 'a window still running keeps its refill time')
+})
+
+test('a failed account refresh stays visible beside new readings and never invents a refill', () => {
+  const failure = { kind: 'readFailed', message: 'Offline' }
+  const view = usageView(
+    [
+      limits('codex-personal', 'Codex', [window('weekly', 20, 12, 10080)], { checkedAtMs: now }),
+      limits('codex-work', 'Codex', [window('session', 100, -1, 300), window('weekly', 98, 24, 10080)], {
+        unavailable: failure
+      })
+    ],
+    instances,
+    now
+  )
+  const [codex] = view.providers
+  assert.match(codex.unavailable, /Work.*Offline.*2m ago/)
+  assert.deepEqual(
+    codex.windows.map((w) => w.label),
+    ['Weekly']
+  )
+  assert.equal(view.updatedLabel, 'Refresh incomplete')
+  assert.match(closestLimit(view).hint, /Work.*2% left.*last known/i)
 })

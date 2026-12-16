@@ -6,6 +6,7 @@
 use bytebite_code_provider::usage_history::{
     TranscriptParser, UsageHistorySource, UsageRecord, UsageTokens, parse_timestamp_ms,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 
@@ -122,12 +123,42 @@ struct CodexTranscript {
 }
 
 impl TranscriptParser for CodexTranscript {
+    fn skip_line(&self, prefix: &[u8]) -> bool {
+        // Canonical rollout rows put both tags before potentially megabytes
+        // of output or media. Any other order, whitespace, escape, incomplete
+        // tag or new schema still takes the normal parser.
+        let Some(rest) = prefix.strip_prefix(br#"{"timestamp":""#) else {
+            return false;
+        };
+        let Some(end) = rest
+            .iter()
+            .take(40)
+            .position(|b| !matches!(b, b'0'..=b'9' | b'-' | b'T' | b'Z' | b':' | b'.' | b'+'))
+        else {
+            return false;
+        };
+        let row = &rest[end..];
+        let Some(kind) = row
+            .strip_prefix(br#"","type":"response_item","payload":{"type":""#)
+            .or_else(|| row.strip_prefix(br#"","type":"event_msg","payload":{"type":""#))
+        else {
+            return false;
+        };
+        let Some(end) = kind
+            .iter()
+            .take(80)
+            .position(|b| !matches!(b, b'a'..=b'z' | b'_'))
+        else {
+            return false;
+        };
+        kind[end] == b'"' && &kind[..end] != b"token_count"
+    }
     fn line(&mut self, line: &str, records: &mut Vec<UsageRecord>) {
         if !MARKERS.iter().any(|marker| line.contains(marker)) {
             return;
         }
-        if let Ok(value) = serde_json::from_str::<Value>(line) {
-            self.record(&value, records);
+        if let Ok(row) = serde_json::from_str::<RolloutRow>(line) {
+            self.record(&row, records);
         }
     }
 
@@ -136,10 +167,36 @@ impl TranscriptParser for CodexTranscript {
     }
 }
 
-fn is_forked_session_meta(payload: &Value) -> bool {
-    payload.get("forked_from_id").is_some_and(Value::is_string)
+// Instructions, tools and rate-limit tables can be larger than the
+// counters by orders of magnitude. Deserialize only the fields we consume.
+#[derive(Deserialize)]
+struct RolloutRow {
+    #[serde(default, rename = "type")]
+    kind: Value,
+    #[serde(default)]
+    timestamp: Value,
+    payload: RolloutPayload,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RolloutPayload {
+    #[serde(rename = "type")]
+    kind: Value,
+    id: Value,
+    session_id: Value,
+    forked_from_id: Value,
+    source: Value,
+    model: Value,
+    usage: Value,
+    info: Value,
+}
+
+fn is_forked_session_meta(payload: &RolloutPayload) -> bool {
+    payload.forked_from_id.is_string()
         || payload
-            .pointer("/source/subagent/thread_spawn/parent_thread_id")
+            .source
+            .pointer("/subagent/thread_spawn/parent_thread_id")
             .is_some_and(Value::is_string)
 }
 
@@ -177,28 +234,17 @@ impl CodexTranscript {
         }
     }
 
-    fn record(&mut self, record: &Value, records: &mut Vec<UsageRecord>) {
-        let Some(payload) = record.get("payload").filter(|value| value.is_object()) else {
-            return;
-        };
-        let timestamp = || {
-            record
-                .get("timestamp")
-                .and_then(Value::as_str)
-                .and_then(parse_timestamp_ms)
-        };
-        match record.get("type").and_then(Value::as_str) {
+    fn record(&mut self, record: &RolloutRow, records: &mut Vec<UsageRecord>) {
+        let payload = &record.payload;
+        let timestamp = || record.timestamp.as_str().and_then(parse_timestamp_ms);
+        match record.kind.as_str() {
             Some("session_meta") => {
                 // Only the first meta names this session; copied ancestor metas would misattribute.
                 if self.saw_session_meta {
                     return;
                 }
                 self.saw_session_meta = true;
-                if let Some(id) = payload
-                    .get("id")
-                    .or_else(|| payload.get("session_id"))
-                    .and_then(Value::as_str)
-                {
+                if let Some(id) = payload.id.as_str().or_else(|| payload.session_id.as_str()) {
                     self.session_id = id.to_owned();
                 }
                 if let Some(at) = timestamp()
@@ -210,14 +256,14 @@ impl CodexTranscript {
                 return;
             }
             Some("turn_context") => {
-                if let Some(model) = payload.get("model").and_then(Value::as_str) {
+                if let Some(model) = payload.model.as_str() {
                     self.model = model.to_owned();
                 }
                 return;
             }
             Some("token_usage_record") => {
                 // Several may sit between two snapshots; they only explain a gap in the counters.
-                let (Some(at), Some(usage)) = (timestamp(), Counters::read(payload.get("usage")))
+                let (Some(at), Some(usage)) = (timestamp(), Counters::read(Some(&payload.usage)))
                 else {
                     return;
                 };
@@ -234,10 +280,10 @@ impl CodexTranscript {
             }
             _ => {}
         }
-        if payload.get("type").and_then(Value::as_str) != Some("token_count") {
+        if payload.kind.as_str() != Some("token_count") {
             return;
         }
-        let Some(info) = payload.get("info").filter(|value| value.is_object()) else {
+        let Some(info) = payload.info.as_object() else {
             return;
         };
         // Codex may re-emit these counters once the model or time is known.
@@ -267,7 +313,7 @@ impl CodexTranscript {
         }
 
         let previous = self.last_cumulative;
-        let pending = self.unreported.clone();
+        let pending = cumulative.and_then(|_| self.unreported.take());
         // A valid snapshot stays the next baseline even when its paired request is malformed.
         if let Some(cumulative) = cumulative {
             self.rebase(cumulative);

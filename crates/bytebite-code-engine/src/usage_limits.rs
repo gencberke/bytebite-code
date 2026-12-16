@@ -260,10 +260,9 @@ impl Engine {
                 limits.checked_at_ms = Some(now());
             }
             // A failed read keeps the last windows and when they were confirmed.
-            Err(message) if limits.windows.is_empty() => {
+            Err(message) => {
                 limits.unavailable = Some(UsageLimitsUnavailable::ReadFailed { message });
             }
-            Err(_) => {}
         }
         self.publish_usage_limits(state, limits);
     }
@@ -335,16 +334,31 @@ impl Engine {
         if let Some(read) = state.usage.reads.get_mut(instance) {
             read.superseded_by_turn = true;
         }
+        // Only a complete update can certify all the balances retained
+        // through a failed read. Merge useful partial numbers, keeping the
+        // warning and the last complete reading's time for this account.
+        let still_stale = matches!(
+            limits.unavailable,
+            Some(UsageLimitsUnavailable::ReadFailed { .. })
+        ) && (windows.is_empty()
+            || !limits
+                .windows
+                .iter()
+                .all(|prior| windows.iter().any(|new| new.id == prior.id)));
         let before = (limits.plan.clone(), limits.windows.clone());
         if plan.is_some() {
             limits.plan = plan;
         }
         merge_windows(&mut limits.windows, windows, now());
-        if (limits.plan.clone(), limits.windows.clone()) == before {
+        if (still_stale || limits.unavailable.is_none())
+            && (limits.plan.clone(), limits.windows.clone()) == before
+        {
             return;
         }
-        limits.unavailable = None;
-        limits.checked_at_ms = Some(now());
+        if !still_stale {
+            limits.unavailable = None;
+            limits.checked_at_ms = Some(now());
+        }
         self.publish_usage_limits(state, limits);
     }
 

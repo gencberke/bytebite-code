@@ -70,6 +70,7 @@ function LowestBalance({ entry }: { entry: ProviderUsageView }) {
           </>
         )}
       </RowButton>
+      {entry.unavailable && <p className="px-3 pb-2 text-muted-foreground">{entry.unavailable}</p>}
       {open && (
         <div className="flex flex-col gap-4 px-3 pb-3">
           {entry.windows.map((w) => (

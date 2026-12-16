@@ -4,6 +4,22 @@ use chrono::FixedOffset;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+fn read<Tz: TimeZone>(
+    sources: Vec<InstanceSource>,
+    cache: &TranscriptCache,
+    period: UsagePeriod,
+    now_ms: i64,
+    zone: &Tz,
+) -> UsageHistory {
+    read_sources(
+        sources,
+        cache,
+        period,
+        Window::new(period, now_ms, zone),
+        vec![],
+    )
+}
+
 /// A minimal transcript format: one JSON object per request.
 struct TestTranscript(u64);
 
@@ -255,7 +271,7 @@ fn known_models_are_priced_and_unknown_models_count_unpriced() {
         &root.path().join("a.jsonl"),
         &[
             json!({"t": DAY_START, "m": "claude-opus-5-5", "s": "a", "i": 1_000_000, "r": 1_000_000, "w": 1_000_000, "o": 1_000_000}),
-            json!({"t": DAY_START, "m": "opus", "s": "b", "i": 10, "o": 5}),
+            json!({"t": DAY_START - HOUR_MS, "m": "opus", "s": "b", "i": 10, "o": 5}),
         ],
         now,
     );
@@ -286,6 +302,9 @@ fn known_models_are_priced_and_unknown_models_count_unpriced() {
     assert_eq!(models, [("claude-opus-5-5", true), ("opus", false)]);
     assert_eq!(history.providers[0].sessions, 2);
     assert!((history.buckets[6].cost_usd - 29.2).abs() < 1e-9);
+    let unpriced = serde_json::to_value(&history.buckets[5].providers[0]).unwrap();
+    assert_eq!(unpriced["tokens"]["totalTokens"], 15.0);
+    assert_eq!(unpriced["costUsd"], serde_json::Value::Null);
 }
 
 #[test]

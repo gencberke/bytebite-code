@@ -15,6 +15,7 @@ bytebite-code-contracts = { path = "../bytebite-code-contracts" }
 bytebite-code-provider = { path = "../bytebite-code-provider" }
 async-trait.workspace = true
 base64 = "0.22"
+serde.workspace = true
 serde_json.workspace = true
 shlex = "2"
 tokio.workspace = true

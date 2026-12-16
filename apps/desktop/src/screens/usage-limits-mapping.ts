@@ -8,6 +8,7 @@ import type {
 import type { ProviderUsageLimits } from '@/generated/contracts'
 import {
   allModelsLabel,
+  incompleteRefreshLabel,
   noPlanLimitsLabel,
   planLabel,
   refillLabel,
@@ -39,8 +40,17 @@ export function usageView(
   const providers = [...byProvider].map(([provider, accounts]): ProviderUsageView => {
     const several = accounts.length > 1
     const windows = new Map<string, { order: number; meters: (UsageMeterView & { bucket: string | null })[] }>()
+    const notices: string[] = []
     for (const account of accounts) {
       const name = instances.find((instance) => instance.id === account.providerInstance)?.name
+      const failure = account.unavailable
+      if (failure) {
+        const detail = failure.kind === 'unsupported' ? noPlanLimitsLabel : failure.message
+        const age = account.windows.length ? usageUpdatedLabel(false, account.checkedAtMs ?? 0, nowMs) : undefined
+        notices.push(
+          [several ? (name ?? account.providerInstance) : undefined, detail, age].filter(Boolean).join(' · ')
+        )
+      }
       for (const window of account.windows) {
         const label = usageWindowLabel(window.kind, window.windowDurationMins)
         const card = windows.get(label) ?? { order: kindOrder[window.kind], meters: [] }
@@ -51,6 +61,8 @@ export function usageView(
           nextResetAtMs = Math.min(nextResetAtMs ?? resetsAtMs, resetsAtMs)
         }
         const expired = window.resetsAtMs !== null && resetsAtMs === null
+        // A failed provider read cannot confirm a new allowance.
+        if (expired && failure) continue
         const elapsed =
           resetsAtMs !== null && window.windowDurationMins
             ? 1 - (resetsAtMs - nowMs) / (window.windowDurationMins * MINUTE)
@@ -59,6 +71,7 @@ export function usageView(
           id: JSON.stringify([account.providerInstance, window.id]),
           bucket: window.scope === null ? null : window.id,
           label: [several ? name : undefined, window.scope ?? undefined].filter(Boolean).join(' · ') || undefined,
+          ...(failure ? { stale: true } : {}),
           left: expired ? 1 : 1 - window.usedPercent / 100,
           resetLabel: resetsAtMs !== null ? refillLabel(resetsAtMs, nowMs) : undefined,
           elapsed: elapsed === undefined ? undefined : Math.min(Math.max(elapsed, 0), 1)
@@ -67,7 +80,6 @@ export function usageView(
       }
     }
     const plans = [...new Set(accounts.flatMap((account) => (account.plan ? [planLabel(account.plan)] : [])))]
-    const unavailable = accounts.find((account) => account.windows.length === 0 && account.unavailable)?.unavailable
     return {
       provider: providerMark(provider),
       plan: plans.length ? plans.join(', ') : undefined,
@@ -98,23 +110,19 @@ export function usageView(
             meters
           }
         }),
-      unavailable:
-        unavailable?.kind === 'unsupported'
-          ? noPlanLimitsLabel
-          : unavailable?.kind === 'readFailed'
-            ? unavailable.message
-            : undefined
+      unavailable: notices.join(' · ') || undefined
     }
   })
 
-  const checked = Math.max(0, ...limits.map((entry) => entry.checkedAtMs ?? 0))
+  const reading = limits.some((entry) => entry.reading)
+  const incomplete = limits.some((entry) => entry.unavailable?.kind === 'readFailed')
+  const times = limits.flatMap((entry) =>
+    entry.checkedAtMs && entry.unavailable?.kind !== 'unsupported' ? [entry.checkedAtMs] : []
+  )
+  const checked = times.length ? Math.min(...times) : 0
   return {
     providers,
     nextResetAtMs,
-    updatedLabel: usageUpdatedLabel(
-      limits.some((entry) => entry.reading),
-      checked,
-      nowMs
-    )
+    updatedLabel: incomplete && !reading ? incompleteRefreshLabel : usageUpdatedLabel(reading, checked, nowMs)
   }
 }

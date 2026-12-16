@@ -116,7 +116,8 @@ pub struct UsageProviderHistory {
 pub struct UsageBucketProvider {
     pub provider: String,
     pub tokens: UsageTokenTotals,
-    pub cost_usd: f64,
+    /// Null if this provider had no priced usage in this bucket.
+    pub cost_usd: Option<f64>,
 }
 
 /// One series point. Every bucket of the period is present, empty or not.

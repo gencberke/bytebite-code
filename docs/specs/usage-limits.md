@@ -43,7 +43,7 @@ Detecting that a Turn hit its limit and resuming it later is
 | `checkedAtMs` | When the windows were last confirmed, epoch milliseconds. Absent before the first successful read. |
 | `plan` | The provider's raw plan identifier (`plus`, `pro`, `max`, `go`, …). The UI words it. Absent when the provider names none. |
 | `windows` | The usage windows, ordered session, weekly, monthly, other, then by id. |
-| `unavailable` | `unsupported`: the account has no plan limits (API key, Bedrock, Vertex, an OpenCode account without a Go allowance). `readFailed` with a message: the read failed and no earlier windows exist. |
+| `unavailable` | `unsupported`: the account has no plan limits (API key, Bedrock, Vertex, an OpenCode account without a Go allowance). `readFailed` with a message: the read failed. Earlier readings can remain alongside this warning. |
 
 A `UsageWindow` has a stable `id`, a `kind` (session, weekly, monthly, other),
 an optional `scope` (the provider's name for a narrower bucket, such as a
@@ -194,12 +194,16 @@ failures get a suggested action. Raw CLI diagnostics stay out of the report.
 
 - A successful read replaces plan, windows and `unavailable`, and stamps
   `checkedAtMs`.
-- A failed read keeps earlier windows and their `checkedAtMs` unchanged. With
-  no earlier windows it records `readFailed` with the adapter's message.
+- A failed read keeps earlier windows and their `checkedAtMs` unchanged and
+  records `readFailed` with the adapter's message. Both views identify the
+  account and age of retained readings and mark the refresh incomplete.
+  A successful read or a Turn update covering every retained window clears
+  that warning. A plan-only or partial update keeps the warning and timestamp.
+  Unsupported accounts do not age the refresh time of other accounts.
 - A Turn's update merges by window id: a window that omits its reset time or
   duration keeps the known one, unless the known reset time has already
   passed (the update then describes a new window); a new id is added; a present plan replaces the
-  plan. It clears `unavailable` and stamps `checkedAtMs`. An update for an
+  plan. Except for partial recovery above, it clears `unavailable` and stamps `checkedAtMs`. An update for an
   `unsupported` account is ignored. An update that changes nothing publishes
   nothing.
 - Removing or editing a provider profile forgets that instance's limits and
@@ -230,7 +234,7 @@ across accounts and shows the bucket with the least left. Two separate
 buckets can have the same family name. When labels would be identical the
 meters append the bucket ids to distinguish them.
 
-A window whose reset time has passed has refilled; the next read brings its
+While a refresh is failed, an expired window is omitted until confirmed. Otherwise a window whose reset time has passed has refilled; the next read brings its
 new numbers. Until then the UI shows it full, without a refill time or
 elapsed marker, and it never makes the status bar icon read as nearly spent.
 Both visible limits views update at the reset, even between minute ticks.

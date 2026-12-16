@@ -40,6 +40,11 @@ pub struct UsageRecord {
 /// Reads one transcript file line by line. A parser lives for one file and
 /// may carry state from earlier lines, such as the current model.
 pub trait TranscriptParser: Send {
+    /// True only when an unambiguous prefix already rules out a usage
+    /// record. The buffer can stop anywhere or extend past the current line.
+    fn skip_line(&self, _prefix: &[u8]) -> bool {
+        false
+    }
     fn line(&mut self, line: &str, records: &mut Vec<UsageRecord>);
     /// Usage lines that could not be read or did not add up.
     fn malformed_records(&self) -> u64 {

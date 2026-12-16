@@ -23,6 +23,7 @@ const INTERVAL: Duration = Duration::from_secs(5 * 60);
 struct Peer {
     reads: Arc<AtomicU32>,
     initially_unsupported: bool,
+    fail_second: bool,
 }
 
 #[async_trait]
@@ -73,7 +74,11 @@ impl Provider for Peer {
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<UsageLimitsReport, String> {
-        if self.reads.fetch_add(1, SeqCst) == 0 && self.initially_unsupported {
+        let earlier = self.reads.fetch_add(1, SeqCst);
+        if earlier == 1 && self.fail_second {
+            return Err("Offline".to_owned());
+        }
+        if earlier == 0 && self.initially_unsupported {
             return Ok(UsageLimitsReport {
                 plan: None,
                 windows: vec![],
@@ -218,5 +223,112 @@ async fn only_a_requested_refresh_retries_an_unsupported_allowance() {
         engine.subscribe().snapshot.usage_limits[0].unavailable,
         None
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_refresh_keeps_the_previous_reading_and_reports_its_age_until_recovery() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let peer = Peer {
+        fail_second: true,
+        ..Peer::default()
+    };
+    let engine = Engine::open(
+        workspace.path().into(),
+        Arc::new(peer.clone()),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    settled(&engine, &peer, 1, "initial").await;
+    let old = engine.subscribe().snapshot.usage_limits.remove(0);
+    watch(&engine, "open", true).await;
+    pass_intervals(1).await;
+    settled(&engine, &peer, 2, "offline").await;
+    let last = engine.subscribe().snapshot.usage_limits.remove(0);
+    assert_eq!(old.windows, last.windows);
+    assert_eq!(old.checked_at_ms, last.checked_at_ms);
+    assert!(matches!(
+        last.unavailable,
+        Some(UsageLimitsUnavailable::ReadFailed { .. })
+    ));
+    pass_intervals(1).await;
+    settled(&engine, &peer, 3, "online").await;
+    assert_eq!(
+        engine.subscribe().snapshot.usage_limits[0].unavailable,
+        None
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn history_counts_only_complete_local_prompt_reports_without_guessing_prices() {
+    use bytebite_code_contracts::{UsageHistoryQuery, UsagePeriod};
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        workspace.path().into(),
+        Arc::new(Peer::default()),
+        store.path().into(),
+    );
+    let db = rusqlite::Connection::open(store.path().join("history.sqlite3")).unwrap();
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+        - 120_000;
+    let insert = |id: i64, provider: &str, source: &str, coverage: &str, at: i64| {
+        let header = serde_json::json!({
+            "settledAtMs":at, "modelProvider":{"preview":provider}, "modelId":{"preview":"alias"},
+            "resolvedModel":"claude-opus-5-5", "progress":{"usage":{
+                "source":source, "scope":"mainAgent", "coverage":coverage,
+                "counts":{"inputTokens":500,"outputTokens":70,"cachedInputTokens":400,
+                    "cacheCreationInputTokens":30,"reasoningOutputTokens":50}
+            }}
+        });
+        db.execute("INSERT INTO paging_turns(id,session_id,position,status,header) VALUES(?1,?2,?1,'completed',?3)",
+                   rusqlite::params![id,provider,header.to_string()]).unwrap();
+    };
+    let read = || {
+        engine
+            .read_usage_history(UsageHistoryQuery {
+                period: UsagePeriod::Past24Hours,
+            })
+            .unwrap()
+    };
+    assert_eq!(read().totals.tokens.total_tokens, 0.);
+    insert(
+        1,
+        "Antigravity",
+        "antigravityPromptResult",
+        "complete",
+        time,
+    );
+    insert(2, "Antigravity", "antigravityPromptResult", "partial", time);
+    insert(3, "Codex", "codexThreadCounters", "complete", time);
+    insert(4, "Claude", "claudeResult", "complete", time);
+    insert(
+        5,
+        "OpenCode",
+        "openCodePromptResult",
+        "complete",
+        time - 2 * 86_400_000,
+    );
+    assert_eq!(read().totals.tokens.total_tokens, 570.);
+    insert(6, "OpenCode", "openCodePromptResult", "complete", time);
+    insert(7, "OpenCode", "openCodePromptResult", "complete", time);
+    let report = read();
+    assert_eq!(report.providers.len(), 2);
+    assert_eq!(report.providers[1].sessions, 1);
+    assert_eq!(report.totals.tokens.total_tokens, 1710.);
+    assert_eq!(report.totals.tokens.input_tokens, 210.);
+    assert_eq!(report.totals.unpriced_tokens, 1710.);
+    assert!(
+        report
+            .models
+            .iter()
+            .all(|m| m.cost_usd.is_none() && m.model == "claude-opus-5-5")
+    );
+    assert_eq!(read().totals, report.totals);
     engine.shutdown().await;
 }

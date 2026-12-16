@@ -154,7 +154,11 @@ async fn a_successful_check_reads_the_go_allowance_and_a_failed_refresh_keeps_it
         provider_instance: None,
     });
     assert!(refresh.accepted, "{refresh:?}");
-    let kept = wait_for(&engine, |limits| !limits.reading && reads(&control) == 2).await;
+    let mut kept = wait_for(&engine, |limits| !limits.reading && reads(&control) == 2).await;
+    assert!(matches!(
+        kept.unavailable.take(),
+        Some(UsageLimitsUnavailable::ReadFailed { .. })
+    ));
     assert_eq!(kept, limits);
 
     // OpenCode records a project per folder, so every read runs in the same one.
