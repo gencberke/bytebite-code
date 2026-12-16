@@ -18,7 +18,7 @@ export type SessionInspectorView = {
     unavailable?: string
   }
   /** Uncommitted changes in the workspace; line counts only when complete. */
-  changes: { files: number; additions?: number; deletions?: number } | { pending: boolean }
+  changes: { files: number; truncated?: boolean; additions?: number; deletions?: number } | { pending: boolean }
   /**
    * The provider's own subagents in this Session, when it has any (GEN-308). `afterTurn`: those
    * still running after their Turn settled, which light the trigger as background tasks do.

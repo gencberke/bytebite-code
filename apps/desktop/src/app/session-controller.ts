@@ -902,7 +902,7 @@ export class SessionController {
   }
   questionDraft = (request: QuestionRequest): QuestionDraft => {
     const draft = this.state.questionDrafts[request.id]
-    if (draft && !request.submitting) return draft
+    if (draft && !request.submitting && !request.answerReceiptLost) return draft
     return {
       step: draft?.step ?? 0,
       answers: request.questions.map((question) => {
@@ -914,20 +914,34 @@ export class SessionController {
     }
   }
   setQuestionDraft = (id: string, draft: QuestionDraft) => {
-    const sessionId = this.state.conversation?.questions.find((question) => question.id === id)?.sessionId
-    if (sessionId && !this.closed) this.questionDraftSessions.set(id, sessionId)
+    const request = this.state.conversation?.questions.find((question) => question.id === id)
+    if (!request || this.closed) return
+    this.questionDraftSessions.set(id, request.sessionId)
+    // Review can move between questions while the submitted answers stay locked.
+    const next =
+      request.submitting || request.answerReceiptLost ? { ...this.questionDraft(request), step: draft.step } : draft
     this.update({
-      questionDrafts: { ...this.state.questionDrafts, [id]: draft }
+      questionDrafts: { ...this.state.questionDrafts, [id]: next }
     })
   }
-  answerQuestion = async (request: QuestionRequest) => {
+  answerQuestion = (request: QuestionRequest) => {
     const source = this.source.conversation
     if (this.closed || !source) return
+    return this.submitQuestionAnswer(() =>
+      source.answer(request.id, this.questionDraft(request).answers, this.commandId())
+    )
+  }
+  retryQuestionAnswer = (id: string) => {
+    const retry = this.source.conversation?.retryAnswer
+    if (this.closed || !retry) return
+    return this.submitQuestionAnswer(() => retry(id))
+  }
+  private async submitQuestionAnswer(submit: () => Promise<CommandReceipt>) {
     // A delegated child's question is answered from its parent: the refusal shows where it was
     // given, the open Session, not in the child the window does not show (sixth outside review).
     const target = this.composerTarget()
     try {
-      const receipt = await source.answer(request.id, this.questionDraft(request).answers, this.commandId())
+      const receipt = await submit()
       // An accepted retry clears the error its failed dispatch left, as other actions do.
       this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Answer rejected'))
     } catch (error) {

@@ -1,3 +1,4 @@
+import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import { ArrowRotateCwIcon, BranchIcon, ExclamationMarkCircleIcon, TextWrapIcon } from '@/components/ui/icons'
 import { Fragment, useState, type ReactNode } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
@@ -69,7 +70,7 @@ export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branc
               <span className="min-w-0 flex-1 truncate" title={branch}>
                 {branch}
               </span>
-              <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
+              <span className="tabular-nums">{changedFilesSummary(fileCount, state.truncated)}</span>
               {completeCounts && <ChangeCounts additions={additions} deletions={deletions} />}
             </div>
           </>

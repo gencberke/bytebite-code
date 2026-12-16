@@ -66,8 +66,8 @@ test('choosing an unavailable harness in the model picker shows why, without swi
   const switched: string[] = []
   const root = createRoot(document.getElementById('root')!)
 
-  try {
-    await React.act(async () =>
+  const render = (unavailableReason?: string) =>
+    React.act(async () =>
       root.render(
         <TooltipProvider>
           <ModelOptionsPicker
@@ -75,7 +75,7 @@ test('choosing an unavailable harness in the model picker shows why, without swi
             harness={{
               instances: [
                 { id: 'claude', provider: claude },
-                { id: 'codex', provider: codex, unavailableReason: reason }
+                { id: 'codex', provider: codex, unavailableReason }
               ],
               instanceId: 'claude',
               onChange: (id) => switched.push(id)
@@ -91,6 +91,8 @@ test('choosing an unavailable harness in the model picker shows why, without swi
         </TooltipProvider>
       )
     )
+  try {
+    await render(reason)
     const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Model and options, Claude Code"]')!
     await React.act(async () => trigger.click())
     const unavailable = document.querySelector<HTMLButtonElement>(
@@ -103,6 +105,22 @@ test('choosing an unavailable harness in the model picker shows why, without swi
     // The reason shows in the picker itself, not only in the mark's tooltip.
     assert.equal(document.querySelector('[data-slot="harness-unavailable"]')?.textContent, `Codex${reason}`)
     assert.deepEqual(switched, [], 'choosing it does not switch the harness')
+    const selected = document.querySelector<HTMLButtonElement>('[aria-label="Harness"] button[aria-pressed="true"]')!
+    await React.act(async () => selected.click())
+    assert.match(document.querySelector('[role="option"]')?.textContent ?? '', /Opus/)
+    await React.act(async () => unavailable.click())
+    await render()
+    assert.match(document.querySelector('[role="option"]')?.textContent ?? '', /Opus/)
+    await render(reason)
+    assert.equal(document.querySelector('[data-slot="harness-unavailable"]'), null)
+    assert.deepEqual(
+      switched,
+      [],
+      'returning to the current account or a change in availability never selects another account'
+    )
+    await render()
+    await React.act(async () => unavailable.click())
+    assert.deepEqual(switched, ['codex'])
   } finally {
     await React.act(async () => root.unmount())
     for (const [name, descriptor] of saved) {

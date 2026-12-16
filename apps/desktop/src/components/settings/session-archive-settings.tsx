@@ -1,4 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
@@ -18,7 +26,7 @@ function parsedDays(text: string): number | undefined {
 
 /**
  * Automatic archive (GEN-45): Off, or a whole number of days from 1 to 90. Turning it on proposes
- * seven days; the field saves on Enter or when it loses focus, and Escape puts back the saved value.
+ * seven days. Only an already enabled period saves on blur.
  */
 export function AutomaticArchiveGroup({
   view,
@@ -30,7 +38,9 @@ export function AutomaticArchiveGroup({
   /** Fixtures only: what the field holds before the user edits it. */
   defaultText?: string
 }) {
-  const saved = view.days === null ? '' : String(view.days)
+  const [choosing, setChoosing] = useState(view.days === null && defaultText !== undefined)
+  const switchRef = useRef<HTMLButtonElement>(null)
+  const saved = String(view.days ?? automaticArchiveDays.prefill)
   const [text, setText] = useState(defaultText ?? saved)
   const [shownSaved, setShownSaved] = useState(saved)
   // A saved value that changed elsewhere, or a refused save, replaces what the field shows.
@@ -38,56 +48,94 @@ export function AutomaticArchiveGroup({
     setShownSaved(saved)
     setText(saved)
   }
-  const invalid = view.days !== null && parsedDays(text) === undefined
+  const invalid = parsedDays(text) === undefined
   const commit = () => {
     const days = parsedDays(text)
-    if (days !== undefined && days !== view.days) onDaysChange(days)
+    if (days === undefined) return
+    setChoosing(false)
+    if (days !== view.days) onDaysChange(days)
   }
+  const period = (
+    <SettingsRow
+      label={labels.after}
+      description={
+        invalid ? (
+          <span id="automatic-archive-days-error" className="text-destructive">
+            {labels.invalidDays}
+          </span>
+        ) : (
+          labels.afterDescription
+        )
+      }
+    >
+      <div className="flex shrink-0 items-center gap-2 text-row text-muted-foreground">
+        <Input
+          aria-label={`${labels.after}, ${labels.days}`}
+          data-revert-on-escape={text !== saved ? '' : undefined}
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? 'automatic-archive-days-error' : undefined}
+          className="w-20 text-right tabular-nums"
+          inputMode="numeric"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onBlur={(event) => {
+            if (!choosing && event.relatedTarget !== switchRef.current) commit()
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commit()
+            else if (event.key === 'Escape' && text !== saved) {
+              // Escape reverts the field first; a second Escape reaches Settings and closes it.
+              event.stopPropagation()
+              setText(saved)
+            }
+          }}
+        />
+        {labels.days}
+      </div>
+    </SettingsRow>
+  )
   return (
     <SettingsGroup title={labels.group} showTitle={false}>
       <SettingsRow label={labels.automatic} description={labels.automaticDescription}>
         <Switch
           aria-label={labels.automatic}
           checked={view.days !== null}
-          onCheckedChange={(on) => onDaysChange(on ? automaticArchiveDays.prefill : null)}
+          ref={switchRef}
+          onCheckedChange={(on) => {
+            if (on) {
+              setText(saved)
+              setChoosing(true)
+            } else onDaysChange(null)
+          }}
         />
       </SettingsRow>
       {view.days !== null ? (
-        <SettingsRow
-          label={labels.after}
-          description={
-            invalid ? (
-              <span id="automatic-archive-days-error" className="text-destructive">
-                {labels.invalidDays}
-              </span>
-            ) : (
-              labels.afterDescription
-            )
-          }
-        >
-          <div className="flex shrink-0 items-center gap-2 text-row text-muted-foreground">
-            <Input
-              aria-label={`${labels.after}, ${labels.days}`}
-              data-revert-on-escape={text !== saved ? '' : undefined}
-              aria-invalid={invalid || undefined}
-              aria-describedby={invalid ? 'automatic-archive-days-error' : undefined}
-              className="w-20 text-right tabular-nums"
-              inputMode="numeric"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              onBlur={commit}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') commit()
-                else if (event.key === 'Escape' && text !== saved) {
-                  // Escape reverts the field first; a second Escape reaches Settings and closes it.
-                  event.stopPropagation()
-                  setText(saved)
-                }
-              }}
-            />
-            {labels.days}
-          </div>
-        </SettingsRow>
+        period
+      ) : choosing ? (
+        <Dialog open onOpenChange={setChoosing}>
+          <DialogContent
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              switchRef.current?.focus()
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Turn on automatic archiving?</DialogTitle>
+              <DialogDescription>
+                Matching sessions move to Archived immediately. You can restore them at any time.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="surface-inset">{period}</div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setChoosing(false)}>
+                Cancel
+              </Button>
+              <Button disabled={invalid} onClick={commit}>
+                Turn on
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </SettingsGroup>
   )

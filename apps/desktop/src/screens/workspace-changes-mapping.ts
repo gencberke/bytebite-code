@@ -36,6 +36,7 @@ export function workspaceChangesCounts(state: WorkspaceChangesState | undefined)
   const complete = !data.truncated && data.files.every((file) => file.availability === 'ready')
   return {
     files,
+    truncated: data.truncated,
     additions: complete ? data.files.reduce((sum, file) => sum + file.additions, 0) : undefined,
     deletions: complete ? data.files.reduce((sum, file) => sum + file.deletions, 0) : undefined
   }

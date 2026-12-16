@@ -107,6 +107,9 @@ export function OpenSessionDock({
                     draft={controller.questionDraft(request)}
                     onDraftChange={(draft) => controller.setQuestionDraft(request.id, draft)}
                     onSubmit={() => void controller.answerQuestion(request)}
+                    onRetryAnswer={
+                      request.answerReceiptLost ? () => void controller.retryQuestionAnswer(request.id) : undefined
+                    }
                     onCancel={request.canCancel ? () => void controller.cancelQuestion(request.id) : undefined}
                   />
                 </div>

@@ -251,8 +251,9 @@ test('archiving from the Session menu leaves both sidebar views, navigates away 
     assert.equal(archives().length, 1)
     assert.ok(screen.rowIds().includes('busy'))
     assert.ok(!engine.dispatched.some((command) => command.kind === 'interrupt'))
-    assert.equal(app.controller.selectedSession.read().error, workingRefusal)
-    assert.match(screen.document.body.textContent ?? '', /This Session has a working Turn/)
+    const refusal = `Could not archive “Busy work”. ${workingRefusal}`
+    assert.equal(app.controller.selectedSession.read().error, refusal)
+    assert.ok(screen.document.body.textContent?.includes(refusal))
 
     // The selected, pinned Session can be archived: it leaves the sidebar and the window opens New session.
     await screen.openMenu('pinned')
@@ -427,8 +428,18 @@ test('automatic archive is Off by default, proposes seven days, keeps to 1 to 90
     assert.equal(field(), null)
 
     await screen.act(() => toggle().click())
-    assert.deepEqual(saves(), [7], 'turning it on proposes seven days')
     assert.equal(field()?.value, '7')
+    assert.deepEqual(saves(), [], 'the suggested seven days must not archive anything')
+    await screen.type(field()!, '14')
+    await screen.act(() => screen.button('Cancel').click())
+    assert.deepEqual(saves(), [], 'cancel leaves automatic archiving off')
+    await screen.act(() => toggle().click())
+    await screen.type(field()!, '0')
+    await screen.keydown(field()!, 'Enter')
+    assert.deepEqual(saves(), [])
+    await screen.type(field()!, '14')
+    await screen.act(() => screen.button('Turn on').click())
+    assert.deepEqual(saves(), [14], 'only the confirmed period can start a sweep')
 
     // Out of range or not whole days: nothing is saved and the row says why.
     for (const value of ['0', '91', '7.5', '']) {
@@ -436,14 +447,14 @@ test('automatic archive is Off by default, proposes seven days, keeps to 1 to 90
       await screen.act(() => field()!.dispatchEvent(new screen.window.FocusEvent('focusout', { bubbles: true })))
       assert.equal(field()?.getAttribute('aria-invalid'), 'true', `"${value}" is refused`)
     }
-    assert.deepEqual(saves(), [7])
+    assert.deepEqual(saves(), [14])
     assert.match(document.body.textContent ?? '', /Enter a whole number of days from 1 to 90\./)
 
     for (const value of ['1', '90', '30']) {
       await screen.type(field()!, value)
       await screen.keydown(field()!, 'Enter')
     }
-    assert.deepEqual(saves(), [7, 1, 90, 30])
+    assert.deepEqual(saves(), [14, 1, 90, 30])
     assert.equal(stored, 30)
 
     // A refused save shows the saved period again and says so.

@@ -222,8 +222,10 @@ the paged list. Stored keys stay unchanged.
 
 The page index lists only available sections. A section shortcut focuses its group
 and brings it into view. Changing pages starts at the top. Keep save status
-and retry outside the scrolling content. Escape first reverts a changed
-archive interval, then closes Settings. A failed settings read offers Retry
+and retry outside the scrolling content. While an action error is visible,
+hide the saved confirmation and keep progress, errors and retry available.
+Escape first reverts a changed archive interval, then closes Settings.
+A failed settings read offers Retry
 on Archive even though the automatic interval cannot be shown yet.
 
 The engine uses the generic key/value seam. Each setting's owning journey must
@@ -238,7 +240,11 @@ The Sessions page autosaves the boolean `general.autoContinue` with the same
 committed-value and Retry behavior as Transcript. An absent or invalid value
 defaults to false. The engine applies it to
 [eligible interrupted Turns](session-continuation.md) after recovery and keeps
-held queues waiting for explicit Resume. Window-close behavior uses
+held queues waiting for explicit Resume. The switch explains that turning it
+on also starts a ten-second countdown for eligible interruptions already
+waiting. The usage limit switch applies to new limits and explains that
+existing retries remain scheduled until cancelled in the Session.
+Window-close behavior uses
 `general.keepRunning` (M2).
 
 Real-store checks cover v4 migration and migration rollback, saved and cleared

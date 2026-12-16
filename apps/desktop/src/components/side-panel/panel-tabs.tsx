@@ -4,7 +4,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
-import { newTabTitle } from './panel-tool-wording'
+import { changedFilesSummary, newTabTitle } from './panel-tool-wording'
 import type { PanelTabView } from './panel-tabs-view'
 
 type PanelTabsProps = {
@@ -177,6 +177,7 @@ function PanelTab({
   }
 }) {
   const count = tab.kind === 'changes' && tab.files ? tab.files : undefined
+  const truncated = tab.kind === 'changes' && tab.truncated
   const element = useRef<HTMLDivElement>(null)
   // The current tab stays in view when the strip scrolls.
   useEffect(() => {
@@ -225,7 +226,7 @@ function PanelTab({
             }}
             aria-current={current ? 'page' : undefined}
             title={tab.kind === 'file' ? tab.path : undefined}
-            aria-label={count ? `${tab.title}, ${count === 1 ? '1 file' : `${count} files`}` : undefined}
+            aria-label={count ? `${tab.title}, ${changedFilesSummary(count, truncated)}` : undefined}
             onClick={onSelect}
             // Room for the close button stays reserved, so tabs do not shift when it shows.
             className="h-full gap-1.5 pr-6 pl-2 text-row"
@@ -234,6 +235,7 @@ function PanelTab({
             {count ? (
               <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {count}
+                {truncated && '+'}
               </span>
             ) : null}
           </RowButton>

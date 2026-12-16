@@ -49,6 +49,25 @@ export function createRealConversationSource(submit: (command: Command) => Promi
   let own: QuestionRequest[] = []
   let children: QuestionRequest[] = []
 
+  function projectedQuestions() {
+    return [...own, ...children].map((request) => {
+      const submission = submissions.get(request.id)
+      if (!submission || request.submitting || request.uncertain) return request
+      return {
+        ...request,
+        answers: submission.command.answers,
+        submitting: !submission.unconfirmed,
+        answerReceiptLost: submission.unconfirmed
+      }
+    })
+  }
+
+  function updateQuestions(notify = true) {
+    if (closed) return
+    state = { ...state, questions: projectedQuestions() }
+    if (notify) publish()
+  }
+
   function forget(value: SessionControl) {
     const pending = new Set(value.pendingRequests.map((request) => request.id))
     for (const [id, submission] of submissions) {
@@ -66,7 +85,7 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     own = value ? questionsOf(value) : []
     state = {
       progress: latest?.progress ? { [latest.id]: latest.progress } : {},
-      questions: [...own, ...children]
+      questions: projectedQuestions()
     }
     if (notify) publish()
   }
@@ -76,12 +95,12 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     if (closed) return
     for (const value of values) forget(value)
     children = parentSessionId ? values.flatMap((value) => questionsOf(value, parentSessionId)) : []
-    state = { ...state, questions: [...own, ...children] }
-    publish()
+    updateQuestions()
   }
 
   function event(event: EngineEvent) {
     if (closed) return
+    const before = submissions.size
     const update = event.update
     if (update.kind === 'requestChanged' && !update.request) {
       const pending = submissions.get(update.history.id)
@@ -92,15 +111,19 @@ export function createRealConversationSource(submit: (command: Command) => Promi
         if (pending.sessionId === update.sessionId && event.sequence > pending.sequence) submissions.delete(id)
       }
     }
+    // The observer publishes the matching control for this event.
+    if (submissions.size !== before) updateQuestions(false)
   }
 
   function snapshot(value: Snapshot) {
     if (closed) return
+    const before = submissions.size
     for (const [id, submission] of submissions) {
       if (submission.sequence >= value.sequence) continue
       const session = value.sessions.find((entry) => entry.id === submission.sessionId)
       if (!session || session.pendingQuestions === 0) submissions.delete(id)
     }
+    if (submissions.size !== before) updateQuestions(false)
   }
 
   /** The observer's resync publishes the cleared projection with the cleared control. */
@@ -112,7 +135,37 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     return { commandId, sessionId, turnId: null, projectId: null, accepted: false, error }
   }
 
-  const source: ConversationSource = {
+  function submitAnswer(command: Submission['command']) {
+    const { requestId, sessionId } = command
+    const submission: Submission = {
+      command,
+      sessionId,
+      sequence: Math.max(controlSequence, submissions.get(requestId)?.sequence ?? 0),
+      receipt: Promise.resolve()
+        .then(() => submit(command))
+        .then(
+          (result) => {
+            if (!result.accepted && submissions.get(requestId) === submission) {
+              submissions.delete(requestId)
+              updateQuestions()
+            }
+            return result
+          },
+          (error: unknown) => {
+            if (submissions.get(requestId) === submission) {
+              submission.unconfirmed = true
+              updateQuestions()
+            }
+            throw error
+          }
+        )
+    }
+    submissions.set(requestId, submission)
+    updateQuestions()
+    return submission.receipt
+  }
+
+  const source = {
     read: () => state,
     subscribe(listener) {
       if (closed) return () => {}
@@ -122,52 +175,35 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     answer(requestId, answers, commandId) {
       if (closed) return Promise.resolve(refused(commandId, null, 'Conversation source is closed.'))
       const previous = submissions.get(requestId)
-      if (previous && !previous.unconfirmed) {
-        return previous.command.commandId === commandId
+      if (previous) {
+        return !previous.unconfirmed && previous.command.commandId === commandId
           ? previous.receipt
           : Promise.resolve(refused(commandId, null, 'An answer is already being submitted.'))
       }
       const request = state.questions.find((item) => item.id === requestId)
       if (!request || request.status !== 'pending' || request.submitting || request.uncertain)
-        return Promise.resolve(
-          refused(
-            commandId,
-            request?.sessionId ?? null,
-            previous ? 'An answer is already being submitted.' : 'This question is no longer answerable.'
-          )
-        )
-      // A rejected dispatch may still have been committed, so a retry repeats that command and its
-      // answers under its id: the engine answers a repeated id with its saved receipt.
-      const command = previous?.command ?? {
+        return Promise.resolve(refused(commandId, request?.sessionId ?? null, 'This question is no longer answerable.'))
+      return submitAnswer({
         kind: 'answerQuestion',
         commandId,
         sessionId: request.sessionId,
         requestId,
         answers: answers.map((answer) => ({ ...answer, optionIds: [...answer.optionIds] }))
+      })
+    },
+    retryAnswer(requestId) {
+      const previous = submissions.get(requestId)
+      const request = state.questions.find((item) => item.id === requestId)
+      if (!closed && previous && request) {
+        if (!previous.unconfirmed) return previous.receipt
+        // A lost reply may follow a committed answer. Resolve it by replaying the exact command.
+        if (request.answerReceiptLost) return submitAnswer(previous.command)
       }
-      const submission: Submission = {
-        command,
-        sessionId: request.sessionId,
-        sequence: controlSequence,
-        receipt: Promise.resolve()
-          .then(() => submit(command))
-          .then(
-            (result) => {
-              // Refusal is definite; rejection or a lost receipt can follow a native write.
-              if (!closed && !result.accepted && submissions.get(requestId) === submission)
-                submissions.delete(requestId)
-              return result
-            },
-            (error: unknown) => {
-              if (submissions.get(requestId) === submission) submission.unconfirmed = true
-              throw error
-            }
-          )
-      }
-      submissions.set(requestId, submission)
-      return submission.receipt
+      return Promise.resolve(
+        refused(previous?.command.commandId ?? '', request?.sessionId ?? null, 'This question is no longer answerable.')
+      )
     }
-  }
+  } satisfies ConversationSource
 
   return {
     ...source,

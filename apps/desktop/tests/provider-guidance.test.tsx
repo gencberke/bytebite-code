@@ -351,6 +351,22 @@ test('the first run continues once an agent is ready and says when finishing was
       // Another agent's check still runs; the ready one is enough to continue.
       assert.equal(button(document, 'Continue')!.disabled, false)
 
+      await ui.rerender(
+        onboarding(
+          [
+            { id: 'opencode', provider: { name: 'Work', mark: 'opencode' }, status: 'ready', version: '2.4.5' },
+            { ...codex, status: 'unsupported', reason: 'Install a newer Codex release.' }
+          ],
+          'agents'
+        )
+      )
+      const summary = document.querySelector('section[aria-label="Agents"]')!.textContent!
+      assert.doesNotMatch(summary, /Ready/)
+      assert.match(summary, /Models listed/)
+      assert.match(summary, /checks access to the selected model when you send/)
+      assert.match(summary, /Unsupported version/)
+      assert.equal(button(document, 'Continue')!.disabled, false)
+
       // A signed-out agent offers Settings, which finishes the first run into Providers.
       await ui.rerender(
         onboarding(
@@ -427,6 +443,24 @@ test('a first run finished into Settings opens Settings even when the saved even
   run.subscribe(() => seen.push(run.readEntry()))
   assert.equal(await run.complete('provider-settings'), undefined)
   assert.deepEqual(seen, ['provider-settings'], 'the app opens knowing the chosen page')
+})
+
+test('Settings distinguishes OpenCode model listing from account access', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { providerEntries } = await import('../src/components/settings/provider-management-samples')
+    const ui = await mount(<ProviderManagement namedProfiles instances={providerEntries} onCheck={() => undefined} />)
+    try {
+      const row = (id: string) => document.querySelector(`[data-provider-instance="${id}"]`)!.textContent!
+      assert.match(row('opencode'), /Models listed/)
+      assert.match(row('opencode'), /access.*when you send/i)
+      assert.doesNotMatch(row('opencode'), /Ready/)
+      assert.match(row('default'), /Ready/)
+    } finally {
+      await ui.unmount()
+    }
+  })
 })
 
 test('the first run names OpenCode with its mark and suggests no command for it (GEN-302)', async () => {

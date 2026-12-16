@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { SettingsPageId } from './settings-view'
 import { FileLinkSettings, type FileLinkTarget } from './file-link-settings'
 import { effortLabel } from '@/components/composer/effort-wording'
@@ -89,6 +90,8 @@ export function ApplicationSettings({
   onDefaultPermission
 }: Props) {
   const { title, defaultPermission } = view
+  const continueDescription = useId()
+  const limitDescription = useId()
   return (
     <>
       <SettingsGroup title="Sessions" showTitle={false}>
@@ -106,10 +109,16 @@ export function ApplicationSettings({
         ) : null}
         <SettingsRow
           label="Continue interrupted turns automatically"
-          description="After restart, eligible turns resume in 10 seconds, even before you open the session. Open it to cancel."
+          description={
+            <span id={continueDescription}>
+              Turning this on starts a 10-second countdown for eligible turns already waiting. After each restart, the
+              countdown starts even in unopened sessions. Open a session to cancel.
+            </span>
+          }
         >
           <Switch
             aria-label="Continue interrupted turns automatically"
+            aria-describedby={continueDescription}
             checked={view.autoContinue}
             onCheckedChange={onAutoContinue}
           />
@@ -117,10 +126,16 @@ export function ApplicationSettings({
         {view.autoResumeLimited !== undefined && onAutoResumeLimited ? (
           <SettingsRow
             label="Resume after usage limits"
-            description="Allow one automatic retry per limit reset. Later resets can trigger another retry. Cancel in the session."
+            description={
+              <span id={limitDescription}>
+                For new limits, allow one automatic retry per reset. Turning this off keeps scheduled retries. Cancel
+                them in each session.
+              </span>
+            }
           >
             <Switch
               aria-label="Resume after usage limits"
+              aria-describedby={limitDescription}
               checked={view.autoResumeLimited}
               onCheckedChange={onAutoResumeLimited}
             />

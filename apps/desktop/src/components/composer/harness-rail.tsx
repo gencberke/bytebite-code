@@ -21,8 +21,8 @@ export function harnessLabel(instance: ProviderInstanceView, instances: Provider
 }
 
 type HarnessRailProps = HarnessChoice & {
-  /** An unavailable harness was chosen: the picker shows why instead of its models. */
-  onShowUnavailable: (id: string) => void
+  /** Preview an unavailable harness or return to the selected one. */
+  onShowUnavailable: (id: string | undefined) => void
 }
 
 /**
@@ -34,15 +34,16 @@ type HarnessRailProps = HarnessChoice & {
 export function HarnessRail({ instances, instanceId, onChange, onShowUnavailable }: HarnessRailProps) {
   if (!onChange) {
     const own = instances.find((instance) => instance.id === instanceId)
+    const label = own && harnessLabel(own, instances)
     return (
       <div className="flex w-11 shrink-0 flex-col items-center bg-inset py-1">
-        {own ? (
+        {own && label ? (
           <span
             role="img"
-            aria-label={harnessLabel(own, instances)}
+            aria-label={label}
             className="flex size-control-sm items-center justify-center rounded-md bg-accent text-foreground"
           >
-            <ProviderMark provider={own.provider} />
+            <ProviderMark provider={{ ...own.provider, name: label }} />
           </span>
         ) : null}
       </div>
@@ -64,7 +65,7 @@ export function HarnessRail({ instances, instanceId, onChange, onShowUnavailable
               unavailable
                 ? onShowUnavailable(instance.id)
                 : instance.id === instanceId
-                  ? undefined
+                  ? onShowUnavailable(undefined)
                   : onChange(instance.id)
             }
             className="text-muted-foreground"

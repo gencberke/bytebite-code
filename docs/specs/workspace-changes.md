@@ -118,6 +118,8 @@ repositories that customize or omit them. New-file patches
 include Git file-mode headers, preserving executable permission and symlink
 type when applied. Duplicate layer entries
 must have independent identities and the file count counts unique paths.
+A truncated list shows a lower bound on the number of distinct files in
+Changes, its tab, Open and the Session inspector.
 Omit the aggregate line count when some entries have unknown/limited counts.
 Unavailable file counts are also omitted from the disclosure's accessible text;
 unknown counts must not be announced as zero.

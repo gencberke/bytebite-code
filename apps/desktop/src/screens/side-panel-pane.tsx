@@ -109,12 +109,13 @@ export function SidePanelPane({
     const data = current?.snapshot?.data
     if (data?.kind === 'ready') for (const file of data.files) if (file.change !== 'deleted') paths.add(file.path)
   }
-  const item = changesOpenItem(current)
-  const files = workspaceChangesCounts(current)?.files
+  const counts = workspaceChangesCounts(current)
+  const item = changesOpenItem(current, counts)
   const showingChanges = sidePanel.activeTabId === 'changes'
   const refreshing = !current || current.pending || Boolean(current.countsOnly)
   const tabs: PanelTabView[] = sidePanel.tabs.flatMap((tab): PanelTabView[] => {
-    if (tab.kind === 'changes') return [{ id: 'changes', kind: 'changes', title: item.title, files }]
+    if (tab.kind === 'changes')
+      return [{ id: 'changes', kind: 'changes', title: item.title, files: counts?.files, truncated: counts?.truncated }]
     if (tab.kind === 'new') return [{ ...tab, title: newTabTitle }]
     if (source && tab.kind === 'files') return [{ ...tab, kind: 'files', id: 'files', title: filesTitle }]
     if (source && tab.kind === 'file') return [{ ...tab, title: basename(tab.path) }]

@@ -278,6 +278,15 @@ export function SettingsScreen({
       : undefined
   const automatic = archive && settingsState && !settingsState.load ? controller.source.inactivityArchive : undefined
   const archived = archive ? controller.source.sessionArchive : undefined
+  const save =
+    settings && view && (!archive || settingsState?.load)
+      ? { view: view.save, retry: () => settings.retry() }
+      : appearanceSource && appearance && shown === 'appearance'
+        ? {
+            view: { status: appearance.status, error: appearance.error ?? undefined },
+            retry: () => appearanceSource.retry()
+          }
+        : undefined
   return (
     <SettingsWindow onClose={onClose}>
       <SettingsPage
@@ -293,13 +302,8 @@ export function SettingsScreen({
           diagnostics: Boolean(diagnostics)
         })}
         saveStatus={
-          settings && view && (!archive || settingsState?.load) ? (
-            <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
-          ) : appearanceSource && appearance && shown === 'appearance' ? (
-            <SettingsSaveStatus
-              view={{ status: appearance.status, error: appearance.error ?? undefined }}
-              onRetry={() => appearanceSource.retry()}
-            />
+          save && !(actionError && save.view.status === 'saved') ? (
+            <SettingsSaveStatus view={save.view} onRetry={save.retry} />
           ) : undefined
         }
         notice={actionError ? <ActionErrorNotice error={actionError} /> : undefined}

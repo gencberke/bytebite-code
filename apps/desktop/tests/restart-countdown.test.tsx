@@ -32,6 +32,7 @@ test('a new continuation deadline counts down from the current time between shar
       const time = usePresentationTime()
       return <span data-testid="existing-tick">{time}</span>
     }
+    let cancellations = 0
     const render = (at?: number) =>
       React.act(async () =>
         root.render(
@@ -41,6 +42,7 @@ test('a new continuation deadline counts down from the current time between shar
               notice={{ tone: 'warning', title: 'Work was interrupted' }}
               autoContinueAt={at}
               onContinue={() => {}}
+              onCancelAutoContinue={() => cancellations++}
             />
           </PresentationClock.Provider>
         )
@@ -63,6 +65,9 @@ test('a new continuation deadline counts down from the current time between shar
       assert.match(container.textContent, /Continuing in 9s/)
       await React.act(async () => t.mock.timers.tick(9_000))
       assert.match(container.textContent, /Continuing…/)
+      const cancel = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')!
+      await React.act(async () => cancel.click())
+      assert.equal(cancellations, 1, 'a scheduled continuation is cancellable during admission')
     } finally {
       await React.act(async () => root.unmount())
     }

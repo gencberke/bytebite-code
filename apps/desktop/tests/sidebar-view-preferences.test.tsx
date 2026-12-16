@@ -4,6 +4,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
+import type { SettingsPageId } from '../src/components/settings/settings-view'
 import type { Command, CommandReceipt, EngineUpdate, SessionSummary, Snapshot } from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
@@ -134,6 +135,25 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     useSessionShortcuts(controller, { selected: undefined, enabled: true, onToggleSidebar: () => undefined })
     return null
   }
+  function Settings() {
+    const [page, setPage] = React.useState<SettingsPageId>('general')
+    return (
+      <SettingsScreen
+        controller={controller}
+        page={page}
+        onPageChange={setPage}
+        onClose={() => undefined}
+        updateRequests={updateRequests}
+      />
+    )
+  }
+  const showPage = async (name: string) => {
+    const pages = window.document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Pages"] button')
+    const page = [...pages].find((button) => button.textContent === name)
+    assert.ok(page)
+    await React.act(async () => page.click())
+    await flush()
+  }
   const press = (digit: string) =>
     React.act(async () => {
       window.dispatchEvent(
@@ -166,13 +186,7 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
               onDelete: () => undefined
             })}
           />
-          <SettingsScreen
-            controller={controller}
-            page="general"
-            onPageChange={() => undefined}
-            onClose={() => undefined}
-            updateRequests={updateRequests}
-          />
+          <Settings />
         </TooltipProvider>
       )
     })
@@ -218,6 +232,8 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     assert.equal(sidebarSaves().length, 2, 'one save for the order and its view; the view already shown saves nothing')
 
     // A refused save shows the choice while it is pending, then returns to the saved one and says so.
+    const savedMessage = () => window.document.body.textContent?.includes('All changes saved')
+    assert.ok(savedMessage())
     refuse = true
     const held = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
     await React.act(async () => toggle().click())
@@ -232,6 +248,20 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
       /^Settings storage is read-only\. The sidebar view could not be saved\. Your last saved choice is still in use\.$/
     )
     assert.match(window.document.body.textContent ?? '', /The sidebar view could not be saved/)
+    assert.equal(savedMessage(), false, 'a refusal cannot also claim success')
+    await showPage('Appearance')
+    assert.match(window.document.body.textContent ?? '', /The sidebar view could not be saved/)
+    assert.equal(savedMessage(), false, 'switching pages keeps the visible error consistent')
+    await showPage('General')
+
+    refuse = false
+    await press('1')
+    await flush()
+    assert.equal(sidebarView(), 'Projects')
+    assert.doesNotMatch(window.document.body.textContent ?? '', /The sidebar view could not be saved/)
+    assert.ok(savedMessage(), 'a successful retry restores the saved status')
+    await press('2')
+    await flush()
 
     assert.equal(controller.read().selected, undefined, 'switching selected no Session')
     assert.ok(

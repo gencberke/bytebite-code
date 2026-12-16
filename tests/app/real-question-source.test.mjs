@@ -152,12 +152,15 @@ test('answer coalescing clones payload, and a retry after a lost receipt repeats
   results[0].reject(new Error('lost receipt'))
   await assert.rejects(one, /lost receipt/)
 
-  // The controller gives every click a new id; the retry still repeats the first command and its
-  // answers, so the engine answers from its saved receipt if the first one was committed.
+  assert.equal(source.read().questions[0].answerReceiptLost, true)
+  assert.deepEqual(source.read().questions[0].answers, answers, 'the pending card shows the submitted answer')
+  // Editing or submitting from a stale view cannot write a second answer. Only Retry repeats
+  // the original command, so the engine can answer from its saved receipt.
   const edited = [{ ...answers[0], text: 'changed meanwhile' }]
-  const retry = source.answer('request-1', edited, 'second click')
-  assert.equal(source.answer('request-1', edited, 'first'), retry)
-  assert.equal((await source.answer('request-1', edited, 'double click')).accepted, false)
+  assert.equal((await source.answer('request-1', edited, 'second click')).accepted, false)
+  assert.equal(calls.length, 1)
+  const retry = source.retryAnswer('request-1')
+  assert.equal(source.retryAnswer('request-1'), retry)
   await Promise.resolve()
   assert.equal(calls.length, 2)
   assert.deepEqual(calls[1], calls[0])
@@ -174,9 +177,11 @@ test('answer coalescing clones payload, and a retry after a lost receipt repeats
   switched.control(control(30))
   await assert.rejects(switched.answer('request-1', answers, 'third'), /IPC failed/)
   switched.control(control(31, [], 'session-2'))
-  assert.equal((await switched.answer('request-1', answers, 'elsewhere')).accepted, false)
+  assert.equal((await switched.retryAnswer('request-1')).accepted, false)
   switched.control(control(32))
-  assert.equal((await switched.answer('request-1', answers, 'back')).accepted, true)
+  assert.equal(switched.read().questions[0].answerReceiptLost, true)
+  assert.deepEqual(switched.read().questions[0].answers, answers)
+  assert.equal((await switched.retryAnswer('request-1')).accepted, true)
   assert.deepEqual(calls[3], calls[2])
   // Once the engine shows the answer as submitted, a click sends nothing.
   switched.control(control(33, [request({ question: { questions, answers } })]))

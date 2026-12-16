@@ -12,6 +12,7 @@ type QuestionCardProps = {
   questions: QuestionView[]
   submitting?: boolean
   onSubmit?: (answers: QuestionAnswer[]) => void
+  onRetryAnswer?: () => void
   onCancel?: () => void
   /** Open on this question; for fixtures. */
   initialStep?: number
@@ -40,6 +41,7 @@ export function QuestionCard({
   questions,
   submitting,
   onSubmit,
+  onRetryAnswer,
   onCancel,
   initialStep = 0,
   initialAnswers,
@@ -67,7 +69,16 @@ export function QuestionCard({
   const last = step === questions.length - 1
   const answered = isAnswered(answer)
   const canMove = answered || question.optional
-  const actionLabel = submitting ? 'Sending…' : !answered && question.optional ? 'Skip' : last ? 'Submit' : 'Next'
+  const locked = submitting || !!onRetryAnswer
+  const actionLabel = submitting
+    ? 'Sending…'
+    : onRetryAnswer
+      ? 'Retry original answer'
+      : !answered && question.optional
+        ? 'Skip'
+        : last
+          ? 'Submit'
+          : 'Next'
 
   const update = (next: QuestionAnswer) => {
     window.clearTimeout(advanceTimer.current)
@@ -78,7 +89,9 @@ export function QuestionCard({
   }
 
   const move = () => {
-    if (!canMove || submitting) return
+    if (submitting) return
+    if (onRetryAnswer) return onRetryAnswer()
+    if (!canMove) return
     if (!last) return setStep(step + 1)
     // The step chips can pass over a question; Submit first returns to a required one left unanswered.
     const missing = questions.findIndex(
@@ -89,7 +102,7 @@ export function QuestionCard({
   }
 
   const pick = (optionId: string) => {
-    if (submitting) return
+    if (locked) return
     if (question.multiSelect) {
       const selected = answer.optionIds.includes(optionId)
         ? answer.optionIds.filter((id) => id !== optionId)
@@ -176,7 +189,7 @@ export function QuestionCard({
                     role={question.multiSelect ? 'checkbox' : 'radio'}
                     aria-checked={selected}
                     current={selected}
-                    disabled={submitting}
+                    disabled={locked}
                     onClick={() => pick(option.id)}
                     className="items-start gap-3 px-2 py-2"
                   >
@@ -221,7 +234,7 @@ export function QuestionCard({
               <Input
                 variant="plain"
                 value={answer.text}
-                disabled={submitting}
+                disabled={locked}
                 onChange={(event) =>
                   update({
                     ...answer,
@@ -243,7 +256,11 @@ export function QuestionCard({
           ) : (
             <span className="flex-1" />
           )}
-          <Button variant={answered ? 'default' : 'ghost'} disabled={!canMove || submitting} onClick={move}>
+          <Button
+            variant={answered || onRetryAnswer ? 'default' : 'ghost'}
+            disabled={submitting || (!onRetryAnswer && !canMove)}
+            onClick={move}
+          >
             {actionLabel}
           </Button>
         </div>

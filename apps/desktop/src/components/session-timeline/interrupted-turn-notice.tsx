@@ -42,11 +42,12 @@ export function InterruptedTurnNotice({
     <TonedNotice
       notice={{
         ...notice,
-        body: continueDisabled
-          ? `${notice.body ?? 'Work is unavailable.'} Automatic continuation is still scheduled in ${seconds}s; you can cancel it.`
-          : seconds > 0
-            ? `Continuing in ${seconds}s. The provider picks up where it stopped.`
-            : 'Continuing…'
+        body:
+          seconds === 0
+            ? 'Continuing…'
+            : continueDisabled
+              ? `${notice.body ?? 'Work is unavailable.'} Automatic continuation is scheduled in ${seconds}s. You can cancel it.`
+              : `Continuing in ${seconds}s. The provider picks up where it stopped.`
       }}
       actions={
         <>
@@ -54,7 +55,7 @@ export function InterruptedTurnNotice({
             Continue now
           </Button>
           {onCancelAutoContinue ? (
-            <Button variant="ghost" size="sm" onClick={onCancelAutoContinue} disabled={seconds === 0}>
+            <Button variant="ghost" size="sm" onClick={onCancelAutoContinue}>
               Cancel
             </Button>
           ) : null}

@@ -92,12 +92,14 @@ available.
   A Session absent from the refreshed active list also leaves the window,
   but its draft is removed only on confirmed deletion. If the control read
   fails for another reason the draft survives. Focus that fell to the page moves to the row
-  that took its place, else the one before. A refusal reads the engine's
-  reason where other sidebar action failures show (the open Session's or New
-  session's notice, or Settings'); nothing is interrupted. Dismissing the menu
-  changes nothing.
-- **Settings → Archive → Automatic archive.** A switch, Off by default; turning it on
-  saves seven days. While on, an "Archive after" field takes whole days from 1
+  that took its place, else the one before. A refusal names the Session
+  chosen for archive and gives the engine's reason where other sidebar action
+  failures show (the open Session, New session or Settings). Nothing is
+  interrupted. Dismissing the menu changes nothing.
+- **Settings → Archive → Automatic archive.** A switch, Off by default. Turning it on
+  proposes seven days in a confirmation dialog. Only Turn on or Enter with
+  a valid period saves it and runs the first sweep. Cancel, Escape and
+  dismissal leave the switch off and start no sweep. While on, an "Archive after" field takes whole days from 1
   to 90 and saves on Enter or blur; other input is not saved and the row says
   why; Escape puts back the saved value. A refused save shows the saved period
   again and says so where preference failures show.

@@ -52,6 +52,11 @@ export function activityDateLabel(dayStartMs: number, todayStartMs: number): str
   })
 }
 
+/** The menu may belong to a different Session than the one showing the notice. */
+export function archiveFailed(title: string, error: string | null | undefined): string {
+  return [`Could not archive “${title}”.`, error?.trim()].filter(Boolean).join(' ')
+}
+
 /** A sidebar choice the engine did not save; the sidebar is back on the last saved choice. */
 export function sidebarPreferenceFailed(error: string | null | undefined): string {
   const reason = error?.trim()

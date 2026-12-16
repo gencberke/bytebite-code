@@ -10,7 +10,7 @@ import {
   UpgradeIcon,
   WarningIcon
 } from '@/components/ui/icons'
-import { agentName, installCommands } from '@/components/onboarding/onboarding-wording'
+import { agentName, installCommands, openCodeCatalog } from '@/components/onboarding/onboarding-wording'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -208,6 +208,7 @@ export function ProviderManagement({
         {instances.length ? (
           instances.map((instance) => {
             const status = statuses[instance.status]
+            const modelsListed = instance.provider === 'OpenCode' && instance.status === 'ready'
             const StatusIcon = status.icon
             const label = instanceLabel(instance, instances)
             const retryCheck =
@@ -257,6 +258,8 @@ export function ProviderManagement({
                           ) : null}
                           {signIn?.running ? null : missing || (instance.status === 'signed-out' && onSignIn) ? (
                             <SetupDetails instance={instance} />
+                          ) : modelsListed ? (
+                            <span className="mt-0.5 text-xs text-muted-foreground">{openCodeCatalog.detail}</span>
                           ) : instance.reason ? (
                             <span className="mt-0.5 text-xs text-muted-foreground">{instance.reason}</span>
                           ) : null}
@@ -341,7 +344,7 @@ export function ProviderManagement({
                       ) : (
                         <StatusIcon className={cn('size-3.5', status.className)} />
                       )}
-                      {signIn?.running ? 'Signing in…' : status.label}
+                      {signIn?.running ? 'Signing in…' : modelsListed ? openCodeCatalog.label : status.label}
                       {instance.version && !instance.catalogStale ? (
                         <span className="text-muted-foreground tabular-nums">{instance.version}</span>
                       ) : null}

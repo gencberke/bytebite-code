@@ -178,6 +178,8 @@ export function ComposerPane({
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
   const selectedModel = catalog.find((model) => model.id === selection?.model)
+  // OpenCode can report efforts after the first Turn. A null selection still runs at the model's default.
+  const effort = selection?.effort ?? (instance?.catalogStale ? undefined : selectedModel?.defaultEffort)
   const models = catalog.map((model) => ({
     id: model.id,
     label: model.label,
@@ -187,9 +189,8 @@ export function ComposerPane({
   const harness =
     providers && providerSource && instanceId
       ? {
-          instances: providers.instances
-            .filter((entry) => !selected || entry.id === instanceId)
-            .map((entry) => providerChoice(entry, providerSource)),
+          // The locked rail shows only its own mark but needs account names to distinguish duplicates.
+          instances: providers.instances.map((entry) => providerChoice(entry, providerSource)),
           instanceId,
           onChange: selected
             ? undefined
@@ -324,11 +325,7 @@ export function ComposerPane({
             align="start"
             models={models}
             modelId={selection?.model ?? ''}
-            effort={
-              selection?.effort
-                ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
-                : undefined
-            }
+            effort={effort ? { valueId: effort, defaultId: selectedModel?.defaultEffort ?? effort } : undefined}
             options={[]}
             disabledReason={
               archived

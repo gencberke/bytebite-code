@@ -62,9 +62,11 @@ Acceptance records the proposed answer and delivers a typed control correlated
 by native reference. Separate events record submission and confirmed resolution.
 Duplicate command IDs return the same receipt. Competing answers and unsolicited
 or uncorrelated confirmations are refused. When an answer's dispatch fails without
-a receipt, the card keeps its answers, and Submit on the still-pending Request,
-also after switching Sessions, repeats that command and its answers under the
-same ID; a click while an answer is in flight sends nothing new (GEN-285).
+a receipt, the card shows the original answers with editing locked. **Retry original
+answer** repeats that command and its answers under the same ID, including after
+switching Sessions and back. The question chips still let the user review all answers.
+A definite refusal restores editing on a still-pending Request. A click while an
+answer is in flight sends nothing new (GEN-285).
 
 A closed response path immediately removes the question from live controls and
 keeps the terminal receipt. A withdrawal records cancellation. A closure
@@ -135,7 +137,6 @@ receipt stays cancelled. This preserves the R5-J05-R1 confirmation boundary
 The opaque provider reference carries native thread/Turn/item/RPC identities,
 while the normalized Question event has no separate native item field. An
 independently queryable item association would require a contract change.
-
 
 ## Claude questions and Plan proposals
 
