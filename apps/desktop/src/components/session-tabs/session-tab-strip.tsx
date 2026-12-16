@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { ChatIcon, ComposeEditSquareIcon, DotsHorizontalIcon, PlusIcon, XIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { useShownState, type SessionActivity } from '@/components/session-list/session-activity-time'
@@ -11,6 +12,7 @@ import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
+import { useSessionTabDrag, type PlaceTab } from './use-session-tab-drag'
 import { cn } from '@/lib/class-names'
 
 export type SessionTabView = {
@@ -28,6 +30,7 @@ type SessionTabStripProps = {
   tabs: SessionTabView[]
   currentId?: string
   onSelect: (id: string) => void
+  onPlace?: PlaceTab
   onClose: (id: string) => void
   /** Opens the draft in a new tab. */
   onNewTab: () => void
@@ -64,14 +67,21 @@ export function SessionTabStrip({
   tabs,
   currentId,
   onSelect,
+  onPlace,
   onClose,
   onNewTab,
   menu,
   openMenuId
 }: SessionTabStripProps) {
+  const strip = useSessionTabDrag(onPlace)
+  useLayoutEffect(() => {
+    const current = strip.current?.querySelector<HTMLElement>('[data-tab-id][data-current]')
+    current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [strip, currentId, tabs.length])
   const lone = tabs.length === 1 && tabs[0]?.draft
   return (
     <nav
+      ref={strip}
       aria-label="Open sessions"
       data-tauri-drag-region
       className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto"
@@ -95,6 +105,7 @@ export function SessionTabStrip({
             )}
           >
             <RowButton
+              data-tab-handle={tab.id}
               variant="quiet"
               aria-current={current ? 'page' : undefined}
               title={tab.title}

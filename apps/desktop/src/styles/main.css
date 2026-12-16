@@ -1421,6 +1421,26 @@
   animation-play-state: paused !important;
 }
 
+[data-tab-dragging] {
+  opacity: 0.55;
+}
+[data-dragging-tab] * {
+  cursor: grabbing;
+}
+[data-slot='session-tab'][data-insert]::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -2px;
+  width: 2px;
+  background: currentColor;
+  pointer-events: none;
+}
+[data-slot='session-tab'][data-insert='after']::before {
+  inset-inline-start: auto;
+  inset-inline-end: -2px;
+}
+
 /* The mounted history window has its own Turn-based position indicator. */
 @utility history-paged {
   scrollbar-width: none;

@@ -173,14 +173,24 @@ export function SessionScreen({ controller }: { controller: SessionController })
   }, [workspaceChanges, inspectorOpen, sidePanel.open])
   useEffect(() => () => workspaceChanges?.open(), [workspaceChanges])
   sessionIds.current = new Set(frame.sessionIds)
+  const selectListed = (id: string) => {
+    const view = controller.selectedSession.read()
+    if (
+      view.selected === id &&
+      !view.selectionPending &&
+      view.timeline &&
+      !view.historyRead &&
+      controller.sidebar.read().sessions.some((row) => row.id === id && !row.unread)
+    )
+      return
+    void select(id)
+  }
   const tabs = useSessionTabs({
     selected,
     selectionPending: frame.selectionPending,
     exists: (id) => sessionIds.current.has(id),
     listed: frame.connected,
-    onSelect: (id) => {
-      void select(id)
-    },
+    onSelect: selectListed,
     onOpenDraft: () => {
       void openDraft()
     }
@@ -317,9 +327,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               selected={selected}
               renaming={renaming}
               onRenameDone={() => setRenaming(undefined)}
-              onSelect={(id) => {
-                void select(id)
-              }}
+              onSelect={selectListed}
               onNew={(project) => {
                 void openDraft(project)
               }}

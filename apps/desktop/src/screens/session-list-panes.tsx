@@ -123,6 +123,7 @@ export function TabsPane({
       tabs={views}
       currentId={tabs.current}
       onSelect={tabs.select}
+      onPlace={tabs.place}
       onClose={tabs.close}
       onNewTab={tabs.openDraftTab}
       menu={(sessionId) => {

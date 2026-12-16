@@ -88,7 +88,7 @@ export function PanelTabs({
         lastFocused.current = event.target
       }}
     >
-      <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 pr-1.5 pl-1">
+      <header data-tauri-drag-region className="flex h-bar shrink-0 select-none items-center gap-1 pr-1.5 pl-1">
         <nav
           ref={strip}
           aria-label="Side panel tabs"

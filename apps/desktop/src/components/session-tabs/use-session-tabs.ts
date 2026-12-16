@@ -4,6 +4,7 @@ import {
   draftTab,
   followSelection,
   openSessionTabs,
+  placeSessionTab,
   pruneSessionTabs,
   visibleSessionTabs
 } from './session-tabs'
@@ -38,13 +39,16 @@ export function useSessionTabs({
 }: SessionTabsOptions) {
   const current = selected ?? draftTab
   const [stored, setStored] = useState(() => openSessionTabs(current, initialTabs))
-  const [change, setChange] = useState<{ kind: 'close'; id: string; next: string } | { kind: 'openDraft' }>()
+  const [change, setChange] = useState<
+    { kind: 'close'; id: string; next: string } | { kind: 'openDraft' } | { kind: 'place'; id: string; before?: string }
+  >()
   // Keep the existing tabs while selection is pending. Closing the current tab
   // or opening one beside it takes effect only at its requested destination.
   let tabs = stored
   if (!selectionPending) {
     if (change?.kind === 'close' && change.next === current) tabs = closeSessionTab(tabs, change.id).tabs
     if (change?.kind === 'openDraft' && current === draftTab) tabs = { ...tabs, besideNext: true }
+    if (change?.kind === 'place' && current === change.id) tabs = placeSessionTab(tabs, current, change.before)
     if (tabs.current !== current) tabs = followSelection(tabs, current)
     if (change) setChange(undefined)
   }
@@ -56,6 +60,15 @@ export function useSessionTabs({
     ids: visibleSessionTabs(tabs, exists),
     current: tabs.current,
     select: go,
+    place: (id: string, before: string | undefined, fromSidebar: boolean) => {
+      if (selectionPending || !listed) return
+      if (!fromSidebar || current === id) {
+        if (tabs.ids.includes(id)) setStored(placeSessionTab(tabs, id, before))
+      } else if (exists(id)) {
+        setChange({ kind: 'place', id, before })
+        go(id)
+      }
+    },
     close: (id: string) => {
       // Only a tab the strip shows can be selected next.
       const result = closeSessionTab({ ...tabs, ids: visibleSessionTabs(tabs, exists) }, id)

@@ -114,7 +114,7 @@ export function AppShell({
         <header
           data-tauri-drag-region
           data-translucent={translucent || undefined}
-          className="flex h-bar shrink-0 items-center"
+          className="flex h-bar shrink-0 select-none items-center"
         >
           <div
             data-tauri-drag-region
@@ -142,7 +142,7 @@ export function AppShell({
               aria-label="Sessions"
               data-translucent={translucent || undefined}
               style={{ width: sidebarWidth }}
-              className="relative flex shrink-0 flex-col"
+              className="relative flex shrink-0 select-none flex-col [&_input]:select-text"
             >
               <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
               {statusBar}
