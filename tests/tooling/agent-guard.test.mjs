@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { parse as parseToml } from 'smol-toml'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { refusal } from '../../scripts/agent-guard.mjs'
 
@@ -62,8 +63,15 @@ test('the reference checkouts cannot be edited from either harness', () => {
 test('the hook answers with a deny decision and stays silent otherwise', () => {
   const run = (input) =>
     spawnSync('node', ['scripts/agent-guard.mjs'], { input: JSON.stringify(input), encoding: 'utf8' }).stdout
-  const denied = JSON.parse(run({ tool_name: 'Edit', tool_input: { file_path: '../t3code/a.ts' }, cwd: process.cwd() }))
+  // The references live beside the main checkout even when checks run
+  // from a linked worktree. Exercise the real reference from either cwd.
+  const [main] = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], { encoding: 'utf8' }).split('\0')
+  assert.ok(main.startsWith('worktree '))
+  const reference = resolve(main.slice('worktree '.length), '../t3code/a.ts')
+  const edit = (file_path) => run({ tool_name: 'Edit', tool_input: { file_path }, cwd: process.cwd() })
+  const denied = JSON.parse(edit(reference))
   assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny')
+  if (resolve('../t3code/a.ts') !== reference) assert.equal(edit('../t3code/a.ts'), '')
   assert.equal(run({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: process.cwd() }), '')
   assert.equal(spawnSync('node', ['scripts/agent-guard.mjs'], { input: 'not json', encoding: 'utf8' }).status, 0)
 })

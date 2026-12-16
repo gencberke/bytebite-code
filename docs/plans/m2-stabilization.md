@@ -50,6 +50,18 @@ and [limit recovery](../specs/limit-recovery.md).
   completed with one endpoint answer, no Request and an identified MCP
   item. OpenCode's opaque `execute` remains ambiguous. See GEN-70 for
   follow-up evidence.
+- **Candidate review:** Gemini 4 Neon High reviewed `a8e53033` in a
+  separate checkout. Reproductions showed SQLite write contention during
+  Usage, retained permissions after a refused Antigravity connection,
+  reuse after an uncertain OpenCode steer, stale installation fallback
+  and incomplete sign-in cleanup. Independent QA reviewed the corrections
+  on patch `04f58106` and found no further blocker in those paths. Usage
+  now discloses skipped reports and breaks chart lines at unknown prices.
+  Product Design also verified recovery at zero and archive confirmation
+  after external changes in component tests. The suspected missed native
+  child launch already counted as progress. New tests distinguish it from
+  closing and reopening a child. These checks do not establish behavior
+  for upstream events that arrive before the provider identifies a Turn.
 - **Open findings:** memory retention (GEN-35) and Settings dismissal
   latency (GEN-225) remain independent of the history scan measurements.
   Owner acceptance and the decision to start M3 are separate.
