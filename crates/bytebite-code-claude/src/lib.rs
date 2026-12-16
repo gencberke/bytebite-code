@@ -1433,6 +1433,7 @@ async fn read_turn_frames(
                             continuations += 1;
                             continuation_init = true;
                             streams.next_turn();
+                            limits.next_prompt();
                         }
                         continue;
                     }
@@ -1475,6 +1476,7 @@ async fn read_turn_frames(
                         && !prompt_result::has_prompt_echo(&frame)
                         && frame["session_id"].as_str() == Some(reference);
                     if preceding_wake && !stopping {
+                        limits.next_prompt();
                         permit_user_init = true;
                         init_may_be_wake = false;
                         let _ = events.send(ProviderEvent::AwaitingPrompt);
@@ -1524,6 +1526,11 @@ async fn read_turn_frames(
                         deny_child_requests(rt, &pending, &child_requests).await;
                         return Ok(Some(Outcome::Interrupted.into()));
                     }
+                    let authentication_failed = !completed
+                        && !autonomous
+                        && owner == prompt_result::Owner::Turn
+                        && !prompt_result::task_notification(&frame)
+                        && limits.authentication_failed(&frame);
                     let outcome = if completed {
                         if !verified {
                             return Err(
@@ -1534,6 +1541,16 @@ async fn read_turn_frames(
                         match compacting.outcome(compaction, stopping) {
                             Some(failed) => failed,
                             None => Outcome::Completed,
+                        }
+                    } else if authentication_failed {
+                        let message = "Claude Code rejected authentication for this request. Check the account in Settings → Providers or sign in again.";
+                        let _ = events.send(ProviderEvent::AuthenticationFailed {
+                            message: message.into(),
+                        });
+                        Outcome::Failed {
+                            message: message.into(),
+                            detail: None,
+                            limit: None,
                         }
                     } else {
                         Outcome::Failed {
@@ -1621,7 +1638,13 @@ async fn read_turn_frames(
                         cessation_confirmed: true,
                         outcome,
                         usage: final_usage,
-                        retain_runtime: verified,
+                        // Reject further prompts, but let the engine keep this
+                        // process until pinned tasks and their final reads end.
+                        retain_runtime: if authentication_failed {
+                            rt.tasks.retire()
+                        } else {
+                            verified
+                        },
                     };
                     // A steer still waits: Claude starts it as its next turn at once, and
                     // the Turn goes on into that turn, as a Codex Turn reads pending input.

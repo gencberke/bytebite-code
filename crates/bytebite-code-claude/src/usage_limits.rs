@@ -235,9 +235,7 @@ impl LimitWatch {
     }
 
     pub(crate) fn assistant(&mut self, frame: &Value) {
-        if frame["error"] == "authentication_failed" {
-            self.sign_in_failed = true;
-        }
+        self.sign_in_failed = frame["error"] == "authentication_failed";
         self.assistant = (frame["error"] == "rate_limit").then(|| {
             let info = &frame["api_error_params"]["rate_limit_info"];
             if info["status"] == "rejected" && !overage_allowed(info) {
@@ -254,6 +252,20 @@ impl LimitWatch {
                 (None, None)
             }
         });
+    }
+
+    /// A later steer or user prompt does not inherit a previous rejection.
+    pub(crate) fn next_prompt(&mut self) {
+        self.sign_in_failed = false;
+        self.assistant = None;
+    }
+
+    /// Only a matching failed prompt may use its last root assistant's error.
+    pub(crate) fn authentication_failed(&self, result: &Value) -> bool {
+        self.sign_in_failed
+            && result["parent_tool_use_id"].is_null()
+            && (result["api_error_status"].is_null() || result["api_error_status"] == 401)
+            && (result["terminal_reason"].is_null() || result["terminal_reason"] == "api_error")
     }
 
     /// The limit of a failed result, if the Turn stopped at one. `received_at_ms`

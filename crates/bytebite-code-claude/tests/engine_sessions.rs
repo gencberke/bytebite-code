@@ -1781,6 +1781,91 @@ async fn background_output_and_end_are_routed_while_claude_acknowledges_settings
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_followup_keeps_background_work_until_exit_then_retires_claude() {
+    use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "prompt-auth-rejected").unwrap();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let task = || {
+        engine
+            .read_background_tasks(&session)
+            .unwrap()
+            .tasks
+            .remove(0)
+    };
+    let running = task();
+    assert_eq!(running.state, BackgroundTaskState::Running);
+    let account = || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == "claude")
+            .unwrap()
+    };
+    let recheck = |id: &str| {
+        let receipt = engine.dispatch(Command::RecheckProvider {
+            command_id: id.into(),
+            provider_instance: "claude".into(),
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    };
+    // The next prompt uses the existing process but the new check generation.
+    let before = account().catalog_revision.unwrap();
+    recheck("check-while-pinned");
+    wait(|| account().catalog_revision.is_some_and(|id| id != before)).await;
+    assert!(account().availability.is_some());
+    follow(&engine, &session, "rejected-followup");
+    wait_turn(&engine, &session, 2).await;
+    let failed = engine.detail(&session).unwrap().session.turns.remove(1);
+    assert_eq!(failed.status, TurnStatus::Failed);
+    assert!(failed.error.unwrap().contains("rejected authentication"));
+    assert!(account().availability.is_none());
+    let sent = prompts(&fixture.control);
+    assert_eq!(sent[0]["pid"], sent[1]["pid"]);
+
+    fs::write(fixture.control.join("finish-background"), "").unwrap();
+    wait(|| matches!(task().state, BackgroundTaskState::Ended { .. })).await;
+    assert!(matches!(
+        task().state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Exited,
+            exit_code: Some(0),
+            ..
+        }
+    ));
+    wait(|| {
+        engine
+            .read_background_task_output(&session, &running.id)
+            .unwrap()
+            .tail
+            .ends_with(" finished in Claude")
+    })
+    .await;
+
+    fs::write(fixture.control.join("scenario"), "resume").unwrap();
+    recheck("restore-auth");
+    wait(|| account().availability.is_some()).await;
+    follow(&engine, &session, "after-task-exit");
+    wait_turn(&engine, &session, 3).await;
+    let sent = prompts(&fixture.control);
+    assert_eq!(sent.len(), 3);
+    assert_ne!(sent[1]["pid"], sent[2]["pid"]);
+    assert_eq!(sent[1]["session"], sent[2]["session"]);
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[2].status,
+        TurnStatus::Completed
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unconfirmed_task_stop_keeps_claude_pinned_until_stop_all_releases_it() {
     use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskState};
 
@@ -2797,6 +2882,108 @@ async fn a_childs_requests_by_task_are_its_own_and_stop_declines_them() {
 
 fn invocations(control: &Path) -> String {
     fs::read_to_string(control.join("invocations")).unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_authentication_failure_cannot_replace_a_newer_account_check() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "prompt-auth-rejected").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let account = || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == "claude")
+            .unwrap()
+    };
+    let before = account().catalog_revision.unwrap();
+    fs::write(fixture.control.join("hold-initialize"), "").unwrap();
+    let session = start(&engine);
+    wait(|| fixture.control.join("initialize-waiting").exists()).await;
+    let receipt = engine.dispatch(Command::RecheckProvider {
+        command_id: "check-during-prompt".into(),
+        provider_instance: "claude".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| account().catalog_revision.is_some_and(|id| id != before)).await;
+    let current = account().catalog_revision;
+    fs::remove_file(fixture.control.join("hold-initialize")).unwrap();
+    wait_turn(&engine, &session, 1).await;
+    let failed = &engine.detail(&session).unwrap().session.turns[0];
+    assert_eq!(failed.status, TurnStatus::Failed);
+    assert!(
+        failed
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("rejected authentication")
+    );
+    assert_eq!(account().catalog_revision, current);
+    assert!(account().availability.is_some());
+    assert!(account().error.is_none());
+    assert_eq!(prompts(&fixture.control).len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rejected_prompt_invalidates_only_its_account_and_recheck_never_resends() {
+    const MESSAGE: &str = "Claude Code rejected authentication for this request. Check the account in Settings → Providers or sign in again.";
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "prompt-auth-rejected").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let check = |instance: &str| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == instance)
+            .unwrap()
+    };
+    wait(|| check("other").availability.is_some()).await;
+    let catalog = check("claude").last_successful_catalog.unwrap();
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let failed = engine.detail(&session).unwrap().session;
+    let first = &failed.turns[0];
+    assert_eq!(first.status, TurnStatus::Failed);
+    assert_eq!(first.error.as_deref(), Some(MESSAGE));
+    assert!(first.limit.is_none());
+    assert!(
+        failed
+            .items
+            .iter()
+            .any(|item| item.kind == ItemKind::Notice && item.text.contains("Not logged in"))
+    );
+    let rejected = check("claude");
+    assert_eq!(rejected.error.as_deref(), Some(MESSAGE));
+    assert!(rejected.availability.is_none());
+    assert!(rejected.catalog_revision.is_none());
+    assert_eq!(rejected.last_successful_catalog, Some(catalog));
+    assert!(check("other").availability.is_some());
+    assert_eq!(prompts(&fixture.control).len(), 1);
+
+    fs::write(fixture.control.join("scenario"), "resume").unwrap();
+    let receipt = engine.dispatch(Command::RecheckProvider {
+        command_id: "check-after-auth".into(),
+        provider_instance: "claude".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| check("claude").availability.is_some()).await;
+    assert_eq!(prompts(&fixture.control).len(), 1);
+    follow(&engine, &session, "explicit-follow-up");
+    wait_turn(&engine, &session, 2).await;
+    let sent = prompts(&fixture.control);
+    assert_eq!(sent.len(), 2);
+    assert_ne!(sent[0]["pid"], sent[1]["pid"]);
+    assert_eq!(sent[0]["session"], sent[1]["session"]);
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(restored.turns[1].status, TurnStatus::Completed);
+    engine.shutdown().await;
 }
 
 #[tokio::test]

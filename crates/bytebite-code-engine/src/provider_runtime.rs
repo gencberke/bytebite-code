@@ -214,6 +214,11 @@ impl Engine {
                 && attachment.identity.is_some()
                 && attachment.identity == admitted.identity;
             attachment.quiet_since = None;
+            // A reused process can serve a new Turn after a passive recheck.
+            // Attribute prompt failures to the check that admitted this Turn.
+            if reuse {
+                runtime.check_generation = admitted.check_generation;
+            }
             attachment.next = Some(admitted);
             if reuse {
                 attachment.wake.notify_one();

@@ -98,6 +98,50 @@ pub(super) fn session_catalog<'a>(
 }
 
 impl Engine {
+    /// A real request can be rejected even when the CLI's passive login
+    /// check succeeded. Withdraw that check without forcing another prompt,
+    /// retrying a login or cancelling work already running in other Sessions.
+    pub(super) fn reject_prompt_authentication(
+        &self,
+        state: &mut State,
+        instance: &str,
+        generation: u64,
+        message: &str,
+    ) {
+        if state.provider_check_generations.get(instance) != Some(&generation)
+            || state.provider_is_updating(instance)
+        {
+            return;
+        }
+        let Some(mut check) = state.provider_checks.get(instance).cloned() else {
+            return;
+        };
+        if check.checking || check.error.is_some() {
+            return;
+        }
+        let Some(available) = check.availability.take() else {
+            return;
+        };
+        state
+            .maintenance
+            .versions_without_catalog
+            .insert(instance.into(), available.version);
+        check.catalog_revision = None;
+        check.error = Some(message.into());
+        self.publish(state, EntityUpdate::ProviderCheckChanged { check });
+        self.stale_attachments(state, false, |id, _| id == instance);
+        self.reconcile_checked_installation(state, instance);
+        self.recheck_command_catalogs(state, instance);
+        if let Some(mut draft) = state.draft.clone().filter(|draft| {
+            draft.provider_instance == instance && !draft.checking && draft.availability.is_some()
+        }) {
+            draft.availability = None;
+            draft.selection = None;
+            draft.error = Some(message.into());
+            self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
+        }
+    }
+
     pub(super) fn observe_provider_version(
         &self,
         state: &mut State,

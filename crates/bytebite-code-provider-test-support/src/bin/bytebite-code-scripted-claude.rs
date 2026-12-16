@@ -92,6 +92,8 @@ enum Scenario {
     UsageLimitNoReset,
     /// GEN-72: an overloaded API (529) is not a usage limit.
     Overloaded,
+    /// Passive auth and catalog succeed, but the prompt is rejected.
+    PromptAuthRejected,
     Approval,
     ApprovalCancel,
     McpApproval,
@@ -165,6 +167,7 @@ impl Scenario {
             Ok("usage-limit") => Ok(Self::UsageLimit),
             Ok("usage-limit-no-reset") => Ok(Self::UsageLimitNoReset),
             Ok("overloaded") => Ok(Self::Overloaded),
+            Ok("prompt-auth-rejected") => Ok(Self::PromptAuthRejected),
             Ok("approval") => Ok(Self::Approval),
             Ok("approval-cancel") => Ok(Self::ApprovalCancel),
             Ok("mcp-approval") => Ok(Self::McpApproval),
@@ -1021,7 +1024,10 @@ impl Peer {
             }
             eprintln!("Error: successful diagnostic sentinel");
         }
-        if self.directory.join("background-tasks").exists() {
+        // A follow-up can lose authentication while this process still owns a task.
+        if self.directory.join("background-tasks").exists()
+            && !(self.background_live && self.scenario == Scenario::PromptAuthRejected)
+        {
             if self.prompt_count == 1 && self.options.resume.is_none() {
                 let tool = json!({"type":"tool_use","id":TOOL,"name":"Bash","input":{
                     "command":"fixture job","description":"Fixture background command","run_in_background":true
@@ -1127,6 +1133,21 @@ impl Peer {
                     json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
                     "is_error":true,"terminal_reason":"api_error","api_error_status":429,
                     "num_turns":1,"result":"API Error: 429 You've hit your limit"}),
+                )?;
+                self.finished = true;
+            }
+            Scenario::PromptAuthRejected => {
+                let message = "Not logged in · Please run /login";
+                send(
+                    json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,
+                    "user_message_uuid":self.prompt,"parent_tool_use_id":null,
+                    "error":"authentication_failed","message":{"id":MESSAGE,"role":"assistant",
+                    "model":"<synthetic>","content":[{"type":"text","text":message}]}}),
+                )?;
+                send(
+                    json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
+                    "user_message_uuid":self.prompt,"is_error":true,"terminal_reason":"api_error",
+                    "num_turns":1,"result":message}),
                 )?;
                 self.finished = true;
             }

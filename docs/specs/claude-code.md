@@ -208,7 +208,8 @@ are launch arguments.
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
 | Stopping | A matching `result` arrives | Ready | A confirmed completion racing Stop stays Completed. Other matching results settle Interrupted. The attachment can be reused after the prompt was verified. |
 | Stopping | Deadline passes | Closing | Settle Interrupted, close stdin, then escalate signals as [a working process ends](#ending-a-claude-process). |
-| Running | Matching `result` | Ready | Publish the outcome and final usage. The attachment can take a compatible follow-up. |
+| Running | Matching `result` with a confirmed prompt authentication rejection | Closing once background work ends | Fail the Turn and notify the engine for this instance. Keep the process for ongoing tasks and their final output reads. A follow-up uses a fresh process. |
+| Running | Other matching `result` | Ready | Publish the outcome and final usage. The attachment can take a compatible follow-up. |
 | Running | Protocol failure or process exit without `result` | Closing | Fail the Turn with the reported reason and expire its Requests. |
 | Closing | Owned process tree confirmed gone | Gone | Remove the owned-runtime record. |
 | Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
@@ -410,7 +411,8 @@ labels.
 | Failure | Required behavior |
 | --- | --- |
 | Executable missing or not runnable | Check reports it with the path searched: an installed provider lists every searched folder, a configured executable names its path. Send refused. |
-| Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. A status without `loggedIn` is an invalid status, not a sign-out (GEN-298, sixth outside review). |
+| Not signed in | `auth status` reports `loggedIn: false`. Show the cause without starting a login. A status without `loggedIn` is an invalid status, not a sign-out (GEN-298, sixth outside review). |
+| Prompt authentication rejected | Even when `auth status` succeeded, the prompt's last root assistant frame can report `error: authentication_failed`. A matching failed result with an absent or `api_error` terminal reason and an absent or 401 API status confirms it. Keep the provider notice and report the account recovery action on the Turn and to the engine for that instance. Text, a child error, Stop and a 403 do not establish this failure. Never start a login or resend the prompt automatically. |
 | Older release | Dismissible warning. Work proceeds under the normal protocol checks. |
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
 | Live setting refused or unacknowledged after 15 seconds | Keep the prompt unsent. Replace an unpinned runtime and resume the Turn, or fail the Turn with the enforcement-conflict message and preserve the pinned runtime. |

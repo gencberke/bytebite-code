@@ -120,6 +120,17 @@ impl Engine {
         {
             return;
         }
+        if let ProviderEvent::AuthenticationFailed { message } = &event {
+            if child.is_none()
+                && let Some(runtime) = state.runtime(session_id)
+                && runtime.turn.as_ref().is_some_and(|turn| turn.id == turn_id)
+            {
+                let instance = runtime.provider_instance.clone();
+                let checked = runtime.check_generation;
+                self.reject_prompt_authentication(&mut state, &instance, checked, message);
+            }
+            return;
+        }
         use super::provider_runtime::DeliveryWindow;
         if child.is_none()
             && let Some(attachment) = state
@@ -370,6 +381,7 @@ impl Engine {
         let mut quiet = turn.is_some_and(super::compaction::quiet);
         match event {
             ProviderEvent::VersionDetected { .. }
+            | ProviderEvent::AuthenticationFailed { .. }
             | ProviderEvent::UsageFinalized { .. }
             | ProviderEvent::SteeringReady
             | ProviderEvent::SteeringUnavailable

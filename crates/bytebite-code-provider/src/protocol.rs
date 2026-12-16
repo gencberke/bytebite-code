@@ -39,6 +39,12 @@ pub enum ProviderEvent {
     VersionDetected {
         version: String,
     },
+    /// The adapter confirmed a root prompt authentication rejection.
+    /// Never infer this from streamed text or a tool's credentials.
+    #[serde(skip)]
+    AuthenticationFailed {
+        message: String,
+    },
     Text {
         text: String,
     },
