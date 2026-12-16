@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
-import { CodexApp, jsonLines, until } from './codex-app.mjs'
+import { CodexApp, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
 
 const modelLabel = 'Title model'
 const effortLabel = 'Title reasoning effort'
@@ -22,7 +22,7 @@ async function page(app, name) {
   if (!(await app.browser.$('[data-slot="settings-page"]').isExisting()))
     await app.browser.$('button[aria-label="Settings"]').click()
   await app.browser.$('aside[aria-label="Settings pages"]').$(`button=${name}`).click()
-  if (name === 'General') await picker(app, modelLabel).waitForDisplayed()
+  if (name === 'Sessions') await picker(app, modelLabel).waitForDisplayed()
 }
 
 async function choose(app, label, value) {
@@ -59,15 +59,15 @@ async function settingsNotice(app, reason) {
 
 async function recheck(app) {
   await page(app, 'Providers')
-  await app.browser.$('section[aria-label="Providers"] header').$('button=Check again').click()
+  await app.browser.$('section[aria-label="Providers"] header').$('button=Check all').click()
   await until(
     async () =>
-      (await app.browser.$('section[aria-label="Providers"] header').$('button=Check again').isEnabled()) &&
+      (await app.browser.$('section[aria-label="Providers"] header').$('button=Check all').isEnabled()) &&
       (await app.browser.$('[data-provider-instance="default"]').getAttribute('data-provider-status')) === 'ready',
     'default provider check completes',
     45000
   )
-  await page(app, 'General')
+  await page(app, 'Sessions')
 }
 
 const userMcp = { fixture: { command: 'fixture-user-mcp' } }
@@ -85,14 +85,14 @@ export async function prepareScriptedTitles(app) {
   await config(app, { mcp_servers: userMcp })
 }
 
-/** Settings → General is taller than the window; the pictures crop this section. */
+/** Settings → Sessions is taller than the window; the pictures crop this section. */
 const titlesSection = (app) => app.browser.$('section[aria-label="Session titles"]')
 
 export async function scriptedTitles(app, capture) {
   const pick = { providerInstance: 'default', model: 'alternate', effort: 'high' }
   const option = JSON.stringify([pick.providerInstance, pick.model])
   await app.setup()
-  await page(app, 'General')
+  await page(app, 'Sessions')
   await waitSave(app, 'saved')
   assert.equal(await picker(app, modelLabel).getValue(), '')
   assert.equal(await chosenTitle(app), undefined)
@@ -190,7 +190,7 @@ export async function scriptedTitles(app, capture) {
   await expectTitle(app, manual, 'Billing review notes')
   await app.selectSession(manual)
   assert.equal((await scriptedCalls(app)).length, 3, 'relaunch and opening history do not request another title')
-  await page(app, 'General')
+  await page(app, 'Sessions')
   assert.deepEqual(await chosenTitle(app), pick)
   assert.equal(await picker(app, modelLabel).getValue(), option)
   assert.equal(await picker(app, effortLabel).getValue(), 'high')
@@ -206,7 +206,7 @@ export async function scriptedTitles(app, capture) {
 }
 
 async function installedExecutable(provider) {
-  const override = process.env[`SPHYRNA_INSTALLED_${provider.toUpperCase()}`]
+  const override = process.env[`BYTEBITE_CODE_INSTALLED_${provider.toUpperCase()}`]
   if (override) return override
   return execFileSync('/usr/bin/which', [provider], {
     encoding: 'utf8',
@@ -231,17 +231,17 @@ export async function runInstalledTitles({ service, binary, run, only }) {
   await chmod(wrapper, 0o755)
   app.environment = {
     ...app.environment,
-    [codex ? 'SPHYRNA_CODEX_EXECUTABLE' : 'SPHYRNA_CLAUDE_EXECUTABLE']: wrapper,
-    SPHYRNA_TITLE_PROVIDER: only,
-    SPHYRNA_TITLE_TARGET: installed,
-    SPHYRNA_TITLE_EVIDENCE: evidence
+    [codex ? 'BYTEBITE_CODE_CODEX_EXECUTABLE' : 'BYTEBITE_CODE_CLAUDE_EXECUTABLE']: wrapper,
+    BYTEBITE_CODE_TITLE_PROVIDER: only,
+    BYTEBITE_CODE_TITLE_TARGET: installed,
+    BYTEBITE_CODE_TITLE_EVIDENCE: evidence
   }
   try {
     await app.run(async () => {
       await app.setup()
       assert.equal(
-        await app.browser.$('button[aria-label="Provider"] [data-slot="provider-mark"]').getAttribute('title'),
-        codex ? 'Claude' : 'Codex',
+        await app.browser.$(modelPickerSelector).getAttribute('aria-label'),
+        codex ? 'Model and options, Claude' : 'Model and options, Codex',
         'the coding provider is scripted'
       )
       await recheck(app)

@@ -37,7 +37,7 @@ function GroupControlsFixture({ initiallyExpanded = true }: { initiallyExpanded?
   return (
     <SidebarFrame>
       <ProjectGroup
-        project={projects.sphyrna}
+        project={projects.bytebiteCode}
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
         onNewSession={() => {}}
@@ -68,7 +68,7 @@ function ManySessionsFixture({ initiallyShown }: { initiallyShown: 'first' | 'al
   const listed = shown === 'all' ? manySessions : manySessions.filter((s, i) => i < 5 || s.state !== 'idle')
   return (
     <SidebarFrame>
-      <ProjectGroup project={projects.sphyrna} onNewSession={() => {}}>
+      <ProjectGroup project={projects.bytebiteCode} onNewSession={() => {}}>
         {listed.map((session) => (
           <SessionRow key={session.title} session={session} underProject />
         ))}

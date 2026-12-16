@@ -15,6 +15,7 @@ export type UsageProviderSummaryView = {
   sessions: number
   /** Estimated API-equivalent cost of its priced models. */
   costUsd: number
+  unpricedTokens?: number
   tokens: number
   /** Share of the period's cost and tokens, 0 to 1. */
   costShare: number
@@ -26,7 +27,8 @@ export type UsageBucketView = {
   startMs: number
   costUsd: number
   tokens: number
-  costByProvider: number[]
+  /** Empty buckets are zero. No price for reported usage is undefined. */
+  costByProvider: (number | undefined)[]
   tokensByProvider: number[]
 }
 
@@ -46,12 +48,14 @@ export type UsageSourceNoticeView = {
   directory: string
   state:
     | { kind: 'missing' }
+    | { kind: 'skippedPromptTurns'; count: number }
     | { kind: 'partial'; unreadableFiles: number; malformedRecords: number }
     | { kind: 'unreadable'; message: string }
 }
 
 /** The period's token use and estimated cost from the providers' own session history. */
 export type UsageHistoryView = {
+  scannedAtMs?: number
   bucketSize: 'hour' | 'day'
   sessions: number
   costUsd: number

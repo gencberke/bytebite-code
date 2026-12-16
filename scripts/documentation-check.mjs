@@ -36,7 +36,7 @@ function owned(file) {
 
 const docs = walk(path.join(root, 'docs')).filter(owned)
 const sources = [...docs, ...walk(path.join(root, '.claude')).filter(owned)]
-for (const name of ['AGENTS.md', 'CLAUDE.md']) {
+for (const name of ['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md']) {
   const file = path.join(root, name)
   if (existsSync(file)) sources.push(file)
   else issue(file, 1, 'required navigation file is missing')
@@ -143,6 +143,9 @@ for (const file of sources) {
   // Inline links and reference definitions. Reference uses navigate through their definitions.
   lines.forEach((line, index) => {
     const links = [...line.matchAll(/!?\[[^\]]*\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g)]
+    if (name === 'README.md' || name === 'CONTRIBUTING.md') {
+      for (const link of line.matchAll(/<(?:a|img|source)\b[^>]*?\b(?:href|src|srcset)="([^"]+)"/gi)) links.push(link)
+    }
     const definition = line.match(/^\s{0,3}\[[^\]]+\]:\s*(?:<([^>]+)>|(\S+))/)
     if (definition) links.push(definition)
     for (const link of links) {
@@ -159,8 +162,10 @@ for (const file of sources) {
         continue
       }
       let destination = pathname ? path.resolve(path.dirname(file), pathname) : file
-      if (existsSync(destination) && statSync(destination).isDirectory())
+      if (existsSync(destination) && statSync(destination).isDirectory()) {
+        if (!anchor && (name === 'README.md' || name === 'CONTRIBUTING.md')) continue
         destination = path.join(destination, 'README.md')
+      }
       if (!existsSync(destination)) {
         const message = `${name}:${index + 1}: missing target ${target}`
         if (relative(destination).startsWith('artifacts/')) artifacts.push(message)

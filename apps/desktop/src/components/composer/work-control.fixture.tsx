@@ -99,7 +99,7 @@ export const queueUnavailable = defineFixture({
     </ChatFrame>
   )
 })
-// GEN-285: Stop was clicked and the engine has not reported it yet. Stop shows the spinner and takes
+// GEN-285: Stop was clicked and the engine has not reported it yet. Stop shows the wait mark and takes
 // no second click; the draft stays.
 export const stopRequested = defineFixture({
   render: () => (
@@ -165,7 +165,7 @@ export const queueThumbnails = defineFixture({
     </ChatFrame>
   )
 })
-/** GEN-292: with Steer chosen, a Claude Code Session queues on Enter and the row says why. */
+/** GEN-292: with Steer chosen, a Turn in Plan queues on Enter and the row says why. */
 export const queueInsteadOfSteer = defineFixture({
   render: () => (
     <ChatFrame>

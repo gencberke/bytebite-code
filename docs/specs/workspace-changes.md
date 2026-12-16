@@ -68,9 +68,10 @@ while opening the resolved path.
   256 KiB per patch, 2 MiB total patch data and a 15-second query deadline
   (at most five seconds per subprocess). A larger list is marked partial;
   omitted or oversized bodies are never rendered/copied as complete patches.
-  The status subprocess currently returns a read error when its own byte or
-  time limit is exceeded. Partial results for that path are tracked in
-  [GEN-99](https://linear.app/gencberke/issue/GEN-99).
+  Keep at most the first 1 MiB of status output. On overflow use only
+  complete records and mark the list partial. Drain the remaining output
+  under the same deadline. A timeout, failed command, diagnostic or malformed
+  retained record still fails the read.
 - This is a best-effort current read, not an atomic workspace snapshot. Detect
   changed path/repository identity and file mutations observed during reading;
   report failure rather than a false clean result.
@@ -117,6 +118,8 @@ repositories that customize or omit them. New-file patches
 include Git file-mode headers, preserving executable permission and symlink
 type when applied. Duplicate layer entries
 must have independent identities and the file count counts unique paths.
+A truncated list shows a lower bound on the number of distinct files in
+Changes, its tab, Open and the Session inspector.
 Omit the aggregate line count when some entries have unknown/limited counts.
 Unavailable file counts are also omitted from the disclosure's accessible text;
 unknown counts must not be announced as zero.

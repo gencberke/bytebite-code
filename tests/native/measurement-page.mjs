@@ -154,7 +154,7 @@ export async function startFrames(browser, { sampleLiveReply = false } = {}) {
     }
     requestAnimationFrame(frame)
     const count = () => {
-      const metrics = window.__SPHYRNA_HISTORY_METRICS__?.()
+      const metrics = window.__BYTEBITE_CODE_HISTORY_METRICS__?.()
       let liveReplyChars
       if (sampleLiveReply) {
         const reply = document.querySelector(

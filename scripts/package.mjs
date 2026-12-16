@@ -30,13 +30,13 @@ const source = {
 }
 
 // A package never carries the acceptance build's test hooks or a test switch.
-const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('SPHYRNA')))
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('BYTEBITE_CODE')))
 env.APPLE_SIGNING_IDENTITY = identity
 
 const triple = /host: (\S+)/.exec(output('rustc', ['-vV']))?.[1]
 if (!triple) throw new Error('rustc did not report its host triple')
 
-run('cargo', ['build', '--release', '-p', 'sphyrna-runtime', '--bin', 'bytebite-code-launcher'], { env })
+run('cargo', ['build', '--release', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'], { env })
 mkdirSync('apps/desktop/src-tauri/binaries', { recursive: true })
 copyFileSync(
   'target/release/bytebite-code-launcher',
@@ -60,12 +60,16 @@ const allowed = [
   new RegExp(`^Contents/MacOS/${escape(mainBinary())}$`),
   /^Contents\/MacOS\/bytebite-code-launcher$/,
   /^Contents\/Resources\/(AppIcon\.icns|icon\.icns|Assets\.car)$/,
-  /^Contents\/Resources\/THIRD_PARTY_NOTICES\.md$/,
+  /^Contents\/Resources\/(LICENSE|THIRD_PARTY_NOTICES\.md)$/,
   /^Contents\/_CodeSignature\/CodeResources$/
 ]
 const unexpected = files.filter((file) => !allowed.some((pattern) => pattern.test(file)))
 check('bundle files match the allowlist', unexpected.length === 0, unexpected.length ? unexpected : files)
-for (const required of ['Contents/MacOS/bytebite-code-launcher', 'Contents/Resources/THIRD_PARTY_NOTICES.md'])
+for (const required of [
+  'Contents/MacOS/bytebite-code-launcher',
+  'Contents/Resources/LICENSE',
+  'Contents/Resources/THIRD_PARTY_NOTICES.md'
+])
   check(`bundle contains ${required}`, files.includes(required))
 
 // 2. The embedded page is the app page only, built without the acceptance hooks.
@@ -73,14 +77,14 @@ const dist = resolve('apps/desktop/dist')
 const pages = walk(dist).map((file) => relative(dist, file))
 check('page build has no fixture gallery', !pages.some((file) => /fixture/i.test(file)), pages)
 const scripts = pages.filter((file) => file.endsWith('.js'))
-const hooks = scripts.filter((file) => readFileSync(join(dist, file), 'utf8').includes('__SPHYRNA_'))
+const hooks = scripts.filter((file) => readFileSync(join(dist, file), 'utf8').includes('__BYTEBITE_CODE_'))
 check('page scripts carry no test hooks', hooks.length === 0, hooks)
 const fixtureCode = scripts.filter((file) => readFileSync(join(dist, file), 'utf8').includes('defineFixture'))
 check('page scripts carry no fixture code', fixtureCode.length === 0, fixtureCode)
 
 // 3. The executable was built without the acceptance feature.
 const binary = readFileSync(join(app, 'Contents/MacOS', mainBinary()))
-for (const marker of ['wdio-webdriver', 'sphyrna-fake-provider', 'SPHYRNA_TEST_DRIVER'])
+for (const marker of ['wdio-webdriver', 'bytebite-code-fake-provider', 'BYTEBITE_CODE_TEST_DRIVER'])
   check(`executable has no ${marker}`, !binary.includes(marker))
 
 // 4. Identity, version and signature.

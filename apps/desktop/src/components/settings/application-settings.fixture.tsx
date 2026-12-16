@@ -1,8 +1,7 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
 import { SessionViewSettings } from './settings-sections'
-import { ApplicationSettings, generalSections, SettingsSaveStatus } from './application-settings'
-import { ArchivedSessionsGroup, AutomaticArchiveGroup } from './session-archive-settings'
+import { ApplicationSettings, GeneralSettings, settingsSections, SettingsSaveStatus } from './application-settings'
 import { LocalErrorLog } from './local-error-log'
 import { applicationSettings, appSettingsPages, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
@@ -13,10 +12,12 @@ import { Button } from '@/components/ui/button'
 import { SettingsWindow } from './settings-window'
 
 function Sample({
+  page = 'general',
   view = applicationSettings,
-  logView = { status: 'closed', path: '', content: '' },
+  logView,
   notice
 }: {
+  page?: 'general' | 'sessions'
   view?: ApplicationSettingsView
   logView?: ErrorLogView
   notice?: ReactNode
@@ -24,25 +25,35 @@ function Sample({
   return (
     <div className="h-190 w-275">
       <SettingsPage
-        pageId="general"
+        pageId={page}
         pages={appSettingsPages}
         onPageChange={() => {}}
         onClose={() => {}}
         notice={notice}
+        sections={settingsSections(page, view, { diagnostics: true })}
+        saveStatus={<SettingsSaveStatus view={view.save} onRetry={() => {}} />}
       >
-        <SettingsSaveStatus view={view.save} onRetry={() => {}} />
-        <ApplicationSettings
-          view={view}
-          onSidebar={() => {}}
-          onKeepRunning={() => {}}
-          onAutoContinue={() => {}}
-          onFollowUpBehavior={() => {}}
-          onTitleModel={() => {}}
-          onTitleEffort={() => {}}
-          onEditor={() => {}}
-          onDefaultPermission={() => {}}
-        />
-        <LocalErrorLog view={logView} onOpen={() => {}} onClose={() => {}} onRetry={() => {}} />
+        {page === 'general' ? (
+          <>
+            <GeneralSettings view={view} onSidebar={() => {}} onEditor={() => {}} onFileLinkTarget={() => {}} />
+            <LocalErrorLog
+              view={logView ?? { status: 'closed', path: '', content: '' }}
+              onOpen={() => {}}
+              onClose={() => {}}
+              onRetry={() => {}}
+            />
+          </>
+        ) : (
+          <ApplicationSettings
+            view={view}
+            onKeepRunning={() => {}}
+            onAutoContinue={() => {}}
+            onFollowUpBehavior={() => {}}
+            onTitleModel={() => {}}
+            onTitleEffort={() => {}}
+            onDefaultPermission={() => {}}
+          />
+        )}
       </SettingsPage>
     </div>
   )
@@ -71,7 +82,7 @@ function ConnectedSample({
   pinned = false,
   autoResumeLimited
 }: {
-  page: 'general' | 'session-view'
+  page: 'sessions' | 'session-view'
   failed?: boolean
   pinned?: boolean
   autoResumeLimited?: boolean
@@ -86,24 +97,22 @@ function ConnectedSample({
     <SettingsPage
       className="h-dvh w-dvw"
       pageId={page}
+      sections={settingsSections(page, applicationSettings)}
       pages={appSettingsPages}
       onPageChange={() => {}}
       onClose={() => {}}
-      responsive
       saveStatus={pinned ? status : undefined}
     >
       {!pinned && status}
-      {page === 'general' ? (
+      {page === 'sessions' ? (
         <ApplicationSettings
           view={{ ...applicationSettings, autoContinue: true, autoResumeLimited, save: { status: 'saved' } }}
-          onSidebar={() => {}}
           onKeepRunning={() => {}}
           onAutoContinue={() => {}}
           onAutoResumeLimited={() => {}}
           onFollowUpBehavior={() => {}}
           onTitleModel={() => {}}
           onTitleEffort={() => {}}
-          onEditor={() => {}}
           onDefaultPermission={() => {}}
         />
       ) : (
@@ -117,12 +126,12 @@ function ConnectedSample({
 }
 export const pinnedSessionView = defineFixture({ render: () => <ConnectedSample page="session-view" pinned /> })
 export const pinnedSaveFailed = defineFixture({ render: () => <ConnectedSample page="session-view" pinned failed /> })
-export const connectedGeneral = defineFixture({ render: () => <ConnectedSample page="general" /> })
+export const connectedGeneral = defineFixture({ render: () => <PageNavigation /> })
 export const connectedSessionView = defineFixture({ render: () => <ConnectedSample page="session-view" /> })
 export const connectedSaveFailed = defineFixture({ render: () => <ConnectedSample page="session-view" failed /> })
 // Pending (GEN-72): the switch that resumes a Session once when its usage limit resets, off by default.
 export const resumeAfterLimits = defineFixture({
-  render: () => <ConnectedSample page="general" autoResumeLimited={false} />
+  render: () => <ConnectedSample page="sessions" autoResumeLimited={false} />
 })
 
 export const saving = defineFixture({
@@ -138,6 +147,7 @@ export const saveFailed = defineFixture({
 export const titleUnavailable = defineFixture({
   render: () => (
     <Sample
+      page="sessions"
       view={{
         ...applicationSettings,
         title: {
@@ -151,6 +161,7 @@ export const titleUnavailable = defineFixture({
 export const titleProviderUnavailable = defineFixture({
   render: () => (
     <Sample
+      page="sessions"
       view={{
         ...applicationSettings,
         title: {
@@ -172,6 +183,7 @@ const connectedTitle = {
 export const titleNotSelected = defineFixture({
   render: () => (
     <Sample
+      page="sessions"
       view={{
         autoContinue: false,
         save: { status: 'saved' },
@@ -187,11 +199,14 @@ export const titleNotSelected = defineFixture({
   )
 })
 export const titleSelected = defineFixture({
-  render: () => <Sample view={{ autoContinue: false, save: { status: 'saved' }, title: connectedTitle }} />
+  render: () => (
+    <Sample page="sessions" view={{ autoContinue: false, save: { status: 'saved' }, title: connectedTitle }} />
+  )
 })
 export const titleEndpointUnavailable = defineFixture({
   render: () => (
     <Sample
+      page="sessions"
       view={{
         autoContinue: false,
         save: { status: 'saved' },
@@ -240,8 +255,16 @@ export const connectedLogFailed = defineFixture({
   )
 })
 
-// GEN-299 pending. The connected General destinations in a window-sized viewport.
-function GeneralNavigation({ failed = false, onClose }: { failed?: boolean; onClose?: () => void }) {
+// GEN-299. The connected General destinations in a window-sized viewport.
+function PageNavigation({
+  page = 'general',
+  failed = false,
+  onClose
+}: {
+  page?: 'general' | 'sessions'
+  failed?: boolean
+  onClose?: () => void
+}) {
   const view: ApplicationSettingsView = {
     ...withSidebar,
     autoContinue: true,
@@ -255,50 +278,45 @@ function GeneralNavigation({ failed = false, onClose }: { failed?: boolean; onCl
     <SettingsPage
       className={onClose ? undefined : 'h-dvh w-dvw'}
       focusOnMount={Boolean(onClose)}
-      responsive
-      pageId="general"
+      pageId={page}
       pages={appSettingsPages}
-      sections={generalSections(view, { automatic: true, archived: true, diagnostics: true })}
+      sections={settingsSections(page, view, { diagnostics: true })}
       saveStatus={<SettingsSaveStatus view={view.save} onRetry={ignore} />}
       onPageChange={ignore}
       onClose={onClose ?? ignore}
     >
-      <ApplicationSettings
-        view={view}
-        onSidebar={ignore}
-        onKeepRunning={ignore}
-        onAutoContinue={ignore}
-        onAutoResumeLimited={ignore}
-        onIdleCompaction={ignore}
-        onFollowUpBehavior={ignore}
-        onTitleModel={ignore}
-        onTitleEffort={ignore}
-        onEditor={ignore}
-        onFileLinkTarget={ignore}
-        onDefaultPermission={ignore}
-      />
-      <AutomaticArchiveGroup view={{ days: 7 }} onDaysChange={ignore} />
-      <ArchivedSessionsGroup
-        view={{ status: 'ready', rows: [], hasMore: false, loadingMore: false }}
-        onOpen={ignore}
-        onRestore={ignore}
-        onRetry={ignore}
-        onShowMore={ignore}
-      />
-      <LocalErrorLog
-        view={{ status: 'closed', path: '', content: '' }}
-        onOpen={ignore}
-        onClose={ignore}
-        onRetry={ignore}
-      />
+      {page === 'sessions' ? (
+        <ApplicationSettings
+          view={view}
+          onKeepRunning={ignore}
+          onAutoContinue={ignore}
+          onAutoResumeLimited={ignore}
+          onIdleCompaction={ignore}
+          onFollowUpBehavior={ignore}
+          onTitleModel={ignore}
+          onTitleEffort={ignore}
+          onDefaultPermission={ignore}
+        />
+      ) : (
+        <>
+          <GeneralSettings view={view} onSidebar={ignore} onEditor={ignore} onFileLinkTarget={ignore} />
+          <LocalErrorLog
+            view={{ status: 'closed', path: '', content: '' }}
+            onOpen={ignore}
+            onClose={ignore}
+            onRetry={ignore}
+          />
+        </>
+      )}
     </SettingsPage>
   )
 }
 
-export const generalNavigation = defineFixture({ render: () => <GeneralNavigation /> })
-export const generalNavigationFailed = defineFixture({ render: () => <GeneralNavigation failed /> })
+export const sessionsNavigation = defineFixture({ render: () => <PageNavigation page="sessions" /> })
+export const generalNavigation = defineFixture({ render: () => <PageNavigation /> })
+export const generalNavigationFailed = defineFixture({ render: () => <PageNavigation failed /> })
 
-// GEN-299 pending. Open each export in isolation to exercise the dialog's focus and Escape behavior.
+// GEN-299. Open each export in isolation to exercise the dialog's focus and Escape behavior.
 function CurrentSettingsWindow({ sessionView = false }: { sessionView?: boolean }) {
   // Do not stack modal focus traps over the whole file in gallery mode.
   const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).has('state'))
@@ -311,7 +329,6 @@ function CurrentSettingsWindow({ sessionView = false }: { sessionView?: boolean 
         <SettingsPage
           pageId="session-view"
           pages={appSettingsPages}
-          responsive
           focusOnMount
           onClose={close}
           onPageChange={() => {}}
@@ -328,7 +345,7 @@ function CurrentSettingsWindow({ sessionView = false }: { sessionView?: boolean 
           />
         </SettingsPage>
       ) : (
-        <GeneralNavigation onClose={close} />
+        <PageNavigation onClose={close} />
       )}
     </SettingsWindow>
   )

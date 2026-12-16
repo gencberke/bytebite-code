@@ -296,7 +296,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   await click(stopAndSend)
   assert.equal(engine.dispatched.at(-1)?.kind, 'stopAllBackgroundTasks')
   assert.ok(stopAndSend.disabled)
-  assert.ok(stopAndSend.querySelector('[data-slot="spinner"]'))
+  assert.ok(stopAndSend.querySelector('[data-slot="pending-icon"]'))
   await ui.act(async () => {
     gate.release()
     await settle()
@@ -454,6 +454,65 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   await click(button('Session details'))
   assert.match(inspector().textContent!, /folderNo Git/)
   assert.equal(inspector().querySelector('[aria-label^="Open Changes"]'), null)
+})
+
+test('a saved reply folds commands that ended with its Turn and keeps later results outside', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const { id } = engine.addSession('build', { summary: {} })
+  const turn = engine.latestTurn(id)!
+  const tasks = ['build', 'lint', 'serve'].map<BackgroundTask>((label, index) => ({
+    id: label,
+    turnId: turn.id,
+    itemId: `command-${label}`,
+    kind: 'command',
+    label,
+    startedAtMs: 2,
+    state: { kind: 'ended', reason: 'exited', exitCode: index === 0 ? 1 : 0, atMs: 11 - index, afterTurn: index === 2 },
+    outputRevision: 'done',
+    outputWhileRunning: false
+  }))
+  const commands = tasks.map((task, index) =>
+    historyItem(id, turn.id, task.itemId!, index + 1, {
+      kind: 'commandExecution',
+      work: {
+        title: textValue(task.id, task.label),
+        status: index === 0 ? 'failed' : 'succeeded',
+        output: textValue(`${task.id}:output`, ''),
+        outputDroppedBytes: 0,
+        changeCount: 0
+      }
+    })
+  )
+  const answer = historyItem(id, turn.id, 'answer', 4, { text: textValue('reply', 'Build failed.') })
+  engine.items.set(turn.id, [...commands, answer])
+  engine.changeTurn({ ...turn, settledAtMs: 10, itemCount: 5, finalAssistantMessage: answer })
+  engine.handlers.set('read_background_tasks', () => ({
+    epoch: engine.snapshot.epoch,
+    sequence: engine.snapshot.sequence,
+    sessionId: id,
+    tasks
+  }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(id)
+    await settle()
+  })
+  const shown = ui.container.querySelector('[data-turn-id="build-t1"]')!
+  assert.match(shown.textContent!, /Build failed\./)
+  assert.equal(shown.querySelectorAll('[data-slot="background-task-end-line"]').length, 1)
+  assert.match(shown.textContent!, /serve exited with code 0/)
+  await ui.act(async () => {
+    shown.querySelector<HTMLButtonElement>('[data-slot="turn-line"]')!.click()
+    await settle()
+  })
+  const work = shown.querySelector('[data-slot="turn-work"]')!
+  assert.match(work.querySelector('[data-background-task-id="build"]')!.textContent!, /exit 1/)
+  assert.match(work.querySelector('[data-background-task-id="lint"]')!.textContent!, /exit 0/)
 })
 
 test('the inspector focuses a paged-out task and keeps the reading position when a task is missing', async (t) => {
@@ -616,7 +675,7 @@ test('the held queue preserves attachment inspection, captions, settings and del
   assert.deepEqual(actions, ['note:file', 'note', 'stop'])
   await render(true)
   assert.ok(stop.disabled)
-  assert.ok(stop.querySelector('[data-slot="spinner"]'))
+  assert.ok(stop.querySelector('[data-slot="pending-icon"]'))
   assert.match(ui.container.textContent!, /Sends when they end\./)
 })
 

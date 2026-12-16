@@ -6,7 +6,9 @@ import { commitWorkspaceBaseline } from './workspace-changes.mjs'
 
 const codePath = 'src/nested/hello.ts'
 const positionedCodePath = 'src/notes.ts'
-const linkPath = 'specs/field notes:phase#draft.txt'
+// A colon names an alternate stream on NTFS. Keep the space and encoded hash.
+const windows = process.platform === 'win32'
+const linkPath = windows ? 'specs/field notes-phase#draft.txt' : 'specs/field notes:phase#draft.txt'
 const codeLines = Array.from({ length: 30 }, (_, i) =>
   i % 2 === 0 && i !== 6 ? `// Example ${i + 1}` : `export const example${i + 1}: number = ${i + 1}`
 )
@@ -29,11 +31,13 @@ async function prepareWorkspace(workspace) {
     write('assets/sample.png', png),
     write('binary.bin', Buffer.from([0, 1, 2, 0, 255])),
     write('large.txt', 'A line in the plain-text workspace preview.\n'.repeat(30000)),
-    write('.gitignore', '.codex/\nignored.log\n'),
+    write('.gitignore', '.codex/\nignored.log\n' + (windows ? '/shortcut\n' : '')),
     write('ignored.log', 'Ignored workspace log\n'),
     write('removed.txt', 'This tracked file will be deleted.\n'),
     write(linkPath, Array.from({ length: 12 }, (_, i) => `Field note ${i + 1}`).join('\n')),
-    symlink('docs/notes.md', join(workspace, 'shortcut'))
+    windows
+      ? symlink(join(workspace, 'docs'), join(workspace, 'shortcut'), 'junction')
+      : symlink('docs/notes.md', join(workspace, 'shortcut'))
   ])
   commitWorkspaceBaseline(workspace)
   await write(codePath, codeLines.join('\n').replace('// Example 1', '// Modified workspace example'))
@@ -65,6 +69,15 @@ async function displayedFile(browser, path) {
 }
 
 export async function workspaceFiles(app, capture) {
+  try {
+    await exerciseWorkspaceFiles(app, capture)
+  } finally {
+    // The evidence copier cannot recreate a Windows junction as a symlink.
+    if (windows) await rm(join(app.workspace, 'shortcut'), { force: true })
+  }
+}
+
+async function exerciseWorkspaceFiles(app, capture) {
   const { browser, workspace } = app
   await prepareWorkspace(workspace)
   await app.setup()
@@ -217,11 +230,13 @@ export async function workspaceFiles(app, capture) {
   await capture('workspace-files-code-positioned')
 
   await browser.$('[data-slot="panel-tabs"] button[aria-label="New tab"]').click()
-  const search = chooser.$('input[aria-label="Search files"]')
+  // The original chooser was unmounted when we opened the Files tab.
+  const reopened = browser.$('[data-slot="panel-open-page"]')
+  const search = reopened.$('input[aria-label="Search files"]')
   await search.waitForDisplayed()
-  await chooser.$('span[title="docs/notes.md"]').waitForDisplayed()
+  await reopened.$('span[title="docs/notes.md"]').waitForDisplayed()
   await search.setValue('notes.md')
-  await until(async () => (await chooser.$$('span[title]')).length === 1, 'filter recent and loaded paths')
+  await until(async () => (await reopened.$$('span[title]')).length === 1, 'filter recent and loaded paths')
   await browser.keys('Enter')
   await displayedFile(browser, 'docs/notes.md')
   await browser.$('[data-slot="panel-tabs"] button[aria-label="New tab"]').click()
@@ -256,6 +271,6 @@ export async function workspaceFiles(app, capture) {
   )
   assert.deepEqual(await tabIds(app.browser), expectedTabs)
   app.result.assertions.push(
-    'Files shows real Git decorations and unavailable symlinks; previews code, inert Markdown images, a decoded PNG, binary and large text; opens positioned assistant links and Changes rows in tabs; restores the ordered tabs and active file after restart.'
+    'Files shows real Git decorations and unavailable links; previews code, inert Markdown images, a decoded PNG, binary and large text; opens positioned assistant links and Changes rows in tabs; restores the ordered tabs and active file after restart.'
   )
 }

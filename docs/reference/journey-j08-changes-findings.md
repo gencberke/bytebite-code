@@ -13,7 +13,7 @@ spec. Research date: 2026-11-14. **Read** means inspected,
 **observed** means run during this investigation, **inferred** means a conclusion
 or recommendation. No Git or provider behavior was run for this dossier.
 
-Sources: Sphyrna `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
+Sources: ByteBite Code `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
 T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`;
 Orca `668089d638c0b72ddf43384696438f61b3b72193`. Both reference checkouts
 matched their pins; reference paths are relative to the checkout.
@@ -45,7 +45,7 @@ that document differ, the concrete implementation is recorded separately.
   `src/renderer/src/components/native-chat/tools/diffs/NativeChatTurnDiffRollup.tsx`
   renders file counts, additions/deletions, collapsible file rows and partial
   indication; `NativeChatDiffView.tsx` presents add/delete/context/meta lines.
-  Sphyrna's [surface choices](../design/surfaces.md) and
+  ByteBite Code's [surface choices](../design/surfaces.md) and
   `apps/desktop/src/components/changes-panel/` use a right-side Changes panel,
   scope picker, file disclosure, counts, wrapping, and load-large-diff action.
 - **Inferred:** Mock flow: run Turns in a Git folder; open the panel, inspect
@@ -66,7 +66,7 @@ that document differ, the concrete implementation is recorded separately.
   native file-change messages prove a complete workspace diff. Execution and
   finalization integration with each provider remains unverified.
 
-## Sphyrna today
+## ByteBite Code today
 
 - **Read:** [the plan](../archive/mock-first-m1-run.md) says there is no Git/checkpoint
   engine yet. `changes-panel.tsx`, `changes-view.ts` and fixtures provide
@@ -102,7 +102,7 @@ that document differ, the concrete implementation is recorded separately.
   overview requires provider duration not to include late checkpoint work.
 - **Inferred:** Capture failure must settle visibly as a checkpoint failure rather
   than claim no changes or strand the Turn indefinitely; retry semantics and
-  durable evidence require a Sphyrna spec. Initializing Git may fail or be
+  durable evidence require a ByteBite Code spec. Initializing Git may fail or be
   cancelled without retroactively asserting historical checkpoints.
 - **Read:** At the pinned T3 commit,
   `apps/server/src/orchestration-v2/CheckpointService.ts` returns a `missing`
@@ -122,7 +122,7 @@ that document differ, the concrete implementation is recorded separately.
   scope checkpoint even if it was a stopped Turn, and bounds patch bytes with a
   truncation marker. Its authored-path filter excludes paths it classifies as
   Git imports to limit pull/rebase noise; this is T3's attribution policy, not
-  an agreed Sphyrna rule.
+  an agreed ByteBite Code rule.
 - **Inferred:** Test pre-existing tracked and untracked changes, ignored files,
   binary/oversized patches, external concurrent edits, missing baseline, capture
   failure, reload during finalization and the first post-Initialize-Git Turn.

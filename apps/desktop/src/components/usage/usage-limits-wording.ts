@@ -6,6 +6,7 @@ export const noProviderLimitsLabel = 'No provider has reported plan limits yet.'
 /** Read before a meter's refill time by assistive technology. */
 export const refillsInLabel = 'Refills in'
 
+export const incompleteRefreshLabel = 'Refresh incomplete'
 export const refreshLimitsLabel = 'Refresh usage limits'
 
 const MINUTE = 60_000
@@ -23,7 +24,7 @@ export function closestLimit(usage: UsageView) {
       const scope = meter?.label ? ` · ${meter.label} ·` : ''
       closest = {
         left: window.lowest,
-        hint: `${provider.name} ${window.label.toLowerCase()}${scope} ${percent(window.lowest)}% left`
+        hint: `${provider.name} ${window.label.toLowerCase()}${scope} ${percent(window.lowest)}% left${meter?.stale ? ' · last known' : ''}`
       }
     }
   }

@@ -2,7 +2,7 @@ import { ChevronRightMdIcon, RobotIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
-import { WorkingRing } from '@/components/ui/spinner'
+import { ActivityMark } from '@/components/ui/activity-mark'
 import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
 import type { ChildWorkView } from './child-work-view'
@@ -14,6 +14,7 @@ import {
   childWorkKind,
   childWorkOutcomeNote,
   childWorkPlainLine,
+  childWorkPreview,
   childWorkReportedPhrase,
   childWorkSettled,
   childWorkShowsElapsed,
@@ -45,7 +46,7 @@ const STACKED_MARKS = 5
  * The leading subagent icon (GEN-308): the provider's monochrome harness mark (RobotIcon where
  * there is none) with a small state badge at its bottom-right corner, cut out of the mark so it
  * reads on any surface. Completed is green; a child that stopped, ended unreported or was lost
- * has a neutral dot (owner, 2026-12-06).
+ * has a neutral ring (owner, 2026-12-06).
  */
 export function ChildWorkMark({
   state,
@@ -66,22 +67,29 @@ export function ChildWorkMark({
       <span className={cn('flex size-4 items-center justify-center', state && 'badge-cutout')}>
         {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
       </span>
-      {state === 'running' ? (
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center">
-          <WorkingRing className="size-2 text-agent-working" />
-        </span>
-      ) : state ? (
-        <span
-          aria-hidden="true"
-          className={cn(
-            'absolute -right-px -bottom-px size-1.5 rounded-full',
-            state === 'waiting' && 'bg-agent-question',
-            state === 'failed' && 'bg-destructive',
-            state === 'done' && 'bg-status-success',
-            state === 'neutral' && 'bg-muted-foreground'
-          )}
+      {state ? (
+        <ActivityMark
+          state={state === 'neutral' ? 'pending' : state === 'running' ? 'working' : state}
+          className="absolute -right-0.5 -bottom-0.5 size-2.5"
         />
       ) : null}
+    </span>
+  )
+}
+
+function ChildWorkStateText({ child }: { child: ChildWorkView }) {
+  const visual = childWorkVisualState(child.state)
+  return (
+    <span
+      data-slot="child-work-state"
+      data-state={visual}
+      className={cn(
+        'shrink-0',
+        visual === 'waiting' && !child.stop && 'text-agent-question-text pulse-once',
+        visual === 'failed' && 'text-destructive'
+      )}
+    >
+      {childWorkStateLabel(child)}
     </span>
   )
 }
@@ -100,19 +108,9 @@ export function ChildWorkMeta({
   elapsed?: ReactNode
   className?: string
 }) {
-  const visual = childWorkVisualState(child.state)
   return (
     <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', className)}>
-      <span
-        data-slot="child-work-state"
-        data-state={visual}
-        className={cn(
-          visual === 'waiting' && !child.stop && 'text-agent-question-text pulse-once',
-          visual === 'failed' && 'text-destructive'
-        )}
-      >
-        {childWorkStateLabel(child)}
-      </span>
+      <ChildWorkStateText child={child} />
       {childWorkShowsElapsed(child.state) && (elapsed ?? child.elapsedLabel) ? (
         <span>{elapsed ?? child.elapsedLabel}</span>
       ) : null}
@@ -120,14 +118,45 @@ export function ChildWorkMeta({
   )
 }
 
-/** The muted kind, if any, then the title, which keeps its room before any progress does. */
-export function ChildWorkLabel({ child, inGroup = false }: { child: ChildWorkView; inGroup?: boolean }) {
-  const kind = inGroup && !child.role ? null : childWorkKind(child)
+/** Keep the title and clock clear of the work preview, including in narrow chat columns. */
+export function ChildWorkSummary({
+  child,
+  elapsed: clock,
+  chat = false,
+  inGroup = false
+}: {
+  child: ChildWorkView
+  elapsed?: ReactNode
+  chat?: boolean
+  inGroup?: boolean
+}) {
+  const kind = chat && (!inGroup || child.role) ? childWorkKind(child) : undefined
+  const preview = childWorkPreview(child)
+  const elapsed = childWorkShowsElapsed(child.state) && (clock ?? child.elapsedLabel)
   return (
-    <>
-      {kind ? <span className="shrink-0">{kind}</span> : null}
-      <span className="min-w-0 truncate text-chat-foreground">{child.title}</span>
-    </>
+    <span className="flex min-w-0 flex-1 flex-col gap-1">
+      <span className="flex min-w-0 items-center gap-2">
+        {kind ? <span className="max-w-1/3 truncate">{kind}</span> : null}
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate',
+            chat ? 'text-chat-foreground' : 'text-row font-medium text-foreground'
+          )}
+        >
+          {child.title}
+        </span>
+        {elapsed ? <span className="shrink-0 text-xs tabular-nums">{elapsed}</span> : null}
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 text-xs">
+        <ChildWorkStateText child={child} />
+        {preview ? (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="min-w-0 flex-1 text-fade">{preview}</span>
+          </>
+        ) : null}
+      </span>
+    </span>
   )
 }
 
@@ -177,7 +206,7 @@ export function ChildWorkBrief({ text }: { text: string }) {
 
 /**
  * What a child did (rendered inside the right side panel detail tab, GEN-308): the brief it was
- * given, its own work, its result or failure, any outcome/unreported note, and its model/usage.
+ * given, its own work, its result or failure, any outcome/unreported note, and its token usage.
  */
 export function ChildWorkDetails({
   child,
@@ -218,18 +247,14 @@ export function ChildWorkDetails({
       {child.unreported ? (
         <p className="px-1 text-xs text-muted-foreground">{childWorkUnreportedNote(child.unreported, child.state)}</p>
       ) : null}
-      {child.usageLabel ? (
-        <p className="truncate px-1 text-xs text-muted-foreground tabular-nums">{child.usageLabel}</p>
+      {child.tokensLabel ? (
+        <p className="truncate px-1 text-xs text-muted-foreground tabular-nums">{child.tokensLabel}</p>
       ) : null}
     </div>
   )
 }
 
-/**
- * One subagent in the parent's Turn (GEN-308): a single compact tool-like row showing the
- * unified subagent mark, kind, title, optional live progress when there is room, and the 4-state
- * meta. It never expands inline in the chat; clicking opens its detail in the right side panel.
- */
+/** One button per child. Its full activity opens in the right panel. */
 export function ChildWorkRow({
   child,
   selected = false,
@@ -251,27 +276,19 @@ export function ChildWorkRow({
   inGroup?: boolean
 }) {
   return (
-    <div data-slot="child-work-row" data-child-id={child.id} className="@container/child flex flex-col">
+    <div data-slot="child-work-row" data-child-id={child.id} className="flex flex-col">
       <RowButton
         variant="quiet"
         data-current={selected || undefined}
         onClick={onSelect}
         className={cn(
-          'group/child min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
+          'group/child min-w-0 gap-2 px-1 py-1.5 text-sm text-chat-foreground-faint hover:text-chat-foreground',
           lineClass,
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <ChildWorkMark state={childWorkBadge(child.state)} providerMark={providerMark} />
-          <ChildWorkLabel child={child} inGroup={inGroup} />
-        </span>
-        {child.state === 'running' && child.progress && !child.stop ? (
-          <span className="hidden max-w-1/3 min-w-0 truncate text-xs @xl/child:block">
-            {childWorkPlainLine(child.progress)}
-          </span>
-        ) : null}
-        <ChildWorkMeta child={child} elapsed={elapsed} />
+        <ChildWorkMark state={childWorkBadge(child)} providerMark={providerMark} className="mt-0.5 self-start" />
+        <ChildWorkSummary child={child} elapsed={elapsed} chat inGroup={inGroup} />
         <ChevronRightMdIcon
           aria-hidden="true"
           className={cn(
@@ -294,9 +311,13 @@ export type ChildWorkGroupItem = {
   elapsed?: ReactNode
 }
 
-function groupBadge(children: Pick<ChildWorkView, 'state'>[]): ChildWorkBadge {
-  if (children.some((child) => child.state === 'waiting')) return 'waiting'
-  if (children.some((child) => child.state === 'running')) return 'running'
+function groupBadge(children: ChildWorkView[]): ChildWorkBadge {
+  const waiting =
+    children.find((child) => child.state === 'waiting' && child.waitingFor === 'approval') ??
+    children.find((child) => child.state === 'waiting')
+  if (waiting) return childWorkBadge(waiting)
+  if (children.some((child) => child.state === 'running' && !child.background)) return 'running'
+  if (children.some((child) => child.state === 'running')) return 'background'
   if (children.some((child) => child.state === 'failed')) return 'failed'
   return children.every((child) => child.state === 'completed') ? 'done' : 'neutral'
 }
@@ -347,7 +368,7 @@ export function ChildWorkGroup({
       <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)} className={lineClass}>
         <ChildWorkStack marks={items.map((item) => item.providerMark)} state={badge} />
         <span className={cn('shrink-0', live && 'text-chat-foreground')}>{childWorkGroupSummary(children)}</span>
-        {counts ? <span className="min-w-0 truncate text-xs">· {counts}</span> : null}
+        {counts ? <span className="min-w-0 text-xs text-pretty">· {counts}</span> : null}
       </DisclosureRow>
       {expanded ? (
         <div className={nestedClass}>
@@ -416,12 +437,12 @@ export function ChildWorkEndLine({
         data-current={selected || undefined}
         onClick={onSelect}
         className={cn(
-          'group/child min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
+          'group/child min-w-0 gap-2 px-1 py-1.5 text-sm text-chat-foreground-faint hover:text-chat-foreground',
           lineClass,
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={neutral ? undefined : childWorkBadge(child.state)} providerMark={providerMark} />
+        <ChildWorkMark state={neutral ? undefined : childWorkBadge(child)} providerMark={providerMark} />
         {/* A long title truncates; how the child ended stays in sight. */}
         <span className="flex min-w-0 flex-1 items-baseline">
           {kind ? <span className="shrink-0 whitespace-pre">{`${kind} `}</span> : null}

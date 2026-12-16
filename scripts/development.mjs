@@ -1,5 +1,5 @@
 import { runTool } from './toolchain.mjs'
-const launcher = runTool('cargo', ['build', '-p', 'sphyrna-runtime', '--bin', 'bytebite-code-launcher'], {
+const launcher = runTool('cargo', ['build', '-p', 'bytebite-code-runtime', '--bin', 'bytebite-code-launcher'], {
   stdio: 'inherit'
 })
 if (launcher.status !== 0) process.exit(launcher.status ?? 1)

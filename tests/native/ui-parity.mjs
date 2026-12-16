@@ -100,7 +100,7 @@ import {
 import { OpenCodeApp, openCodeComparison, openCodeStates } from './opencode-app.mjs'
 import { CompactionApp, compactionComparison, compactionStates } from './idle-compaction.mjs'
 import { keepAwakeStates, resourceStates, StatusBarApp, statusBarComparison } from './keep-awake-and-resources.mjs'
-import { usageComparison, usageLimits } from './usage-limits.mjs'
+import { usageComparison, usageLimits, usageProviders, UsageProvidersApp } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
 import { coveredReplacement, replacementComparison } from './covered-replacement.mjs'
@@ -213,20 +213,24 @@ const regions = {
   loadingReply: '[data-slot="loading-reply"]',
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
+  settingsPage: '[data-slot="settings-page"]',
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
+  childDetailHeader: '[data-slot="child-work-panel"] > div:has(> dl)',
   composer: '[data-slot="composer"]',
   launchCanvas: '[data-slot="new-session"]',
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   profileDialog: '[role="dialog"]',
+  missingProviderRow: '[data-provider-status="missing"]',
   profileCheckRow: '[data-provider-status="signed-out"]',
   titleSettings: 'section[aria-label="Session titles"]',
   logDialog: '[data-slot="dialog-content"]',
   editorNotice: '[data-slot="editor-attempt"]',
+  providerUpdateAll: '[data-slot="provider-update-all"]',
   claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
-  checksSwitch: 'button[aria-label="Check for provider updates"]',
+  checksSwitch: 'div:has(> button[aria-label="Check for provider updates"])',
   attachmentOverlay: '[data-slot="attachment-drop-overlay"]',
   attachmentPreview: '[role="dialog"]',
   attachmentQueue: '[data-slot="queued-messages"]',
@@ -247,7 +251,7 @@ const regions = {
   restartFixture: '[data-fixture-root] [data-slot="toned-notice"]',
   editedLineOpen: '[data-slot="turn-changes-line"][data-state$="open"]',
   editedTooltip: '[data-slot="tooltip-content"]',
-  // Settings → General's Sessions group, which holds "Compact idle sessions" (GEN-73).
+  // Settings → Sessions, which holds "Compact idle sessions" (GEN-73).
   sessionsGroup: 'section[aria-label="Sessions"]',
   // The status bar's open resource popover and Keep awake menu (GEN-44).
   statusPopover: '[data-slot="popover-content"][data-state="open"]',
@@ -383,12 +387,12 @@ async function settledTurns(app, count) {
 }
 
 async function folders(names) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-parity-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-parity-')))
   const paths = {}
   for (const name of names) {
     paths[name] = join(root, name)
     await mkdir(join(paths[name], '.codex'), { recursive: true })
-    await writeFile(join(paths[name], 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    await writeFile(join(paths[name], 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   }
   return paths
 }
@@ -417,7 +421,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   const attachmentInput = attachmentInputCases.get(only)
   if (
     attachmentInput &&
-    (process.env.SPHYRNA_MANUAL_PICKER !== '1' || process.env.SPHYRNA_ACCEPTANCE_BACKGROUND === '1')
+    (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1' || process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND === '1')
   ) {
     const error = 'Physical attachment intake requires the foreground manual picker handoff.'
     await writeFile(join(run, 'results.json'), JSON.stringify([{ id: only, status: 'unverified', error }], null, 2))
@@ -431,11 +435,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         ? ['attachments-codex', 'attachments-claude']
         : only === 'm1-parity'
           ? ['m1-parity-edited', 'm1-parity']
-          : only === 'provider-updates'
-            ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
-            : only
-              ? [only]
-              : undefined
+          : only === 'provider-update-actions'
+            ? ['provider-update-offline', 'provider-updates']
+            : only === 'provider-updates'
+              ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
+              : only
+                ? [only]
+                : undefined
   const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
     const app = new App(service, binary, run, id, script)
@@ -446,9 +452,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await app.run(async () => {
         await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
         app.result.viewport = await app.browser.execute(() => ({ width: innerWidth, height: innerHeight }))
-        if (process.env.SPHYRNA_MEASURE_TRANSLUCENCY)
+        if (process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY)
           app.result.appearanceCondition = await applyMeasuredAppearance(app)
-        if (process.env.SPHYRNA_MEASURE_SURFACE_RESOURCES === '1') {
+        if (process.env.BYTEBITE_CODE_MEASURE_SURFACE_RESOURCES === '1') {
           await withHistoryResources(app, body, await macCounters(app.control), { firstWindow: true })
         } else {
           await body(app)
@@ -542,8 +548,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await settledTurns(app, 1)
     await rm(join(app.control, 'continue'))
     await app.newSession()
-    for (const name of ['sphyrna', 'ledger-api']) await app.seedProject(join(app.workspace, '..', name))
-    await app.chooseProject('sphyrna')
+    for (const name of ['bytebite-code', 'ledger-api']) await app.seedProject(join(app.workspace, '..', name))
+    await app.chooseProject('bytebite-code')
     await ready(app)
     assert.equal(await app.browser.$('button=Connection details').isExisting(), false)
     await shot(app, 'launch-project')
@@ -556,7 +562,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     const design = await start(app, 'Design reference HTML')
     await app.partial()
     const sidebarRow = app.browser.$(`[data-session-row-id="${design}"]`)
-    await until(async () => (await sidebarRow.getText()).includes('Codex peer is working.'), 'live sidebar reply')
+    await until(async () => (await sidebarRow.getAttribute('data-session-state')) === 'working', 'live sidebar state')
     await shot(app, 'working')
     // UI-3/J04: drafting stays editable and Stop keeps the composer send slot.
     assert.equal(await message(app).getProperty('readOnly'), false, 'message box is editable while a Turn works')
@@ -570,17 +576,20 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     app.result.assertions.push('UI-3/J04: draft typed while working; Stop stays in the composer')
     await app.gate('continue')
     await app.terminal('completed', { expand: false })
-    await until(async () => (await sidebarRow.getText()).includes('Codex peer finished.'), 'settled sidebar reply')
+    await until(
+      async () => (await sidebarRow.getAttribute('data-session-state')) === 'completed',
+      'settled sidebar state'
+    )
     await shot(app, 'settled-folded')
     await openTurns(app)
     await shot(app, 'settled-expanded')
     await app.expandWork()
     await shot(app, 'settled-runs-open')
 
-    await projectTarget(app, 'sphyrna')
+    await projectTarget(app, 'bytebite-code')
     const engine = await start(app, 'Engine IPC sketch')
     await settledTurns(app, 1)
-    await projectTarget(app, 'sphyrna')
+    await projectTarget(app, 'bytebite-code')
     const chart = await start(app, 'Pick a chart library')
     await settledTurns(app, 1)
     await projectTarget(app, 'ledger-api')
@@ -623,7 +632,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await openMenu(app, `[data-session-row-id="${engine}"] button[aria-label="Session actions: Engine IPC sketch"]`)
     await shot(app, 'row-menu', { keepFocus: true })
     await app.browser.keys('Escape')
-    await openMenu(app, 'button[aria-label="Project actions: sphyrna"]')
+    await openMenu(app, 'button[aria-label="Project actions: bytebite-code"]')
     await shot(app, 'project-menu', { keepFocus: true })
     await app.browser.keys('Escape')
     // D-55: the current Session tab's "···" holds the row's actions.
@@ -636,7 +645,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
   }
   await scenario('main', 'ordinary', main, async (app) => {
-    const paths = await folders(['sphyrna', 'ledger-api', 'scratch'])
+    const paths = await folders(['bytebite-code', 'ledger-api', 'scratch'])
     app.workspace = paths.scratch
   })
 
@@ -962,9 +971,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
-        for (const state of ['generalNavigation', 'pinnedSessionView', 'pinnedSaveFailed'])
-          await fixture(settingsFixture, state)
-        await fixture(settingsFixture, 'generalNavigation', settingsNarrow, '-narrow')
+        // The fixture fills its viewport. Match the connected dialog, including when the host is narrow.
+        for (const [id, file, state, suffix] of settingsStates) {
+          const frame = app.result.captures.find((capture) => capture.name === id).rects.settingsPage
+          await fixture(file, state, frame, suffix)
+        }
       } else if (selection === 'titles') {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
@@ -1039,7 +1050,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           // A pair may name its own labels, such as Target or Pending fixture beside Test app.
           const labels = pair.labels ?? [
             (comparison && !providerUpdateComparisons[selection]) ||
+            ['provider-updates-off', 'provider-updates-unavailable', 'provider-updates-current'].includes(pair.id) ||
             pair.id === 'provider-updates-checks' ||
+            pair.id === 'provider-updates-all' ||
+            pair.id === 'provider-updates-available' ||
             // These post-install states await the owner's visual review.
             pair.id === 'provider-updates-outdated' ||
             pair.id === 'provider-updates-unverified' ||
@@ -1180,7 +1194,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await captureFixtures(app, 'broken-version')
       },
       (app) => {
-        app.environment = { ...app.environment, SPHYRNA_CODEX_COMPATIBILITY_FIXTURE: 'broken-version' }
+        app.environment = { ...app.environment, BYTEBITE_CODE_CODEX_COMPATIBILITY_FIXTURE: 'broken-version' }
       }
     )
   await scenario('mcp-approval', 'mcp-approval-string', async (app) => {
@@ -1365,6 +1379,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'usage-limits')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
+  if (only === 'usage-providers')
+    await scenario('usage-providers', 'ordinary', (app) => usageProviders(app, { shot }), undefined, UsageProvidersApp)
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'covered-replacement')
     await scenario('covered-replacement', 'large-content', async (app) => {
@@ -1423,6 +1439,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await scenario('application-settings', 'ordinary', async (app) => {
       await applicationSettings(app, {
         general: () => shot(app, 'settings-general'),
+        sessions: () => shot(app, 'settings-sessions'),
+        archive: () => shot(app, 'settings-archive'),
+        appearance: () => shot(app, 'settings-appearance'),
         sessionView: () => shot(app, 'settings-session-view'),
         narrow: async () => {
           await viewport(app.browser, settingsNarrow.width, settingsNarrow.height)
@@ -1585,10 +1604,14 @@ const progressComparisons = {
 }
 
 const updatePairStates = [
+  ['off', 'status-bar/status-bar', 'updateChecksOff', 'providerUpdatePopup'],
+  ['unavailable', 'status-bar/status-bar', 'updateCheckUnavailable', 'providerUpdatePopup'],
+  ['current', 'status-bar/status-bar', 'updateCurrent', 'providerUpdatePopup'],
   ['available', 'status-bar/status-bar', 'updateAvailableManual', 'providerUpdatePopup'],
   ['updating', 'status-bar/status-bar', 'updating', 'providerUpdatePopup'],
   ['failed', 'status-bar/status-bar', 'updateFailed', 'providerUpdatePopup'],
   ['updated', 'status-bar/status-bar', 'updated', 'providerUpdatePopup'],
+  ['all', 'settings/provider-management', 'updateAll', 'providerUpdateAll'],
   ['manual', 'settings/provider-management', 'manualUpdate', 'claudeUpdateRow'],
   ['settings-failed', 'settings/provider-management', 'updateFailed', 'providerRow'],
   ['checks', 'settings/provider-management', 'updateChecks', 'checksSwitch'],
@@ -1707,15 +1730,19 @@ const titleSettingsPairs = titleSettingsFixtures.map(([id, state]) => ({
   design: [shotName(settingsFixture, state), 'titleSettings'],
   app: [id, 'titleSettings']
 }))
-const settingsPairs = [
-  ['settings-general', 'generalNavigation'],
-  ['settings-general-narrow', 'generalNavigation', '-narrow'],
-  ['settings-session-view', 'pinnedSessionView'],
-  ['settings-save-failed', 'pinnedSaveFailed']
-].map(([id, state, suffix = '']) => ({
+const settingsStates = [
+  ['settings-general', settingsFixture, 'generalNavigation'],
+  ['settings-general-narrow', settingsFixture, 'generalNavigation', '-narrow'],
+  ['settings-sessions', settingsFixture, 'sessionsNavigation'],
+  ['settings-appearance', 'settings/settings-directions', 'groupedAppearance'],
+  ['settings-archive', 'settings/settings-directions', 'groupedArchive'],
+  ['settings-session-view', settingsFixture, 'pinnedSessionView'],
+  ['settings-save-failed', settingsFixture, 'pinnedSaveFailed']
+]
+const settingsPairs = settingsStates.map(([id, file, state, suffix = '']) => ({
   id,
-  design: [`${shotName(settingsFixture, state)}${suffix}`, 'root'],
-  app: [id, 'window']
+  design: [`${shotName(file, state)}${suffix}`, 'settingsPage'],
+  app: [id, 'settingsPage']
 }))
 
 /** Pair id → [design capture, region] and [app capture, region]. */
@@ -1733,11 +1760,19 @@ const providerVersionPairs = [
 ]
 
 const providerChecksComparison = {
-  fixtures: [['settings/provider-management', 'profileCheckFailed']],
+  fixtures: [
+    ['settings/provider-management', 'profileSignedOut'],
+    ['settings/provider-management', 'claudeMissing']
+  ],
   pairs: [
     {
+      id: 'provider-missing',
+      design: [shotName('settings/provider-management', 'claudeMissing'), 'missingProviderRow'],
+      app: ['provider-missing', 'missingProviderRow']
+    },
+    {
       id: 'profile-check-failed',
-      design: [shotName('settings/provider-management', 'profileCheckFailed'), 'profileCheckRow'],
+      design: [shotName('settings/provider-management', 'profileSignedOut'), 'profileCheckRow'],
       app: ['profile-check-failed', 'profileCheckRow']
     }
   ]

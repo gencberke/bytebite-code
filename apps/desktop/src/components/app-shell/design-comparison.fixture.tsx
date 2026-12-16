@@ -29,7 +29,7 @@ const scenes = {
   Changes: { panel: panel.selectedChanges, glass: panel.glassChanges },
   Archived: { preview: archive.anchoredCards },
   Usage: { preview: usage.lowest, label: 'C', current: usage.current },
-  Settings: { preview: settings.generalQuiet, label: 'A', current: settings.generalCurrent }
+  Settings: { preview: settings.groupedGeneral, label: 'B' }
 } satisfies Record<string, SceneView>
 type Scene = keyof typeof scenes
 const narrow = window.matchMedia('(max-width: 960px)')

@@ -1,20 +1,44 @@
-// Fixture support: the settings page wired to local state, so pages and controls respond in
-// the gallery.
-import { defaultTimelineDetail, type TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { useState } from 'react'
-import { SettingsPage } from './settings-page'
+import { defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
+import { Button } from '@/components/ui/button'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
-import { AppearanceSettings, type AppearanceSettingsValue, SessionViewSettings } from './settings-sections'
+import { ApplicationSettings, GeneralSettings, settingsSections, SettingsSaveStatus } from './application-settings'
+import { applicationSettings, errorLog } from './application-settings-samples'
+import type { ApplicationSettingsView } from './application-settings-view'
+import { LocalErrorLog } from './local-error-log'
 import { NotificationSettings } from './notification-settings'
-import type { NotificationSettingsValue } from './notification-settings-view'
+import { ProviderManagement } from './provider-management'
+import { providerEntries } from './provider-management-samples'
+import { archivedRows } from './session-archive-samples'
+import { ArchivedSessionsGroup, AutomaticArchiveGroup } from './session-archive-settings'
+import { SettingsPage } from './settings-page'
+import { AppearanceSettings, SessionViewSettings, type AppearanceSettingsValue } from './settings-sections'
+
 import type { SettingsPageId } from './settings-view'
-
-/** General and Providers have their own fixtures on the connected composites; this demo shows the rest. */
-const demoPages: SettingsPageId[] = ['appearance', 'session-view', 'notifications', 'usage']
-
-export function SettingsDemo({ pageId: initialPage = 'appearance' }: { pageId?: SettingsPageId }) {
-  const [pageId, setPageId] = useState(initialPage)
+export function SettingsDemo({
+  pageId: initial = 'general',
+  failed = false
+}: {
+  pageId?: SettingsPageId
+  failed?: boolean
+}) {
+  const [saveFailed, setSaveFailed] = useState(failed)
+  const [period, setPeriod] = useState(readyPanel.period)
+  const [page, setPage] = useState(initial)
+  const showError = saveFailed
+  const [closed, setClosed] = useState(false)
+  const [general, setGeneral] = useState<ApplicationSettingsView>({
+    ...applicationSettings,
+    sidebar: { sidebarView: 'projects' },
+    keepRunning: true,
+    autoResumeLimited: false,
+    idleCompaction: 'onReturn',
+    defaultPermission: 'provider'
+  })
+  const [days, setDays] = useState<number | null>(null)
+  const [rows, setRows] = useState(archivedRows)
+  const [log, setLog] = useState(false)
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
     theme: 'system',
     palette: 'neutral',
@@ -25,29 +49,106 @@ export function SettingsDemo({ pageId: initialPage = 'appearance' }: { pageId?: 
     uiFontSize: 14,
     codeFontSize: 12
   })
-  const [detail, setDetail] = useState<TimelineDetail>(defaultTimelineDetail)
-  const [notifications, setNotifications] = useState<NotificationSettingsValue>({
-    enabled: true,
-    workCompletes: true,
-    inputNeeded: true
-  })
-
-  return (
-    <SettingsPage pageId={pageId} pages={demoPages} onPageChange={setPageId} onClose={() => undefined}>
-      {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
-      {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}
-      {pageId === 'notifications' ? (
-        <NotificationSettings view={{ value: notifications }} onValueChange={setNotifications} />
-      ) : null}
-      {pageId === 'usage' ? (
-        <UsagePage
-          history={readyPanel}
-          limits={sampleLimits}
-          onPeriodChange={() => undefined}
-          onRefreshHistory={() => undefined}
-          onRefreshLimits={() => undefined}
+  const [detail, setDetail] = useState(defaultTimelineDetail)
+  const [notifications, setNotifications] = useState({ enabled: true, workCompletes: true, inputNeeded: true })
+  const [updateChecks, setUpdateChecks] = useState(true)
+  const saveStatus = ['general', 'sessions', 'appearance', 'session-view'].includes(page) ? (
+    <SettingsSaveStatus
+      view={showError ? { status: 'error', error: 'Settings storage is read-only.' } : general.save}
+      onRetry={() => setSaveFailed(false)}
+    />
+  ) : undefined
+  const content = (
+    <>
+      {page === 'general' && (
+        <GeneralSettings
+          view={general}
+          onSidebar={(sidebar) => setGeneral({ ...general, sidebar })}
+          onFileLinkTarget={(fileLinkTarget) => setGeneral({ ...general, fileLinkTarget })}
+          onEditor={(editor) => setGeneral({ ...general, editor })}
         />
-      ) : null}
+      )}
+      {page === 'sessions' && (
+        <ApplicationSettings
+          view={general}
+          onKeepRunning={(keepRunning) => setGeneral({ ...general, keepRunning })}
+          onAutoContinue={(autoContinue) => setGeneral({ ...general, autoContinue })}
+          onAutoResumeLimited={(autoResumeLimited) => setGeneral({ ...general, autoResumeLimited })}
+          onIdleCompaction={(idleCompaction) => setGeneral({ ...general, idleCompaction })}
+          onFollowUpBehavior={(followUpBehavior) => setGeneral({ ...general, followUpBehavior })}
+          onDefaultPermission={(defaultPermission) => setGeneral({ ...general, defaultPermission })}
+          onTitleModel={(selected) => setGeneral({ ...general, title: { ...general.title!, selected } })}
+          onTitleEffort={
+            general.title?.selected
+              ? (effort) => setGeneral({ ...general, title: { ...general.title!, effort } })
+              : undefined
+          }
+        />
+      )}
+      {page === 'archive' && (
+        <>
+          <AutomaticArchiveGroup view={{ days }} onDaysChange={setDays} />
+          <ArchivedSessionsGroup
+            view={{ status: 'ready', rows, hasMore: false, loadingMore: false }}
+            onOpen={() => setClosed(true)}
+            onRestore={(id) => setRows(rows.filter((row) => row.id !== id))}
+            onRetry={() => {}}
+            onShowMore={() => {}}
+          />
+        </>
+      )}
+      {page === 'general' && (
+        <LocalErrorLog
+          view={log ? errorLog : { status: 'closed', path: '', content: '' }}
+          onOpen={() => setLog(true)}
+          onClose={() => setLog(false)}
+          onRetry={() => setLog(true)}
+        />
+      )}
+      {page === 'appearance' && <AppearanceSettings value={appearance} onValueChange={setAppearance} />}
+      {page === 'notifications' && (
+        <NotificationSettings view={{ value: notifications }} onValueChange={setNotifications} />
+      )}
+      {page === 'session-view' && <SessionViewSettings detail={detail} onDetailChange={setDetail} />}
+      {page === 'providers' && (
+        <ProviderManagement
+          instances={providerEntries}
+          namedProfiles
+          updateChecks={{ enabled: updateChecks, onChange: setUpdateChecks }}
+          onSignIn={async () => undefined}
+          onSave={async () => ({})}
+          onRemove={async () => undefined}
+          onCheck={() => {}}
+          onRetryCheck={() => {}}
+          onUpdate={() => {}}
+          onCancelSignIn={() => {}}
+        />
+      )}
+      {page === 'usage' && (
+        <UsagePage
+          defaultTab="limits"
+          history={{ ...readyPanel, period }}
+          limits={sampleLimits}
+          onPeriodChange={setPeriod}
+          onRefreshLimits={() => {}}
+          onRefreshHistory={() => {}}
+        />
+      )}
+    </>
+  )
+  return closed ? (
+    <Button className="place-self-center" onClick={() => setClosed(false)}>
+      Open settings
+    </Button>
+  ) : (
+    <SettingsPage
+      pageId={page}
+      onPageChange={setPage}
+      onClose={() => setClosed(true)}
+      saveStatus={saveStatus}
+      sections={settingsSections(page, general, { automatic: true, archived: true, diagnostics: true })}
+    >
+      {content}
     </SettingsPage>
   )
 }

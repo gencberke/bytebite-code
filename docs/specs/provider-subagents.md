@@ -87,7 +87,7 @@ offers no Stop of its own (owner decisions below).
 **Codex.** The shared reader routes a notification or server request whose
 thread id is a linked child to that child; a thread id that belongs to no
 Session and no child is still ignored or refused as today
-([Codex](codex.md)). The child's `turn/started` (whose `rootTurnId` names the
+([Codex](codex.md)). When the same thread starts another Turn, notifications bearing a retired Turn ID cannot replace the running child, add its old Items or start nested children under it. Stop still targets the current Turn. The child's `turn/started` (whose `rootTurnId` names the
 parent Turn), its Items and its `turn/completed` become child activity. Status
 comes from `subAgentActivity` (`completed`, `interrupted`) and from
 `agentsStates` in any `collabAgentToolCall`: `pendingInit` and `running` are
@@ -95,8 +95,9 @@ running, `completed` is completed, `errored` and `notFound` are failed,
 `interrupted` and `shutdown` are stopped; a state's `message` becomes the
 result. A child whose own Turn completed with no state reported is completed.
 Title: the last segment of `agentPath` in title case (`/root/ping` is "Ping"),
-else "Subagent". Brief and model from `spawnAgent` when it arrives, else
-unavailable. A `wait`, `sendInput`, `closeAgent` or other collaboration call
+else "Subagent". The brief comes from `spawnAgent`. A started
+`subAgentActivity` can report the child's resolved model and reasoning effort.
+For each missing field, use the value requested on that child's spawn if available. A `wait`, `sendInput`, `closeAgent` or other collaboration call
 updates the children it names and is an ordinary activity of the parent.
 A child's `item/commandExecution/requestApproval` (or any request carrying the
 child's thread id) is a child Request; the answer goes back on its request id.
@@ -121,8 +122,11 @@ inside a child belongs to the child that launched it.
 **Antigravity.** `invoke_subagent` with `rawInput {Prompt, Role, TypeName}`
 records the child: title from `Role`, else `TypeName`, else "Subagent"; brief
 from `Prompt`. The call completes before the child works, so its completion is
-not the child's: the child is running until the parent Turn settles, then
-ended. A failed `invoke_subagent` makes it failed with the call's output as the
+not the child's. A returned `conversationId` identifies the prefix of the
+child's calls even if several launches complete together. A successful
+parent `manage_subagents` call with `Action: kill_all` stops all children
+still running in this Turn immediately. A pending or failed call changes
+nothing. Other running children end when the parent Turn settles. A failed `invoke_subagent` makes it failed with the call's output as the
 reason. Tool calls whose `toolCallId` carries the child's prefix are child
 activity, and a `session/request_permission` with such a call id is a child
 Request. The child's text, outcome, result and model are unavailable.
@@ -179,8 +183,8 @@ its detail; the app never derives it from a title, a guess or a private file.
   provider interface; the engine owns ids, order and persistence and depends
   on no adapter, host or UI type.
 
-**What the user sees** ([design](#presentation)): each child is one compact
-line in the parent's Turn where it was launched, with its title and its state;
+**What the user sees** ([design](#presentation)): each child is one row
+in the parent's Turn where it was launched, with its title, time, state and latest work;
 it opens in the side panel's Subagents tab to the brief, its activity, its
 result and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
@@ -254,7 +258,7 @@ What the build (GEN-68) does where the rules above leave a choice:
   changes nothing, and an unknown child is never reopened.
 - A child reference from an earlier Turn that starts running again without
   new work names another child in the active Turn (Antigravity prefixes can
-  repeat across Turns). New work on it (`reopen`) still reopens it in place.
+  repeat across Turns). New work on it (`reopen`) reopens it in place and clears the prior result, progress and failure.
 - A child's Items need their own references: unreferenced text from a child
   is refused, and a provider reference containing the separator U+001F is
   refused. Names, roles, models and progress are one plain line; briefs,
@@ -302,7 +306,15 @@ governs appearance; the owner settled the flow on 2026-12-06:
   `Done · N` list; clicking any row in the chat Turn or in that list drills
   into that subagent's detail view with a `←` back button to return to the
   list. The Session popover also shows a `Subagents` entry with live counts
-  that opens the `Subagents` tab.
+  that opens the `Subagents` tab. Both chat and list rows pair the title and
+  duration above the state and a preview. They show each task's latest reported
+  progress while active and its failure, result or known outcome once settled.
+  A live child with no progress may show its explicitly labeled brief. Codex
+  previews a linked child's started tool title or completed assistant message.
+  Reasoning, output and streaming deltas stay out of the preview. These excerpts come
+  from the listed child entry, including when a delegated Session has worked
+  on more than one task. The detail header names the child's model and reasoning
+  effort independently, showing "Not reported" for an unavailable field.
 - **Wiring (GEN-308):** `screens/subagent-lines.tsx` maps a Turn's children to
   lines and keeps a settled Turn's running children below its folded work;
   `screens/subagents-pane.tsx` maps the Session's children (read once for the
@@ -340,11 +352,9 @@ governs appearance; the owner settled the flow on 2026-12-06:
   provider's full-size monochrome harness mark (`ProviderMark`) on the leading
   side (`RobotIcon` only where a provider has no mark), with a small state
   badge at the bottom-right corner, cut out of the mark (`badge-cutout`) so it
-  reads on translucent surfaces: stationary dashed `WorkingRing` while running
-  (low-power, no spinning animation), orange dot (`agent-question`) while
-  waiting, green dot (`status-success`) when completed, a neutral dot when it
-  stopped, ended unreported or was lost (its label stays `done`), and red dot
-  (`destructive`) on failure. The trailing side shows the 4-state label (`running`,
+  reads on translucent surfaces. Use the Session rings for running, background,
+  approval, answer, completed and failed states. A neutral empty ring identifies
+  a child that stopped, ended unreported or was lost (its label stays `done`). In the chat, the trailing side shows the 4-state label (`running`,
   `awaiting approval` / `awaiting answer`, `done`, `failed`) beside the
   elapsed duration.
 
@@ -356,7 +366,7 @@ governs appearance; the owner settled the flow on 2026-12-06:
   not the robot glyph. Since 2026-12-09 (owner) it stacks one mark per child,
   up to five: the first child's in front with the group's state badge, each
   next one behind it with only its left edge showing (`stack-cutout`).
-- **Line height** (owner, 2026-12-09): a subagent's line, a group's header and
+- **Line height** (owner, 2026-12-09): a subagent row has two lines. A group's header and
   a child's end line are one step taller than a transcript line
   (`control-md`), so a child reads apart from the tool calls around it.
 - **No separate Stop:** the owner asked to remove the separate Stop and make it
@@ -383,19 +393,19 @@ governs appearance; the owner settled the flow on 2026-12-06:
 ## Differences from the reference
 
 - T3 Code makes each provider-native child a child thread that opens as its
-  own read-only conversation and appears in the thread tree. Sphyrna keeps a
+  own read-only conversation and appears in the thread tree. ByteBite Code keeps a
   provider-native child as a compact row in its parent's Turn and opens its
   detail in the right side panel, without making it a Session in the sidebar
   (decided by owner on 2026-12-06, GEN-308).
 - T3 Code reads Claude workflow members from transcript files, Claude
   background output from a private output file and Antigravity child work
-  from agy's session store. Sphyrna uses only the provider streams
+  from agy's session store. ByteBite Code uses only the provider streams
   (questions 2 and 3).
 - The Agent Client Protocol's `subagent_update` is not covered: agy 1.5.24
   does not send it. OpenCode's own child-session updates are covered
   ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 4b). T3 Code
   also shows the parent's run that OpenCode starts after a child ends; over
-  ACP that run has no prompt and no end signal, so Sphyrna does not show it
+  ACP that run has no prompt and no end signal, so ByteBite Code does not show it
   ([OpenCode](opencode.md#subagents)).
 
 ## Open questions
@@ -414,21 +424,20 @@ Each is built as recommended unless the lead or owner decides otherwise.
    private store format can change with any agy release.
 3. **No Claude transcript reads.** T3 Code infers Claude workflow progress
    from transcript files. Recommendation: stream only, for the same reason.
-4. **Antigravity prefixes and launches.** agy does not say which
-   `invoke_subagent` a call-id prefix belongs to, and T3 Code does not group
-   the prefixed calls at all. Recommendation: group them under the child; a
+4. **Antigravity prefixes and launches.** Use the launch result's
+   `conversationId` when present. Without that mapping, a
    prefix equal to a launch's call id, or the only unmatched launch of the
    Turn, gives the child its launch; otherwise the prefix becomes its own child
-   titled "Subagent" with its brief unavailable. To verify with several
-   children at once.
-5. **Antigravity outcome.** agy reports no end and no result for a child.
+   titled "Subagent" with its brief unavailable. The December 15 provider
+   record contained the ids. Their availability in live ACP updates is unverified.
+5. **Antigravity outcome.** Apart from confirmed group stops, agy reports no individual end or result.
    Recommendation: show it running until the parent Turn settles, then ended
    with "outcome not reported", as T3 Code settles it idle with the Turn.
 6. **Unprobed cases.** A Codex child that outlives its Turn, children that
-   start children on Codex and Antigravity, and what a failed or stopped
+   start children on Codex and Antigravity, and what a failed or individually stopped
    Antigravity child looks like were not observed. Nor were Claude's
    `--forward-subagent-text` frames, `agent_id` on a child's `can_use_tool`,
-   or several Antigravity children reporting at once: the build follows the
+   or raw ACP frames for simultaneous Antigravity launches. The build follows the
    provider sections above and is proven only against scripted peers.
    Recommendation: apply the rules above, which follow T3 Code, and record the
    first observation in the findings before claiming them supported.

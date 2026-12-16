@@ -35,7 +35,7 @@ export async function navigation({ service, binary, root, fixtures, index }, sto
   })
   await app.useStore(store.directory)
   const selections = []
-  const sampler = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
+  const sampler = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
   let measured
   let appearance
   let navigationResources

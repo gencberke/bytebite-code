@@ -34,8 +34,18 @@ blocked version), at most once every ten seconds, so an account signed in or
 installed from a terminal turns ready without pressing Check (GEN-245). Provider lists keep instance order as results arrive. Installer
 release lookups use their own schedule and preference.
 
-If no workspace has been selected, a check uses a fresh disposable directory,
-removes it after the provider runtime exits, and leaves the workspace draft empty.
+Ready describes the passive checks. Model access is established on a
+request. A confirmed Claude authentication failure on a root prompt
+withdraws that account's availability and leaves its last catalog stale.
+The same Turn cannot replace a newer check. Show Authentication failed,
+Check again and Sign in. Returning focus alone does not clear this result:
+the CLI can still report an active login. A new explicit check, sign-in
+or restart can establish passive readiness again without repeating a prompt.
+
+Without a workspace, OpenCode checks reuse the usage reader’s neutral directory
+so that OpenCode registers at most one project across checks and restarts.
+Other providers use a fresh disposable directory. The engine
+removes it after the provider runtime exits and leaves the workspace draft empty.
 If the host crashes, runtime recovery can reap the process but does not yet track
 or remove that disposable check directory.
 Switching the New session draft between providers or valid workspaces reuses the
@@ -88,9 +98,9 @@ identity across runs.
 
 ## Version compatibility
 
-Sphyrna uses the range behavior of T3 Code, compared at `bbdc7dc`
+ByteBite Code uses the range behavior of T3 Code, compared at `bbdc7dc`
 ([D-54](../decisions.md#d-54-provider-versions-follow-t3-code)).
-The app ships the ranges with the adapters. The owner chose Sphyrna's tested
+The app ships the ranges with the adapters. The owner chose ByteBite Code's tested
 releases as the floors: Codex 0.167.0 and Claude Code 2.1.311.
 
 | Version | Result |
@@ -139,8 +149,21 @@ a local auth report. The real provider Settings source maps both Codex and
 Claude checks, and the host registers the `claude` instance beside `default`.
 
 The ordinary desktop host supports named profiles. Committing an add or a
-configuration edit triggers a check for that instance. Removal retires its
-binding, fences outstanding checks and clears the old check row. A running
+configuration edit triggers a check for that instance. A successful
+[sign-in](provider-registry.md#signing-in-from-the-app) rechecks the instance
+and refreshes the New Session draft if it still uses that instance. The check
+validates the draft folder and keeps the selected model and effort as on Retry.
+Until the sign-in finishes, including cleanup after Cancel, the same account
+cannot start another sign-in or be edited or removed. Cancel gives the
+provider two seconds to finish before stopping its sign-in task. The account
+stays locked until its owned jobs have finished cleanup. An unexpected stop
+allows retry after cleanup. If a job remains recorded after cleanup fails,
+the app asks for a restart and keeps the profile protected for recovery.
+Quit cancels sign-ins and waits for cleanup within the same two-second grace
+as slash menu reads, then aborts and awaits any remaining jobs.
+
+Removing a profile retires its binding, fences outstanding checks and clears
+the old check row. A running
 Turn keeps its adapter. An admission already checking an edited binding
 revalidates its revision before it can start. Other instances keep their
 checks. A profile edit that selects a different driver
@@ -154,6 +177,9 @@ and their named profiles. The real connection applies provider-check updates
 under its existing snapshot/event sequence and reconnect fences. Settings exposes actual checking,
 ready, older, incompatible and failed results with retry. Errors show their
 actual explanation.
+On first run and in Settings, a successful OpenCode check says “Models listed”. The CLI can list
+free models without a sign-in. Access to the chosen model is checked when
+the user sends a message.
 A result not yet checked is labelled Not checked. The adapters' explicit
 missing executable and signed-out explanations have their own labels. Other
 errors show their reason under Check failed. A failed row can retry its own
@@ -161,6 +187,11 @@ check; the Providers header rechecks the checkable instances.
 
 The result for the provider instance determines the version and its warning.
 The last-successful catalog is labelled stale and cannot supply a usable selection.
+In the model picker, previewing an unavailable account shows its reason
+without changing the selected account. Choosing the selected account again,
+or the previewed account recovering or disappearing, ends that preview.
+A saved Session shows only its own provider mark. The picker still names
+the account when several accounts use the same provider.
 Capabilities come from the adapter; plan support comes from its work-mode catalog.
 Named-profile creation, editing and removal use the same check projection.
 The launch Check action validates an edited or unconfirmed workspace and
@@ -181,19 +212,51 @@ records the initial native flow and independent reviews.
 
 ## Provider updates
 
+In Settings → Providers, **Check all** runs readiness checks for eligible
+instances. **Check again** retries just that row. A missing CLI links to its
+official guide. Standard Codex and Claude Code setups also offer the first-run
+npm command to copy. A custom executable path calls for checking that path.
+The app never executes these setup commands. A signed-out account offers
+sign-in. A stale catalog stays available behind its model count.
+
 The ordinary check discovers the installed executable and its version. An
 independent update check then resolves ownership from that executable and
-asks its installer for its newest stable release. Checks default to on and
+checks its package manager or vendor release channel. If account inspection
+or model listing fails after reading the CLI version, the update scan can
+still check that installation. The provider remains unavailable for work.
+Without a catalog the check provides no executable path, so the scan reads
+the version of the executable the installer resolved before comparing releases.
+Checks default to on and
 can be disabled in Providers. Successful release lookups and unchanged
-installer ownership are reused for an hour. Unavailable lookups retry
-on the short polling interval, after one minute. Offline or malformed answers
+installer ownership, including manual-only installations, are reused for
+an hour. A failed release lookup retries after one minute, then doubles
+the delay up to an hour while the executable stays unchanged. Offline or malformed answers
 produce no update availability. The engine has no network client for this
 feature.
 
-- Homebrew requires a matching Codex or Claude Code keg or cask and a brew
+The status bar always offers Provider updates. Opening the popover does
+no work. Its Refresh button sends `refreshProviderUpdates` once, bypassing
+the lookup cache even with automatic checks off. Profiles sharing one CLI share
+one lookup per scan, found or not. Refresh compares the release with the
+version of the exact executable it resolved, read again, so a CLI switched or
+replaced since the last readiness check is not paired with that check's
+version; an unreadable version leaves no offer. Automatic checks reuse the
+checked version only for that same executable. This changes no preference
+and starts no installer. The ongoing scan is shared across repeated requests.
+`ProviderUpdates.checkState` distinguishes checking, a completed scan and
+unavailable results. A missing version for a required check or a failed
+lookup leaves the scan incomplete, even if other installations are current.
+A dot marks available releases. During a scan,
+Update all waits for the whole list. A later readiness check invalidates
+obsolete manual offers when an installation changes or disappears.
+
+- Homebrew requires a matching keg or cask (including `claude-code@latest`
+  and `anomalyco/tap/opencode-v2`) and a brew
   executable which reports that prefix as its own. It checks `brew info
   --json=v2` for the owning formula or cask. The action uses `brew upgrade`
-  with the matching type. A read-only package is manual-only.
+  with the matching type. Only the provider launcher in the prefix’s `bin`
+  directory is eligible. Read-only installs, fixed paths and unverified
+  aliases are manual-only.
 - npm requires the provider's global package directory and a matching
   `npm root -g` for the prefix. It uses `npm view` for the latest version and
   `npm install -g` for that same prefix. An executable under mise's installs
@@ -205,21 +268,31 @@ feature.
   A verifiable pnpm global root uses
   `pnpm view` and `pnpm add -g`; current releases support the package's
   build permission flag.
-- A recognized standalone Codex or native Claude Code install has its own
-  manual update command. The pinned Claude Code reference uses a direct HTTP
-  release channel. Sphyrna shows the command without claiming a newer release
-  when the owning tool has no proven read-only check. The same applies to
-  identifiable Bun, Yarn and Volta global locations with a manual command.
+- For native installs the runtime reads bounded HTTPS release metadata
+  with the system curl. The response supplies a version only. Standalone
+  Codex uses the latest channel and `codex update` with the installation's
+  own home and bin directory. Only the launcher linked through `current`
+  is eligible. Native Claude Code uses its configured stable or latest
+  channel (managed settings take precedence) and `claude update`. Both use
+  the profile’s `CLAUDE_CONFIG_DIR`. Profiles on different channels cannot
+  share an update even when they use the same binary.
+  Antigravity uses the matching Mac architecture manifest and `agy update`.
+  OpenCode checks the CLI release and uses `opencode upgrade --method curl`
+  for its native install. Each command uses the verified local executable.
+- Identifiable Bun, Yarn and Volta locations keep a manual command.
   An unrecognized installation supplies neither a version claim nor a guessed
   command.
 
 When an installer reports a newer release, the status bar and Providers
-show it. Update all includes only the provider kinds whose instances share
+show it. Both offer **Update all** even for one eligible CLI. It includes
+only the provider kinds whose instances share
 one proven runnable install. Instances with manual or different install
 targets show their respective commands. No update runs automatically. The
 named action proceeds on one click. Before it runs, the app checks ownership
-and the latest release again and refuses a known broken or unsupported
-target. Installer arguments come from the host. The installer is an owned
+for every profile, verifies that the folders and targets still match, checks
+the latest release again and refuses a known broken or unsupported
+target. After waiting for the installer lock it verifies each profile again.
+Installer arguments come from the host. The installer is an owned
 noninteractive job with bounded progress and failure output.
 
 An updating provider refuses new messages and retains the draft. That
@@ -228,14 +301,16 @@ without pausing the queue, and the head starts once after the update.
 Existing Turns continue with their launched processes, with Stop and request
 responses available. The update closes quiet attachments as soon as it starts.
 A busy attachment closes after its Turn settles. A profile change that alters
-a launch target follows the same lifetime rules. A profile's installation cannot change or be removed
-while that provider is updating. One installer runs at a time. Quit waits
+a launch target follows the same lifetime rules. While a provider is updating,
+profiles cannot join that provider, switch installations or be removed. One installer runs at a time. Quit waits
 for an installer that has started; an accepted update whose installer has
 not started does not start after Quit and is reported as Failed because the
 app was closing. The desktop closes admission when it handles Quit, before scheduling cleanup. The same ordering covers each new process used to discover
 and verify the installation. The private launcher waits for the engine's grant
 before executing a child. A storage fault or Quit prevents any later grant,
-and a granted installer remains owned through its exit and cleanup. An update that stops unexpectedly is reported as Failed
+and a granted installer remains owned through its exit and cleanup. Quit
+cancels the verification check after exit and releases its waiter immediately.
+An update that stops unexpectedly is reported as Failed
 and the provider accepts work again.
 Afterwards all instances of that provider are rediscovered and checked again, including if
 the executable moved. A successful installer exit is reported as Updated
@@ -248,8 +323,13 @@ target, including when automatic update checks are off or the installer cannot b
 its bounded output. A failed cleanup of the installer's processes is added
 to that result and never replaces it: a failure keeps its output, and a
 successful installer is still verified as Updated or Outdated. Failed and
-outdated notices can be retried if their installer is runnable, or
-dismissed. A fallback command can be copied from the notice.
+outdated notices can be retried or dismissed. If a later readiness check
+loses the installer path, the notice keeps its installation identity for
+comparison and hides the old fallback command until ownership is verified
+again, including while an automatic release check is pending. Try again rediscovers the
+installer for every profile even when automatic release checks are off.
+If the identities no longer match, no installer runs and the notice directs
+the user to Refresh provider updates. A new probe that identifies a replacement drops the earlier installation’s result even when both versions are equal.
 
 One update covers every instance of the provider kind. A request to update
 a provider that is already updating, whether another instance of the same

@@ -1,0 +1,25 @@
+name: Usability feedback
+description: Tell us where a real task went smoothly or got confusing.
+body:
+  - type: markdown
+    attributes:
+      value: Remove personal details, local paths, private code and credentials from anything you share.
+  - type: textarea
+    id: task
+    attributes:
+      label: What were you trying to do?
+      placeholder: I wanted to review two approaches to the same change in separate worktrees.
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: What worked or got in the way?
+      description: A specific moment and what you expected next are especially useful.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Include the provider, app version or commit, and a redacted screenshot if helpful.

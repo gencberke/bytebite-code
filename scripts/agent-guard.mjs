@@ -319,7 +319,7 @@ if (process.platform === 'win32' ? invoked.toLowerCase() === self.toLowerCase() 
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
             permissionDecision: 'deny',
-            permissionDecisionReason: `Sphyrna guard: ${reason}`
+            permissionDecisionReason: `ByteBite Code guard: ${reason}`
           }
         })
       )

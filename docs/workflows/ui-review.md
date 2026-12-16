@@ -152,5 +152,5 @@ review. Source and license details are in [third-party notices](../../THIRD_PART
 - [Web Interface Guidelines, pinned revision](https://github.com/vercel-labs/web-interface-guidelines/blob/434b7f91364665f2f733b310ec54809bf8f37937/command.md).
 - [React composition guidance, pinned revision](https://github.com/vercel-labs/agent-skills/tree/1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62/skills/composition-patterns) and [React performance guidance, same revision](https://github.com/vercel-labs/agent-skills/tree/1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62/skills/react-best-practices).
 - [shadcn/ui documentation](https://ui.shadcn.com/docs) for a specific primitive
-  when needed; Sphyrna's [style guide](../design/STYLEGUIDE.md) and existing
+  when needed; ByteBite Code's [style guide](../design/STYLEGUIDE.md) and existing
   wrappers govern local tokens and usage.

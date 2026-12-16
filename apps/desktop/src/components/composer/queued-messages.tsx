@@ -6,7 +6,6 @@ import {
   FileDocumentIcon,
   FollowupIcon,
   ImageSquareIcon,
-  PauseSmIcon,
   PencilIcon,
   PlaySmIcon,
   StopCircleIcon,
@@ -14,7 +13,8 @@ import {
 } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { ActivityMark } from '@/components/ui/activity-mark'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import { SkillPills } from './skill-pills'
@@ -99,7 +99,7 @@ export function QueuedMessages({
     >
       {paused ? (
         <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
-          <PauseSmIcon className="size-3.5 shrink-0 text-chat-foreground-faint" />
+          <ActivityMark state="paused" />
           <span className="shrink-0 text-chat-foreground-strong">Queue paused</span>
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
             {paused.resumeDisabled
@@ -117,7 +117,7 @@ export function QueuedMessages({
             disabled={paused.resumeDisabled || paused.resuming}
             aria-busy={paused.resuming || undefined}
           >
-            {paused.resuming ? <Spinner /> : <PlaySmIcon />}
+            {paused.resuming ? <PendingIcon /> : <PlaySmIcon />}
             {paused.limited ? 'Resume queue' : 'Resume'}
           </Button>
         </div>
@@ -129,7 +129,7 @@ export function QueuedMessages({
             {held.reason ?? 'Sends when they end.'}
           </span>
           <Button size="xs" variant="ghost" onClick={held.onStopTasksAndSend} disabled={held.busy}>
-            {held.busy ? <Spinner /> : <StopCircleIcon />}
+            {held.busy ? <PendingIcon /> : <StopCircleIcon />}
             Stop tasks and send
           </Button>
         </div>

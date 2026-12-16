@@ -7,7 +7,7 @@ import {
   BackgroundTaskRow
 } from '@/components/session-timeline/background-task-row'
 import { usePresentationTime } from '@/lib/presentation-clock'
-import type { BackgroundTask } from '@/generated/contracts'
+import type { BackgroundTask, TurnOverview } from '@/generated/contracts'
 import { backgroundTaskOutput, backgroundTaskView } from './background-task-mapping'
 
 export const SessionBackgroundTasks = createContext<SessionController | undefined>(undefined)
@@ -93,17 +93,17 @@ export function SessionBackgroundTaskEnd({
 }
 
 /**
- * End lines without a provider Turn to carry them stay with their owning Turn. A task that
- * carries a subagent (`subagents`) ends on that child's line instead (GEN-308).
+ * Only a task that outlived its Turn needs a separate end line. Earlier results already
+ * appear on their original work rows. Keep the line if an older Turn has no settlement time.
  */
 export function StandaloneBackgroundTaskEnds({
   sessionId,
-  turnId,
+  turn,
   continuedTasks,
   subagents
 }: {
   sessionId: string
-  turnId: string
+  turn: TurnOverview
   continuedTasks: ReadonlySet<string>
   subagents: ReadonlySet<string>
 }) {
@@ -115,8 +115,9 @@ export function StandaloneBackgroundTaskEnds({
   return tasks
     ?.filter(
       (task) =>
-        task.turnId === turnId &&
+        task.turnId === turn.id &&
         task.state.kind === 'ended' &&
+        (task.state.afterTurn ?? (turn.settledAtMs == null || task.state.atMs > turn.settledAtMs)) &&
         !continuedTasks.has(task.id) &&
         task.kind !== 'agent' &&
         !(task.itemId && subagents.has(task.itemId))

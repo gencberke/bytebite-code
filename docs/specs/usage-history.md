@@ -13,10 +13,10 @@ source.
 
 ## Purpose
 
-Show, for a chosen period, how many tokens the Codex and Claude Code
-providers used on this machine and what that would have cost through each
-provider's API at public list prices. The numbers come from the providers' own
-session history files, so they include work done outside Sphyrna. The cost is
+Show tokens over a chosen period and estimated cost where per-request
+prices are available. Codex and Claude Code include local history from
+other apps. Antigravity and OpenCode count only saved main agent reports
+in ByteBite Code. Both tabs state these different scopes. The cost is
 an **estimate of API-equivalent cost, never a bill**: subscriptions, plan
 limits and discounts are not modelled. Plan allowance windows are
 [usage limits](usage-limits.md); one Turn's tokens and context are
@@ -61,6 +61,21 @@ and cannot move usage into another day.
   from the app's environment, else `~/.claude`.
 - A relative home resolves against the user's home directory. Instances whose
   directories resolve to the same real path count once and are listed together.
+
+### Antigravity and OpenCode prompt results
+
+Read bounded pages of Turn headers on the store connection. Release the
+engine lock after each page and before parsing. A separate reader must not
+hold off durable writes during a scan. The initial last row bounds the scan.
+Count each complete main agent prompt result once at settlement,
+including in archived Sessions. Prefer the resolved model and otherwise the
+selected model. Exclude missing, partial, invalid or mismatched reports and
+context sizes. Show how many settled local Turns were excluded, even when
+none of their reports could be counted. Subtract cache reads and writes from inclusive input, and keep
+reasoning inside output. Turn totals combine requests whose individual prices
+are unknown, even for a familiar model name. They count as unpriced and have
+no transcript directory. Cost shows the excluded token count, marks providers
+with no priced tokens Unpriced, and omits the cost chart when all are unpriced.
 
 ### Codex rollouts
 
@@ -139,7 +154,7 @@ charged twice.
 
 A built-in table of public per-million-token USD list prices (standard tier)
 for current OpenAI GPT and Anthropic Claude models, in
-`crates/sphyrna-engine/src/usage_pricing.rs`, dated 2026-11-22:
+`crates/bytebite-code-engine/src/usage_pricing.rs`, dated 2026-11-22:
 
 - OpenAI rates from the OpenAI API pricing page. Cache write is the 30-minute
   write; a request whose input including cached tokens exceeds 272K uses the
@@ -159,7 +174,7 @@ Updating a price is a code change to that table.
 
 ## Bounded reading
 
-Settings reads history when Cost or Tokens is first shown on a visit. Opening Limits alone only refreshes plan limits.
+Settings reads history when Cost or Tokens is first shown on a visit. Opening Limits alone only refreshes plan limits. The figures include the local date and time of the last successful read. A failed refresh keeps that time.
 
 - Only transcripts whose modification time is no earlier than one hour before
   the window start are opened; a file not written since cannot hold a later
@@ -169,7 +184,10 @@ Settings reads history when Cost or Tokens is first shown on a visit. Opening Li
   parsed again from the start. Deleted files are forgotten; a file that fails to
   read is not cached.
 - Lines are prefiltered by marker text before JSON parsing. One read runs at a
-  time; reads share the cache.
+  time and reads share the cache. Reuse the last in-memory report only
+  after rechecking the window, local buckets, sources, instance lists,
+  source errors and ordered set of unchanged transcripts. Refresh the
+  scan timestamp even when reusing the totals.
 
 ## Failure and partial states
 
@@ -182,15 +200,17 @@ Each source reports `state`:
 - `unreadable { message }`: listing the history root failed for a reason
   other than a missing path, including a permissions error or a non-directory.
 
-A source's problem never fails the query. The query fails only when the engine
-itself is unavailable.
+A transcript source's problem never fails the query. A failure to open or
+read the engine's own store fails the query so earlier totals stay visible.
 
 ## Invariants
 
 - Only local files are read; nothing is written, sent or saved.
 - A request copied into several transcripts counts once.
 - Every bucket of the period is present, and bucket totals add up to `totals`.
-- An unpriced model's tokens are counted; it never contributes cost.
+- An unpriced model contributes tokens and no cost. Each provider's bucket
+  reports a null cost if none of its usage was priced in that hour or day.
+  The time table shows a dash for such cells, even if other days had a price.
 - An unchanged transcript is not parsed twice in one application run.
 
 ## Out of scope
@@ -207,16 +227,16 @@ itself is unavailable.
 
 ## Differences from the reference
 
-- T3 Code downloads LiteLLM's price list and caches it for a day; Sphyrna uses
+- T3 Code downloads LiteLLM's price list and caches it for a day; ByteBite Code uses
   the built-in table above and never fetches prices (owner brief for GEN-209).
 - T3 Code persists its scan cache with resume offsets and keeps the usage of
-  deleted transcripts for 92 days. Sphyrna's cache lives in memory for the run,
+  deleted transcripts for 92 days. ByteBite Code's cache lives in memory for the run,
   re-parses a changed file from the start and forgets deleted files.
 - T3 Code's file filter allows 36 hours of slack around a UTC day start because
-  its window is given in days; Sphyrna computes the exact local start and
+  its window is given in days; ByteBite Code computes the exact local start and
   allows one hour.
-- T3 Code also reads `.jsonl.zst` snapshots; Sphyrna reads `.jsonl` only.
-- T3 Code prices every Claude cache write at LiteLLM's 5-minute rate; Sphyrna
+- T3 Code also reads `.jsonl.zst` snapshots; ByteBite Code reads `.jsonl` only.
+- T3 Code prices every Claude cache write at LiteLLM's 5-minute rate; ByteBite Code
   prices the 1-hour part at the 1-hour rate (GEN-230).
 
 ## Open questions

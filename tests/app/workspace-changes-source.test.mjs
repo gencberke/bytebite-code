@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { changesOpenItem } from '../../apps/desktop/src/screens/side-panel-mapping.ts'
 import { RealWorkspaceChanges } from '../../apps/desktop/src/real-source/workspace-changes-source.ts'
 import { turnOverview } from './scripted-engine-connection.ts'
 import { partialWire } from './wire-fixture.ts'
@@ -512,4 +513,15 @@ test('after a reconnect or a workspace move, the new read starts without waiting
   requests[2].resolve(reply('a', 'before-move', 'e2'))
   await tick()
   assert.equal(shown(source), 'moved')
+})
+
+test('the Changes shortcut only promises a lower bound when the workspace scan stopped early', () => {
+  const snapshot = reply('a')
+  const data = /** @type {ReadyChanges} */ (snapshot.data)
+  data.truncated = true
+  const state = { pending: false, snapshot }
+  assert.equal(changesOpenItem(state).summary, 'At least 1 file')
+  assert.equal(changesOpenItem(state).counts, undefined)
+  data.truncated = false
+  assert.equal(changesOpenItem(state).summary, '1 file')
 })

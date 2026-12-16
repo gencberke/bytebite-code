@@ -1,0 +1,17 @@
+[package]
+name = "bytebite-code-owned-process"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# The one constructor for every process the app starts on Windows (platform
+# seam 6). Elsewhere the crate is empty.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }

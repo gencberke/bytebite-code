@@ -9,6 +9,8 @@ contains common rules. Each workflow adds only its task-specific steps.
 | Start, update or close tracked work | [Task tracking](tracking.md) |
 | Choose a package, sub-issue or checklist | [Linear issue policy](tracking.md#where-work-belongs) |
 | Write or change application code | [Implementing a change](implementation.md) |
+| Maintain shared behavior across operating systems | [Platform maintenance](platform-maintenance.md) |
+| Prepare a release or recover from a bad update | [Release checklist](release.md) |
 | Use component previews or pattern checks | [UI tooling](ui-tooling.md) |
 | Research, design fixture states or connect a real journey | [Journey development](journey.md) |
 | Investigate T3 Code or Orca | [Reference port](reference-port.md) |

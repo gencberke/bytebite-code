@@ -89,12 +89,25 @@ export async function chatScroll(app) {
     'second streamed reply'
   )
   await atEnd(app)
+  const firstMark = app.browser.$('[data-slot="turn-navigator"] button')
+  await firstMark.click()
+  await until(
+    async () => (await firstMark.getAttribute('aria-current')) === 'location' && (await metrics(app)).distance > 100,
+    'open the first Turn during the second reply'
+  )
+  const earlier = await metrics(app)
   await message(app).setValue('Keep my unsent draft')
   await app.browser.$('button[aria-label="Stop the agent"]').click()
   await until(async () => (await latestStatus(app)) === 'stopping', 'native Stop admission')
   await app.gate('interrupt-terminal')
   await until(async () => (await latestStatus(app)) === 'interrupted', 'provider confirms Stop')
   assert.equal(await message(app).getValue(), 'Keep my unsent draft')
+  assert.ok(
+    Math.abs((await metrics(app)).top - earlier.top) <= 2,
+    'the selected Turn stays in place when live work stops'
+  )
+  await app.browser.$('button=Jump to latest').click()
+  await atEnd(app)
   await app.appearance('stopped')
 
   await app.newSession()

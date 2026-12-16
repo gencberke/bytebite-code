@@ -1,11 +1,11 @@
 import { createContext, useContext, useLayoutEffect } from 'react'
 
 const trace: Array<Record<string, unknown>> = []
-if (import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1')
-  Object.defineProperty(window, '__SPHYRNA_SCROLL_TRACE__', { get: () => trace.slice() })
+if (import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE === '1')
+  Object.defineProperty(window, '__BYTEBITE_CODE_SCROLL_TRACE__', { get: () => trace.slice() })
 /** Bounded acceptance diagnostics; never input to scrolling or cache behavior. */
 export function traceHistoryLayout(kind: string, values: Record<string, unknown>) {
-  if (import.meta.env?.VITE_SPHYRNA_ACCEPTANCE !== '1') return
+  if (import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE !== '1') return
   trace.push({ time: performance.now(), kind, ...values })
   if (trace.length > 1024) trace.shift()
 }

@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 /**
  * GEN-62 memory: a completed Turn with a 5 MiB command output. The output is
@@ -31,7 +32,7 @@ const rss = (phase, role) => phase.resources.samples.at(-1).processes.find((proc
 const page = (browser) =>
   browser.execute(() => ({
     domNodes: document.querySelectorAll('*').length,
-    retained: window.__SPHYRNA_HISTORY_METRICS__?.()
+    retained: window.__BYTEBITE_CODE_HISTORY_METRICS__?.()
   }))
 
 function outputReady(expectedLength, expectedTail, requireLayout = false) {
@@ -109,13 +110,9 @@ async function chooseFontThroughSettings(browser, face) {
   try {
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-    const option = browser.$('[aria-label="Font"]').$(`button=${face === 'geist' ? 'Geist' : 'System'}`)
-    await option.scrollIntoView()
-    await option.click()
+    await chooseSetting(browser, 'Font', face === 'geist' ? 'Geist' : 'System')
     await until(
-      async () =>
-        (await option.getAttribute('data-state')) === 'on' &&
-        (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+      async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
       `${face} font saved`
     )
   } finally {
@@ -157,7 +154,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
   const openings = []
   await app.measure(async () => {
     const browser = app.browser
-    if (process.env.SPHYRNA_MEASURE_TRANSLUCENCY) appearance = await applyMeasuredAppearance(app)
+    if (process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY) appearance = await applyMeasuredAppearance(app)
     await composerReady(browser)
     await browser.$('textarea[aria-label="Message"]').setValue('Measured 5 MiB output')
     await browser.$('button[aria-label="Send"]').click()

@@ -64,12 +64,15 @@ export function providerEntry(
 }
 
 /** The status bar identifies each real instance, even when two belong to the same provider. */
-export function providerUpdatesView(state: ProviderState | undefined): ProviderUpdatesView {
+export function providerUpdatesView(state: ProviderState | undefined, refreshPending = false): ProviderUpdatesView {
   return {
+    checksEnabled: state?.updates?.checksEnabled,
+    checkState: refreshPending ? 'checking' : state?.updates?.checkState,
     entries: (state?.updates?.entries ?? []).flatMap((update) => {
       const instance = state?.instances.find((entry) => entry.id === update.providerInstance)
       if (!instance) return []
       const provider = providerMark(instance.provider)
+      provider.name = providerDisplayName(instance.provider)
       if (state?.instances.some((entry) => entry.id !== instance.id && entry.provider === instance.provider))
         provider.name = providerInstanceName(provider.name, instance.name)
       return [

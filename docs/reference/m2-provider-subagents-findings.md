@@ -97,17 +97,17 @@ requests then carry the child's id. agy 1.5.24 does not advertise it.
 ## What the adapters do today
 
 - **Codex** (verified): both subagent item types fall through to a notice that
-  reads "Codex activity: <type>" (`crates/sphyrna-codex/src/lib.rs:1677`).
+  reads "Codex activity: <type>" (`crates/bytebite-code-codex/src/lib.rs:1677`).
   Reported: notifications from another thread id are ignored and its blocking
   requests are refused.
 - **Claude Code** (reported): child tool calls become ordinary tool Items in
   the parent Turn with nothing linking them to the `Agent` call. Background
   agents already appear as background tasks (`is_backgrounded`,
-  `crates/sphyrna-claude/src/background_task.rs:123`, verified).
+  `crates/bytebite-code-claude/src/background_task.rs:123`, verified).
   `task_progress` is not handled.
 - **Antigravity** (reported): the subagent tool call is a generic tool Item,
   and unknown update kinds are ignored.
-- The background-task model (`sphyrna-contracts/src/background_task.rs`) has an
+- The background-task model (`bytebite-code-contracts/src/background_task.rs`) has an
   `Agent` kind but no parent or child identity, no per-child activity and no
   nesting.
 

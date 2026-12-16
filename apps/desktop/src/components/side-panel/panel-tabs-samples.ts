@@ -38,10 +38,10 @@ export const manyTabs = [changesTab, filesTab, sidePanelsTab, readerTab, specTab
 
 export const openItems: PanelOpenItemView[] = [
   { id: 'changes', title: 'Changes', summary: changedFilesSummary(fileCount), counts: { additions, deletions } },
-  { id: 'files', title: 'Files', summary: 'sphyrna-v2' }
+  { id: 'files', title: 'Files', summary: 'bytebite-code' }
 ]
 
 export const cleanOpenItems: PanelOpenItemView[] = [
   { id: 'changes', title: 'Changes', summary: changedFilesSummary(0) },
-  { id: 'files', title: 'Files', summary: 'sphyrna-v2' }
+  { id: 'files', title: 'Files', summary: 'bytebite-code' }
 ]

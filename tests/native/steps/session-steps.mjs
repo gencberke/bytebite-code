@@ -11,6 +11,7 @@
  *   `assertNoRuntimeErrors(browser)` before closing so uncaught frontend errors
  *   or unhandled promise rejections always fail the journey.
  */
+import { chooseSetting } from './settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -22,9 +23,9 @@ import { until } from '../codex-app.mjs'
  */
 export async function armRuntimeErrorTrap(browser) {
   await browser.execute(() => {
-    if (window.__sphyrnaHolisticErrors) return
+    if (window.__bytebiteCodeHolisticErrors) return
     const errors = []
-    window.__sphyrnaHolisticErrors = errors
+    window.__bytebiteCodeHolisticErrors = errors
     window.addEventListener('error', (event) => {
       const message = event.message || String(event.error ?? 'unknown error')
       // tauri-plugin-wdio-webdriver throws "Error: stale element reference" inside its
@@ -49,7 +50,7 @@ export async function armRuntimeErrorTrap(browser) {
 
 /** Fail immediately if the frontend threw any uncaught error during the journey. */
 export async function assertNoRuntimeErrors(browser, phaseLabel) {
-  const errors = await browser.execute(() => window.__sphyrnaHolisticErrors ?? [])
+  const errors = await browser.execute(() => window.__bytebiteCodeHolisticErrors ?? [])
   assert.deepEqual(errors, [], `Uncaught frontend runtime errors during ${phaseLabel}: ${JSON.stringify(errors)}`)
 }
 
@@ -63,20 +64,12 @@ export async function configureAppearanceViaSettings(app, { theme, transparency,
   await browser.$('button[aria-label="Settings"]').click()
   await browser.$('[data-slot="settings-page"]').waitForDisplayed({ timeout: 15000 })
   await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-  await browser.$('[aria-label="Motion"]').waitForDisplayed({ timeout: 15000 })
+  await browser.$('button[aria-label^="Motion, "]').waitForDisplayed({ timeout: 15000 })
 
   const selectOption = async (groupLabel, buttonLabel) => {
-    const button = browser.$(`[aria-label="${groupLabel}"]`).$(`button=${buttonLabel}`)
-    await button.waitForDisplayed({ timeout: 10000 })
-    if ((await button.getAttribute('data-state')) !== 'on') {
-      await button.click()
-      await until(async () => (await button.getAttribute('data-state')) === 'on', `${groupLabel}=${buttonLabel} active`)
-      await until(
-        async () =>
-          (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
-        `${groupLabel}=${buttonLabel} persisted`
-      )
-    }
+    await chooseSetting(browser, groupLabel, buttonLabel)
+    await browser.$(`button[aria-label="${groupLabel}, ${buttonLabel}"]`).waitForDisplayed()
+    await browser.$('[data-save-status="saved"]').waitForDisplayed()
   }
 
   if (theme) await selectOption('Theme', theme)

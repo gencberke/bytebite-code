@@ -39,7 +39,7 @@ export async function localErrorLog(app, capture) {
   // Let the real provider check fail. Its typed category is recorded by the engine.
   await app.gate('handshake-failure')
   await groups().$('button=Providers').click()
-  await browser.$('section[aria-label="Providers"] header').$('button=Check again').click()
+  await browser.$('section[aria-label="Providers"] header').$('button=Check all').click()
   const defaultProvider = browser.$('[data-provider-instance="default"]')
   await until(
     async () => (await defaultProvider.getAttribute('data-provider-status')) === 'failed',

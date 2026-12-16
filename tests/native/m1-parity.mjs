@@ -93,7 +93,7 @@ export async function m1ComposerStates(app, { shot }) {
     return {
       label: button?.getAttribute('aria-label'),
       disabled: button?.disabled ?? null,
-      spinner: !!composer.querySelector('[aria-label="Stopping"], [data-slot="spinner"], [role="status"]'),
+      spinner: !!composer.querySelector('[aria-label="Stopping"], [data-slot="pending-icon"], [role="status"]'),
       draft: composer.querySelector('textarea').value,
       text: composer.textContent
     }

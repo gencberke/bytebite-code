@@ -17,7 +17,7 @@ export const archivedRows: ArchivedSessionRowView[] = [
   {
     id: 'backpressure',
     title: 'PTY backpressure test',
-    projectName: 'sphyrna',
+    projectName: 'bytebite-code',
     archivedLabel: 'Archived Oct 3, 11:05 AM',
     restoring: false
   }

@@ -2,7 +2,7 @@
 
 Linear holds tracked work and what waits for the owner. Read this when you
 start, pause, hand off or finish tracked work, or decide where new work
-belongs. The project is [sphyrna](https://linear.app/gencberke/project/sphyrna-e25be85fa014)
+belongs. The project is [ByteBite Code](https://linear.app/gencberke/project/sphyrna-e25be85fa014)
 in team `GEN`, so issues are `GEN-<number>`.
 
 Linear has tasks, their order, who works on what and the result of each task.

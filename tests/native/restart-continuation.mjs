@@ -39,7 +39,7 @@ async function reopen(app, id, interrupted) {
 async function changeAutoContinue(app, enabled) {
   const { browser } = app
   await browser.$('button[aria-label="Settings"]').click()
-  await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+  await browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
   const toggle = () => browser.$(`button[aria-label="${autoLabel}"]`)
   await toggle().waitForDisplayed()
   assert.equal(await toggle().getAttribute('aria-checked'), String(!enabled))

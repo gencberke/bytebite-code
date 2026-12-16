@@ -1,12 +1,13 @@
 // Fixture support: the status bar with its readouts wired to local state. By default it is
-// Settings and the provider usage readout; `planned` adds the M2 readouts of GEN-44 (resource
+// Settings, provider updates and the provider usage readout; `planned` adds the M2 readouts of GEN-44 (resource
 // usage, Keep awake), which the app's bar shows when its host reports them.
 import { useState } from 'react'
 import { KeepAwakeMenu } from './keep-awake-menu'
+import { ProviderUpdateIndicator } from './provider-update-indicator'
 import { ProviderUsageIndicator } from './provider-usage-indicator'
 import { ResourceUsageIndicator } from './resource-usage-indicator'
 import { StatusBar } from './status-bar'
-import { providerUsage, resourceUsage } from './status-bar-samples'
+import { providerUsage, resourceUsage, updatesIdle } from './status-bar-samples'
 import type { KeepAwakeMode, ResourceUsageView, UsageView } from './status-bar-view'
 
 export type StatusBarDemoProps = {
@@ -39,7 +40,17 @@ export function StatusBarDemo({
   // A refused assertion holds nothing, whatever the mode asks for.
   const active = !keepAwakeFailure && (mode === 'on' || (mode === 'agent' && workingCount > 0))
   return (
-    <StatusBar onOpenSettings={() => undefined}>
+    <StatusBar
+      onOpenSettings={() => undefined}
+      leading={
+        <ProviderUpdateIndicator
+          updates={updatesIdle}
+          onRefresh={() => undefined}
+          onUpdate={() => undefined}
+          onDismiss={() => undefined}
+        />
+      }
+    >
       <ProviderUsageIndicator usage={usage} onRefresh={() => undefined} defaultOpen={usageOpen} />
       {planned ? (
         <>

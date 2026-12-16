@@ -76,17 +76,19 @@ async function measureSettingsReturn(browser) {
 
 export async function shortReply({ service, binary, root, fixtures, index }, settings) {
   const covered = settings === 'during'
-  // GEN-228: `SPHYRNA_MEASURE_FRAMES=none` skips the frame recorder, whose
+  // GEN-228: `BYTEBITE_CODE_MEASURE_FRAMES=none` skips the frame recorder, whose
   // requestAnimationFrame loop asks for a rendering update on every frame.
-  const framesSwitch = process.env.SPHYRNA_MEASURE_FRAMES
+  const framesSwitch = process.env.BYTEBITE_CODE_MEASURE_FRAMES
   if (framesSwitch !== undefined && framesSwitch !== 'none')
-    throw new Error(`SPHYRNA_MEASURE_FRAMES accepts only 'none', not '${framesSwitch}'`)
+    throw new Error(`BYTEBITE_CODE_MEASURE_FRAMES accepts only 'none', not '${framesSwitch}'`)
   const recordFrames = framesSwitch === undefined
-  const workingSecondsRaw = process.env.SPHYRNA_MEASURE_WORKING_SECONDS
+  const workingSecondsRaw = process.env.BYTEBITE_CODE_MEASURE_WORKING_SECONDS
   const workingSeconds = workingSecondsRaw === undefined ? 0 : Number(workingSecondsRaw)
   if (!Number.isFinite(workingSeconds) || workingSeconds < 0 || workingSeconds > 120)
-    throw new Error(`SPHYRNA_MEASURE_WORKING_SECONDS must be 0 to 120, not '${workingSecondsRaw}'`)
-  const text = process.env.SPHYRNA_MEASURE_REPLY ? await readFile(process.env.SPHYRNA_MEASURE_REPLY, 'utf8') : stock
+    throw new Error(`BYTEBITE_CODE_MEASURE_WORKING_SECONDS must be 0 to 120, not '${workingSecondsRaw}'`)
+  const text = process.env.BYTEBITE_CODE_MEASURE_REPLY
+    ? await readFile(process.env.BYTEBITE_CODE_MEASURE_REPLY, 'utf8')
+    : stock
   assert.ok(text.length > 0 && Buffer.byteLength(text) <= 64 * 1024 && !text.includes('\0'), 'bounded UTF-8 reply')
   const workspace = await fixtures.workspace()
   const sampleCounters = await macCounters(workspace)

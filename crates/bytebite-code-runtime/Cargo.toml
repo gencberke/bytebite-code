@@ -1,0 +1,39 @@
+[package]
+name = "bytebite-code-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+# The path spelling every resolved path takes (`path_spelling`).
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+bytebite-code-provider = { path = "../bytebite-code-provider" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# The one process constructor (platform seam 6).
+bytebite-code-owned-process = { path = "../bytebite-code-owned-process" }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+# Only the connection owner's dual-stack test opens a socket by hand.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }

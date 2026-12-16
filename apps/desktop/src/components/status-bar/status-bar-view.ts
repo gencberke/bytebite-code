@@ -80,7 +80,9 @@ export type ProviderUpdateEntryView = {
   fallbackCommand?: string
 }
 
-/** The providers with something to say about updates; the indicator is absent without one. */
+/** The release check and the installer notices are independent. No notices alone cannot prove currency. */
 export type ProviderUpdatesView = {
   entries: ProviderUpdateEntryView[]
+  checkState?: 'checking' | 'current' | 'unavailable'
+  checksEnabled?: boolean
 }

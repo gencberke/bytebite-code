@@ -14,7 +14,7 @@ type StatusBarProps = {
 
 /**
  * The sidebar's foot, on the chrome, after Capy's sidebar footer: one row of icons. Settings
- * leads at the left, followed by provider updates when there are any; the readouts sit at the right and name their state in the tooltip. With
+ * leads at the left, followed by provider updates. The readouts sit at the right and name their state in the tooltip. With
  * the sidebar hidden it runs along the bottom of the window.
  */
 export function StatusBar({ onOpenSettings, leading, children }: StatusBarProps) {

@@ -28,6 +28,7 @@ export type ProviderInstance = ProviderInput & {
   profile?: ProfileRevision & Pick<ProviderProfile, 'executablePath'>
   id: string
   canCheck?: boolean
+  authenticationRejected?: boolean
   status: ProviderStatus
   version: string | null
   models: ModelInfo[]

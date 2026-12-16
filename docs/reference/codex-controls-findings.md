@@ -1,6 +1,6 @@
 # Codex controls: question and steer evidence
 
-Research, 2026-11-14. **Read** means source/schema; **observed** means a bounded installed CLI probe; **inferred** means a provisional implementation recommendation. This is not Sphyrna native-app, scripted-peer, real-gate or owner acceptance. Reference checkouts were reported at T3 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` and Orca `668089d638c0b72ddf43384696438f61b3b72193`; see [J04](journey-j04-work-control-findings.md) and [J05](journey-j05-requests-findings.md) for their behavior and limitations.
+Research, 2026-11-14. **Read** means source/schema; **observed** means a bounded installed CLI probe; **inferred** means a provisional implementation recommendation. This is not ByteBite Code native-app, scripted-peer, real-gate or owner acceptance. Reference checkouts were reported at T3 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` and Orca `668089d638c0b72ddf43384696438f61b3b72193`; see [J04](journey-j04-work-control-findings.md) and [J05](journey-j05-requests-findings.md) for their behavior and limitations.
 
 ## Identity and method
 
@@ -34,7 +34,7 @@ The first value was the exact offered label, the second synthetic free text. The
 
 ## Remaining boundaries
 
-Optional or omitted answers, multiple selections within one question, duplicate labels, empty answers, null options, secret handling, async/nonblocking lifetime, Stop/answer races, lost acknowledgements and other versions/models are unverified. The probe did not exercise Sphyrna or deterministic scripted-peer integration. Those tests and the separately required real-app gates remain necessary; provider support and original peer/real capability statuses must not be advanced on this evidence alone.
+Optional or omitted answers, multiple selections within one question, duplicate labels, empty answers, null options, secret handling, async/nonblocking lifetime, Stop/answer races, lost acknowledgements and other versions/models are unverified. The probe did not exercise ByteBite Code or deterministic scripted-peer integration. Those tests and the separately required real-app gates remain necessary; provider support and original peer/real capability statuses must not be advanced on this evidence alone.
 
 The probe report records two startup configuration attempts before model work:
 an empty MCP override merged inherited entries; a quoted-key override failed
@@ -53,7 +53,7 @@ with `approval_policy = "untrusted" is no longer supported; remove this setting`
 The schema/T3 reference alone did not establish executable compatibility. A
 passive app-server initialize with `sandbox_mode="read-only"`,
 `approval_policy="on-request"`, and `approvals_reviewer="user"` succeeded. No model
-Turn was started by either startup probe. Sphyrna's fixed Read only mapping is
+Turn was started by either startup probe. ByteBite Code's fixed Read only mapping is
 therefore read-only/on-request; there is no fallback after a rejected policy.
 The [mode journey](../journeys.md#gen-15-and-gen-19-provider-work-modes) records
 the assembled model-flow results.

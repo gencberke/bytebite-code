@@ -1,0 +1,1237 @@
+use async_trait::async_trait;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bytebite_code_contracts::{
+    AttachedMessageTarget, Command, HistoryReadErrorCode, HistoryTextWindow, HistoryWindow,
+    MessageAttachment, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
+    Setting, StorageFault, TurnStatus,
+};
+use bytebite_code_engine::Engine;
+use bytebite_code_provider::{
+    Provider, ProviderDescriptor, RuntimeRegistry,
+    attached_input::PreparedAttachment,
+    protocol::{Outcome, ProviderEvent},
+};
+use bytebite_code_provider_test_support::execution::StartRequest;
+use lopdf::{
+    Document, Object, Stream,
+    content::{Content, Operation},
+    dictionary,
+};
+use std::{
+    fs,
+    io::{Cursor, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tempfile::TempDir;
+use tokio::{
+    sync::Notify,
+    time::{sleep, timeout},
+};
+
+struct Peer {
+    accepts_attachments: Arc<AtomicBool>,
+    requests: Arc<Mutex<Vec<StartRequest>>>,
+    finish: Arc<Notify>,
+    requires_setup: bool,
+}
+
+impl Default for Peer {
+    fn default() -> Self {
+        Self {
+            accepts_attachments: Arc::new(AtomicBool::new(true)),
+            requests: Arc::default(),
+            finish: Arc::default(),
+            requires_setup: false,
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for Peer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(Self {
+            accepts_attachments: self.accepts_attachments.clone(),
+            requests: self.requests.clone(),
+            finish: self.finish.clone(),
+            requires_setup: self.requires_setup,
+        })
+    }
+
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: "Scripted attachment provider".into(),
+            requires_setup: self.requires_setup,
+            runtime_mode: "scripted".into(),
+            capabilities: ProviderCapabilities {
+                attachments: self.accepts_attachments.load(Ordering::Relaxed),
+                continuation: true,
+                steering: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        Ok(ProviderAvailability {
+            executable: "scripted peer".into(),
+            title_unavailable_reason: None,
+            version: "1".into(),
+            compatibility: Default::default(),
+            models: vec![ModelInfo {
+                id: "default".into(),
+                label: "default".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                is_default: true,
+            }],
+        })
+    }
+
+    async fn open_runtime(
+        &self,
+        launch: bytebite_code_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<bytebite_code_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn bytebite_code_provider::ProviderRuntime + '_>, String> {
+        Ok(
+            bytebite_code_provider_test_support::execution::scripted_runtime(
+                launch,
+                move |request, mut controls, events| async move {
+                    let first = request.conversation_reference.is_none();
+                    self.requests.lock().unwrap().push(request);
+                    if first {
+                        events
+                            .send(ProviderEvent::ConversationConfirmed {
+                                reference: "original conversation".into(),
+                            })
+                            .unwrap();
+                    }
+                    let _ = events.send(ProviderEvent::SteeringReady);
+                    tokio::select! {
+                        _ = self.finish.notified() => {
+                            let _ = events.send(ProviderEvent::Terminal { outcome: Outcome::Completed });
+                        }
+                        _ = controls.recv() => {}
+                    }
+                    Ok(())
+                },
+            ),
+        )
+    }
+}
+
+fn open(folder: &Path, peer: Arc<Peer>) -> Engine {
+    Engine::open(folder.into(), peer, folder.join("store"))
+}
+
+fn attach(engine: &Engine, session: Option<&str>, name: &str, bytes: &[u8]) -> MessageAttachment {
+    engine
+        .prepare_message_attachment_bytes(session, name, &STANDARD.encode(bytes))
+        .unwrap()
+}
+
+fn attached(id: &str, target: AttachedMessageTarget, attachments: &[MessageAttachment]) -> Command {
+    Command::SubmitAttachedMessage {
+        skills: None,
+        command_id: id.into(),
+        target,
+        text: String::new(),
+        attachment_ids: attachments
+            .iter()
+            .map(|attachment| attachment.id.clone())
+            .collect(),
+    }
+}
+
+async fn wait(mut test: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(6), async {
+        while !test() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("Engine did not reach the expected state");
+}
+
+fn pdf(text: Option<&str>) -> Vec<u8> {
+    let mut doc = Document::with_version("1.5");
+    let pages = doc.new_object_id();
+    let font =
+        doc.add_object(dictionary! {"Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica"});
+    let resources = doc.add_object(dictionary! {"Font"=>dictionary! {"F1"=>font}});
+    let ops = text
+        .map(|text| {
+            vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![25.into(), 100.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ]
+        })
+        .unwrap_or_default();
+    let content = doc.add_object(Stream::new(
+        dictionary! {},
+        Content { operations: ops }.encode().unwrap(),
+    ));
+    let page = doc.add_object(dictionary! {"Type"=>"Page","Parent"=>pages,"Contents"=>content});
+    doc.objects.insert(
+        pages,
+        dictionary! {
+            "Type"=>"Pages","Kids"=>vec![page.into()],"Count"=>1,
+            "Resources"=>resources,"MediaBox"=>vec![0.into(),0.into(),200.into(),200.into()]
+        }
+        .into(),
+    );
+    let catalog = doc.add_object(dictionary! {"Type"=>"Catalog","Pages"=>pages});
+    doc.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn docx() -> Vec<u8> {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(
+        "word/document.xml",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    zip.write_all(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>DOCX payload &amp; examples</w:t></w:r></w:p></w:body></w:document>"#).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+fn png() -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(1, 1)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[tokio::test]
+async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_message() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let original = folder.path().join("content.rs");
+    fs::write(&original, "fn attachment() {}").unwrap();
+    let code = engine
+        .prepare_message_attachment_file(None, "content.rs", fs::File::open(&original).unwrap())
+        .unwrap();
+    fs::remove_file(original).unwrap();
+    let pdf = attach(&engine, None, "report.pdf", &pdf(Some("PDF payload")));
+    let docx = attach(&engine, None, "notes.docx", &docx());
+    let original_png = png();
+    let image = attach(&engine, None, "snapshot.png", &original_png);
+    let discarded = attach(&engine, None, "draft.txt", b"abandoned");
+
+    let invalid = engine.dispatch(Command::SubmitAttachedMessage {
+        skills: None,
+        command_id: "unfinished".into(),
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        text: "Keep this draft".into(),
+        attachment_ids: vec![code.id.clone(), "preparation-in-flight".into()],
+    });
+    assert!(!invalid.accepted);
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert!(peer.requests.lock().unwrap().is_empty());
+    assert!(engine.read_draft_attachment(None, &code.id).is_ok());
+
+    let selected = vec![code, pdf, docx, image.clone()];
+    let command = attached(
+        "send",
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        &selected,
+    );
+    let receipt = engine.dispatch(command.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(engine.dispatch(command.clone()), receipt);
+    let session = receipt.session_id.as_deref().unwrap();
+    assert_eq!(
+        engine.read_session_control(session).unwrap().summary.title,
+        "content.rs"
+    );
+    wait(|| peer.requests.lock().unwrap().len() == 1).await;
+    {
+        let requests = peer.requests.lock().unwrap();
+        let request = &requests[0];
+        assert!(request.text.is_empty());
+        assert_eq!(request.attachments.len(), 4);
+        let document = |index: usize| match &request.attachments[index] {
+            PreparedAttachment::File { name, path, .. } => (name.as_str(), path.as_path()),
+            PreparedAttachment::Image { .. } => panic!("attachment {index} is not a file"),
+        };
+        assert_eq!(document(0).0, "content.rs");
+        assert_eq!(
+            fs::read_to_string(document(0).1).unwrap(),
+            "fn attachment() {}"
+        );
+        assert_eq!(document(1).0, "report.pdf");
+        assert!(document(1).1.is_file());
+        assert_eq!(document(2).0, "notes.docx");
+        assert!(document(2).1.is_file());
+        match &request.attachments[3] {
+            PreparedAttachment::Image {
+                name,
+                path,
+                mime_type,
+                bytes,
+            } => {
+                assert_eq!(name, "snapshot.png");
+                assert!(path.is_file());
+                assert_eq!(mime_type, "image/png");
+                assert_eq!(bytes, &original_png);
+            }
+            PreparedAttachment::File { .. } => panic!("attachment 3 is not an image"),
+        }
+    }
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let message = engine
+        .read_session_control(session)
+        .unwrap()
+        .latest_turn
+        .unwrap()
+        .user_message
+        .unwrap();
+    assert_eq!(message.attachments.as_deref(), Some(selected.as_slice()));
+    assert!(engine.read_draft_attachment(None, &image.id).is_err());
+    assert!(
+        engine
+            .read_message_attachment("different-session", &message.id, &image.id)
+            .is_err()
+    );
+    assert!(
+        engine
+            .read_message_attachment(session, "different-item", &image.id)
+            .is_err()
+    );
+
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(folder.path(), peer.clone());
+    assert_eq!(engine.dispatch(command), receipt);
+    let page = engine
+        .read_session_history(session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(
+        page.entries[0]
+            .user_message
+            .as_ref()
+            .unwrap()
+            .attachments
+            .as_deref(),
+        Some(selected.as_slice())
+    );
+    let saved = engine
+        .read_message_attachment(session, &message.id, &image.id)
+        .unwrap();
+    assert_eq!(STANDARD.decode(saved.data_base64).unwrap(), original_png);
+    assert!(engine.read_draft_attachment(None, &discarded.id).is_err());
+    assert_eq!(peer.requests.lock().unwrap().len(), 1);
+    let followup = attach(
+        &engine,
+        Some(session),
+        "followup.txt",
+        b"follow-up attachment",
+    );
+    let receipt = engine.dispatch(attached(
+        "followup",
+        AttachedMessageTarget::Session {
+            session_id: session.into(),
+        },
+        std::slice::from_ref(&followup),
+    ));
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| peer.requests.lock().unwrap().len() == 2).await;
+    assert_eq!(
+        peer.requests.lock().unwrap()[1]
+            .conversation_reference
+            .as_deref(),
+        Some("original conversation")
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_session() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.as_deref().unwrap();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let attachment = attach(
+        &engine,
+        Some(session),
+        "queued.txt",
+        b"original queued input",
+    );
+    let wrong = engine.dispatch(attached(
+        "other draft",
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        std::slice::from_ref(&attachment),
+    ));
+    assert!(!wrong.accepted);
+    let model_selection = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .latest_model_selection;
+    let stale = engine.dispatch(attached(
+        "delayed from a previous Stop",
+        AttachedMessageTarget::Queue {
+            stopping_turn_id: Some("older-turn".into()),
+            session_id: session.into(),
+            model_selection: model_selection.clone(),
+        },
+        std::slice::from_ref(&attachment),
+    ));
+    assert!(!stale.accepted);
+    assert!(
+        engine
+            .read_draft_attachment(Some(session), &attachment.id)
+            .is_ok()
+    );
+    let mut queued = attached(
+        "queue",
+        AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
+            session_id: session.into(),
+            model_selection,
+        },
+        std::slice::from_ref(&attachment),
+    );
+    let Command::SubmitAttachedMessage { text, .. } = &mut queued else {
+        unreachable!();
+    };
+    *text = "Text that steering must not send without its attachment".into();
+    let queued_receipt = engine.dispatch(queued.clone());
+    assert!(queued_receipt.accepted, "{queued_receipt:?}");
+    let summary = engine.read_session_control(session).unwrap().summary;
+    let entry = summary.queue.entries.first().unwrap();
+    assert_eq!(
+        entry.attachments.as_deref(),
+        Some(std::slice::from_ref(&attachment))
+    );
+    assert!(
+        engine
+            .read_draft_attachment(Some(session), &attachment.id)
+            .is_err()
+    );
+    let entry = entry.id.clone();
+
+    let turn_id = first.turn_id.unwrap();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .steerable_turn_id
+            .as_deref()
+            == Some(turn_id.as_str())
+    })
+    .await;
+    let steer = engine.dispatch(Command::SteerQueuedMessage {
+        command_id: "try to steer attachments".into(),
+        session_id: session.into(),
+        expected_turn_id: turn_id,
+        expected_provider_instance: summary.provider_instance,
+        message_id: entry.clone(),
+    });
+    assert!(!steer.accepted, "{steer:?}");
+    assert!(steer.error.unwrap().contains("remain queued"));
+    let summary = engine.read_session_control(session).unwrap().summary;
+    assert!(summary.latest_steer.is_none());
+    assert_eq!(summary.queue.entries.len(), 1);
+    assert_eq!(summary.queue.entries[0].id, entry);
+    assert_eq!(
+        summary.queue.entries[0].attachments.as_deref(),
+        Some(std::slice::from_ref(&attachment))
+    );
+    assert_eq!(
+        STANDARD
+            .decode(
+                engine
+                    .read_queued_attachment(session, &entry, &attachment.id)
+                    .unwrap()
+                    .data_base64
+            )
+            .unwrap(),
+        b"original queued input"
+    );
+
+    peer.accepts_attachments.store(false, Ordering::Relaxed);
+    peer.finish.notify_one();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .queue
+            .paused
+    })
+    .await;
+    let summary = engine.read_session_control(session).unwrap().summary;
+    assert!(
+        summary
+            .queue
+            .pause_reason
+            .unwrap()
+            .contains("cannot send the queued attachments")
+    );
+    assert_eq!(peer.requests.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open(folder.path(), peer.clone());
+    assert_eq!(engine.dispatch(queued), queued_receipt);
+    let saved = engine
+        .read_queued_attachment(session, &entry, &attachment.id)
+        .unwrap();
+    assert_eq!(
+        STANDARD.decode(saved.data_base64).unwrap(),
+        b"original queued input"
+    );
+    peer.accepts_attachments.store(true, Ordering::Relaxed);
+    assert!(
+        engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume capable".into(),
+                session_id: session.into()
+            })
+            .accepted
+    );
+    wait(|| peer.requests.lock().unwrap().len() == 2).await;
+    let message = engine
+        .read_session_control(session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_eq!(message.status, TurnStatus::Working);
+    let user_message = message.user_message.unwrap();
+    assert_eq!(user_message.attachments.unwrap(), vec![attachment.clone()]);
+    assert!(
+        engine
+            .read_queued_attachment(session, &entry, &attachment.id)
+            .is_err()
+    );
+    let saved = engine
+        .read_message_attachment(session, &user_message.id, &attachment.id)
+        .unwrap();
+    assert_eq!(
+        STANDARD.decode(saved.data_base64).unwrap(),
+        b"original queued input"
+    );
+    assert_eq!(
+        peer.requests.lock().unwrap()[1]
+            .conversation_reference
+            .as_deref(),
+        Some("original conversation")
+    );
+    engine.shutdown().await;
+}
+
+#[test]
+fn accepts_general_files_large_text_and_downscales_oversized_images() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer);
+    for (format, name, mime) in [
+        (image::ImageFormat::Gif, "animated.gif", "image/gif"),
+        (image::ImageFormat::Jpeg, "photo.jpg", "image/jpeg"),
+        (image::ImageFormat::WebP, "image.webp", "image/webp"),
+    ] {
+        let mut input = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(1, 1)
+            .write_to(&mut input, format)
+            .unwrap();
+        assert_eq!(
+            attach(&engine, None, name, &input.into_inner()).mime_type,
+            mime
+        );
+    }
+    // Large screenshots (e.g. > 2000px edge) are downscaled instead of rejected.
+    let mut wide = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2400, 1200)
+        .write_to(&mut wide, image::ImageFormat::Png)
+        .unwrap();
+    let resized = attach(&engine, None, "retina.png", &wide.into_inner());
+    assert_eq!(
+        resized.kind,
+        bytebite_code_contracts::MessageAttachmentKind::Image
+    );
+    let saved_image = engine.read_draft_attachment(None, &resized.id).unwrap();
+    let decoded =
+        image::load_from_memory(&STANDARD.decode(&saved_image.data_base64).unwrap()).unwrap();
+    assert!(decoded.width().max(decoded.height()) <= 2000);
+
+    // Spreadsheets, scanned PDFs, large UTF-8 text, ANSI logs and arbitrary binaries are accepted.
+    for (name, bytes) in [
+        ("spreadsheet.csv", b"x,y\n1,2\n".to_vec()),
+        ("workbook.xlsx", b"PK\x03\x04binary-xlsx".to_vec()),
+        ("scanned.pdf", pdf(None)),
+        ("large.txt", vec![b'a'; 256 * 1024]),
+        ("terminal.log", b"\x1b[32mPASS\x1b[0m\n".to_vec()),
+        ("binary.bin", vec![0x00, 0xff, 0x01, 0x02]),
+    ] {
+        assert!(
+            engine
+                .prepare_message_attachment_bytes(None, name, &STANDARD.encode(bytes))
+                .is_ok(),
+            "{name} should be accepted"
+        );
+    }
+
+    // Invalid names remain rejected.
+    assert!(
+        engine
+            .prepare_message_attachment_bytes(None, "../escape.txt", &STANDARD.encode(b"x"))
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn receipt_write_failure_rolls_back_the_message_and_attachment_claim() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let original = attach(&engine, None, "safe.txt", b"staged before write failure");
+    let db = rusqlite::Connection::open(folder.path().join("store/history.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_attachment_receipt BEFORE INSERT ON receipts
+         BEGIN SELECT RAISE(ABORT,'fixture receipt write failure'); END;",
+    )
+    .unwrap();
+    let refused = engine.dispatch(attached(
+        "save",
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        std::slice::from_ref(&original),
+    ));
+    assert!(!refused.accepted);
+    assert!(peer.requests.lock().unwrap().is_empty());
+    let state: (bool, bool, bool) = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sessions),
+                EXISTS(SELECT 1 FROM receipts),
+                EXISTS(SELECT 1 FROM message_attachments WHERE id=?1 AND session_id IS NULL AND item_id IS NULL)",
+        [&original.id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
+    ).unwrap();
+    assert_eq!(state, (false, false, true));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn attached_first_message_is_refused_after_its_draft_moves() {
+    let folder = TempDir::new().unwrap();
+    let other = TempDir::new().unwrap();
+    let peer = Arc::new(Peer {
+        requires_setup: true,
+        ..Peer::default()
+    });
+    let engine = open(folder.path(), peer.clone());
+    let draft = || engine.subscribe().snapshot.draft.unwrap();
+    engine.start_provider_checks();
+    wait(|| draft().selection.is_some()).await;
+    let attachment = attach(&engine, None, "note.txt", b"draft attachment");
+    let read = draft().work_mode_revision;
+    let moved = engine.dispatch(Command::Configure {
+        command_id: "elsewhere".into(),
+        workspace: other.path().to_string_lossy().into(),
+        project_id: None,
+        model: None,
+        effort: None,
+    });
+    assert!(moved.accepted, "{moved:?}");
+    wait(|| draft().selection.is_some()).await;
+    assert_ne!(draft().work_mode_revision, read);
+    let send = |command_id: &str, revision: String| {
+        engine.dispatch(attached(
+            command_id,
+            AttachedMessageTarget::Draft {
+                expected_draft_revision: Some(revision),
+            },
+            std::slice::from_ref(&attachment),
+        ))
+    };
+
+    let stale = send("stale", read);
+    assert!(!stale.accepted);
+    assert_eq!(
+        stale.error.as_deref(),
+        Some(
+            "The draft changed before this message was sent. Send it again from the current draft."
+        )
+    );
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert!(peer.requests.lock().unwrap().is_empty());
+    assert!(engine.read_draft_attachment(None, &attachment.id).is_ok());
+
+    let current = send("current", draft().work_mode_revision);
+    assert!(current.accepted, "{current:?}");
+    wait(|| peer.requests.lock().unwrap().len() == 1).await;
+    engine.shutdown().await;
+}
+
+async fn settle(engine: &Engine, peer: &Peer, session: &str) {
+    wait(|| {
+        peer.finish.notify_one();
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .latest_turn_status
+            == TurnStatus::Completed
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_write() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let start = |command_id: &str, text: &str, attachment: &MessageAttachment| {
+        let receipt = engine.dispatch(Command::SubmitAttachedMessage {
+            skills: None,
+            command_id: command_id.into(),
+            target: AttachedMessageTarget::Draft {
+                expected_draft_revision: None,
+            },
+            text: text.into(),
+            attachment_ids: vec![attachment.id.clone()],
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        receipt.session_id.unwrap()
+    };
+    let a = start(
+        "start-a",
+        "Session A body",
+        &attach(&engine, None, "a.txt", b"first"),
+    );
+    settle(&engine, &peer, &a).await;
+    let b_file = attach(&engine, None, "b.txt", b"saved attachment for B");
+    let b = start("start-b", "Session B body", &b_file);
+    settle(&engine, &peer, &b).await;
+    for command in [
+        Command::MarkSession {
+            command_id: "mark-b".into(),
+            session_id: b.clone(),
+            unread: true,
+        },
+        Command::SelectSession {
+            command_id: "select-a".into(),
+            session_id: Some(a.clone()),
+        },
+    ] {
+        assert!(engine.dispatch(command).accepted);
+    }
+
+    let db = rusqlite::Connection::open(folder.path().join("store/history.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_settings_receipt BEFORE INSERT ON receipts WHEN NEW.command_id='fault'
+         BEGIN SELECT RAISE(ABORT,'fixture settings write failure'); END;",
+    )
+    .unwrap();
+    let fault = engine.dispatch(Command::SaveSetting {
+        command_id: "fault".into(),
+        setting: Setting {
+            key: "fixture".into(),
+            value: serde_json::json!(true),
+        },
+    });
+    assert!(!fault.accepted);
+    let storage_error = || engine.subscribe().snapshot.storage.unwrap().error;
+    let write_error = storage_error().expect("the write fault is exposed");
+    let storage_fault = || engine.subscribe().snapshot.storage.unwrap().fault;
+    assert_eq!(storage_fault(), Some(StorageFault::WriteFailed));
+    let stored = |sql: &str, session: &str| -> i64 {
+        db.query_row(sql, [session], |row| row.get(0)).unwrap()
+    };
+    let receipts = stored("SELECT count(*) FROM receipts WHERE ?1=?1", "");
+
+    // Navigation is read-only: accepted, with nothing persisted.
+    let selected = engine.dispatch(Command::SelectSession {
+        command_id: "select-b".into(),
+        session_id: Some(b.clone()),
+    });
+    assert!(selected.accepted, "{selected:?}");
+    assert_eq!(selected.session_id.as_deref(), Some(b.as_str()));
+    assert_eq!(
+        stored("SELECT count(*) FROM receipts WHERE ?1=?1", ""),
+        receipts
+    );
+    assert_eq!(
+        stored(
+            "SELECT json_extract(payload,'$.unread') FROM sessions WHERE id=?1",
+            &b
+        ),
+        1
+    );
+    assert!(engine.read_session_control(&b).unwrap().summary.unread);
+    assert!(
+        !engine
+            .dispatch(Command::SelectSession {
+                command_id: "select-missing".into(),
+                session_id: Some("missing".into()),
+            })
+            .accepted
+    );
+
+    // Committed history, a message body and a saved attachment remain readable.
+    let page = engine
+        .read_session_history(&b, HistoryWindow::Latest)
+        .unwrap();
+    let message = page.entries[0].user_message.as_ref().unwrap();
+    let body = engine
+        .read_history_text(&b, message.text.text_ref.clone(), HistoryTextWindow::Head)
+        .unwrap();
+    assert_eq!(body.text, "Session B body");
+    let saved = engine
+        .read_message_attachment(&b, &message.id, &b_file.id)
+        .unwrap();
+    assert_eq!(
+        STANDARD.decode(saved.data_base64).unwrap(),
+        b"saved attachment for B"
+    );
+
+    // New work, answers and writes stay refused.
+    let requests = peer.requests.lock().unwrap().len();
+    for command in [
+        Command::SendMessage {
+            command_id: "send-b".into(),
+            session_id: b.clone(),
+            text: "new work".into(),
+        },
+        Command::QueueMessage {
+            stopping_turn_id: None,
+            command_id: "queue-b".into(),
+            session_id: b.clone(),
+            text: "queued work".into(),
+            model_selection: ModelSelection {
+                provider: "default".into(),
+                model: "default".into(),
+                effort: None,
+            },
+        },
+        Command::MarkSession {
+            command_id: "read-b".into(),
+            session_id: b.clone(),
+            unread: false,
+        },
+    ] {
+        assert!(!engine.dispatch(command).accepted);
+    }
+    assert!(attach_result(&engine, &b).is_err());
+    assert_eq!(peer.requests.lock().unwrap().len(), requests);
+    assert_eq!(
+        stored("SELECT count(*) FROM receipts WHERE ?1=?1", ""),
+        receipts
+    );
+
+    // A genuine read failure still reports its data as unreadable and keeps the
+    // write error; the store then serves no more history, as on healthy storage.
+    db.execute(
+        "UPDATE paging_items SET header=json_set(header,'$.text.preview','forged') WHERE session_id=?1",
+        [&a],
+    )
+    .unwrap();
+    assert_eq!(
+        engine
+            .read_session_history(&a, HistoryWindow::Latest)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+    assert_eq!(storage_error().as_deref(), Some(write_error.as_str()));
+    assert_eq!(storage_fault(), Some(StorageFault::Unreadable));
+    assert!(
+        engine
+            .read_session_history(&b, HistoryWindow::Latest)
+            .is_err()
+    );
+    assert!(
+        engine
+            .read_message_attachment(&b, &message.id, &b_file.id)
+            .is_err()
+    );
+    assert!(
+        !engine
+            .dispatch(Command::SelectSession {
+                command_id: "select-after-read".into(),
+                session_id: Some(a.clone()),
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+}
+
+fn attach_result(engine: &Engine, session: &str) -> Result<MessageAttachment, String> {
+    engine.prepare_message_attachment_bytes(Some(session), "late.txt", &STANDARD.encode(b"late"))
+}
+
+#[test]
+fn an_unreadable_store_keeps_its_own_error_and_refuses_navigation() {
+    let folder = TempDir::new().unwrap();
+    fs::create_dir_all(folder.path().join("store")).unwrap();
+    fs::write(
+        folder.path().join("store/history.sqlite3"),
+        b"not a sqlite database at all, just bytes",
+    )
+    .unwrap();
+    let engine = open(folder.path(), Arc::new(Peer::default()));
+    let storage = engine.subscribe().snapshot.storage.unwrap();
+    let error = storage.error.expect("the open failure is exposed");
+    assert_eq!(storage.fault, Some(StorageFault::Unreadable));
+    assert!(
+        !engine
+            .dispatch(Command::SelectSession {
+                command_id: "select".into(),
+                session_id: None,
+            })
+            .accepted
+    );
+    assert_eq!(
+        engine
+            .read_session_history("any", HistoryWindow::Latest)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+    assert_eq!(
+        engine
+            .subscribe()
+            .snapshot
+            .storage
+            .unwrap()
+            .error
+            .as_deref(),
+        Some(error.as_str())
+    );
+    // Nothing replaced the user's file.
+    assert_eq!(
+        fs::read(folder.path().join("store/history.sqlite3")).unwrap(),
+        b"not a sqlite database at all, just bytes"
+    );
+}
+
+#[tokio::test]
+async fn editing_a_queued_message_keeps_adds_and_drops_its_attachments_durably() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.as_deref().unwrap();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let kept = attach(&engine, Some(session), "kept.txt", b"kept");
+    let dropped = attach(&engine, Some(session), "dropped.txt", b"dropped");
+    let model_selection = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .latest_model_selection;
+    let queued = engine.dispatch(attached(
+        "queue",
+        AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
+            session_id: session.into(),
+            model_selection,
+        },
+        &[kept.clone(), dropped.clone()],
+    ));
+    assert!(queued.accepted, "{queued:?}");
+    let entry = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .queue
+        .entries[0]
+        .id
+        .clone();
+    let added = attach(&engine, Some(session), "added.txt", b"added");
+    let edit = |command: &str, ids: Vec<String>| {
+        engine.dispatch(Command::EditQueuedMessage {
+            skills: None,
+            command_id: command.into(),
+            session_id: session.into(),
+            message_id: entry.clone(),
+            text: "Use these files".into(),
+            attachment_ids: ids,
+        })
+    };
+    // An attachment of another message or draft cannot be taken over by an edit.
+    let foreign = attach(&engine, None, "foreign.txt", b"foreign");
+    assert!(!edit("foreign", vec![foreign.id.clone()]).accepted);
+    let receipt = edit("edit", vec![added.id.clone(), kept.id.clone()]);
+    assert!(receipt.accepted, "{receipt:?}");
+    let check = |engine: &Engine| {
+        let summary = engine.read_session_control(session).unwrap().summary;
+        assert_eq!(summary.queue.entries[0].text, "Use these files");
+        assert_eq!(
+            summary.queue.entries[0].attachments.as_deref(),
+            Some([added.clone(), kept.clone()].as_slice())
+        );
+        for (attachment, bytes) in [(&added, b"added".as_slice()), (&kept, b"kept".as_slice())] {
+            let saved = engine
+                .read_queued_attachment(session, &entry, &attachment.id)
+                .unwrap();
+            assert_eq!(STANDARD.decode(saved.data_base64).unwrap(), bytes);
+        }
+        assert!(
+            engine
+                .read_queued_attachment(session, &entry, &dropped.id)
+                .is_err()
+        );
+        assert!(
+            engine
+                .read_draft_attachment(Some(session), &added.id)
+                .is_err(),
+            "the added draft attachment now belongs to the queued message"
+        );
+    };
+    check(&engine);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(folder.path(), peer.clone());
+    check(&engine);
+    fn saved_file(dir: &Path, id: &str) -> bool {
+        std::fs::read_dir(dir).unwrap().flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                saved_file(&path, id)
+            } else {
+                entry.file_name().to_string_lossy().starts_with(id)
+            }
+        })
+    }
+    assert!(saved_file(folder.path(), &kept.id));
+    assert!(
+        !saved_file(folder.path(), &dropped.id),
+        "the dropped attachment's file is removed"
+    );
+    engine.shutdown().await;
+}
+
+/// A 1x1 PNG carrying `size` bytes in total, padded with a private ancillary chunk, so it is
+/// kept as sent (at most 10 MiB and 2000 px) and counts its full size toward the image limit.
+fn padded_png(size: usize) -> Vec<u8> {
+    let mut table = [0u32; 256];
+    for (n, entry) in table.iter_mut().enumerate() {
+        *entry = (0..8).fold(n as u32, |c, _| {
+            if c & 1 == 1 {
+                0xedb8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            }
+        });
+    }
+    let base = png();
+    let (head, end) = base.split_at(base.len() - 12);
+    let data = vec![0u8; size - base.len() - 12];
+    let mut chunk = b"ruSt".to_vec();
+    chunk.extend_from_slice(&data);
+    let crc = !chunk.iter().fold(!0u32, |c, &byte| {
+        table[((c ^ u32::from(byte)) & 0xff) as usize] ^ (c >> 8)
+    });
+    let mut bytes = head.to_vec();
+    bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&chunk);
+    bytes.extend_from_slice(&crc.to_be_bytes());
+    bytes.extend_from_slice(end);
+    bytes
+}
+
+#[tokio::test]
+async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.as_deref().unwrap();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    // Nine of these come to 85.5 MiB; each one alone, or eight together, is within the limits.
+    let image = padded_png(9 * 1024 * 1024 + 512 * 1024);
+    let kept = attach(&engine, Some(session), "kept.png", &image);
+    assert_eq!(kept.size_bytes as usize, image.len());
+    let model_selection = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .latest_model_selection;
+    let queued = engine.dispatch(attached(
+        "queue",
+        AttachedMessageTarget::Queue {
+            stopping_turn_id: None,
+            session_id: session.into(),
+            model_selection,
+        },
+        std::slice::from_ref(&kept),
+    ));
+    assert!(queued.accepted, "{queued:?}");
+    let entry = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .queue
+        .entries[0]
+        .id
+        .clone();
+    let added: Vec<_> = (0..8)
+        .map(|n| attach(&engine, Some(session), &format!("added-{n}.png"), &image))
+        .collect();
+    let edit = |command: &str, added: &[MessageAttachment]| {
+        engine.dispatch(Command::EditQueuedMessage {
+            skills: None,
+            command_id: command.into(),
+            session_id: session.into(),
+            message_id: entry.clone(),
+            text: "Look at these".into(),
+            attachment_ids: std::iter::once(&kept)
+                .chain(added)
+                .map(|attachment| attachment.id.clone())
+                .collect(),
+        })
+    };
+    let refused = edit("too-many", &added);
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("Attachments exceed the message limit of 80 MiB of images.")
+    );
+    let summary = engine.read_session_control(session).unwrap().summary;
+    assert_eq!(
+        summary.queue.entries[0].attachments.as_deref(),
+        Some(std::slice::from_ref(&kept)),
+        "the refused edit changed nothing"
+    );
+    assert!(
+        engine
+            .read_draft_attachment(Some(session), &added[0].id)
+            .is_ok(),
+        "the refused edit claimed none of the draft's images"
+    );
+    let accepted = edit("within", &added[..7]);
+    assert!(accepted.accepted, "{accepted:?}");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn restart_reclaims_unpublished_attachment_writes() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    engine.shutdown().await;
+    drop(engine);
+    // The process exited during a disk write, before the draft row existed.
+    let pending = folder.path().join("store/attachments/.pending");
+    fs::create_dir_all(&pending).unwrap();
+    let interrupted = pending.join(uuid::Uuid::new_v4().to_string());
+    fs::write(&interrupted, b"partial").unwrap();
+    let reopened = open(folder.path(), peer);
+    assert!(!interrupted.exists());
+    let file = attach(&reopened, None, "fresh.txt", b"fresh");
+    assert!(reopened.read_draft_attachment(None, &file.id).is_ok());
+    reopened.shutdown().await;
+}
+
+#[cfg(windows)]
+mod junction;
+
+#[tokio::test]
+async fn restart_reclaim_leaves_a_redirected_pending_directory_alone() {
+    let folder = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    engine.shutdown().await;
+    drop(engine);
+    let kept = outside.path().join(uuid::Uuid::new_v4().to_string());
+    fs::write(&kept, b"not ours").unwrap();
+    fs::create_dir_all(folder.path().join("store/attachments")).unwrap();
+    let pending = folder.path().join("store/attachments/.pending");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), &pending).unwrap();
+    // A junction needs no symbolic-link privilege.
+    #[cfg(windows)]
+    junction::create(outside.path(), &pending);
+    assert!(pending.join(kept.file_name().unwrap()).is_file());
+    let reopened = open(folder.path(), peer);
+    assert_eq!(fs::read(&kept).unwrap(), b"not ours");
+    reopened.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn preparation_refuses_a_redirected_attachment_directory() {
+    let folder = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer);
+    std::os::unix::fs::symlink(outside.path(), folder.path().join("store/attachments")).unwrap();
+    assert!(
+        engine
+            .prepare_message_attachment_bytes(None, "file", "YQ==")
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    engine.shutdown().await;
+}

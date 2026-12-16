@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { AntigravityApp, LIVE_MODEL } from './antigravity-app.mjs'
 import { alive, exists, until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
+import { enqueue } from './queued-work.mjs'
 import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
 // Scripted cases name the Antigravity peer scenario they run against.
@@ -11,7 +12,9 @@ const scripted = {
   AG1: 'approval',
   AG2: 'question',
   'AG3-skill': 'text',
-  AG3: 'subagents'
+  AG3: 'subagents',
+  'AG4-steer': 'pushed-prompt',
+  'AG5-steps': 'steps'
 }
 // Live cases run the installed `agy` with the owner-approved model. The question
 // case is last: whether the model asks through its question tool is its choice.
@@ -97,6 +100,96 @@ async function stop(app) {
 }
 
 const cases = {
+  async 'AG5-steps'(app) {
+    await app.send('Track the work in a checklist.')
+    const live = app.browser.$('[data-slot="live-task-list"]')
+    await live.waitForDisplayed({ timeout: 15000 })
+    assert.equal(await live.getAttribute('aria-label'), 'Tasks 1/3')
+    assert.match(await live.getText(), /Write the file/)
+    assert.equal(await live.$('li:nth-child(2) [aria-label="In progress"]').isExisting(), true)
+    assert.equal(await live.$('li:last-child [aria-label="To do"]').isExisting(), true)
+    await app.capture('steps-active')
+    await app.gate('advance-progress')
+    await app.terminal('completed')
+    assert.equal(await live.isExisting(), false)
+    const checkHistory = async () => {
+      const tasks = app.browser.$('[data-slot="task-list"]')
+      await tasks.waitForDisplayed()
+      assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 2/3')
+      assert.equal((await tasks.$$('li')).length, 3)
+      assert.match(await tasks.getText(), /Check the output/)
+      assert.equal(await tasks.$('li:last-child [aria-label="In progress"]').isExisting(), true)
+      assert.doesNotMatch(await app.browser.$('body').getText(), /update_steps/)
+      assert.equal(await app.browser.$('[data-slot="tool-line"]').isExisting(), false)
+    }
+    await checkHistory()
+    const session = saved(app).id
+    await app.close()
+    await app.open()
+    await app.selectSession(session)
+    await checkHistory()
+    assert.equal(sent(await app.records(), 'session/prompt').length, 1, 'reopening sends no second prompt')
+    await app.capture('steps-reopened')
+    return 'Antigravity steps updated the live checklist and survived restart as tasks in the completed Turn'
+  },
+  // D-83: the user's guidance enters the working Turn as a second prompt. The scripted peer runs
+  // a command until it arrives, hands the Turn over to it and ends the Turn with its response.
+  async 'AG4-steer'(app) {
+    await app.gate('parallel-children')
+    await app.gate('second-push')
+    await app.send('Run the long command')
+    const composer = app.browser.$('textarea[aria-label="Message"]')
+    // The message box is read-only for a moment while the first Send settles.
+    await until(
+      async () => (await app.state()) === 'working' && !(await composer.getProperty('readOnly')),
+      'Antigravity Turn working and the composer open'
+    )
+    await enqueue(app, 'Queue while Antigravity works', 1)
+    const queue = app.browser.$('[data-slot="queued-messages"]')
+    await until(() => queue.$('button=Steer').isEnabled(), 'Antigravity is ready to steer the working Turn')
+    await queue.$('button[aria-label="Delete queued message"]').click()
+    await until(async () => !(await queue.isExisting()), 'queued Antigravity message removed')
+    const rows = '[data-slot="child-work-row"]'
+    await until(async () => (await app.browser.$$(rows)).length === 5, 'five parallel children')
+    await app.browser.$(rows).$('button').click()
+    const panel = app.browser.$('[data-slot="child-work-panel"]')
+    await panel.waitForDisplayed()
+    await panel.$('button*=Used 1 tool').click()
+    await until(async () => /file-0/.test(await panel.getText()), 'the first child owns its own call')
+    await app.capture('five-running')
+    const guidance = 'Stop all subagents'
+    await composer.setValue(guidance)
+    await app.browser.keys(['Meta', 'Enter'])
+    await until(
+      async () => /Stopped before finishing/.test(await panel.getText()),
+      'confirmed stop reaches the open panel'
+    )
+    assert.equal(await app.state(), 'working')
+    assert.equal((await app.browser.$$(rows)).length, 5)
+    assert.doesNotMatch(await panel.getText(), /how it ended/)
+    await app.capture('five-stopped')
+    const followUp = 'Limit the work to the current file'
+    await composer.setValue(followUp)
+    await app.browser.keys(['Meta', 'Enter'])
+    // The peer ends the Turn after the second steer, and a settled Turn folds its
+    // work: `terminal` opens it again.
+    await app.terminal('completed')
+    await until(async () => {
+      for (const message of await app.browser.$$('[data-slot="turn-work"] [data-steer-status="applied"]'))
+        if ((await message.isDisplayed()) && (await message.getText()).includes(guidance)) return true
+      return false
+    }, 'the guidance shows applied inside the steered Turn')
+    assert.equal(await composer.getValue(), '', 'admitted steering clears the submitted draft')
+    assert.match(app.result.finalText, /Read: Limit the work to the current file/)
+    const prompts = sent(await app.records(), 'session/prompt')
+    assert.equal(prompts.length, 3, 'the first prompt and both steers reached Antigravity once')
+    assert.deepEqual(prompts[2].message.params.prompt, [{ type: 'text', text: followUp }])
+    assert.deepEqual(prompts[1].message.params.prompt, [{ type: 'text', text: guidance }])
+    assert.equal(saved(app).turns.length, 1, 'steering never starts a new Turn')
+    assert.equal(saved(app).queue.entries.length, 0)
+    assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
+    return 'Five parallel children stopped in the open panel and two steers reached the same running Antigravity Turn'
+  },
   // GEN-75: a conversation opened without a prompt reads Antigravity's list before the first
   // Turn; its project Skill is offered without Antigravity's own `plan`, and is sent as `/name`.
   async 'AG3-skill'(app) {
@@ -220,6 +313,54 @@ const cases = {
       3,
       'the history replayed by the load is not written again'
     )
+    const reports = wire
+      .filter((r) => r.direction === 'in' && r.message.result?.usage)
+      .map((r) => r.message.result.usage)
+    assert.equal(reports.length, 3, 'one real prompt usage report per reply')
+    const expected = reports.reduce(
+      (sum, usage) =>
+        sum + usage.inputTokens + (usage.cachedReadTokens ?? 0) + usage.outputTokens + (usage.thoughtTokens ?? 0),
+      0
+    )
+    assert.ok(expected > 0)
+    const [history] = await app.browser.execute(async () => [
+      await window.__TAURI_INTERNALS__.invoke('read_usage_history', { query: { period: 'past30Days' } })
+    ])
+    assert.equal(history.totals.tokens.totalTokens, expected, 'Usage counts each real prompt exactly once')
+    assert.equal(history.totals.unpricedTokens, expected)
+    assert.equal(history.totals.costUsd, 0)
+    app.result.promptTokens = expected
+    await app.browser.$('button[aria-label="Settings"]').click()
+    await app.browser.$('aside[aria-label="Settings pages"]').$('button=Usage').click()
+    const tabs = app.browser.$('[aria-label="Usage view"]')
+    await tabs.$('button=Tokens').click()
+    const page = app.browser.$('[data-slot="usage-page"]')
+    await until(async () => (await page.getText()).includes(LIVE_MODEL.model), 'the live model in Tokens')
+    // A model row is present before Settings fades in or its tab indicator
+    // stops moving. Keep the captures aligned with the totals we verified.
+    const captureUsage = async (name) => {
+      await until(
+        () =>
+          app.browser.execute(() => {
+            const running = document
+              .getAnimations()
+              .filter(
+                (animation) =>
+                  animation.effect?.getTiming().iterations !== Infinity && animation.playState === 'running'
+              )
+            if (document.hidden) for (const animation of running) animation.finish()
+            return running.length === 0
+          }),
+        'Settings and the Usage tab settled',
+        5000
+      )
+      await app.capture(name)
+    }
+    await captureUsage('reported-tokens')
+    await tabs.$('button=Cost').click()
+    await until(async () => (await page.$('[data-slot="usage-total"]').getText()) === 'Unpriced', 'unpriced cost')
+    await captureUsage('unpriced-cost')
+    assert.equal(sent(await app.records(), 'session/prompt').length, 3, 'Usage did not send a prompt')
     return `Live ${LIVE_MODEL.label} ${LIVE_MODEL.effort} answered a first message and a follow-up on one process and recalled the chat tag after Quit and relaunch on the same conversation`
   },
   async AL2(app) {
@@ -339,6 +480,8 @@ export async function runAntigravityAcceptance({ service, binary, run, only, liv
   for (const id of selected) {
     if (only && only !== id) continue
     const app = new AntigravityApp(service, binary, run, id, scripted[id] ?? 'text', liveRun)
+    // Keep unrelated CLI transcripts out of the live usage comparison.
+    if (id === 'AL1') app.environment.CODEX_HOME = join(app.output, 'empty-codex-home')
     try {
       await app.run(async () => {
         await app.setup()

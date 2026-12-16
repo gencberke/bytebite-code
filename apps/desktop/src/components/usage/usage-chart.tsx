@@ -43,9 +43,7 @@ export function UsageChart({
 }) {
   const series = providers.map((entry, index) => ({
     name: entry.provider.name,
-    values: buckets.map(
-      (bucket) => (metric === 'cost' ? bucket.costByProvider[index] : bucket.tokensByProvider[index]) ?? 0
-    )
+    values: buckets.map((bucket) => (metric === 'cost' ? bucket.costByProvider[index] : bucket.tokensByProvider[index]))
   }))
   const totals = buckets.map((bucket) => (metric === 'cost' ? bucket.costUsd : bucket.tokens))
   const scale = niceScale(Math.max(0, ...totals), TICKS)
@@ -55,12 +53,32 @@ export function UsageChart({
 
   // Each band lies between the providers below it and itself.
   let below = buckets.map(() => 0)
-  const bands = series.map(({ name, values }) => {
+  const bands = series.flatMap(({ name, values }, index) => {
     const base = below
     below = base.map((value, column) => value + (values[column] ?? 0))
-    const top = below.map((value, column) => `${x(column)},${y(value)}`)
-    const bottom = base.map((value, column) => `${x(column)},${y(value)}`).reverse()
-    return { name, area: `M${top.join('L')}L${bottom.join('L')}Z`, line: `M${top.join('L')}` }
+    // Unknown costs break both the fill and the stroke. Keep real zero endpoints, but avoid
+    // tracing an empty band along the priced provider underneath it.
+    const runs: number[][] = []
+    values.forEach((value, column) => {
+      if (value === undefined) return
+      const previous = values[column - 1]
+      if (previous === undefined || (metric === 'cost' && previous === 0 && value === 0)) runs.push([])
+      runs.at(-1)!.push(column)
+    })
+    return runs
+      .filter((run) => run.length > 1 || values[run[0]!] !== 0)
+      .map((run) => {
+        const first = run[0]!
+        const top = run.map((column) => `${x(column)},${y(below[column]!)}`)
+        const bottom = run.map((column) => `${x(column)},${y(base[column]!)}`).reverse()
+        return {
+          key: `${name}-${first}`,
+          index,
+          point: run.length === 1 ? { cx: x(first), cy: y(below[first]!) } : undefined,
+          area: `M${top.join('L')}L${bottom.join('L')}Z`,
+          line: `M${top.join('L')}`
+        }
+      })
   })
 
   const peak = buckets.reduce<{ value: number; startMs: number } | undefined>((best, bucket, column) => {
@@ -98,19 +116,23 @@ export function UsageChart({
               vectorEffect="non-scaling-stroke"
             />
           ))}
-          {bands.map((band, index) => (
-            <g key={band.name}>
-              <path d={band.area} className={fillClass[index % fillClass.length]} />
-              <path
-                d={band.line}
-                fill="none"
-                strokeWidth={1.5}
-                strokeLinejoin="round"
-                className={strokeClass[index % strokeClass.length]}
-                vectorEffect="non-scaling-stroke"
-              />
-            </g>
-          ))}
+          {bands.map(({ key, index, point, area, line }) => {
+            const stroke = strokeClass[index % strokeClass.length]
+            if (point) return <circle key={key} {...point} r={1} strokeWidth={2} className={stroke} fill="none" />
+            return (
+              <g key={key}>
+                <path d={area} className={fillClass[index % fillClass.length]} />
+                <path
+                  d={line}
+                  fill="none"
+                  strokeWidth={1.5}
+                  strokeLinejoin="round"
+                  className={stroke}
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            )
+          })}
         </svg>
         <div aria-hidden="true" className="relative h-4 text-xs text-muted-foreground">
           {labelled.map(({ column, startMs }, index) => (

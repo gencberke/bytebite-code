@@ -165,7 +165,7 @@ test('the close preference shows the saved value, and a refused save shows the s
       await render(
         <SettingsScreen
           controller={controller}
-          page="general"
+          page="sessions"
           onPageChange={() => undefined}
           onClose={() => undefined}
           updateRequests={updateRequests}
@@ -234,7 +234,7 @@ test('turning the close preference again after a lost save resends that save and
       await render(
         <SettingsScreen
           controller={controller}
-          page="general"
+          page="sessions"
           onPageChange={() => undefined}
           onClose={() => undefined}
           updateRequests={updateRequests}

@@ -353,7 +353,7 @@ export function buildExecutionPlan(options) {
 const FORBIDDEN_HOLISTIC_SYNTAX = [
   {
     selector:
-      'Identifier[name="__SPHYRNA_TEST_BYPASS__"], MemberExpression[computed=true][property.value="__SPHYRNA_TEST_BYPASS__"]',
+      'Identifier[name="__BYTEBITE_CODE_TEST_BYPASS__"], MemberExpression[computed=true][property.value="__BYTEBITE_CODE_TEST_BYPASS__"]',
     message: 'must never use test-only bypass hooks'
   },
   {

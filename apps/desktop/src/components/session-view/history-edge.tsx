@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 
 export type HistoryEdgeView = {
   firstVisiblePosition: number
@@ -20,7 +20,7 @@ export function HistoryEdge({ view }: { view: HistoryEdgeView }) {
     >
       {view.loading ? (
         <>
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
           Loading older messages…
         </>
       ) : null}

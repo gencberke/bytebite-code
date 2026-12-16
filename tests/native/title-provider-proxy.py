@@ -7,9 +7,9 @@ import subprocess
 import sys
 import threading
 
-provider = os.environ["SPHYRNA_TITLE_PROVIDER"]
-target = os.environ["SPHYRNA_TITLE_TARGET"]
-evidence = os.environ["SPHYRNA_TITLE_EVIDENCE"]
+provider = os.environ["BYTEBITE_CODE_TITLE_PROVIDER"]
+target = os.environ["BYTEBITE_CODE_TITLE_TARGET"]
+evidence = os.environ["BYTEBITE_CODE_TITLE_EVIDENCE"]
 args = sys.argv[1:]
 
 
@@ -87,12 +87,14 @@ def passive_input(child):
             message = json.loads(line)
             if provider == "codex":
                 permitted = message.get("method") in {
-                    "initialize", "initialized", "account/read", "config/read", "model/list"
+                    "initialize", "initialized", "account/read", "account/rateLimits/read",
+                    "config/read", "model/list"
                 }
             else:
-                permitted = (
-                    message.get("type") == "control_request"
-                    and message.get("request", {}).get("subtype") == "initialize"
+                request = message.get("request", {})
+                permitted = message.get("type") == "control_request" and (
+                    request.get("subtype") == "initialize"
+                    or (request.get("subtype") == "get_usage" and request.get("skip_behaviors") is True)
                 )
             if not permitted:
                 record("blocked-live-work")

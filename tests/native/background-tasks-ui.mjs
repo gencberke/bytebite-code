@@ -120,6 +120,31 @@ export async function backgroundTasksUi(app, capture) {
   app.result.assertions.push(
     'Turn Stop preserved both commands. Session details shows the workspace, Git changes, model, context and both tasks; selecting a task focuses its conversation row. Stopping that task from the row keeps its sibling running and exposes the bounded final output.'
   )
+
+  await app.newSession()
+  await app.setup()
+  await app.send('Finish the first command before completing the Turn')
+  await runningCount(browser, 2).waitForDisplayed()
+  const start = (await app.records()).findLast(({ message }) => message.method === 'turn/start')
+  const thread = start.message.params.threadId
+  await app.gate(`finish-task-${thread}`)
+  await runningCount(browser, 1).waitForDisplayed()
+  await app.gate(`complete-${thread}`)
+  await app.terminal('completed', { expand: false })
+  await browser.$(`${taskRow} button[aria-label="Stop ${taskLabel('job-2')}"]`).waitForExist()
+  assert.equal(await browser.$('[data-slot="background-task-end-line"]').isExisting(), false)
+  const folded = await browser.$('[data-slot="session-turn"]').getText()
+  assert.doesNotMatch(folded, /job-1/)
+  assert.match(folded, /One command finished\. The other is still running\./)
+  await capture('background-task-folded')
+  await app.expandWork()
+  const finished = browser.$(`[data-slot="turn-work"] ${taskRow}`)
+  await finished.waitForDisplayed()
+  assert.match(await finished.getText(), /job-1\s*exit 0/)
+  await capture('background-task-in-work')
+  app.result.assertions.push(
+    'A command that finished during its Turn folds into the work with its exit code. Its running sibling stays above the composer.'
+  )
 }
 
 /** Real paging through SQLite and WebKit while the originating runtime still owns both tasks. */

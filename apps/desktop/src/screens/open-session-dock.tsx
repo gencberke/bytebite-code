@@ -6,7 +6,7 @@ import { backgroundTasksHoldReason } from '@/components/composer/queue-wording'
 import { QueueTray } from '@/components/composer/work-control-dock'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { QuestionCard } from '@/components/session-requests/question-card'
-import { HistoryContent } from '@/components/session-timeline/history-content'
+import { OpeningHistoryContent } from '@/components/session-timeline/history-content'
 import { providerDisplayName } from './provider-mapping'
 import type { ModelLabel } from './model-labels'
 import type { SessionQuestions } from './open-session-timeline'
@@ -59,7 +59,7 @@ export function OpenSessionDock({
       : undefined
   return (
     <>
-      {view.historyRead ? <HistoryContent view={view.historyRead} onRetry={controller.reloadHistory} /> : null}
+      {view.historyRead ? <OpeningHistoryContent view={view.historyRead} onRetry={controller.reloadHistory} /> : null}
       {controller.source.editor && selected && !view.selectionPending ? (
         <SessionEditorNotice source={controller.source.editor} sessionId={selected} onRetry={controller.retryEditor} />
       ) : null}
@@ -107,6 +107,9 @@ export function OpenSessionDock({
                     draft={controller.questionDraft(request)}
                     onDraftChange={(draft) => controller.setQuestionDraft(request.id, draft)}
                     onSubmit={() => void controller.answerQuestion(request)}
+                    onRetryAnswer={
+                      request.answerReceiptLost ? () => void controller.retryQuestionAnswer(request.id) : undefined
+                    }
                     onCancel={request.canCancel ? () => void controller.cancelQuestion(request.id) : undefined}
                   />
                 </div>

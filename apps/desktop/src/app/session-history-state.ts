@@ -103,6 +103,27 @@ export class SessionHistoryState {
     )
   }
 
+  /** A navigator lookup never installs a page in the transcript or changes its cursors. */
+  async turnAt(position: number, signal: AbortSignal) {
+    if (this.closed || signal.aborted) return
+    const page = new HistoryPageState(
+      this.scope,
+      null,
+      (window) => this.reader.turns(this.scope.sessionId, window),
+      (update) => (update.kind === 'turnChanged' ? update.turn : undefined)
+    )
+    const close = () => page.close()
+    signal.addEventListener('abort', close, { once: true })
+    try {
+      if (!(await page.request({ kind: 'atTurn', position }))) return
+      const [turn] = page.entries()
+      if (turn?.position === position) return turn
+    } finally {
+      signal.removeEventListener('abort', close)
+      close()
+    }
+  }
+
   private collections(turnId: string) {
     if (this.closed) throw new Error('History view is closed')
     let collections = this.children.get(turnId)

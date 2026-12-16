@@ -5,6 +5,7 @@ type Dispatch = (command: Command) => Promise<boolean>
 
 /** The key of an Update all request: it covers every provider kind. */
 const everyProvider = '*'
+const releaseCheck = 'refresh'
 
 /**
  * The provider update and dismiss requests the user started, from click until the engine's
@@ -35,15 +36,28 @@ export class ProviderUpdateRequests {
 
   /** Whether an update covering this instance's provider waits for its receipt; without an instance, any update. */
   updatePending = (providerInstance?: string) => {
-    if (providerInstance === undefined) return [...this.pending].some((key) => !key.startsWith('dismiss:'))
+    if (providerInstance === undefined)
+      return [...this.pending].some((key) => key !== releaseCheck && !key.startsWith('dismiss:'))
     return this.pending.has(everyProvider) || this.pending.has(this.kind(providerInstance))
   }
 
   dismissPending = () => [...this.pending].some((key) => key.startsWith('dismiss:'))
 
+  refreshPending = () => this.pending.has(releaseCheck) || this.providers()?.updates?.checkState === 'checking'
+
+  /** Check release channels once, even with automatic checks off. Admission may precede the result. */
+  refresh = async () => {
+    if (this.refreshPending() || this.updatePending() || this.entries().some((entry) => entry.state === 'updating'))
+      return false
+    return this.hold([releaseCheck], () =>
+      this.dispatch({ kind: 'refreshProviderUpdates', commandId: this.commandId() })
+    )
+  }
+
   /** Updates one instance's provider, or every runnable one without an instance. */
   update = async (providerInstance: string | null) => {
-    if (this.updatePending(providerInstance ?? undefined)) return false
+    if ((providerInstance === null && this.refreshPending()) || this.updatePending(providerInstance ?? undefined))
+      return false
     return this.hold([providerInstance === null ? everyProvider : this.kind(providerInstance)], () =>
       this.dispatch({ kind: 'updateProviders', commandId: this.commandId(), providerInstance })
     )

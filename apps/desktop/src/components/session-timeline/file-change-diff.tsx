@@ -45,14 +45,14 @@ const skin = `
   [data-line], [data-column-number] { color: var(--diff-view-foreground); background: transparent; }
   [data-line-type=change-addition] { background: var(--diff-added-background); }
   [data-line-type=change-deletion] { background: var(--diff-removed-background); }
-  [data-column-number] { box-sizing: border-box; min-width: var(--sphyrna-diff-gutter); padding: 0 calc(var(--spacing) * 2) 0 0; border: 0; color: var(--chat-foreground-faint); }
+  [data-column-number] { box-sizing: border-box; min-width: var(--bytebite-code-diff-gutter); padding: 0 calc(var(--spacing) * 2) 0 0; border: 0; color: var(--chat-foreground-faint); }
   [data-column-number][data-line-type=change-addition] { background: var(--diff-added-gutter); color: var(--chat-foreground); }
   [data-column-number][data-line-type=change-deletion] { background: var(--diff-removed-gutter); color: var(--chat-foreground); }
   [data-line-number-content] { min-width: 0; }
   [data-line] { padding-inline: calc(var(--spacing) * 4) calc(var(--spacing) * 3); }
   [data-line]::before { left: var(--spacing); color: var(--diff-view-foreground) !important; }
   [data-separator=simple] { height: var(--diffs-line-height); min-height: var(--diffs-line-height); background: transparent; border: 0; margin: 0; padding: 0; }
-  [data-gutter] > [data-separator=simple]::before { content: '⋯'; color: var(--chat-foreground-faint); width: var(--sphyrna-diff-gutter); text-align: center; display: block; }
+  [data-gutter] > [data-separator=simple]::before { content: '⋯'; color: var(--chat-foreground-faint); width: var(--bytebite-code-diff-gutter); text-align: center; display: block; }
 `
 const options = {
   diffStyle: 'unified',
@@ -122,7 +122,7 @@ export const FileChangeDiff = memo(function FileChangeDiff({
   const style = useMemo(
     () =>
       ({
-        '--sphyrna-diff-gutter': `${widest + 2}ch`,
+        '--bytebite-code-diff-gutter': `${widest + 2}ch`,
         '--diff-view-background': surface === 'editor' ? 'var(--editor-surface)' : 'var(--chat-code-surface)',
         '--diff-view-foreground': surface === 'editor' ? 'var(--foreground)' : 'var(--chat-code-foreground)'
       }) as CSSProperties,

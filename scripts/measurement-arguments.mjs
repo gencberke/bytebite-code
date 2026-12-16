@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { executableName } from './toolchain.mjs'
 
 // What `pnpm native:measure` accepts. Every argument must be known, so a typo or
 // a merged shell word fails before any window opens.
@@ -48,7 +49,7 @@ export async function readMeasureStage(root) {
   }
   if (identity.profile !== 'release')
     throw new Error(`The stage ${root} is a ${identity.profile} build; measurements need the release profile`)
-  if (!identity.features?.['sphyrna-desktop']?.includes('measure'))
+  if (!identity.features?.['bytebite-code-desktop']?.includes('measure'))
     throw new Error(`The stage ${root} lacks the host's measure feature; build it with --measure`)
   const binaries = identity.stage?.binaries ?? []
   if (!binaries.length) throw new Error(`The identity record of ${root} lists no staged executables`)
@@ -62,7 +63,7 @@ export async function readMeasureStage(root) {
     if (createHash('sha256').update(bytes).digest('hex') !== binary.sha256)
       throw new Error(`Staged executable ${binary.staged} differs from its identity record`)
   }
-  const host = binaries.find((binary) => basename(binary.staged) === 'sphyrna-desktop')
-  if (!host) throw new Error(`The stage ${root} has no sphyrna-desktop host`)
+  const host = binaries.find((binary) => basename(binary.staged) === executableName('bytebite-code-desktop'))
+  if (!host) throw new Error(`The stage ${root} has no bytebite-code-desktop host`)
   return { identity, host: host.staged }
 }

@@ -25,7 +25,7 @@ including a later Turn on the same attachment. Do not edit the user's global con
 policy. If the requested mode cannot be enforced, show the conflict and do not
 silently broaden access or run in another mode.
 
-In Accept edits, normal allowed workspace writes run without an additional Sphyrna approval.
+In Accept edits, normal allowed workspace writes run without an additional ByteBite Code approval.
 Codex enforces its own protected paths and writable-root rules; this is not a
 promise that every path beneath the workspace is writable. Read only and Accept edits keep command-network access restricted; escalation
 uses the native approval policy. Full access explicitly removes those sandbox
@@ -55,7 +55,7 @@ Plan does not narrow the chosen sandbox; Read only is the permission choice for
 restricting writes. Codex must confirm the effective mode, model, effort,
 workspace, sandbox, approval policy and reviewer before the prompt is written.
 A matching `thread/resume` response on attachment can establish that
-confirmation. Otherwise Sphyrna sends `thread/settings/update` and verifies
+confirmation. Otherwise ByteBite Code sends `thread/settings/update` and verifies
 the corresponding `thread/settings/updated` notification.
 Codex can omit the notification for unchanged settings. When a follow-up sends
 the same settings as the preceding confirmed Turn on the same live attachment,
@@ -273,7 +273,7 @@ contracts into view types; composites receive no provider protocol objects.
    separately correlated; answering one must not resolve or grant another.
 2. A terminal event, not start/interrupt/approval acknowledgement or an idle status,
    settles the Turn. Accepted final text and Items survive racing controls.
-3. Pending approvals are never treated as consent. No additional Sphyrna gate is
+3. Pending approvals are never treated as consent. No additional ByteBite Code gate is
    inserted for ordinary allowed writes, and no implicit escalation is inserted
    to avoid a provider approval.
 4. Reload preserves identity, order and answerability without missing/duplicate

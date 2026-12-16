@@ -87,17 +87,28 @@ OpenCode's shared background service during a Turn.
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval, a pending question and a running command (observed); with children open, the process is closed instead (D-76) |
 | Approvals | answered by the adapter | `session/request_permission` with allow once and reject (observed); in Full access, the only mode, the adapter allows once (D-76) |
 | Questions | yes | A form `elicitation/create` from the `question` tool, answered on its card (live OL5, 2026-12-07) |
-| Steering a running Turn | the app's own input only | The user's steer is not offered (owner, 2026-12-08); the adapter takes input the app composes. The ACP extension `_session/steering {sessionId, prompt}`, when `initialize` advertises `_meta.steering.supported`: `injected` is the receipt, the running tool is not cancelled and the one prompt response still ends the Turn; a steer during the final answer makes the Turn take one more step (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)). A second `session/prompt` is refused and never used. Steering opens at the Turn's first update; a steer with Skills is refused. Scripted peer, and live through the adapter on 2026-12-08 ([findings](../reference/m2-subagent-flow-findings.md#sixth-round-a-parent-and-its-child-on-different-providers-verified-live)). |
+| Steering a running Turn | yes, when the agent advertises it | The user's steer from the composer and the app's own input take the same route (D-83; the user's steer was off from 2026-12-08 until the owner asked for it on 2026-12-14). When the runtime does not advertise the extension, the adapter reports steering unavailable for this Turn. The composer offers Queue and hides Steer. The ACP extension `_session/steering {sessionId, prompt}`, when `initialize` advertises `_meta.steering.supported`: `injected` is the receipt, the running tool is not cancelled and the one prompt response still ends the Turn; a steer during the final answer makes the Turn take one more step (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)). A second `session/prompt` is refused and never used. Steering opens at the Turn's first update; a steer with Skills is refused. Scripted peer, and live through the adapter on 2026-12-08 ([findings](../reference/m2-subagent-flow-findings.md#sixth-round-a-parent-and-its-child-on-different-providers-verified-live)). |
 | Rollback | no | Not offered over ACP |
 | Fork | later | Advertised in `initialize`; not tried. Belongs to [Session fork](session-fork.md) |
 | Subagents | yes (owner, 2026-12-06) | OpenCode delegates to child sessions, which run in the background. Their updates reach the client as described in [Subagents](#subagents) (observed with 2.4.5, live OL6, 2026-12-07). Shown as [provider subagents](provider-subagents.md) shows them for the other providers |
 | Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
 | Worktrees | yes, provider-neutral | `opencode acp` starts in the Session's worktree and opens its conversation there ([session worktrees](session-worktrees.md); scripted `engine_sessions` case, GEN-302 slice 8) |
 | Notifications | yes, provider-neutral | Driven by Requests and Turn ends ([notifications](notifications.md)); a quota error notifies as a failure, since none is a usage limit |
+| Plan usage limits | yes | The OpenCode Go allowance of the signed-in Console workspace, from `opencode --standalone api GET /api/experimental/usage/limits` (observed with 2.4.5, 2026-12-14; [usage limits](usage-limits.md#sources), GEN-318) |
+| CLI updates | yes | Recognized native, Homebrew and global package installs follow [provider updates](provider-checks.md#provider-updates) |
 | Resume after a usage limit | no | No quota error is classified as a limit, so Resume is not offered ([limit recovery](limit-recovery.md), decision 9) |
 | Slash menu | yes (slice 6) | OpenCode's commands, `compact` and Skills, all as command rows ([slash menu](slash-menu.md)) |
 | Activity, archive, window close and Quit | yes, provider-neutral | Nothing in them depends on the provider ([activity view](activity-view.md), [archive](session-archive.md), [window close](window-close-and-quit.md)) |
 | The app's agent endpoint and delegation | yes (slice 7) | See [Agent endpoint](#agent-endpoint) |
+
+If a prompt result arrives before its pending steer's receipt, the adapter
+keeps the prompt's outcome and usage and waits only until the steer's original
+five-second deadline. It refuses new guidance after the prompt has ended. A
+late steer refusal releases a reserved queue entry in place. An uncertain
+receipt, including a timeout or a report that the steer started a new
+prompt, closes the runtime when the original prompt settles. The next Turn
+opens a new runtime with the saved conversation. The original outcome and
+usage stay in history.
 
 ## Runtime modes
 
@@ -331,7 +342,10 @@ model with no listed efforts takes the learned ones, and a model labelled
 with its bare id takes the reported name. A check that no longer lists a
 model forgets what was learned about it. Learned values survive a restart.
 The effort control is absent for a model until then, with no notice
-(plan, Design). A report that takes away the effort the open New Session
+(plan, Design). When the Session first reports efforts, its own picker
+shows the reported default if the next message has no explicit effort.
+Displaying the default leaves the stored selection unchanged until the user
+chooses an effort. A report that takes away the effort the open New Session
 draft holds keeps the draft's model, at the model's default effort or with
 none, rather than clearing its choice (GEN-302, outside review 4). A report
 that changes nothing writes nothing.
@@ -421,9 +435,9 @@ Tool text is bounded as for the other adapters.
 
 On the pattern of [Antigravity](antigravity.md#acceptance-scenarios).
 
-Scripted, through real owned processes against `sphyrna-scripted-opencode`
-(`pnpm test:engine --suite sphyrna-opencode::process` and
-`--suite sphyrna-opencode::engine_sessions`):
+Scripted, through real owned processes against `bytebite-code-scripted-opencode`
+(`pnpm test:engine --suite bytebite-code-opencode::process` and
+`--suite bytebite-code-opencode::engine_sessions`):
 
 - A first Turn launches `opencode acp` without `OPENCODE_CONFIG_CONTENT` and
   reads no configuration, opens a conversation, applies the model and mode
@@ -477,22 +491,22 @@ Scripted, through real owned processes against `sphyrna-scripted-opencode`
   (`stopping_a_turn_ends_the_background_child_it_carries_as_stopped`). A Stop
   after a reused runtime applied the next Turn's settings and before its
   prompt reaches the runtime, which closes, and no prompt is written
-  (`sphyrna-engine`,
+  (`bytebite-code-engine`,
   `a_stop_after_the_settings_reaches_the_runtime_before_any_prompt`). A write
   dropped part way reaches the agent whole before the next frame
-  (`sphyrna-acp::dropped_write`). The runtime forgets all but the 256
-  children that ended last, never a working one (`sphyrna-opencode`,
+  (`bytebite-code-acp::dropped_write`). The runtime forgets all but the 256
+  children that ended last, never a working one (`bytebite-code-opencode`,
   `only_the_latest_ended_children_are_remembered`).
 
 - Slash menu (slice 6): the list is read from a conversation opened with no
   prompt and no setting, then closed and deleted, also when no list arrives
   in time or the read is stopped; every entry is a command, Skills included
-  (`sphyrna-opencode::process`). Through the engine, a draft's menu lists the
+  (`bytebite-code-opencode::process`). Through the engine, a draft's menu lists the
   commands before any Session, and a Session's runtime replaces them with
   the list it reports during and after a Turn
   (`the_slash_menu_lists_opencodes_commands_and_follows_its_changes`).
 
-- Agent endpoint (slice 7, `sphyrna-opencode::agent_endpoint`): the server
+- Agent endpoint (slice 7, `bytebite-code-opencode::agent_endpoint`): the server
   arrives in `session/new` in the spec's shape with a `bbc_` credential, the
   conversation's call from `opencode acp` and a child's from a process below
   it are both answered as the Session, the ten requests for the app's tools
@@ -516,7 +530,7 @@ process and completes.
 
 A Session's model report reaches the engine, and the reported efforts are
 offered for the next Turn without a recheck; learned efforts survive a
-restart and are forgotten with their model (`sphyrna-engine::provider_checks`).
+restart and are forgotten with their model (`bytebite-code-engine::provider_checks`).
 The prompt result's usage is saved as the Turn's.
 
 Live, on `opencode/deepseek-v4.1-flash-free` at `low` with OpenCode 2.4.5,

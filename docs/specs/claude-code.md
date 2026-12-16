@@ -68,7 +68,7 @@ extension such as `interrupt_receipt_v1` would need adapter support before use.
 | Interrupt (Stop) | yes | `interrupt` control request; live success receipt, terminal result and cleanup observed on 2026-11-16 |
 | Approvals | yes | `can_use_tool` over stdio (observed allow and deny) and MCP consent forms via `elicitation` (scripted) |
 | Questions | yes | `AskUserQuestion` arrives as a `can_use_tool` request (observed) |
-| Steering a running Turn | the app's own input only | The user's steer is not offered (owner, 2026-12-08); the adapter takes input the app composes. A `user` frame with `priority: "next"` on stdin: Claude reads it in the same Turn once the running tool calls finish, and no tool is cancelled (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#claude-code-a-user-frame-with-priority-next-verified-live)). `command_lifecycle` `started` for its uuid is the receipt. A steer the app composed (a delegated task's result, D-79) also carries `isSynthetic` and `client_composed`. Never `now`, which interrupts. Plan Turns, background wakes and compaction Turns open no steering. A steer still waiting when the Turn's successful result arrives is read next: Claude starts it at once as a turn of its own (observed live), and the adapter keeps the same Turn open through it, reports the steer applied at `started`, and ends the Turn at that turn's result with the `usage` of the results added (`usage` is per result; `modelUsage` and cost are running totals). If Claude does not start it within 5 s, refuses it, or the result was a failure or a Stop, it is withdrawn (`cancel_async_message`) and a turn Claude began for it is stopped, as before. Scripted peer, and live through the adapter on 2026-12-08, the continued Turn included ([findings](../reference/m2-subagent-flow-findings.md#sixth-round-a-parent-and-its-child-on-different-providers-verified-live)). The launch sets `MCP_TOOL_TIMEOUT` to 300 s through `--settings`, since Claude Code ends an HTTP tool call after 60 s by default (a 90 s call returned with it, observed live); a waiting call on the app's tools is held at most 240 s. |
+| Steering a running Turn | yes | The user's steer from the composer and the app's own input take the same route (D-83; the user's steer was off from 2026-12-08 until the owner asked for it on 2026-12-14). A `user` frame with `priority: "next"` on stdin: Claude reads it in the same Turn once the running tool calls finish, and no tool is cancelled (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#claude-code-a-user-frame-with-priority-next-verified-live)). `command_lifecycle` `started` for its uuid is the receipt. A steer the app composed (a delegated task's result, D-79) also carries `isSynthetic` and `client_composed`. Never `now`, which interrupts. Plan Turns, background wakes and compaction Turns open no steering. A steer still waiting when the Turn's successful result arrives is read next: Claude starts it at once as a turn of its own (observed live), and the adapter keeps the same Turn open through it, reports the steer applied at `started`, and ends the Turn at that turn's result with the `usage` of the results added (`usage` is per result; `modelUsage` and cost are running totals). If Claude does not start it within 5 s, refuses it, or the result was a failure or a Stop, it is withdrawn (`cancel_async_message`) and a turn Claude began for it is stopped, as before. Scripted peer, and live through the adapter on 2026-12-08, the continued Turn included ([findings](../reference/m2-subagent-flow-findings.md#sixth-round-a-parent-and-its-child-on-different-providers-verified-live)). The launch sets `MCP_TOOL_TIMEOUT` to 300 s through `--settings`, since Claude Code ends an HTTP tool call after 60 s by default (a 90 s call returned with it, observed live); a waiting call on the app's tools is held at most 240 s. |
 | Rollback | no | resume-at-message exists in the SDK; exact Revert is gated separately ([GEN-42](https://linear.app/gencberke/issue/GEN-42)) |
 | Fork | no | native fork exists; not an M1 capability |
 | Compaction | yes | The message `/compact`; `system/status` with `compact_result` and `system/compact_boundary` with its tokens settle it ([compaction](idle-compaction.md), GEN-73; scripted, live probe in the findings) |
@@ -208,7 +208,8 @@ are launch arguments.
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
 | Stopping | A matching `result` arrives | Ready | A confirmed completion racing Stop stays Completed. Other matching results settle Interrupted. The attachment can be reused after the prompt was verified. |
 | Stopping | Deadline passes | Closing | Settle Interrupted, close stdin, then escalate signals as [a working process ends](#ending-a-claude-process). |
-| Running | Matching `result` | Ready | Publish the outcome and final usage. The attachment can take a compatible follow-up. |
+| Running | Matching `result` with a confirmed prompt authentication rejection | Closing once background work ends | Fail the Turn and notify the engine for this instance. Keep the process for ongoing tasks and their final output reads. A follow-up uses a fresh process. |
+| Running | Other matching `result` | Ready | Publish the outcome and final usage. The attachment can take a compatible follow-up. |
 | Running | Protocol failure or process exit without `result` | Closing | Fail the Turn with the reported reason and expire its Requests. |
 | Closing | Owned process tree confirmed gone | Gone | Remove the owned-runtime record. |
 | Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
@@ -312,7 +313,7 @@ stored headers without this optional field remain readable.
 | Hosted tool input and redacted thinking | Accept hosted tool JSON deltas and ignore redacted thinking deltas. Neither creates a partial text Item. |
 | Hosted calls in assistant snapshots | A supported `server_tool_use` opens a tool Item for advisor, web search or fetch, tool search, or code execution (including shell and text editor). Its first matching typed result updates the same Item by child, id and tool family. Replays and mismatches leave it alone. Client tools and approvals have separate identities. A typed error or a nonzero execution exit fails the call independently of the Turn. Show the exit code when reported. Hosted and client Bash show the first command line as the target and preserve the literal command, including outer whitespace, when expanded. A hosted shell stores the command once in its title. Only readable arguments and results belong in the transcript. Opaque payloads and signatures stay out. |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
-| An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
+| An errored tool result for a tool use whose approval the user denied in ByteBite Code | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
 | Tool use of `Bash`, `Read`, `WebFetch`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `LS`, `Grep`, `Glob`, `WebSearch` or an `mcp__server__tool` | The tool Item carries an action (GEN-212): command, read, edit, list, search, web or MCP, with its file (relative to the workspace), pattern, URL, query or `server.tool` as target. Run summaries count HTTP(S) reads as web pages, separately from files and searches. `Bash` keeps its full command as the title and its `description` as the action's intent, which the timeline shows in place of verb and target. Other tools keep their name and no action. |
 | Successful `Write` result with a matching structured `tool_use_result` of type `create` | The tool Item's action becomes create and the row reads "Created" with its existing file target. `Write` uses the edit action whenever the result leaves creation unconfirmed. |
@@ -410,7 +411,8 @@ labels.
 | Failure | Required behavior |
 | --- | --- |
 | Executable missing or not runnable | Check reports it with the path searched: an installed provider lists every searched folder, a configured executable names its path. Send refused. |
-| Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. A status without `loggedIn` is an invalid status, not a sign-out (GEN-298, sixth outside review). |
+| Not signed in | `auth status` reports `loggedIn: false`. Show the cause without starting a login. A status without `loggedIn` is an invalid status, not a sign-out (GEN-298, sixth outside review). |
+| Prompt authentication rejected | Even when `auth status` succeeded, the prompt's last root assistant frame can report `error: authentication_failed`. A matching failed result with an absent or `api_error` terminal reason and an absent or 401 API status confirms it. Keep the provider notice and report the account recovery action on the Turn and to the engine for that instance. Text, a child error, Stop and a 403 do not establish this failure. Never start a login or resend the prompt automatically. |
 | Older release | Dismissible warning. Work proceeds under the normal protocol checks. |
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
 | Live setting refused or unacknowledged after 15 seconds | Keep the prompt unsent. Replace an unpinned runtime and resume the Turn, or fail the Turn with the enforcement-conflict message and preserve the pinned runtime. |
@@ -418,6 +420,7 @@ labels.
 | Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
 | Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. This holds when a descendant keeps the output open: the Turn fails about a second after the Claude process exits. |
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
+| Assistant frame with a nonempty SDK error | Show the diagnostic as a notice. It does not confirm delivery, count as work for limit recovery or become the final reply. |
 | Model failure | Show the provider error list or nonempty diagnostic from the result. Use a generic failure message when Claude supplies neither. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
@@ -425,7 +428,7 @@ labels.
 
 ## Acceptance scenarios
 
-A deterministic external peer, `sphyrna-scripted-claude`, exercises the
+A deterministic external peer, `bytebite-code-scripted-claude`, exercises the
 production adapter through a real process. The adapter and engine suites cover
 fragmented and oversized lines, `initialize` success and verification failures,
 partial plus complete text, tool results, approvals and questions, Stop during
@@ -445,11 +448,11 @@ owned-process cleanup are recorded in the [journey evidence](../journeys.md#gen-
 
 ## Differences from the reference
 
-- T3 Code drives Claude Code through the TypeScript Agent SDK in Node. Sphyrna
+- T3 Code drives Claude Code through the TypeScript Agent SDK in Node. ByteBite Code
   speaks the same stdio protocol directly from Rust (D-1); a Node SDK sidecar
   is the fallback, not the plan.
 - Both apply model and effort changes to the live runtime. T3 replaces the
-  runtime for permission changes. Sphyrna can apply them live when the launch
+  runtime for permission changes. ByteBite Code can apply them live when the launch
   tool restrictions stay the same. T3 also supports steering, rollback via a
   resume point, and fork.
 - Session-scoped approval suggestions are not offered in the first slice.
@@ -466,10 +469,10 @@ Given on 2026-11-15 in the coordinating session; recorded as D-44.
 3. **Runtime modes:** Manual (default), Accept edits and Plan in the first
    slice; shared Full access with GEN-19 after the open evidence above; no Auto,
    Don't ask or persistent always-allow rules in M1.
-4. **Sign-in:** Sphyrna uses the existing terminal sign-in (here a claude.ai
+4. **Sign-in:** ByteBite Code uses the existing terminal sign-in (here a claude.ai
    subscription) for personal use and offers no login of its own. Anthropic's
    Agent SDK terms restrict third-party products offering claude.ai login;
-   distributing Sphyrna to others waits until the owner has checked them.
+   distributing ByteBite Code to others waits until the owner has checked them.
 5. **Model list:** exactly as `initialize` reports it, resolved id recorded per
    Turn, no bundled manifest.
 6. **Version policy:** D-54 defines [provider compatibility ranges](provider-checks.md#version-compatibility).

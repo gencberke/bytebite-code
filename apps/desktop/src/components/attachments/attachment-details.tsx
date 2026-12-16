@@ -1,6 +1,6 @@
 import { ExclamationMarkCircleIcon, FileDocumentIcon, ImageSquareIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { AttachmentDetailView, EditorAttemptView } from './attachment-view'
 import { CopyButton } from '@/components/session-timeline/copy-button'
@@ -25,7 +25,7 @@ export function AttachmentFeedback({
     >
       {pending.length ? (
         <span className="flex items-center gap-2">
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
           Preparing {pending.length === 1 ? pending[0]!.name : `${pending.length} attachments`}…
         </span>
       ) : null}
@@ -108,7 +108,7 @@ export function AttachmentPreview({
         </DialogHeader>
         {view.status === 'preparing' ? (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner />
+            <PendingIcon />
             Preparing attachment…
           </p>
         ) : view.status === 'error' ? (
@@ -155,7 +155,7 @@ export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView
       className="surface-card flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
     >
       {view.status === 'pending' ? (
-        <Spinner className="size-3.5" />
+        <PendingIcon className="size-3.5" />
       ) : view.status === 'error' ? (
         <ExclamationMarkCircleIcon className="size-3.5 text-destructive" />
       ) : (

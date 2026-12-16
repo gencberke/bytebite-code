@@ -112,7 +112,7 @@ async function generalSettings(app) {
   const { browser } = app
   if (!(await browser.$('[data-slot="settings-page"]').isExisting()))
     await browser.$('button[aria-label="Settings"]').click()
-  await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+  await browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
   const select = browser.$('select[aria-label="Compact idle sessions"]')
   await select.waitForDisplayed({ timeout: 15000 })
   await browser.execute(() =>
@@ -156,7 +156,7 @@ export async function compactionStates(app, { shot, frame }) {
   app.result.observations = observed
   const { browser } = app
 
-  // Settings → General: the row, its default and both offered choices, saved through the engine.
+  // Settings → Sessions: the row, its default and both offered choices, saved through the engine.
   const select = await generalSettings(app)
   observed.settingDefault = await select.getValue()
   observed.settingOptions = await browser.execute(() =>

@@ -87,7 +87,7 @@ function WindowBarStates({ verb }: { verb: BringBackVerb }) {
 /**
  * Variant A (recommended): a control labelled "Bring back" at the window bar's end, before Fork
  * session; its name and tooltip say where. Unavailable it stays with its reason in the tooltip
- * and its name; busy shows the spinner and keeps focus.
+ * and its name; busy shows the wait mark and keeps focus.
  */
 export const windowBarA = defineFixture({ render: () => <WindowBarStates verb="Bring back" /> })
 

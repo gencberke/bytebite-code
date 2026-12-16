@@ -5,8 +5,11 @@ import type { ProviderView } from '@/components/session-list/session-list-view'
  * Shares are what is left, 0 to 1; labels arrive formatted.
  */
 export type UsageMeterView = {
+  /** Stable account and window identity for live readings. */
+  id?: string
   /** Names the account or model when a window holds more than one, e.g. "Work" or "Opus". */
   label?: string
+  stale?: boolean
   left: number
   /** When the window refills, e.g. "1h 38m". */
   resetLabel?: string
@@ -31,11 +34,11 @@ export type ProviderUsageView = {
   /** The account's plan as the provider names it. */
   plan?: string
   windows: UsageWindowView[]
-  /** Why the provider reports no limits, such as an API-key account or a failed read. */
+  /** Account notices, including a failed refresh with earlier meters still shown. */
   unavailable?: string
 }
 
-/** The plan limits of the providers Sphyrna runs (GEN-113, from the engine's usage limits). */
+/** The plan limits of the providers ByteBite Code runs (GEN-113, from the engine's usage limits). */
 export type UsageView = {
   providers: ProviderUsageView[]
   /** "Updated 2 min ago", or "Updating" while a read runs. */

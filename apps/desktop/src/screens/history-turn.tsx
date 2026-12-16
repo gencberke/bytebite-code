@@ -165,6 +165,7 @@ export function HistoryTurn({
           }
           bar={{
             status,
+            limited: !!limit,
             duration,
             model: model.text === undefined ? undefined : modelLabel(model.text),
             tokensLabel,
@@ -207,7 +208,7 @@ export function HistoryTurn({
             (!unsettled && (
               <StandaloneBackgroundTaskEnds
                 sessionId={history.scope.sessionId}
-                turnId={turn.id}
+                turn={turn}
                 continuedTasks={continuedTasks}
                 subagents={subagents}
               />

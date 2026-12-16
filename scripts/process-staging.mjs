@@ -6,16 +6,16 @@ import { executableName } from './toolchain.mjs'
 
 // The host and the external processes it starts, as the native builder leaves them.
 const NATIVE_EXECUTABLE_NAMES = [
-  'sphyrna-desktop',
-  'sphyrna-fake-provider',
+  'bytebite-code-desktop',
+  'bytebite-code-fake-provider',
   'bytebite-code-launcher',
-  'sphyrna-scripted-codex',
-  'sphyrna-scripted-claude',
-  'sphyrna-scripted-antigravity',
-  'sphyrna-scripted-opencode',
+  'bytebite-code-scripted-codex',
+  'bytebite-code-scripted-claude',
+  'bytebite-code-scripted-antigravity',
+  'bytebite-code-scripted-opencode',
   // Windows starts only native executables, so the Claude wire recorder is
   // one there; macOS runs the Python script with the same behavior.
-  ...(process.platform === 'win32' ? ['sphyrna-wire-recorder'] : [])
+  ...(process.platform === 'win32' ? ['bytebite-code-wire-recorder'] : [])
 ].map(executableName)
 export const nativeExecutables = (profile, targetDirectory = 'target') =>
   NATIVE_EXECUTABLE_NAMES.map((name) => resolve(targetDirectory, profile, name))
@@ -31,13 +31,13 @@ export async function stageAcceptanceRelease(directory) {
     throw new Error(`The stage ${root} has no readable identity.json (${error.message})`, { cause: error })
   }
   if (identity?.profile !== 'release') throw new Error(`The stage ${root} must have the release profile`)
-  const host = identity.features?.['sphyrna-desktop']
+  const host = identity.features?.['bytebite-code-desktop']
   if (
     identity.targetDirectory !== 'target' ||
     !Array.isArray(host) ||
     host.length !== 1 ||
     host[0] !== 'acceptance' ||
-    identity.frontend?.VITE_SPHYRNA_ACCEPTANCE !== '1' ||
+    identity.frontend?.VITE_BYTEBITE_CODE_ACCEPTANCE !== '1' ||
     identity.frontend?.tauriConfig !== 'apps/desktop/src-tauri/tauri.acceptance.conf.json'
   )
     throw new Error(`The stage ${root} must be a normal acceptance build; use pnpm native:build --release --stage`)
@@ -66,7 +66,7 @@ export async function stageAcceptanceRelease(directory) {
 // Keep generated executables and disposable test data in a short private path;
 // short paths also keep the runtime's Unix socket names within macOS limits.
 export async function stageProcesses(paths, expectedHashes) {
-  const root = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'sphyrna-'))
+  const root = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'bbc-'))
   try {
     const bin = join(root, 'bin')
     const temporary = join(root, 'tmp')

@@ -65,7 +65,7 @@ completion. Discard late, duplicate or superseded work.
 ### Workspace comparison
 
 - Use the existing [Git capture](git-capture.md) tree and filesystem rules
-  from `sphyrna-checkpoint`. Both captures must bind the same workspace and
+  from `bytebite-code-checkpoint`. Both captures must bind the same workspace and
   repository identity. Represent materialized tracked and nonignored untracked
   files with standard Git excludes, including staged paths at their current
   working-tree content. Preserve executable mode and record symlinks without
@@ -209,7 +209,7 @@ additional notice in the timeline and does not hide a working Changes panel.
 
 ## Differences from the reference
 
-| Observed in pinned T3 Code | Sphyrna |
+| Observed in pinned T3 Code | ByteBite Code |
 | --- | --- |
 | `apps/server/src/orchestration-v2/RunExecutionService.ts` attempts a baseline before dispatch. `CheckpointService.ts` reuses an existing ref for the previous ordinal. `CheckpointCaptureService.ts` finalizes waiting runs and can capture stopped runs. Its missing-baseline path materializes a baseline during finalization. | Capture immediately before each eligible Turn. Between-Turn edits belong in that Turn's baseline. An absent pre-work checkpoint or lost after boundary omits the measurement. Save settlement independently of capture. |
 | `apps/server/src/vcs/GitVcsDriver.ts` captures using a temporary index and synthetic commit refs. `CheckpointService.ts` compares with bounded `numstat`, filters clean Git imports by path, and emits modified-file records. `apps/server/src/checkpointing/Diffs.ts` parses binary counts as zero and supports the rename record format. | Reuse the local tree capture rules, bounded Git statistics, and import semantics. Keep only the summary and use the local path-based comparison and added/deleted kinds for the approved wording. |

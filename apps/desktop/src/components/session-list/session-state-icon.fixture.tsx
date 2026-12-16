@@ -4,8 +4,7 @@ import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { sessionStateLabel, type SessionState } from './session-list-view'
 import { SessionStateIcon } from './session-state-icon'
 
-// The approved list predates the Limited state, which has its own pending state below.
-const states = (Object.keys(sessionStateLabel) as SessionState[]).filter((state) => state !== 'limited')
+const states = Object.keys(sessionStateLabel) as SessionState[]
 
 export const allStates = defineFixture({
   render: () => (
@@ -23,7 +22,7 @@ export const allStates = defineFixture({
 })
 
 /**
- * Pending (GEN-72): the Limited state. 1 is wired: the Usage glyph in the warning tone. 2 shows a
+ * The Limited state. 1 is wired to the shared clock (GEN-316). 2 shows a
  * clock while automatic resume is armed; 3 is T3 Code's failed mark in the warning tone.
  */
 export const limitedVariants = defineFixture({

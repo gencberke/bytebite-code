@@ -18,8 +18,7 @@ export function shellTurnStatus(session: Pick<SessionSummary, 'latestTurnStatus'
 
 /**
  * The state a Session's row, card and tab show, most pressing first: a Request waiting on the
- * user, a Turn at work, a failed Turn (its queue holds too, and the open Session shows Queue
- * paused), a held queue whose messages wait for Resume (after Stop or a restart, D-51),
+ * user, a Turn at work, a limit or unread failure, a held queue whose messages wait for Resume (after Stop or a restart, D-51),
  * background tasks or delegated tasks still running, a finished Turn.
  */
 function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): SessionState {
@@ -32,10 +31,13 @@ function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): Se
   const status = shellTurnStatus(session)
   if (status === 'working' || status === 'stopping') return 'working'
   // A usage limit waits on time, not on a fix (GEN-72).
-  if (status === 'failed') return session.limit ? 'limited' : 'failed'
+  if (status === 'failed' && session.limit) return 'limited'
+  if (status === 'failed' && session.unread) return 'failed'
   if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
+  if (status === 'failed') return 'failed'
   // A delegated child runs in its own Session, so its parent shows it as background work (GEN-69).
   if (hasBackgroundTasks || session.runningDelegatedTasks) return 'background'
+  if (session.continuationUnavailableReason) return 'error'
   return status === 'completed' ? 'done' : 'idle'
 }
 

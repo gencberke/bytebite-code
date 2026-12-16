@@ -4,13 +4,13 @@
  * 0.2.2 (MIT, Copyright 2025 OpenAI; see THIRD_PARTY_NOTICES.md). `Mcp` had a fixed dark fill
  * and now takes the text color like the rest.
  *
- * Four Lucide icons have no counterpart in that set and stay: the loading ring inside `Spinner`,
+ * Three Lucide icons have no counterpart in that set and stay:
  * line wrap, keep awake and a linked worktree.
  *
  * Like Lucide, an icon is 24px unless its control or a size class sets it, takes the text color,
  * and is hidden from assistive technology unless it is given an accessible name.
  */
-import { Coffee, FolderGit2, LoaderCircle, TextWrap, type LucideIcon } from 'lucide-react'
+import { Coffee, FolderGit2, TextWrap, type LucideIcon } from 'lucide-react'
 import type { ComponentProps, JSX } from 'react'
 
 export type IconProps = ComponentProps<'svg'> & { size?: number | string }
@@ -50,7 +50,19 @@ function fromLucide(slug: string, Lucide: LucideIcon): IconComponent {
   return Icon
 }
 
-export const LoaderCircleIcon = fromLucide('loader-circle', LoaderCircle)
+// Session marks share the task circle's 20px diameter and 2px stroke on the 24px grid.
+const ring = ['circle', { cx: 12, cy: 12, r: 9, fill: 'none', stroke: 'currentColor', strokeWidth: 2 }] as const
+export const PauseCircleIcon = createIcon('pause-circle', '0 0 24 24', [
+  ring,
+  ['rect', { x: 8.5, y: 8, width: 2.5, height: 8, rx: 1 }],
+  ['rect', { x: 13, y: 8, width: 2.5, height: 8, rx: 1 }]
+])
+export const LockCircleIcon = createIcon('lock-circle', '0 0 24 24', [
+  ring,
+  ['rect', { x: 7.5, y: 10.5, width: 9, height: 6.5, rx: 1.5 }],
+  ['path', { d: 'M9.5 11V9a2.5 2.5 0 0 1 5 0v2', stroke: 'currentColor', strokeWidth: 1.75, fill: 'none' }]
+])
+
 export const TextWrapIcon = fromLucide('text-wrap', TextWrap)
 export const CoffeeIcon = fromLucide('coffee', Coffee)
 export const FolderGit2Icon = fromLucide('folder-git-2', FolderGit2)

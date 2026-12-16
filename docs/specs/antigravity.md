@@ -69,8 +69,17 @@ workspace. Every launch:
 
 The user's normal Antigravity setup (skills, MCP servers, settings) is loaded.
 A permission request for one of the endpoint's own tools
-(`mcp_bytebite-code_<tool>`) is allowed once without a Request in every mode,
-and the adapter scrubs the credential from everything the agent prints.
+is allowed once without a Request in every mode. The adapter recognizes
+the exact `mcp_bytebite-code_<tool>` name or the `call_mcp_tool` wrapper
+seen in 1.5.31. For the wrapper, `args` and `rawInput` must agree on the
+exact server, known tool and argument object. An incomplete or ambiguous
+wrapper follows the ordinary permission rules. With the endpoint attached,
+the transcript keeps the MCP identity and arguments through a status-only
+update. This avoids treating an agent message as a shell command. A display
+title alone cannot identify a tool. When a refused server entry is removed
+on fallback, both its credential and its single-use exemption are withdrawn
+for the rest of the runtime. The adapter scrubs the credential from
+everything the agent prints.
 Antigravity ends a tool call after 3 minutes, so the endpoint holds a
 waiting call (`wait`, `task_wait`, a waiting `delegate`) at most 170 s.
 The adapter passes no `--dangerously-skip-permissions` flag.
@@ -88,7 +97,7 @@ different settings reuses the process.
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval and a running command (observed) |
 | Approvals | yes | `session/request_permission` with allow once and deny (observed) |
 | Questions | yes | A form `elicitation/create` request from the `ask_question` tool, sent because the client offers form elicitation (observed with 1.5.20). Without that capability the agent writes the question into the chat and ends the Turn (observed) |
-| Input into a running Turn | the app's own input only | A second `session/prompt` steers the running Turn (agy's documentation; observed with 1.5.25): see [input into a running Turn](#input-into-a-running-turn). The `steering` capability, which offers the user's steer, stays off until the owner asks for it |
+| Input into a running Turn | yes | A second `session/prompt` steers the running Turn (agy's documentation; observed with 1.5.25): see [input into a running Turn](#input-into-a-running-turn). The user's steer from the composer and the app's own input take the same route (D-83); the user's steer has run against the scripted agent only |
 | Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
 | Fork | no | Not offered by the agent |
 | Compaction | yes | The prompt `/compact`; `end_turn` without message text is a completed compaction, a reply is a failed one ([compaction](idle-compaction.md), GEN-73; scripted) |
@@ -136,6 +145,7 @@ An approval offers Allow once and Deny, each only when the agent offered it.
 | Install | Search `PATH` and `~/.local/bin` for `agy`, or use the instance's configured path. |
 | Version | `agy --version` prints the bare version. 1.5.20 is the floor. |
 | Sign-in and models | `agy models`: a list proves access and gives the catalog. Model ids with a `-low`, `-medium`, `-high` or `-xhigh` suffix group under one base model with those thinking levels. A model listed without a thinking level is not offered, because every Turn names one. No conversation is created. |
+| Plan usage limits | `agy usage --json` prints the account's quota groups, read after each successful check and while Usage is open ([usage limits](usage-limits.md#sources), GEN-318). No conversation is created. |
 
 Checks never start a Turn, write a transcript or start a login.
 
@@ -166,23 +176,23 @@ replies. The adapter drops every update that arrives before the load reply.
 
 ACP v1 names no message for input during a running prompt, but agy defines
 one: "Sending a prompt while a turn runs steers that turn instead of
-starting a new one." The adapter uses it for input the app composes, a
-delegated task's pushed result
-([session delegation](session-delegation.md#result-delivery), D-79). All of
-it was observed live with agy 1.5.25
+starting a new one." The adapter uses it for the user's steer from the
+composer (D-83) and for input the app composes, a delegated task's pushed
+result ([session delegation](session-delegation.md#result-delivery), D-79).
+The app's own input was observed live with agy 1.5.25
 ([findings](../reference/m2-subagent-flow-findings.md#eighth-round-antigravitys-push-at-its-edges-verified-live)).
 
-- **Ready.** A Turn takes input from its first `session/update` on; a
-  compaction Turn never does.
+- **Ready.** A Turn takes input from its first `session/update` on.
+  Plan and compaction Turns never take steering.
 - **Sending.** The input is written as one more `session/prompt` for the
   same session, at most one at a time.
 - **Taken.** The prompt the Turn ran under answers `end_turn` within
-  milliseconds while the new one stays open. Keep the original result
-  until the second RPC answers. Only the second prompt's own `end_turn`
-  before the receipt deadline confirms the input. A late RPC error
-  rejects the push and preserves the original completion and usage.
-  Handover itself settles no tool call or request. A running command or subagent is not cut, and an answer being
-  written is finished first; the model reads the input at its next step.
+  milliseconds while the new one stays open. That handover confirms
+  delivery, ends the receipt deadline and frees the Turn for another
+  steer. A later RPC error fails the Turn and retains the usage already
+  reported as partial. Handover itself settles no tool call or request.
+  A running command or subagent continues. The model finishes the answer
+  it is writing and reads the input at its next step.
 - **Refused.** The new prompt answers an error while the Turn's own still
   runs, as it does whenever a permission request or a question is open
   ("the running prompt is waiting for a permission or question answer").
@@ -190,6 +200,13 @@ it was observed live with agy 1.5.25
   was.
 - **Unconfirmed.** No definitive receipt arrives within 5 seconds. The prompt stays
   tracked, so a later hand-over still moves the Turn to it.
+- **Not taken.** The Turn's own prompt ends any other way while the input is
+  unanswered (another stop reason, an error, or `cancelled` after Stop), so
+  agy may run the input as work of its own. The Turn keeps its own outcome
+  and usage (Interrupted after Stop), sends `session/cancel` and waits for the
+  input's prompt to answer within the Stop limit. The input is Uncertain.
+  Without an answer in time the runtime is closed; a runtime is never kept
+  while such a prompt is unsettled.
 - **The end.** The Turn ends with the response to the last prompt it was
   handed to, by every rule of the table above. Stop sends `session/cancel`
   as before, and that prompt answers `cancelled`.
@@ -261,7 +278,7 @@ without a result, load replay and a missing conversation on load. For input
 into a running Turn it covers a prompt the agent takes (the command runs
 on, both prompts' usage is counted, the pushed prompt's response ends the
 Turn), one it refuses, and a Stop after one. The headless live suite
-(`cargo test -p sphyrna-codex --test delegation_live -- --ignored`) runs a
+(`cargo test -p bytebite-code-codex --test delegation_live -- --ignored`) runs a
 Codex child's result into a real Antigravity Turn.
 
 Live acceptance needs the owner's word for the model (D-63 covers only Claude
@@ -274,26 +291,27 @@ disposable workspace with the real CLI at low thinking.
 
 ## Later slices
 
-Usage limits (T3 reads the agent's quota groups), usage history, skills in the
+Usage history, skills in the
 composer, provider-native subagent batches (see
 [provider subagents](provider-subagents.md)) and title generation follow the
 first slice, each under its own spec. So do several Antigravity accounts (the
-first slice has the one installed CLI and its sign-in), provider updates from
-the app, and the terminal commands onboarding suggests for a missing or
-signed-out CLI.
+first slice has the one installed CLI and its sign-in) and the terminal
+commands onboarding suggests for a missing or signed-out CLI. Native CLI
+updates follow [provider updates](provider-checks.md#provider-updates).
 
 ## Differences from the reference
 
 - T3 Code installs and signs in to its own managed Antigravity runtime (P5,
-  Later). Sphyrna uses the user's installed `agy` and its existing sign-in.
+  Later). ByteBite Code uses the user's installed `agy` and its existing sign-in.
 - T3 Code builds its ACP client from the published ACP schema in TypeScript.
-  Sphyrna writes the client in Rust (D-1).
+  ByteBite Code writes the client in Rust (D-1).
 - T3 Code at the pinned commit reads questions from `interaction_` permission
   requests with one choice and no free text. The installed `agy` 1.5.20 asks
   through form elicitation, with several questions, multiple choice and an
-  own-words answer, so Sphyrna answers forms.
+  own-words answer, so ByteBite Code answers forms.
 - T3 Code at the pin sends Antigravity nothing during a running prompt.
-  Sphyrna sends the app's own input as a second prompt (D-79).
+  ByteBite Code sends the user's steer and the app's own input as a second prompt
+  (D-79, D-83).
 
 ## Open questions
 

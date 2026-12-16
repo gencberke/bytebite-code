@@ -15,8 +15,9 @@ import { SettingsChoice, SettingsGroup, SettingsRow } from '@/components/setting
 import type { PaletteSetting, ThemeSetting } from '@/components/settings/settings-sections'
 import type { ChoiceView } from '@/components/settings/settings-view'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
+import { openCodeCatalog } from './onboarding-wording'
 import { agentCanStart, onboardingSteps, type OnboardingAgentView, type OnboardingStep } from './onboarding-view'
 
 export type EditorSetting = 'system' | 'vscode' | 'cursor'
@@ -114,9 +115,7 @@ function WelcomeStep({ onStart }: { onStart: () => void }) {
       <div className="flex flex-col items-center gap-2">
         <p className="text-sm text-muted-foreground">Welcome to</p>
         <h1 className="text-title font-medium text-foreground">ByteBite Code</h1>
-        <p className="max-w-md text-sm text-muted-foreground">
-          Direct coding agents from one window. Two short steps and you are in.
-        </p>
+        <p className="max-w-md text-sm text-muted-foreground">Direct your coding agents from one window.</p>
       </div>
       <div className="flex flex-col items-center gap-4">
         <Button size="lg" onClick={onStart}>
@@ -198,7 +197,7 @@ function AgentsStep({
       step="agents"
       notice={notice}
       title="Set up your agents"
-      description="ByteBite Code works with the coding agents installed and signed in on this Mac. One is enough to start."
+      description="You only need one coding agent on this computer. Checking your setup won’t send a message to a model."
       actions={
         <>
           <Button variant="ghost" onClick={onBack}>
@@ -229,13 +228,13 @@ function AgentsStep({
         </ul>
         <div className="flex items-center gap-3 px-4">
           <Button variant="outline" size="sm" onClick={onCheckAgain} disabled={checking}>
-            {checking ? <Spinner /> : <ArrowRotateCwIcon />}
+            {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
             Check again
           </Button>
           <p className="text-xs text-muted-foreground">
             {ready
-              ? 'You can add accounts and profiles later in Settings.'
-              : 'Install or sign in from a terminal or in Settings, then check again.'}
+              ? 'You can add more accounts in Settings → Providers.'
+              : 'You can finish setup later in Settings → Providers.'}
           </p>
         </div>
       </section>
@@ -246,7 +245,7 @@ function AgentsStep({
 const agentStatus = {
   checking: { label: 'Checking…', icon: null, className: 'text-muted-foreground' },
   ready: { label: 'Ready', icon: CheckCircleIcon, className: 'text-status-success' },
-  unsupported: { label: 'Ready', icon: ExclamationMarkCircleIcon, className: 'text-status-warning' },
+  unsupported: { label: 'Unsupported version', icon: ExclamationMarkCircleIcon, className: 'text-status-warning' },
   missing: { label: 'Not installed', icon: CircleDashedIcon, className: 'text-muted-foreground' },
   'signed-out': { label: 'Not signed in', icon: ExclamationMarkCircleIcon, className: 'text-status-warning' },
   incompatible: { label: 'Needs an update', icon: XCircleIcon, className: 'text-destructive' },
@@ -264,10 +263,11 @@ function AgentRow({
   onOpenSettings?: () => void
 }) {
   const status = agentStatus[agent.status]
+  const modelsListed = agent.provider.mark === 'opencode' && agent.status === 'ready'
   const Icon = status.icon
   const detail =
     agent.status === 'checking'
-      ? 'Looking for it on this Mac'
+      ? 'Looking for it on this computer'
       : (agent.reason ?? (agent.version ? `Version ${agent.version}` : undefined))
   return (
     // The command sits in the text column, so it lines up with the name above it.
@@ -278,10 +278,11 @@ function AgentRow({
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-row text-foreground">{agent.provider.name}</span>
             {detail ? <span className="text-xs text-muted-foreground">{detail}</span> : null}
+            {modelsListed ? <span className="text-xs text-muted-foreground">{openCodeCatalog.detail}</span> : null}
           </div>
           <span className={cn('flex shrink-0 items-center gap-1.5 text-xs', status.className)}>
-            {Icon ? <Icon className="size-3.5" /> : <Spinner className="size-3.5" />}
-            {status.label}
+            {Icon ? <Icon className="size-3.5" /> : <PendingIcon className="size-3.5" />}
+            {modelsListed ? openCodeCatalog.label : status.label}
           </span>
         </div>
         {agent.command ? (
@@ -292,7 +293,7 @@ function AgentRow({
         ) : null}
         {onOpenSettings ? (
           <Button variant="outline" size="xs" className="w-fit" disabled={finishing} onClick={onOpenSettings}>
-            {finishing ? <Spinner /> : null}
+            {finishing ? <PendingIcon /> : null}
             Open Settings
           </Button>
         ) : null}
@@ -346,7 +347,7 @@ function BasicsStep({
           </Button>
           <Button onClick={onFinish} disabled={finishing}>
             Start using ByteBite Code
-            {finishing ? <Spinner /> : <ArrowRightIcon />}
+            {finishing ? <PendingIcon /> : <ArrowRightIcon />}
           </Button>
         </>
       }

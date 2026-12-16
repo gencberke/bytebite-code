@@ -43,21 +43,21 @@ async function files(path, prefix = '') {
   return values
 }
 async function folder() {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-project-')))
-  await writeFile(join(path, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-project-')))
+  await writeFile(join(path, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   return path
 }
 // Manual mode asks a human operator to interact with the actual NSOpenPanel.
 // Without it the real bridge exercises connected logic but cannot establish UI acceptance.
 async function add(app, path) {
-  if (process.env.SPHYRNA_MANUAL_PICKER !== '1') {
+  if (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1') {
     const receipt = await dispatch(app, { kind: 'addProject', commandId: randomUUID(), folder: path })
     assert.equal(receipt.accepted, true)
     return until(() => projects(app).find((p) => p.root === path), 'Project added')
   }
-  const requestPath = process.env.SPHYRNA_PICKER_REQUEST
-  const responsePath = process.env.SPHYRNA_PICKER_RESPONSE
-  const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
+  const requestPath = process.env.BYTEBITE_CODE_PICKER_REQUEST
+  const responsePath = process.env.BYTEBITE_CODE_PICKER_RESPONSE
+  const bundlePath = process.env.BYTEBITE_CODE_PICKER_BUNDLE
   if (!requestPath || !responsePath || !bundlePath) throw new Error('Manual picker staging paths are missing')
   await app.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
   await app.browser.$('[data-slot="headline-project"]').click()
@@ -307,11 +307,11 @@ async function managedLaunch(app) {
 // GEN-74: a disposable Git repository whose checkout the New session draft targets.
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
 async function gitRepository() {
-  const path = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-worktree-repo-')))
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-worktree-repo-')))
   git(path, 'init', '--quiet', '--initial-branch=main')
   git(path, 'config', 'user.email', 'acceptance@example.invalid')
   git(path, 'config', 'user.name', 'Acceptance')
-  await writeFile(join(path, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  await writeFile(join(path, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   await mkdir(join(path, '.codex'), { recursive: true })
   await writeFile(join(path, '.git', 'info', 'exclude'), '.codex/\n')
   git(path, 'add', 'fixture.txt')
@@ -613,7 +613,8 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     assert.equal(await app.browser.$(`[data-project-id="${a.id}"] > div:first-child span.text-row`).getText(), a.name)
     assert.deepEqual(await app.records(), checked)
     app.result.assertions.push('Rename, pin, move, duplicate root and Project order survive relaunch')
-    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+    if (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1')
+      app.result.inputLimit = 'Native folder chooser was not exercised'
   })
   await scenario('PJ2', async (app) => {
     const third = await create(app, 'Folder Session')
@@ -649,11 +650,12 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     for (const session of before.history.sessions) await detail(app, session.id, session)
     assert.deepEqual(await app.records(), checked)
     app.result.assertions.push('Three target histories restore under their Projects or plain folder')
-    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+    if (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1')
+      app.result.inputLimit = 'Native folder chooser was not exercised'
   })
   await scenario('PJManaged', managedLaunch, async (app) => {
     app.managedWorkspace = true
-    app.dataDir = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-managed-data-')))
+    app.dataDir = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-managed-data-')))
   })
   await scenario('PJ3', async (app) => {
     await app.setup()
@@ -886,7 +888,8 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     app.result.assertions.push(
       'Delete… on an active Session shows the refusal and keeps it, and the direct command is refused; confirmed deletion releases only its thread, preserving the workspace and surviving history without starting new provider work'
     )
-    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+    if (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1')
+      app.result.inputLimit = 'Native folder chooser was not exercised'
   })
   await scenario('PJ6', async (app) => {
     const missingPath = await folder()
@@ -936,7 +939,8 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     app.result.assertions.push(
       'Missing Project history remains readable; new and continued work are refused with the folder named while another Project works'
     )
-    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+    if (process.env.BYTEBITE_CODE_MANUAL_PICKER !== '1')
+      app.result.inputLimit = 'Native folder chooser was not exercised'
   })
   await scenario('PJ7', sessionWorktrees, async (app) => {
     app.workspace = await gitRepository()

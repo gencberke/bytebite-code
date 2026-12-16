@@ -7,7 +7,7 @@ export const branches: BranchRowView[] = [
   { name: 'main', current: true },
   { name: 'feature/branch-picker', current: false },
   { name: 'fix/composer-focus', current: false },
-  { name: 'release/0.4', current: false, worktree: 'sphyrna-release' },
+  { name: 'release/0.4', current: false, worktree: 'bytebite-code-release' },
   { name: 'spike/remote-branches', current: false }
 ]
 

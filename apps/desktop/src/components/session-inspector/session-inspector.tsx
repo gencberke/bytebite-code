@@ -1,3 +1,4 @@
+import { changedFilesSummary } from '@/components/side-panel/panel-tool-wording'
 import {
   BranchIcon,
   CompareIcon,
@@ -118,7 +119,9 @@ export function SessionInspector({
           <h3 className="px-2 pt-1 text-xs text-muted-foreground">
             {view.workspace.git === 'none' ? 'Workspace' : 'Changes'}
           </h3>
-          {view.workspace.git !== 'none' && 'files' in view.changes && view.changes.files > 0 ? (
+          {view.workspace.git !== 'none' &&
+          'files' in view.changes &&
+          (view.changes.files > 0 || view.changes.truncated) ? (
             <Changes view={view} branchControl={branchControl} onOpen={onOpenChanges} />
           ) : (
             <>
@@ -315,14 +318,14 @@ function Changes({
       )}
       <RowButton
         disabled={!onOpen}
-        aria-label={`Open Changes, ${filesLabel(files)}`}
+        aria-label={`Open Changes, ${changedFilesSummary(files, changes.truncated)}`}
         onClick={onOpen}
         className="ml-auto h-full w-auto shrink-0 before:absolute before:inset-0 before:rounded-md hover:bg-transparent hover:before:bg-accent"
       >
         {additions !== undefined && deletions !== undefined ? (
           <ChangeCounts additions={additions} deletions={deletions} />
         ) : (
-          filesLabel(files)
+          changedFilesSummary(files, changes.truncated)
         )}
       </RowButton>
     </div>
@@ -425,7 +428,6 @@ function Context({ view }: { view: SessionInspectorView }) {
   )
 }
 
-const filesLabel = (files: number) => (files === 1 ? '1 file' : `${files} files`)
 const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} background tasks`)
 
 const stayOpen = (event: Event) => event.preventDefault()

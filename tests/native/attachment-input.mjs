@@ -17,9 +17,9 @@ const message = (app) => app.browser.$('textarea[aria-label="Message"]')
 
 /** The operator supplies native input. Only the actual picker/drop path can acquire the file grants. */
 async function nativeInput(app, action, file, activate, verify, observed) {
-  const requestPath = process.env.SPHYRNA_PICKER_REQUEST
-  const responsePath = process.env.SPHYRNA_PICKER_RESPONSE
-  const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
+  const requestPath = process.env.BYTEBITE_CODE_PICKER_REQUEST
+  const responsePath = process.env.BYTEBITE_CODE_PICKER_RESPONSE
+  const bundlePath = process.env.BYTEBITE_CODE_PICKER_BUNDLE
   if (!requestPath || !responsePath || !bundlePath) throw new Error('Manual attachment input staging paths are missing')
   const request = { requestId: randomUUID(), case: app.id, action, file, bundlePath, status: 'pending' }
   const temporary = `${requestPath}.${request.requestId}.tmp`

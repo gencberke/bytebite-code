@@ -37,8 +37,8 @@ function projectWork(
   const catalog = check?.workModeCatalog ?? undefined
   const modes = session.nextWorkModes ?? catalog?.defaultModes
   const latestSteer = session.latestSteer
-  const steerableTurnId =
-    check?.capabilities.steering && session.latestTurnStatus === 'working' ? session.steerableTurnId : undefined
+  const providerSteers = check?.capabilities.steering && !session.steeringUnavailable
+  const steerableTurnId = providerSteers && session.latestTurnStatus === 'working' ? session.steerableTurnId : undefined
   return {
     catalog,
     next: { selection: { ...selection }, ...modes },
@@ -60,7 +60,7 @@ function projectWork(
     selectionReason,
     appliedGuidance: [],
     steerableTurnId,
-    ...(check ? { providerSteers: check.capabilities.steering } : {}),
+    ...(check ? { providerSteers } : {}),
     canSteer: !!steerableTurnId && !(latestSteer?.turnId === steerableTurnId && latestSteer?.status === 'submitting'),
     steer: latestSteer
       ? {

@@ -1,6 +1,6 @@
 import { ArrowCurvedRightIcon, ArrowUpIcon, CheckLgIcon, FollowupIcon, StopIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { modKeyLabel } from '@/lib/platform-keys'
 import type { ComposerTurnState, SendMode } from './composer-view'
@@ -57,7 +57,7 @@ export function SendButton({
         aria-label={stopping ? 'Stopping…' : 'Stop the agent'}
         onClick={onStop}
       >
-        {stopping ? <Spinner /> : <StopIcon className="size-5" />}
+        {stopping ? <PendingIcon /> : <StopIcon className="size-5" />}
       </Button>
     )
     if (stopping || !hasDraft) return button
@@ -95,7 +95,7 @@ export function SendButton({
       onMouseDown={(event) => event.preventDefault()}
     >
       {waiting ? (
-        <Spinner />
+        <PendingIcon />
       ) : alternate || mode === 'save' ? (
         <Icon className="size-5" />
       ) : (

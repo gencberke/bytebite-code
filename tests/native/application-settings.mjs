@@ -21,11 +21,14 @@ export async function applicationSettings(app, capture) {
       `settings ${value}`
     )
   const auto = () => app.browser.$(`button[aria-label="${autoLabel}"]`)
-  const choice = (group, label) => app.browser.$(`[aria-label="${group}"]`).$(`button=${label}`)
+  const choice = (group) => app.browser.$(`button[aria-label="Expand ${group.toLowerCase()}"]`)
   const assertChoice = (group, label) =>
-    until(async () => (await choice(group, label).getAttribute('data-state')) === 'on', `${group} uses ${label}`)
+    until(
+      async () => (await choice(group).getAttribute('aria-checked')) === String(label === 'Open'),
+      `${group} uses ${label}`
+    )
   const choose = async (group, label) => {
-    await choice(group, label).click()
+    await choice(group).click()
     await assertChoice(group, label)
   }
   const preferences = async () => {
@@ -61,7 +64,53 @@ export async function applicationSettings(app, capture) {
     )
   }
 
+  const checkSections = async (page, names) => {
+    const labels = { Sessions: 'Behavior', Archive: 'Automatic archive' }
+    const sections = app.browser.$(`nav[aria-label="${page} sections"]`)
+    for (const name of names) {
+      // The native driver focuses the trigger again after .click(). Start
+      // with focus on the button and let the app choose the destination.
+      const trigger = sections.$(`button=${labels[name] ?? name}`)
+      await trigger.waitForDisplayed()
+      await app.browser.execute(
+        (button) => {
+          button.focus()
+          button.click()
+        },
+        await trigger
+      )
+      await until(
+        () =>
+          app.browser.execute((title) => {
+            const group = document.activeElement
+            const viewport = document.querySelector('[data-slot="settings-content"]').getBoundingClientRect()
+            const rect = group.getBoundingClientRect()
+            return (
+              group.matches('section') &&
+              group.getAttribute('aria-label') === title &&
+              rect.top >= viewport.top - 1 &&
+              rect.top < viewport.bottom
+            )
+          }, name),
+        `jump focuses and reveals ${name}`
+      )
+    }
+  }
   await navigate('General')
+  await status('saved')
+  await capture.general()
+  await checkSections('General', ['Editor', 'Diagnostics'])
+  await navigate('Appearance')
+  await capture.appearance()
+  await checkSections('Appearance', ['Text', 'Transparency'])
+  await navigate('Archive')
+  await until(
+    async () => (await app.browser.$('[data-slot="settings-content"]').getText()).includes('No archived sessions.'),
+    'the empty archive has loaded'
+  )
+  await capture.archive()
+  await checkSections('Archive', ['Archived sessions', 'Archive'])
+  await navigate('Sessions')
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'false')
   assert.equal(
@@ -74,36 +123,8 @@ export async function applicationSettings(app, capture) {
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'true')
   assert.equal((await preferences())['general.autoContinue'], true)
-  await capture.general()
-  const sections = app.browser.$('nav[aria-label="General sections"]')
-  for (const name of ['Permissions', 'Diagnostics', 'Sessions']) {
-    // The native driver focuses the trigger again after .click(). Start
-    // with focus on the button and let the app choose the destination.
-    const trigger = sections.$(`button=${name}`)
-    await trigger.waitForDisplayed()
-    await app.browser.execute(
-      (button) => {
-        button.focus()
-        button.click()
-      },
-      await trigger
-    )
-    await until(
-      () =>
-        app.browser.execute((title) => {
-          const group = document.activeElement
-          const viewport = document.querySelector('[data-slot="settings-content"]').getBoundingClientRect()
-          const rect = group.getBoundingClientRect()
-          return (
-            group.matches('section') &&
-            group.getAttribute('aria-label') === title &&
-            rect.top >= viewport.top - 1 &&
-            rect.top < viewport.bottom
-          )
-        }, name),
-      `jump focuses and reveals ${name}`
-    )
-  }
+  await capture.sessions()
+  await checkSections('Sessions', ['Permissions', 'Sessions'])
   await closeSettings()
 
   await app.setup()
@@ -114,7 +135,7 @@ export async function applicationSettings(app, capture) {
   await openTurn()
   await runIs(false)
 
-  await navigate('Session view')
+  await navigate('Transcript')
   await assertChoice('Tool calls', 'Folded')
   await choose('Tool calls', 'Open')
   await status('saved')
@@ -133,9 +154,10 @@ export async function applicationSettings(app, capture) {
   await openHistory(session, turn)
   await openTurn()
   await runIs(true)
-  await navigate('General')
+  await navigate('Sessions')
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'true')
+  await navigate('General')
   await capture.narrow()
   await closeSettings()
 
@@ -155,7 +177,7 @@ export async function applicationSettings(app, capture) {
   assert.match(await waitingBar().getText(), /^Working for /)
   await app.capture('settings-before-write-fault')
 
-  await navigate('Session view')
+  await navigate('Transcript')
   await assertChoice('Tool calls', 'Open')
   await assertChoice('Command output', 'Open')
 
@@ -170,7 +192,7 @@ export async function applicationSettings(app, capture) {
     await status('error')
     assert.match(
       await app.browser.$('[data-slot="settings-save-status"]').getText(),
-      /last saved settings are still in use/
+      /[.!?] Your last saved settings are still in use\./
     )
     assert.equal((await preferences()).sessionView.toolCalls, 'open')
     assert.equal(stored.get().value, committed)
@@ -235,7 +257,7 @@ export async function applicationSettings(app, capture) {
   await openTurn()
   assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
   await outputIsOpen()
-  await navigate('Session view')
+  await navigate('Transcript')
   await status('saved')
   await assertChoice('Tool calls', 'Open')
   await assertChoice('Command output', 'Open')
@@ -247,6 +269,6 @@ export async function applicationSettings(app, capture) {
   await openTurn()
   await runIs(false)
   app.result.assertions.push(
-    'General and Session view autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. The waiting Turn keeps its saved message and status while its approval, live activity, and elapsed timer disappear. The original Turn reopens with the last committed detail choice before relaunch. After relaunch a new save changes the rendered Turn.'
+    'Sessions and Transcript autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. The waiting Turn keeps its saved message and status while its approval, live activity, and elapsed timer disappear. The original Turn reopens with the last committed detail choice before relaunch. After relaunch a new save changes the rendered Turn.'
   )
 }

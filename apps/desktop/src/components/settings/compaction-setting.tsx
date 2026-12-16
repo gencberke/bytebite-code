@@ -1,4 +1,4 @@
-// Settings → General's "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md), the select
+// Settings → Sessions’ "Compact idle sessions" (GEN-73, docs/specs/idle-compaction.md), the select
 // row recipe of Default permissions. The label, description and options are the spec's (after
 // T3 Code). T3 Code's "Before the cache expires" is offered once it is built (slice 5).
 import { NativeSelect } from '@/components/ui/native-select'

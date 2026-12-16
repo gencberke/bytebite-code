@@ -3,7 +3,7 @@
 // show beside it; nothing is wired yet.
 import { BranchAltIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 
@@ -44,14 +44,14 @@ type BringBackButtonProps = {
  * fork always shows the way back. Its visible label is the verb alone; its name and tooltip say
  * where it goes. Unavailable, it stays, disabled, inside a focusable wrapper whose name and
  * tooltip give the reason (the queue's Steer does the same); busy, it keeps focus
- * (`aria-disabled`), the spinner takes the icon's place and the label names the wait.
+ * (`aria-disabled`), the wait mark takes the icon's place and the label names the wait.
  */
 export function BringBackButton({ view, onBringBack, verb = 'Bring back', tooltipOpen }: BringBackButtonProps) {
   const label = bringBackLabel(view, verb)
   if (view.state === 'busy')
     return (
       <Button variant="ghost" size="sm" aria-disabled aria-busy className="cursor-default text-muted-foreground">
-        <Spinner />
+        <PendingIcon />
         <span>{bringBackBusyLabel(verb)}</span>
       </Button>
     )

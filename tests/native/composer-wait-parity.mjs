@@ -34,7 +34,7 @@ async function capture(browser, output, name, label, draft) {
     })
     const attributes = await browser.execute(() => {
       const send = document.querySelector('button[aria-busy="true"]')
-      const spinner = send?.querySelector('[data-slot="spinner"]')
+      const spinner = send?.querySelector('[data-slot="pending-icon"]')
       const message = document.querySelector('textarea[aria-label="Message"]')
       if (!send || !spinner || !message) return null
       const button = getComputedStyle(send)

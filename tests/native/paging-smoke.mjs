@@ -209,6 +209,47 @@ export async function pagingSmoke(app) {
   )
   await captureThemes(app, 'latest-three')
 
+  const marks = '[data-slot="turn-navigator"] button'
+  assert.equal((await app.browser.$$(marks)).length, prompts.length)
+  const first = app.browser.$(marks)
+  await first.moveTo()
+  await until(async () => {
+    const text = await app.browser
+      .$('[data-slot="tooltip-content"]')
+      .getText()
+      .catch(() => '')
+    return text.includes(prompts[0]) && text.includes('Codex peer finished.')
+  }, 'preview the unloaded first Turn and its reply')
+  assert.equal((await turns(app)).length, 3, 'preview leaves the history window alone')
+  await app.appearance('turn-preview')
+  await first.click()
+  await until(
+    () =>
+      app.browser.execute((prompt) => {
+        const scroll = document.querySelector('[data-slot="history-scroll"]')
+        const first = scroll.querySelector('[data-turn-id]')
+        const mark = document.querySelector('[data-slot="turn-navigator"] button')
+        const top = first?.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+        return (
+          first?.textContent.includes(prompt) &&
+          top >= 0 &&
+          top < 48 &&
+          mark?.getAttribute('aria-current') === 'location'
+        )
+      }, prompts[0]),
+    'jump to the first Turn from outside the resident window'
+  )
+  await app.appearance('turn-selected')
+  await app.browser.$('button=Jump to latest').click()
+  await until(
+    async () =>
+      (await app.browser.$(marks + '[aria-current="location"]').getAttribute('aria-label')).includes(prompts[3]),
+    'follow the latest Turn again'
+  )
+  app.result.assertions.push('An unloaded Turn previews without mounting, opens at its prompt and returns to latest')
+  await app.newSession()
+  await selectSaved(app, id)
+
   // Observe real input delivery and geometry without changing the scroll position or app state.
   await app.browser.execute(() => {
     const scroller = document.querySelector('[data-slot="history-scroll"]')
@@ -276,6 +317,10 @@ export async function pagingSmoke(app) {
     [],
     { frames: 5, quietMs: 50 }
   )
+  const thumbHeight = () =>
+    app.browser.execute(() => document.querySelector('[data-slot="history-thumb"]')?.getBoundingClientRect().height)
+  const initialThumb = await thumbHeight()
+  assert.ok(initialThumb > 0, 'paged conversation has a position thumb')
   app.result.pagingInput.before = await diagnostic()
   try {
     // Position the actual viewport; its normal scroll handler and edge loading remain real.
@@ -322,6 +367,8 @@ export async function pagingSmoke(app) {
     )
     const offset = settled.value
     app.result.prependAnchor.afterOffset = offset
+    app.result.prependAnchor.thumb = { before: initialThumb, after: await thumbHeight() }
+    assert.equal(app.result.prependAnchor.thumb.after, initialThumb, 'prepending a Turn does not resize the thumb')
     app.result.prependAnchor.samples = settled.samples
     await captureThemes(app, 'anchor-after')
     assert.notEqual(offset, null, 'the reading item remains mounted after prepend')
@@ -420,6 +467,38 @@ export async function pagingSmoke(app) {
   const longSession = (await app.identity()).session
   await delayedPrepend(app, longSession, false)
   await delayedPrepend(app, longSession, true)
+  await app.newSession()
+  await selectSaved(app, longSession)
+  const seek = (key) =>
+    app.browser.execute((key) => {
+      document
+        .querySelector('[data-slot="history-scrollbar"]')
+        .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    }, key)
+  await seek('Home')
+  await until(
+    async () =>
+      await app.browser.execute(() => {
+        const scroller = document.querySelector('[data-slot="history-scroll"]')
+        return scroller.scrollTop <= 1 && scroller.textContent.includes('Older paragraph 32.')
+      }),
+    'seeking to the unloaded first message'
+  )
+  await seek('End')
+  await until(
+    async () =>
+      await app.browser.execute(() => {
+        const scroller = document.querySelector('[data-slot="history-scroll"]')
+        return (
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1 &&
+          scroller.textContent.includes('Paging fourth message')
+        )
+      }),
+    'seeking back to the live edge'
+  )
+  app.result.assertions.push(
+    'The scrollbar maintains its height across prepend and reaches both ends from a bounded page'
+  )
   app.result.assertions.push(
     'Actual delayed history-text responses preserve the reader, including a new reading position chosen during loading'
   )

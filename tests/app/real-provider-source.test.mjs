@@ -437,6 +437,14 @@ test('window focus rechecks only accounts that cannot start work, at most every 
         {
           ...check,
           provider: 'Claude',
+          providerInstance: 'work',
+          availability: null,
+          error:
+            'Claude Code rejected authentication for this request. Check the account in Settings → Providers or sign in again.'
+        },
+        {
+          ...check,
+          provider: 'Claude',
           providerInstance: 'claude',
           availability: null,
           error: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
@@ -448,6 +456,9 @@ test('window focus rechecks only accounts that cannot start work, at most every 
   focus()
   focus()
   assert.deepEqual(sent, [{ kind: 'recheckProvider', commandId: 'focus-1', providerInstance: 'claude' }])
+  const rejected = source.read().instances.find((entry) => entry.id === 'work')
+  assert.ok(rejected)
+  assert.equal(providerEntry(rejected, []).authenticationRejected, true)
   now += 9_999
   focus()
   assert.equal(sent.length, 1)

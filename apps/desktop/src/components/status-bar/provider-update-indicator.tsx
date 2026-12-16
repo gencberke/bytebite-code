@@ -1,17 +1,26 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { CheckCircleIcon, ExclamationMarkCircleIcon, UpgradeIcon, WarningIcon } from '@/components/ui/icons'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import {
+  ArrowRotateCwIcon,
+  CheckCircleIcon,
+  ExclamationMarkCircleIcon,
+  UpgradeIcon,
+  WarningIcon
+} from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { StatusBarIcon } from './status-bar'
-import { outdatedUpdateLabel } from './provider-update-wording'
+import { outdatedUpdateLabel, updateImpact } from './provider-update-wording'
 import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView } from './status-bar-view'
 
 type ProviderUpdateIndicatorProps = {
   updates: ProviderUpdatesView
-  /** Runs every update ByteBite Code can run itself; the button names them, so it asks nothing more. */
+  /** Fetches release information without running an installer or changing automatic checks. */
+  onRefresh: () => void
+  /** Runs every available update ByteBite Code can run itself. The note names the targets. */
   onUpdate: () => void
   /** Tries the failed and still-outdated updates again whose installer ByteBite Code runs. */
   onRetry?: () => void
@@ -29,14 +38,10 @@ type ProviderUpdateIndicatorProps = {
   defaultOpen?: boolean
 }
 
-/**
- * Provider updates in the status bar, the icon after Settings (D-54, GEN-80). It is there only
- * while a provider has something to say: a newer version, an update running or just finished,
- * a failure, or a version that is still old after updating. The tooltip names the providers and
- * versions; the popover lists them and holds the one action. Owner approved (GEN-137).
- */
+/** Provider updates stays beside Settings. A dot flags an available release even during another install. */
 export function ProviderUpdateIndicator({
   updates,
+  onRefresh,
   onUpdate,
   onRetry,
   onDismiss,
@@ -61,6 +66,9 @@ export function ProviderUpdateIndicator({
     updatedVisibleMs,
     onUpdatedSeen
   )
+  const controls = updates.entries
+    .map((entry) => [entry.instanceId ?? entry.provider.name, entry.state, !!entry.manualCommand].join('/'))
+    .join(' ')
   // A control that leaves or is disabled under focus would drop it on the page; it stays in the popover.
   useEffect(() => {
     if (!open) return
@@ -68,67 +76,115 @@ export function ProviderUpdateIndicator({
       if (!document.activeElement || document.activeElement === document.body) content.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  })
-  const trigger = useMemo(() => keepFocusInStatusBar(content), [])
-  // A popover that left with its last notice stays closed when the next notice arrives.
-  if (!state && open) setOpen(false)
-  if (!state) return null
-  const summary = summarize(
-    state,
-    updates.entries.filter((entry) => entry.state === state)
-  )
-  const runnable = updates.entries.filter((entry) => entry.state === 'available' && !entry.manualCommand)
+  }, [open, controls, updates.checkState, updatePending, dismissPending, onRetry != null, onOpenSettings != null])
+  const available = updates.entries.filter((entry) => entry.state === 'available')
+  const checking = updates.checkState === 'checking'
+  const message = checkMessage(updates)
+  const summary = [
+    state &&
+      summarize(
+        state,
+        updates.entries.filter((entry) => entry.state === state)
+      ),
+    state !== 'available' && available.length > 0 && summarize('available', available),
+    message
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const runnable = available.filter((entry) => !entry.manualCommand)
   const updating = updates.entries.filter((entry) => entry.state === 'updating')
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild ref={trigger}>
+      <PopoverTrigger asChild>
         <StatusBarIcon
           label={`Provider updates, ${summary}`}
           tooltip="Provider updates"
           hint={summary}
-          className="text-sidebar-foreground"
+          className={state ? 'text-sidebar-foreground' : undefined}
         >
-          <StateIcon state={state} />
+          <span className="relative flex">
+            <StateIcon state={state ?? 'available'} />
+            {available.length > 0 ? (
+              <span
+                aria-hidden="true"
+                data-slot="provider-update-dot"
+                className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-sidebar-foreground"
+              />
+            ) : null}
+          </span>
         </StatusBarIcon>
       </PopoverTrigger>
       <PopoverContent
         side="top"
         align="start"
-        className="flex w-80 flex-col gap-3 p-0 pb-3 text-xs"
+        className="flex max-h-(--radix-popover-content-available-height) w-80 flex-col gap-3 overflow-y-auto p-0 pb-3 text-xs"
         aria-label="Provider updates"
         ref={content}
         tabIndex={-1}
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         onOpenAutoFocus={focusPopover}
       >
-        <div className="px-3 pt-3 font-medium text-muted-foreground">Provider updates</div>
-        <ul className="flex flex-col gap-4 px-3">
-          {updates.entries.map((entry) => (
-            <UpdateEntry key={entry.instanceId ?? entry.provider.name} entry={entry} />
-          ))}
-        </ul>
-        <Footer
-          state={state}
-          runnable={runnable}
-          updating={updating}
-          onUpdate={onUpdate}
-          onRetry={
-            onRetry &&
-            (state === 'failed' || updates.entries.some((entry) => entry.state === 'outdated' && !entry.manualCommand))
-              ? onRetry
-              : undefined
-          }
-          onDismiss={onDismiss}
-          onOpenSettings={onOpenSettings}
-          updatePending={updatePending}
-          dismissPending={dismissPending}
-          hasCommand={updates.entries.some(
-            (entry) => entry.state === 'outdated' && !!(entry.manualCommand ?? entry.fallbackCommand)
-          )}
-        />
+        <div className="flex items-center justify-between pt-1.5 pr-1.5 pl-3">
+          <span className="font-medium text-muted-foreground">Provider updates</span>
+          <IconButton
+            label="Refresh provider updates"
+            size="xs"
+            side="right"
+            disabled={checking || updatePending || updating.length > 0}
+            onClick={onRefresh}
+          >
+            {checking ? <PendingIcon /> : <ArrowRotateCwIcon />}
+          </IconButton>
+        </div>
+        <p role="status" className="px-3 text-muted-foreground empty:hidden">
+          {message}
+        </p>
+        {state ? (
+          <>
+            <ul className="flex flex-col gap-4 px-3">
+              {updates.entries.map((entry) => (
+                <UpdateEntry key={entry.instanceId ?? entry.provider.name} entry={entry} />
+              ))}
+            </ul>
+            <Footer
+              state={state}
+              runnable={runnable}
+              updating={updating}
+              onUpdate={onUpdate}
+              onRetry={
+                onRetry &&
+                (state === 'failed' ||
+                  updates.entries.some((entry) => entry.state === 'outdated' && !entry.manualCommand))
+                  ? onRetry
+                  : undefined
+              }
+              onDismiss={onDismiss}
+              onOpenSettings={onOpenSettings}
+              updatePending={checking || updatePending}
+              dismissPending={dismissPending}
+              hasCommand={updates.entries.some(
+                (entry) => entry.state === 'outdated' && !!(entry.manualCommand ?? entry.fallbackCommand)
+              )}
+            />
+          </>
+        ) : updates.checkState === 'unavailable' && onOpenSettings ? (
+          <Button size="sm" variant="outline" className="mx-3" onClick={onOpenSettings}>
+            Provider settings
+          </Button>
+        ) : null}
       </PopoverContent>
     </Popover>
   )
+}
+
+/** Only a completed release lookup can establish that no updates were found. */
+function checkMessage({ checkState, checksEnabled, entries }: ProviderUpdatesView) {
+  if (checkState === 'checking') return 'Checking for updates…'
+  if (checkState === 'unavailable') return 'Could not check all providers. Check your setup or refresh again.'
+  if (entries.length) return
+  if (checkState === 'current') return 'No updates found.'
+  if (checksEnabled === false) return 'Automatic checks are off. You can still refresh manually.'
+  return 'Refresh to check for provider updates.'
 }
 
 /** Which state the icon shows when providers differ: a running update first, then what needs the user. */
@@ -144,7 +200,7 @@ function StateIcon({ state }: { state: ProviderUpdateState }) {
     case 'available':
       return <UpgradeIcon />
     case 'updating':
-      return <Spinner />
+      return <PendingIcon />
     case 'updated':
       return <CheckCircleIcon className="text-status-success" />
     case 'failed':
@@ -237,7 +293,7 @@ function EntryStatus({ entry }: { entry: ProviderUpdateEntryView }) {
     case 'updating':
       return (
         <>
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
           Updating to {entry.latestVersion}
         </>
       )
@@ -321,27 +377,23 @@ function Footer({
   /** Whether a still-outdated provider shows a command to run. */
   hasCommand: boolean
 }) {
-  if (state === 'updating' && !runnable.length)
-    return (
-      <p className="px-3 text-muted-foreground">
-        Running turns finish on the current version. {sendingWaits(updating)}
-      </p>
-    )
   const update = runnable.length ? (
     <div className="flex flex-col gap-2">
       <Button size="sm" className="w-full" disabled={updatePending} onClick={onUpdate}>
-        Update {names(runnable)}
+        Update all
       </Button>
-      {state !== 'updating' ? (
-        <p className="text-muted-foreground">Running turns finish on the current version. {sendingWaits(runnable)}</p>
-      ) : null}
+      <p className="wrap-anywhere text-muted-foreground">
+        {updateImpact(runnable.map((entry) => entry.provider.name))}
+      </p>
     </div>
   ) : null
   const settled = state === 'failed' || state === 'outdated'
   return (
     <div className="flex flex-col gap-3 px-3">
-      {state === 'updating' ? (
-        <p className="text-muted-foreground">Running turns finish on the current version. {sendingWaits(updating)}</p>
+      {state === 'updating' && !runnable.length ? (
+        <p className="wrap-anywhere text-muted-foreground">
+          {updateImpact(updating.map((entry) => entry.provider.name))}
+        </p>
       ) : null}
       {state === 'updated' ? <p className="text-muted-foreground">New messages use the updated version.</p> : null}
       {settled ? (
@@ -370,15 +422,6 @@ function Footer({
       {update}
     </div>
   )
-}
-
-/** One wording wherever sending meets an update (the composer says the same). */
-const sendingWaits = (entries: ProviderUpdateEntryView[]) =>
-  `New messages to ${names(entries)} can be sent once ${entries.length > 1 ? 'their updates finish' : 'its update finishes'}.`
-
-const names = (entries: ProviderUpdateEntryView[]) => {
-  const list = entries.map((entry) => entry.provider.name)
-  return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : (list[0] ?? '')
 }
 
 const stayOpen = (event: Event) => event.preventDefault()
@@ -427,28 +470,6 @@ function useVisibleTimeout(key: string | undefined, ms: number, onDone: (() => v
       pause()
     }
   }, [key, ms])
-}
-
-/**
- * When the indicator leaves the bar while it or its popover holds focus (its last notice was
- * dismissed or passed), focus moves to the bar's first control, Settings, not the page.
- */
-function keepFocusInStatusBar(content: { current: HTMLElement | null }) {
-  return (node: HTMLButtonElement | null) => {
-    if (!node) return
-    const bar = node.closest('[data-slot="status-bar"]')
-    return () => {
-      const active = document.activeElement
-      if (active && active !== document.body && active !== node && !content.current?.contains(active)) return
-      requestAnimationFrame(() => {
-        // StrictMode detaches and attaches the ref once on mount; the indicator has left only if its
-        // button has.
-        if (node.isConnected) return
-        if (document.activeElement && document.activeElement !== document.body) return
-        bar?.querySelector<HTMLElement>('button')?.focus()
-      })
-    }
-  }
 }
 
 /**

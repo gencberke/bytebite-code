@@ -37,11 +37,10 @@ export type ChildWorkView = {
   result?: string
   /** Why it failed, when the provider said. */
   failure?: string
-  /**
-   * Model and usage when the provider reported them: "Haiku 5.5 · 18k tokens". A delegated child
-   * shows its model id and effort: "claude-opus-5-5 · High".
-   */
-  usageLabel?: string
+  /** The child's reported model and reasoning effort, independent of the parent's selection. */
+  model?: string
+  effortLabel?: string
+  tokensLabel?: string
   /** The facts its provider cannot report, named with the provider: "Antigravity". */
   unreported?: { providerName: string; facts: readonly ChildWorkUnreportedFact[] }
 }

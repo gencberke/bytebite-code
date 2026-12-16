@@ -82,9 +82,9 @@ exported as the fork's.
 A boundary is recorded from what the adapter already sees: Codex's turn id,
 and on Claude Code the `uuid` of the last assistant frame of the Turn whose
 `parent_tool_use_id` is empty (a subagent's frames never count). The Claude
-stream already reads that field (`crates/sphyrna-claude/src/stream.rs:211`).
+stream already reads that field (`crates/bytebite-code-claude/src/stream.rs:211`).
 Today no provider event carries a boundary and every adapter reports
-`fork: false` (`crates/sphyrna-contracts/src/lib.rs:1353`), and the Session
+`fork: false` (`crates/bytebite-code-contracts/src/lib.rs:1353`), and the Session
 holds one conversation reference (`lib.rs:412`).
 
 "The latest Completed Turn without a boundary" covers Sessions saved before
@@ -203,9 +203,9 @@ provider, never as a separate provider message.
    prompt carries the handoff.
 7. Neither command runs Git or changes a file.
 8. Usage history counts a fork's copied history once: Codex's copied burst is
-   already suppressed (`crates/sphyrna-codex/src/usage_history.rs:139`); a
+   already suppressed (`crates/bytebite-code-codex/src/usage_history.rs:139`); a
    Claude fork's copied records share the source's message and request ids,
-   which are the dedupe key (`crates/sphyrna-claude/src/usage_history.rs:75`).
+   which are the dedupe key (`crates/bytebite-code-claude/src/usage_history.rs:75`).
 
 ## Interactions with the rest of the app
 
@@ -268,9 +268,9 @@ provider, never as a separate provider message.
 | FKL2 | Live Claude Code | Haiku 5.5 at medium: the same, with a first Turn that used a tool (Probe F1). |
 | FKL3 | Live Antigravity | Gemini 4 Hydrogen at medium (D-73): fork at the latest Turn, then the separation check of Probe F3. |
 
-Engine cases go in a new `sphyrna-engine::session_fork` target run with
+Engine cases go in a new `bytebite-code-engine::session_fork` target run with
 `pnpm test:engine --suite`; scripted adapter cases beside the existing
-continuation suites in `sphyrna-codex` and `sphyrna-claude`; FK5 as a native
+continuation suites in `bytebite-code-codex` and `bytebite-code-claude`; FK5 as a native
 case in the projects suite.
 
 ## Probes needed before building
@@ -314,7 +314,7 @@ case in the projects suite.
    completion; the engine saves it. Nothing visible. No design, probe or
    question blocks it.
 2. **Engine fork on Codex (FK2, FK3).** Lineage, a Session with no Turn of
-   its own (the summary today assumes one, `crates/sphyrna-contracts/src/lib.rs:521`),
+   its own (the summary today assumes one, `crates/bytebite-code-contracts/src/lib.rs:521`),
    `CreateFork`, inherited history reads, first-Send resolution with
    `thread/fork`, refusals, Stop and restart. Proves the core on one provider.
    Probe F4 refines the unloaded case but does not block the slice.

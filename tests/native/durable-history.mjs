@@ -640,11 +640,11 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
   await scenario('H6', 'live', async (app) => {
     await app.setup()
     await app.send(
-      'Read fixture.txt in this disposable workspace. Create history-result.txt containing exactly "SPHYRNA H6: SPHYRNA fixture 42" followed by a newline. Use normal workspace tools. No subagents, external services or changes outside this fixture. Briefly report when finished.'
+      'Read fixture.txt in this disposable workspace. Create history-result.txt containing exactly "BYTEBITE_CODE H6: BYTEBITE_CODE fixture 42" followed by a newline. Use normal workspace tools. No subagents, external services or changes outside this fixture. Briefly report when finished.'
     )
     await app.terminal('completed')
     const contents = await readFile(join(app.workspace, 'history-result.txt'), 'utf8')
-    assert.equal(contents, 'SPHYRNA H6: SPHYRNA fixture 42\n')
+    assert.equal(contents, 'BYTEBITE_CODE H6: BYTEBITE_CODE fixture 42\n')
     const identity = await app.identity()
     const text = await app.text()
     const saved = await saveStore(app, 'completed-live-store')

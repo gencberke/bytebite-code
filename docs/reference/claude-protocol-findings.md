@@ -22,11 +22,11 @@ Every finding carries one of three labels:
 
 ## Baselines
 
-- Sphyrna source as of 2026-11-15 on `main` (`4fe7cd5` plus uncommitted work
+- ByteBite Code source as of 2026-11-15 on `main` (`4fe7cd5` plus uncommitted work
   from other sessions). Provider boundary read from
-  `crates/sphyrna-provider/src/lib.rs`, `protocol.rs`,
-  `crates/sphyrna-engine/src/provider_registry.rs` and
-  `crates/sphyrna-codex/README.md`.
+  `crates/bytebite-code-provider/src/lib.rs`, `protocol.rs`,
+  `crates/bytebite-code-engine/src/provider_registry.rs` and
+  `crates/bytebite-code-codex/README.md`.
 - Installed Claude Code: `/opt/homebrew/bin/claude`, a symlink into the
   Homebrew cask `claude-code@latest` 2.1.311, a native `Mach-O 64-bit
   executable arm64` (observed with `file -L`). No Node runtime is involved.
@@ -298,7 +298,7 @@ frames below. The folder, logs and the probe transcript under
   `addRules` allow rule for the exact command with destination
   `localSettings`, `addDirectories` for the workspace with destination
   `session`, and `setMode` `acceptEdits` with destination `session`.
-  - Deny: `{"type":"control_response","response":{"subtype":"success","request_id":"<id>","response":{"behavior":"deny","message":"Denied by the Sphyrna probe"}}}`
+  - Deny: `{"type":"control_response","response":{"subtype":"success","request_id":"<id>","response":{"behavior":"deny","message":"Denied by the ByteBite Code probe"}}}`
     produced a `user` `tool_result` with `is_error: true` and our message;
     the file was not created; the result's `permission_denials` listed the
     call.
@@ -381,7 +381,7 @@ installed Claude observation of those frames.
 | **Native CLI, stream-JSON both ways, `--permission-prompt-tool stdio`** (recommended) | Only the installed native `claude` | All over one pipe; same frames the SDKs use | Matches the Codex adapter shape and D-1. Cost: parse a wire with no standalone spec; pin a tested version, feature-detect `capabilities`, keep a scripted peer. |
 | TypeScript Agent SDK in a Node sidecar | Bundled Node runtime plus SDK package; a small JSON protocol between Rust and the sidecar | Fully documented callbacks | Most officially supported. Cost: second runtime to package and update, an extra process layer inside the ownership boundary, two protocols to keep in step. Best fallback. |
 | Python Agent SDK sidecar | Python runtime plus SDK | As above | Same cost as Node with a less common packaged runtime. |
-| One-shot `claude -p` per message, text input, `--resume` | Only the CLI | Approvals only through an MCP prompt tool that Sphyrna would host; no questions; Stop only by signal | Simplest, but loses questions and clean Stop. Not enough for M1. |
+| One-shot `claude -p` per message, text input, `--resume` | Only the CLI | Approvals only through an MCP prompt tool that ByteBite Code would host; no questions; Stop only by signal | Simplest, but loses questions and clean Stop. Not enough for M1. |
 | Claude ACP adapter | Third-party Node adapter plus ACP Rust SDK | Through ACP | Not an Anthropic interface; adds a dependency that lags Claude Code releases. |
 | Interactive terminal (PTY) | Only the CLI | Screen scraping | Unsupported and fragile. Rejected. |
 
@@ -424,12 +424,12 @@ root/child streams, request callbacks), `Orchestrator.ts`,
 Observed in source: tool results use `tool_use_id`; `parent_tool_use_id` identifies
 the child projection rather than the tool itself. T3 emits assistant text from
 completed snapshots, and its SDK callbacks resolve an app request before provider
-delivery. Neither behavior supplies Sphyrna's raw-wire streaming reconciliation
+delivery. Neither behavior supplies ByteBite Code's raw-wire streaming reconciliation
 or submitted-versus-resolved receipt boundary. T3 also joins multiple question
-answers as text and uses a bundled model catalog; Sphyrna retains D-44's array
+answers as text and uses a bundled model catalog; ByteBite Code retains D-44's array
 answers and exact initialization catalog.
 
-The engine tests therefore exercise Sphyrna's own per-parent stream identity,
+The engine tests therefore exercise ByteBite Code's own per-parent stream identity,
 request-envelope correlation and tool-result ordering through an external peer.
 No T3 source was copied or ported. This comparison does not establish live CLI
 compatibility; the live acceptance obligations above remain.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
 import { backgroundTasks } from './background-tasks.mjs'
@@ -39,6 +39,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C5-silent-exit',
     'C6',
     'C6-menu',
+    'C7-window-layout',
     'C7-window-close',
     'C7-window-close-confirm',
     'C8-notify-completed',
@@ -58,6 +59,14 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       // Keep going: one failing case must not hide the state of the others.
       failures.push(`${id}: ${error.message}`)
     } finally {
+      const layout = app.environment?.BYTEBITE_CODE_ACCEPTANCE_LAYOUT
+      if (layout && process.platform === 'darwin') {
+        const domain = basename(binary)
+        const key = `NSWindow Frame ${layout}`
+        // The acceptance host runs as a standalone executable with its own defaults domain.
+        if (execFileSync('/usr/bin/defaults', ['read', domain], { encoding: 'utf8' }).includes(key))
+          execFileSync('/usr/bin/defaults', ['delete', domain, key])
+      }
       results[results.findIndex((r) => r.id === id)] = app.result
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
     }
@@ -99,7 +108,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       const passive = await jsonLines(join(app.control, 'peer.jsonl'))
       // Absence of a start means something only if the peer journaled the passive reads it did receive.
       assert.ok(
-        passive.some((r) => r.stage === 'received' && r.value.id === 'sphyrna:config'),
+        passive.some((r) => r.stage === 'received' && r.value.id === 'bytebite-code:config'),
         'the peer journal recorded the passive config read'
       )
       assert.equal(
@@ -107,7 +116,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         false
       )
       const sizes = passive
-        .filter((r) => r.stage === 'sent' && ['sphyrna:config', 'sphyrna:models:0'].includes(r.value.id))
+        .filter((r) => r.stage === 'sent' && ['bytebite-code:config', 'bytebite-code:models:0'].includes(r.value.id))
         .map((r) => ({ id: r.value.id, bytes: Buffer.byteLength(JSON.stringify(r.value)) }))
       assert.ok(sizes.length >= 2 && sizes.every((r) => r.bytes > 128 * 1024))
       app.result.passiveResponseSizes = sizes
@@ -200,7 +209,40 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   })
   await scenario('C1-titled-work', 'titled-work', async (app) => {
     await app.setup()
+    await app.gate('hold-activity')
     await app.send()
+    const { browser } = app
+    const run = '[data-slot="tool-run"]'
+    const thoughts = '[data-slot="reasoning-row"]'
+    const liveSelector = `${run} [data-work-status="running"] [data-slot="tool-line"]`
+    await browser.$(liveSelector).waitForDisplayed()
+    assert.match(await browser.$(liveSelector).getText(), /Running\s*scripts\/check\.mjs/)
+    assert.equal(await browser.$(`${run} > span > button`).getText(), 'Thinking')
+    await app.gate('finish-first')
+    await until(async () => (await browser.$(run).getText()).includes('git status'), 'second command running')
+    const live = browser.$(liveSelector)
+    assert.match(await live.getText(), /Running\s*git status/)
+    assert.equal(await browser.$('[data-slot="turn-line"] svg').isExisting(), false)
+    await app.appearance('current-tool')
+    const toggle = browser.$(`${run} > span > button`)
+    await toggle.click()
+    assert.ok(await live.isDisplayed())
+    assert.match(await browser.$(run).getText(), /scripts\/check.mjs[\s\S]*Running\s*git status/)
+    await toggle.click()
+    await app.gate('finish-command')
+    await until(
+      async () => (await browser.$('[data-slot="turn-work"]').getText()).includes('Ran 2 commands'),
+      'two commands in one disclosure'
+    )
+    await until(async () => (await browser.$(thoughts).getText()) === 'Thinking', 'latest thought')
+    assert.equal((await browser.$$(run)).length, 1)
+    assert.equal((await browser.$$(thoughts)).length, 1)
+    assert.equal(await browser.$(`${run} > span > button`).getAttribute('aria-expanded'), 'false')
+    await app.appearance('compact')
+    await browser.$(`${run} > span > button`).click()
+    await until(async () => (await browser.$$(`${run} ${thoughts}`)).length === 3, 'earlier thoughts expanded')
+    await app.appearance('expanded')
+    await app.gate('finish-activity')
     await app.terminal('completed')
     const command = app.browser.$('[data-slot="tool-run"]').$('[data-slot="tool-line"]').$('button')
     assert.match(await command.getText(), /^Ran\s*scripts\/check\.mjs$/)
@@ -211,16 +253,31 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'full command visible in detail'
     )
     const rows = await app.browser.$$('[data-slot="reasoning-row"]')
-    assert.equal(rows.length, 2)
+    assert.equal(rows.length, 4)
     const paragraphs = []
     for (const row of rows) {
       await row.$('button').click()
       paragraphs.push(await row.$('p').getText())
     }
-    assert.deepEqual(paragraphs, ['Compare the results.', 'Check the output.'])
+    assert.deepEqual(paragraphs, [
+      'Compare the results.',
+      'Check the output.',
+      'Review the command.',
+      'Check the files.'
+    ])
     await app.capture('work-details')
+    const origin = await browser.getUrl()
+    for (const state of ['compactActivity', 'expandedActivity', 'runningActivity']) {
+      await browser.url(
+        new URL(`/fixtures.html?file=components/session-timeline/tool-run&state=${state}&bare=1`, origin).href
+      )
+      await browser.$('[data-fixture-root]').waitForExist()
+      await app.appearance('fixture-' + state)
+    }
+    await browser.url(origin)
+    await browser.$('[data-engine-ready="true"]').waitForExist()
     app.result.assertions.push(
-      'Command detail retained the full shell line. Only the two nonempty reasoning rows appeared.'
+      'Command detail retained the full shell line. One live group kept the latest thought visible and restored four readable thoughts on expansion.'
     )
   })
   await scenario('C1-send-retry', 'ordinary', composerRetry)
@@ -639,6 +696,58 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.browser.url(origin)
     await app.browser.$('[data-engine-ready="true"]').waitForExist()
   })
+  await scenario(
+    'C7-window-layout',
+    'ordinary',
+    async (app) => {
+      await app.setup()
+      await app.send()
+      await app.partial()
+      await app.gate('continue')
+      await app.terminal('completed', { expand: false })
+      await app.browser.setWindowRect(64, 80, 1100, 680)
+      await app.browser.$('button[aria-label="Show side panel"]').click()
+      const handle = (label) => app.browser.$(`[role="separator"][aria-label="Resize ${label}"]`)
+      const width = async (label) => Number(await handle(label).getAttribute('aria-valuenow'))
+      for (const [label, key] of [
+        ['sidebar', 'ArrowRight'],
+        ['panel', 'ArrowLeft']
+      ]) {
+        await handle(label).waitForDisplayed()
+        const initial = await width(label)
+        await handle(label).execute((element) => element.focus())
+        await app.browser.keys(key)
+        assert.ok((await width(label)) > initial)
+      }
+      const sidebar = await width('sidebar')
+      const panel = await width('panel')
+      await app.browser.$('button[aria-label="Hide sidebar"]').click()
+      const frame = await app.browser.getWindowRect()
+      await app.capture('before-quit')
+      await app.close()
+      await app.open()
+      await app.browser.$('button[aria-label="Show sidebar"]').waitForDisplayed()
+      assert.deepEqual(await app.browser.getWindowRect(), frame)
+      await app.capture('after-relaunch')
+      await app.browser.$('button[aria-label="Show sidebar"]').click()
+      assert.equal(await width('sidebar'), sidebar)
+      await app.selectSession(app.result.initialIdentity.session, { expand: false })
+      await handle('panel').waitForDisplayed()
+      assert.equal(await width('panel'), panel)
+      await app.browser.setWindowSize(800, 650)
+      await until(async () => (await width('panel')) < panel, 'narrow frame fits both panels')
+      await app.browser.setWindowSize(frame.width, frame.height)
+      await until(
+        async () => (await width('panel')) === panel && (await width('sidebar')) === sidebar,
+        'preferred widths return'
+      )
+      app.result.layout = { frame, sidebar, panel }
+      app.result.assertions.push('Window frame, hidden sidebar and both panel widths survive Quit and relaunch.')
+    },
+    (app) => {
+      app.environment = { BYTEBITE_CODE_ACCEPTANCE_LAYOUT: `Layout-${Date.now()}` }
+    }
+  )
   // GEN-76: closing the last window keeps work running (the default), the Dock reopens it and Dock Quit
   // still takes the awaited shutdown. Needs a visible session with Accessibility access.
   await scenario('C7-window-close', 'streamed', async (app) => {
@@ -710,8 +819,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       return snapshot.settings.find(({ key }) => key === 'general.keepRunning')?.value
     }
     await app.browser.$('button[aria-label="Settings"]').click()
-    await app.browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
-    await app.browser.$('h1=General').waitForDisplayed()
+    await app.browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
+    await app.browser.$('h1=Sessions').waitForDisplayed()
     assert.equal(await keepRunning().getAttribute('aria-checked'), 'true', 'work keeps running by default')
     await keepRunning().click()
     await until(async () => (await savedKeepRunning()) === false, 'Keep sessions running is saved off')

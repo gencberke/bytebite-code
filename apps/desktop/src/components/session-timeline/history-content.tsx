@@ -1,7 +1,8 @@
-import type { ReactNode, Ref } from 'react'
+import { useEffect, useState, type ReactNode, type Ref } from 'react'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import type { HistoryContentView } from './history-content-view'
+import { openingDelay } from '@/components/session-view/use-history-opening'
 import { useHistoryLayout } from '@/components/session-view/history-layout'
 
 /** Pending loading/retry state for content read through the normal conversation. */
@@ -21,6 +22,8 @@ export function HistoryContent({
       {children}
       <div
         data-slot="history-content"
+        data-history-pending={(view.pending && !view.error) || undefined}
+        data-history-error={view.error ? true : undefined}
         role="status"
         className="flex min-h-control-sm items-center gap-2 text-xs text-chat-foreground-faint"
       >
@@ -34,13 +37,24 @@ export function HistoryContent({
           </>
         ) : (
           <>
-            <Spinner className="size-3.5" />
+            <PendingIcon className="size-3.5" />
             Loading content…
           </>
         )}
       </div>
     </>
   )
+}
+
+/** Fast initial reads should not briefly displace the composer with a loading row. */
+export function OpeningHistoryContent({ view, onRetry }: { view: HistoryContentView; onRetry(): void }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!view.pending || view.error) return
+    const timer = setTimeout(() => setSlow(true), openingDelay)
+    return () => clearTimeout(timer)
+  }, [view.pending, view.error])
+  return slow || view.error ? <HistoryContent view={view} onRetry={onRetry} /> : null
 }
 
 /** An unobtrusive observation point, not a second paging toolbar. */

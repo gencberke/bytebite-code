@@ -24,10 +24,10 @@ if (measure && !stage) {
 }
 const targetDirectory = measure ? 'target/measure' : 'target'
 const env = toolEnvironment({
-  VITE_SPHYRNA_ACCEPTANCE: '1',
+  VITE_BYTEBITE_CODE_ACCEPTANCE: '1',
   ...(measure ? { CARGO_TARGET_DIR: resolve(targetDirectory) } : {})
 })
-const peerPackages = ['sphyrna-provider-test-support', 'sphyrna-codex', 'sphyrna-runtime']
+const peerPackages = ['bytebite-code-provider-test-support', 'bytebite-code-codex', 'bytebite-code-runtime']
 const peerArguments = [
   'build',
   ...peerPackages.flatMap((name) => ['-p', name]),
@@ -65,10 +65,10 @@ const identity = {
   targetDirectory,
   packaging: 'none (tauri build --no-bundle)',
   features: {
-    'sphyrna-desktop': hostFeatures,
+    'bytebite-code-desktop': hostFeatures,
     ...Object.fromEntries(peerPackages.map((name) => [name, ['default']]))
   },
-  frontend: { VITE_SPHYRNA_ACCEPTANCE: '1', tauriConfig: `apps/desktop/${hostConfig}` },
+  frontend: { VITE_BYTEBITE_CODE_ACCEPTANCE: '1', tauriConfig: `apps/desktop/${hostConfig}` },
   commands: [
     ['cargo', ...peerArguments],
     ['pnpm', ...hostArguments]

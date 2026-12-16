@@ -6,7 +6,7 @@ import test from 'node:test'
 import { readFixturePair } from '../native/fixture-pair.mjs'
 
 test('a parity pair needs both captured regions and an image from each side in each theme', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'sphyrna-native-pair-'))
+  const dir = await mkdtemp(join(tmpdir(), 'bytebite-code-native-pair-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const pair = { id: 'mcp-approval', design: ['fixture', 'request'], app: ['pending', 'request'] }
   const themes = ['light', 'dark']

@@ -61,3 +61,11 @@ export function pruneSessionTabs(tabs: SessionTabs, exists: (id: string) => bool
   const ids = visibleSessionTabs(tabs, exists)
   return ids.length === tabs.ids.length ? tabs : { ...tabs, ids }
 }
+
+/** Insert a sidebar Session or move an open tab without replacing the active tab. */
+export function placeSessionTab(tabs: SessionTabs, id: string, before?: string): SessionTabs {
+  const ids = tabs.ids.filter((tab) => tab !== id)
+  const index = before === undefined ? -1 : ids.indexOf(before)
+  ids.splice(index < 0 ? ids.length : index, 0, id)
+  return { ...tabs, ids }
+}

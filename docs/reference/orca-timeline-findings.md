@@ -1,6 +1,6 @@
 # Orca timeline findings
 
-Detail behind the timeline sections of [orca-screens.md](orca-screens.md), condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Current [Sphyrna surface designs](../design/surfaces.md) override reference observations here.
+Detail behind the timeline sections of [orca-screens.md](orca-screens.md), condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Current [ByteBite Code surface designs](../design/surfaces.md) override reference observations here.
 
 ## Structure
 - Virtualized list (NC/viewport/virtualization), row gap 20px (gap-5). Skip virtualization at first.
@@ -31,13 +31,13 @@ Detail behind the timeline sections of [orca-screens.md](orca-screens.md), conde
 - Plan/todo NC/tools/tasks/NativeChatTaskList.tsx ("Tasks 2/5", Circle/CircleDot/CircleCheck); docked NativeChatDockedTaskList.tsx rounded-md border bg-muted/30. Plan document = Card "Plan" in NC/messages/notices/NativeChatNoticeRow.tsx.
 - Subagents NC/subagents/NativeChatSubagentRun.tsx: Bot icon, 6px dot (pulse working, destructive failed), headline, right text-xs verdict · elapsed · tokens; nested section border-l-2 border-border/60 pl-3. Background tasks NC/tools/tasks/NativeChatBackgroundTaskRun.tsx.
 - Notices NC/messages/notices/NativeChatNoticeRow.tsx + SH/native-chat/native-chat-notice.ts: compaction = role=separator rule with centered text-xs faint label; plain faint text-sm; toned box rounded-md border bg-muted/20 p-3 + icon size-4 + actions + "Details" (NC/messages/diagnostics/NativeChatProviderDetails.tsx). Usage limit NC/usage/NativeChatUsageLimitActions.tsx, NativeChatUsageLimitAutoContinue.tsx; interrupted NativeChatInterruptedContinue.tsx.
-- Turn bar NC/conversation/turns/NativeChatWorkingStatus.tsx: min-h-8 border-b text-sm faint tabular-nums under user bubble: "Working for 12s", "Worked for 1m 2s", "Interrupted after", "Failed after". NO model/token/cost in timeline; context ring in composer NC/usage/NativeChatContextUsageRing.tsx. Sphyrna per-turn tokens/model = new design decision.
+- Turn bar NC/conversation/turns/NativeChatWorkingStatus.tsx: min-h-8 border-b text-sm faint tabular-nums under user bubble: "Working for 12s", "Worked for 1m 2s", "Interrupted after", "Failed after". NO model/token/cost in timeline; context ring in composer NC/usage/NativeChatContextUsageRing.tsx. ByteBite Code per-turn tokens/model = new design decision.
 
 ## Requests (NC/prompts/)
 - Approval NativeChatApprovalCard.tsx in composer slot: rounded-lg border-input bg-card px-4 py-3 shadow-xs, SecuritySurface; ShieldQuestion size-4, title text-sm semibold, X cancel; body max-h-72 text-sm muted; options wrap row, first bg-primary, rest border bg-background; focus on mount, Esc cancels.
 - Question NativeChatQuestionCard.tsx + NativeChatQuestionOption.tsx: step tabs, numbered size-6 badges -> primary check, digit keys, auto-advance, free text row, "n/total".
 - Timeline footprint NativeChatAwaitingInputRow.tsx ("Awaiting input:" pulsing -> "Asked: …"); receipt NativeChatResolutionReceipt.tsx border-l pl-3 text-xs faint.
-- States only pending/resolved/cancelled; NO expired (Sphyrna glossary has expired -> new).
+- States only pending/resolved/cancelled; NO expired (ByteBite Code glossary has expired -> new).
 
 ## Running turn
 - Turn bar + tail activity line + pulsing run header. Reduced motion: Hourglass (orca/src/renderer/src/components/LoadingSpinner.tsx).

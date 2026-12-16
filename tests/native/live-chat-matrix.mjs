@@ -253,9 +253,11 @@ async function toolanswer(app) {
   await app.send('Use the Read tool on fixture.txt, then reply with only its first line. Nothing else.')
   await end(app, 1)
   const session = inspect(app).history.sessions[0]
-  const answers = session.items.filter((i) => i.kind === 'assistantMessage' && /SPHYRNA fixture 42/.test(i.text))
+  const answers = session.items.filter((i) => i.kind === 'assistantMessage' && /BYTEBITE_CODE fixture 42/.test(i.text))
   const visible = await app.browser.execute(
-    () => (document.querySelector('[data-slot="history-scroll"]').textContent.match(/SPHYRNA fixture 42/g) ?? []).length
+    () =>
+      (document.querySelector('[data-slot="history-scroll"]').textContent.match(/BYTEBITE_CODE fixture 42/g) ?? [])
+        .length
   )
   await evidence(app, 'tool-answer', { session, visibleOccurrences: visible })
   assert.ok(
@@ -348,7 +350,7 @@ async function server(app) {
   await until(() => exists(info), 'server wrote its port', 30000)
   const [pid, port] = (await readFile(info, 'utf8')).split(' ').map(Number)
   const response = await fetch('http://127.0.0.1:' + port + '/fixture.txt', { signal: AbortSignal.timeout(3000) })
-  assert.equal(await response.text(), 'SPHYRNA fixture 42\n')
+  assert.equal(await response.text(), 'BYTEBITE_CODE fixture 42\n')
   await app.browser.$('button[aria-label^="Session details, 1 background task"]').click()
   const dialog = app.browser.$('[role="dialog"][aria-label="Session details"]')
   const stop = dialog.$('button[aria-label^="Stop "][aria-label*="server.py"]')

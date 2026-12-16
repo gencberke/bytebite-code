@@ -24,11 +24,12 @@ function page(
 ) {
   return (
     <div className="h-150">
-      <SettingsPage pageId="providers" pages={['providers']} onPageChange={() => {}} onClose={() => {}}>
+      <SettingsPage pageId="providers" onPageChange={() => {}} onClose={() => {}}>
         <ProviderManagement
           instances={instances}
           namedProfiles={accounts || undefined}
           {...managementActions}
+          onUpdateAll={accounts ? () => undefined : undefined}
           onSignIn={accounts ? onSignIn : undefined}
           onRetryCheck={retryFailedCheck ? actions.onCheck : undefined}
           updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
@@ -231,6 +232,24 @@ export const updateAvailable = defineFixture({
   render: () => page([{ ...codex, update: { state: 'available', latestVersion: '0.170.0' } }, claude])
 })
 
+/** Pending: the shared action names the CLI it can update and leaves a manual install separate. */
+export const updateAll = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [
+        { ...codex, update: { state: 'available', latestVersion: '0.170.0' } },
+        {
+          ...claude,
+          update: { state: 'available', latestVersion: '2.1.320', manualCommand: 'brew upgrade --cask claude-code' }
+        }
+      ],
+      true,
+      true,
+      true
+    )
+})
+
 /** The installer runs; its latest line is the progress, and Check again waits for it. */
 export const updating = defineFixture({
   width: 1100,
@@ -384,4 +403,61 @@ export const profileCheckFailed = defineFixture({
 export const accountsReady = defineFixture({
   width: 1100,
   render: () => page(providerEntries, true, true, true)
+})
+
+/** Pending: two missing tools, an account to sign in and one ready provider. */
+const setupEntries: ProviderEntryView[] = [
+  {
+    ...codex,
+    status: 'missing',
+    version: undefined,
+    catalog: [],
+    reason:
+      'Codex is not available in PATH or supported install locations. Install Codex and retry setup. Searched: /opt/homebrew/bin, /usr/local/bin, /Users/you/.local/bin.'
+  },
+  {
+    ...claude,
+    status: 'signed-out',
+    version: undefined,
+    catalog: [],
+    reason: workAccount.reason
+  },
+  {
+    ...providerEntries[2]!,
+    status: 'missing',
+    version: undefined,
+    catalog: [],
+    reason:
+      'Antigravity is not available in PATH or supported install locations. Install Antigravity and retry setup. Searched: /opt/homebrew/bin, /usr/local/bin, /Users/you/.local/bin.'
+  },
+  opencode
+]
+export const setup = defineFixture({ width: 1100, render: () => page(setupEntries, true, true, true) })
+export const setupNarrow = defineFixture({ width: 560, render: () => page(setupEntries, true, true, true) })
+
+/** Pending: the local CLI disappeared after a successful check. */
+export const claudeMissing = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [
+        codex,
+        {
+          ...claude,
+          status: 'missing',
+          catalogStale: true,
+          reason:
+            'Claude Code is not available at /usr/local/bin/claude. Install Claude Code or correct the executable path and retry setup.'
+        }
+      ],
+      true,
+      true,
+      true
+    )
+})
+
+/** Pending: sign-in and recheck on a named account, alongside the built-in accounts. */
+export const profileSignedOut = defineFixture({
+  width: 1100,
+  render: () => page([codex, claude, { ...workAccount, name: 'Isolated Claude' }], true, true, true)
 })

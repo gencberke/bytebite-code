@@ -1,0 +1,480 @@
+use super::*;
+use bytebite_code_provider::usage_history::TranscriptParser;
+use chrono::FixedOffset;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+fn read<Tz: TimeZone>(
+    sources: Vec<InstanceSource>,
+    cache: &TranscriptCache,
+    period: UsagePeriod,
+    now_ms: i64,
+    zone: &Tz,
+) -> UsageHistory {
+    read_sources(
+        sources,
+        cache,
+        period,
+        Window::new(period, now_ms, zone),
+        vec![],
+    )
+}
+
+/// A minimal transcript format: one JSON object per request.
+struct TestTranscript(u64);
+
+impl TranscriptParser for TestTranscript {
+    fn line(&mut self, line: &str, records: &mut Vec<UsageRecord>) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            self.0 += 1;
+            return;
+        };
+        let count = |key: &str| value[key].as_u64().unwrap_or(0);
+        records.push(UsageRecord {
+            timestamp_ms: value["t"].as_i64().unwrap(),
+            model: value["m"].as_str().unwrap().to_owned(),
+            session_id: value["s"].as_str().unwrap_or("").to_owned(),
+            tokens: UsageTokens {
+                input: count("i"),
+                cache_read: count("r"),
+                cache_write: count("w"),
+                cache_write_1h: 0,
+                output: count("o"),
+                reasoning: 0,
+            },
+            dedupe_key: value["k"].as_str().map(str::to_owned),
+        });
+    }
+    fn malformed_records(&self) -> u64 {
+        self.0
+    }
+}
+
+/// 2026-11-20T00:00:00Z.
+const DAY_START: i64 = 1_795_132_800_000;
+
+fn record(t: i64, model: &str, session: &str, input: u64, output: u64) -> Value {
+    json!({"t": t, "m": model, "s": session, "i": input, "o": output})
+}
+
+fn write(path: &Path, lines: &[Value], modified_ms: i64) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(path, text).unwrap();
+    set_modified(path, modified_ms);
+}
+
+fn set_modified(path: &Path, modified_ms: i64) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_millis(modified_ms as u64))
+        .unwrap();
+}
+
+fn source(instance: &str, provider: &str, directory: &Path, shared: bool) -> InstanceSource {
+    InstanceSource {
+        instance: instance.into(),
+        provider: provider.into(),
+        source: UsageHistorySource {
+            directory: directory.to_path_buf(),
+            sessions_shared_across_files: shared,
+            parser: || Box::new(TestTranscript(0)),
+        },
+    }
+}
+
+fn utc() -> FixedOffset {
+    FixedOffset::east_opt(0).unwrap()
+}
+
+fn read_week(sources: Vec<InstanceSource>, cache: &TranscriptCache, now: i64) -> UsageHistory {
+    read(sources, cache, UsagePeriod::Past7Days, now, &utc())
+}
+
+#[test]
+fn day_buckets_follow_the_local_calendar() {
+    let root = tempfile::tempdir().unwrap();
+    let zone = FixedOffset::east_opt(3 * 3600).unwrap();
+    // 01:30 local on 2026-11-20 is 22:30 UTC the day before.
+    let local_midnight = DAY_START - 3 * HOUR_MS;
+    let now = local_midnight + 90 * 60_000;
+    let first_day = local_midnight - 6 * 24 * HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[
+            record(local_midnight + 30 * 60_000, "m", "s", 10, 1),
+            record(first_day - 1, "m", "s", 1_000, 0),
+            record(first_day, "m", "s", 20, 2),
+        ],
+        now,
+    );
+    let history = read(
+        vec![source("one", "Test", root.path(), false)],
+        &TranscriptCache::default(),
+        UsagePeriod::Past7Days,
+        now,
+        &zone,
+    );
+    assert_eq!(history.bucket_size, UsageBucketSize::Day);
+    assert_eq!(history.since_ms, first_day as f64);
+    assert_eq!(history.until_ms, (local_midnight + 24 * HOUR_MS) as f64);
+    let days: Vec<_> = history
+        .buckets
+        .iter()
+        .map(|bucket| bucket.day.as_str())
+        .collect();
+    assert_eq!(
+        days,
+        [
+            "2026-11-14",
+            "2026-11-15",
+            "2026-11-16",
+            "2026-11-17",
+            "2026-11-18",
+            "2026-11-19",
+            "2026-11-20"
+        ]
+    );
+    let tokens: Vec<_> = history
+        .buckets
+        .iter()
+        .map(|bucket| bucket.tokens.total_tokens)
+        .collect();
+    assert_eq!(tokens, [22.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11.0]);
+    assert_eq!(history.buckets[6].providers[0].provider, "Test");
+    assert_eq!(history.totals.tokens.total_tokens, 33.0);
+}
+
+#[test]
+fn the_past_24_hours_end_at_the_current_minute_in_hourly_buckets() {
+    let root = tempfile::tempdir().unwrap();
+    let until = DAY_START + 12 * HOUR_MS;
+    let now = until + 30_500;
+    let since = until - 24 * HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[
+            record(since - 1, "m", "s", 1, 0),
+            record(since, "m", "s", 2, 0),
+            record(until - 1, "m", "s", 4, 0),
+            record(until, "m", "s", 8, 0),
+        ],
+        now,
+    );
+    let history = read(
+        vec![source("one", "Test", root.path(), false)],
+        &TranscriptCache::default(),
+        UsagePeriod::Past24Hours,
+        now,
+        &utc(),
+    );
+    assert_eq!(history.bucket_size, UsageBucketSize::Hour);
+    assert_eq!(
+        (history.since_ms, history.until_ms),
+        (since as f64, until as f64)
+    );
+    assert_eq!(history.buckets.len(), 24);
+    assert_eq!(history.buckets[0].start_ms, since as f64);
+    assert_eq!(history.buckets[0].tokens.input_tokens, 2.0);
+    assert_eq!(history.buckets[23].tokens.input_tokens, 4.0);
+    assert_eq!(history.buckets[0].day, "2026-11-19");
+    assert_eq!(history.buckets[23].day, "2026-11-20");
+    assert_eq!(history.totals.tokens.input_tokens, 6.0);
+}
+
+#[test]
+fn copies_of_a_request_count_once() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    let keyed = |t, key: &str| json!({"t": t, "m": "m", "s": "c1", "i": 100, "o": 1, "k": key});
+    // Keyed records: content-block repeats and a resumed transcript's copy.
+    write(
+        &root.path().join("keyed/one.jsonl"),
+        &[keyed(DAY_START, "msg:req"), keyed(DAY_START, "msg:req")],
+        now,
+    );
+    write(
+        &root.path().join("keyed/two.jsonl"),
+        &[keyed(DAY_START, "msg:req")],
+        now,
+    );
+    // A shared-session provider: a moved rollout leaves a copy in two files,
+    // while two equal requests within one file are both real.
+    let moved = record(DAY_START + 1, "m", "r1", 7, 0);
+    write(
+        &root.path().join("shared/2026/a.jsonl"),
+        &[moved.clone(), moved.clone()],
+        now,
+    );
+    write(
+        &root.path().join("shared/archived/a.jsonl"),
+        &[
+            moved.clone(),
+            moved.clone(),
+            record(DAY_START + 2, "m", "r1", 50, 0),
+        ],
+        now,
+    );
+    let history = read_week(
+        vec![
+            source("claude", "Keyed", &root.path().join("keyed"), false),
+            source("codex", "Shared", &root.path().join("shared"), true),
+        ],
+        &TranscriptCache::default(),
+        now,
+    );
+    let input = |name: &str| {
+        history
+            .providers
+            .iter()
+            .find(|provider| provider.provider == name)
+            .unwrap()
+            .totals
+            .tokens
+            .input_tokens
+    };
+    assert_eq!(input("Keyed"), 100.0);
+    assert_eq!(input("Shared"), 7.0 * 2.0 + 50.0);
+}
+
+#[test]
+fn instances_sharing_a_directory_count_once() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[record(DAY_START, "m", "s", 5, 0)],
+        now,
+    );
+    let history = read_week(
+        vec![
+            source("codex", "Codex", root.path(), true),
+            source("codex-work", "Codex", root.path(), true),
+        ],
+        &TranscriptCache::default(),
+        now,
+    );
+    assert_eq!(history.totals.tokens.input_tokens, 5.0);
+    let provider = &history.providers[0];
+    assert_eq!(provider.sources.len(), 1);
+    assert_eq!(
+        provider.sources[0].provider_instances,
+        ["codex", "codex-work"]
+    );
+    assert_eq!(provider.sessions, 1);
+}
+
+#[test]
+fn known_models_are_priced_and_unknown_models_count_unpriced() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[
+            json!({"t": DAY_START, "m": "claude-opus-5-5", "s": "a", "i": 1_000_000, "r": 1_000_000, "w": 1_000_000, "o": 1_000_000}),
+            json!({"t": DAY_START - HOUR_MS, "m": "opus", "s": "b", "i": 10, "o": 5}),
+        ],
+        now,
+    );
+    let history = read_week(
+        vec![source("claude", "Claude", root.path(), false)],
+        &TranscriptCache::default(),
+        now,
+    );
+    let totals = history.totals;
+    assert_eq!(
+        totals.cost_by_type,
+        UsageCostSplit {
+            input_usd: 4.0,
+            cache_read_usd: 0.2,
+            cache_write_usd: 5.0,
+            output_usd: 20.0,
+        }
+    );
+    assert!((totals.cost_usd - 29.2).abs() < 1e-9);
+    assert!((totals.cache_savings_usd - 3.8).abs() < 1e-9);
+    assert_eq!(totals.unpriced_tokens, 15.0);
+    assert_eq!(totals.tokens.total_tokens, 4_000_015.0);
+    let models: Vec<_> = history
+        .models
+        .iter()
+        .map(|model| (model.model.as_str(), model.cost_usd.is_some()))
+        .collect();
+    assert_eq!(models, [("claude-opus-5-5", true), ("opus", false)]);
+    assert_eq!(history.providers[0].sessions, 2);
+    assert!((history.buckets[6].cost_usd - 29.2).abs() < 1e-9);
+    let unpriced = serde_json::to_value(&history.buckets[5].providers[0]).unwrap();
+    assert_eq!(unpriced["tokens"]["totalTokens"], 15.0);
+    assert_eq!(unpriced["costUsd"], serde_json::Value::Null);
+}
+
+#[test]
+fn an_unchanged_transcript_is_not_read_again() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("a.jsonl");
+    let now = DAY_START + HOUR_MS;
+    let modified = DAY_START + 60_000;
+    write(&path, &[record(DAY_START, "m", "s", 111, 0)], modified);
+    let cache = TranscriptCache::default();
+    let input = |cache: &TranscriptCache| {
+        read_week(vec![source("one", "Test", root.path(), false)], cache, now)
+            .totals
+            .tokens
+            .input_tokens
+    };
+    assert_eq!(input(&cache), 111.0);
+    // Same size and modification time: the parsed records are reused.
+    write(&path, &[record(DAY_START, "m", "s", 999, 0)], modified);
+    assert_eq!(input(&cache), 111.0);
+    // A new modification time reads the file again.
+    set_modified(&path, modified + 1_000);
+    assert_eq!(input(&cache), 999.0);
+    // A deleted transcript is forgotten.
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(input(&cache), 0.0);
+    assert!(cache.0.lock().unwrap().files.is_empty());
+}
+
+#[test]
+fn files_last_written_before_the_period_are_not_read() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("old.jsonl"),
+        &[record(DAY_START, "m", "s", 5, 0)],
+        DAY_START - 8 * 24 * HOUR_MS,
+    );
+    let cache = TranscriptCache::default();
+    let history = read_week(vec![source("one", "Test", root.path(), false)], &cache, now);
+    assert_eq!(history.totals.tokens.input_tokens, 0.0);
+    assert_eq!(history.providers[0].sources[0].files, 0);
+    assert!(cache.0.lock().unwrap().files.is_empty());
+}
+
+#[test]
+fn usage_reports_missing_unreadable_and_partial_sources_separately() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    let present = root.path().join("present");
+    write(
+        &present.join("a.jsonl"),
+        &[record(DAY_START, "m", "s", 5, 0)],
+        now,
+    );
+    std::fs::write(present.join("b.jsonl"), "{\"t\": oops\n").unwrap();
+    set_modified(&present.join("b.jsonl"), now);
+    // A path that exists but cannot be listed, even for a privileged test user.
+    let blocked = root.path().join("blocked");
+    std::fs::write(&blocked, "").unwrap();
+    let history = read_week(
+        vec![
+            source("one", "Present", &present, false),
+            source("two", "Absent", &root.path().join("absent"), false),
+            source("three", "Blocked", &blocked, false),
+        ],
+        &TranscriptCache::default(),
+        now,
+    );
+    let state = |name: &str| {
+        history
+            .providers
+            .iter()
+            .find(|provider| provider.provider == name)
+            .unwrap()
+            .sources[0]
+            .state
+            .clone()
+    };
+    assert_eq!(state("Absent"), UsageSourceState::Missing);
+    assert!(matches!(
+        state("Blocked"),
+        UsageSourceState::Unreadable { .. }
+    ));
+    assert_eq!(
+        state("Present"),
+        UsageSourceState::Partial {
+            unreadable_files: 0,
+            malformed_records: 1,
+        }
+    );
+    assert_eq!(history.totals.tokens.input_tokens, 5.0);
+}
+
+#[test]
+fn the_same_files_follow_a_moving_window_and_new_instance_list() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = TranscriptCache::default();
+    let end = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[record(end, "m", "s", 11, 0)],
+        end,
+    );
+    let scan = |name: &str, now| {
+        read(
+            vec![source(name, "Test", root.path(), false)],
+            &cache,
+            UsagePeriod::Past24Hours,
+            now,
+            &utc(),
+        )
+    };
+    assert_eq!(scan("one", end).totals.tokens.input_tokens, 0.0);
+    assert_eq!(scan("one", end + 60_000).totals.tokens.input_tokens, 11.0);
+    let renamed = scan("two", end + 60_000);
+    assert_eq!(renamed.providers[0].sources[0].provider_instances, ["two"]);
+    assert_eq!(renamed.totals.tokens.input_tokens, 11.0);
+}
+
+#[tokio::test]
+async fn usage_reads_do_not_contend_with_the_engine_for_the_store_writer() {
+    use bytebite_code_contracts::{Command, Setting};
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        root.path().to_owned(),
+        Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+            root.path().join("unused"),
+        )),
+        root.path().join("store"),
+    );
+    let header = json!({
+        "modelProvider":{"preview":"OpenCode"}, "modelId":{"preview":"local"},
+        "settledAtMs": now() - 120_000.0,
+        "progress":{"usage":{"source":"openCodePromptResult","scope":"mainAgent",
+            "coverage":"complete","counts":{"inputTokens":40,"outputTokens":2}}}
+    })
+    .to_string();
+    {
+        let state = engine.0.lock_state().unwrap();
+        let db = &state.store.as_ref().unwrap().connection;
+        // Hold exclusive ownership between commits. A second reader would
+        // contend with this same engine instead of yielding to its writes.
+        db.execute_batch("PRAGMA locking_mode=EXCLUSIVE;").unwrap();
+        db.execute(
+            "WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<10001)
+             INSERT INTO paging_turns(id,session_id,position,status,header)
+             SELECT 'usage-'||i,'saved',i,'completed',?1 FROM ids",
+            [&header],
+        )
+        .unwrap();
+    }
+    let reader = engine.clone();
+    let read = std::thread::spawn(move || {
+        reader.read_usage_history(UsageHistoryQuery {
+            period: UsagePeriod::Past24Hours,
+        })
+    });
+    for i in 0..32 {
+        let receipt = engine.dispatch(Command::SaveSetting {
+            command_id: format!("save-{i}"),
+            setting: Setting {
+                key: "concurrent".into(),
+                value: json!(i),
+            },
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    }
+    let report = read.join().unwrap().unwrap();
+    assert_eq!(report.totals.tokens.total_tokens, 10001. * 42.);
+    assert!(engine.snapshot().storage.unwrap().error.is_none());
+    engine.shutdown().await;
+}

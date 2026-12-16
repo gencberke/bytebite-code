@@ -78,6 +78,8 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       : undefined,
     provider,
     canCheck: check?.checkRequired ?? false,
+    authenticationRejected:
+      provider === 'Claude' && check?.error?.startsWith('Claude Code rejected authentication for this request.'),
     name: profile?.displayName ?? 'Default',
     command: availability?.executable ?? profile?.executablePath ?? fallbackCommand[provider],
     configDirectory: profile?.configHome ?? '',
@@ -178,9 +180,11 @@ export class RealProviders implements ProviderSource {
     if (this.closed) return
     const now = this.now()
     if (this.focusRecheckAt !== undefined && now - this.focusRecheckAt < focusRecheckFloorMs) return
-    // An account signing in waits for its sign-in; a check now would race the login.
+    // A passive login check can still say signed in after a prompt was
+    // rejected. Leave that evidence visible until an explicit check or login.
     const stale = this.state.instances.filter(
-      (entry) => entry.canCheck && actionable.has(entry.status) && !entry.signIn?.running
+      (entry) =>
+        entry.canCheck && actionable.has(entry.status) && !entry.signIn?.running && !entry.authenticationRejected
     )
     if (!stale.length) return
     this.focusRecheckAt = now

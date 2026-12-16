@@ -17,7 +17,7 @@ const starts = async (app) =>
 const acceptsDraft =
   '[data-slot="tooltip-trigger"][aria-label="Stop the agent"], button[aria-label="Queue"]:not([disabled])'
 
-async function enqueue(app, text, count) {
+export async function enqueue(app, text, count) {
   await message(app).setValue(text)
   await message(app).click()
   await until(

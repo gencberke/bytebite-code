@@ -9,7 +9,7 @@ import { Input } from './input'
 import { Kbd } from './kbd'
 import { NativeSelect } from './native-select'
 import { RowButton } from './row-button'
-import { Spinner } from './spinner'
+import { PendingIcon } from './pending-icon'
 import { Switch } from './switch'
 import { ToggleGroup, ToggleGroupItem } from './toggle-group'
 
@@ -125,11 +125,11 @@ export const controlStates = defineFixture({
       <Caption>Loading</Caption>
       <div className="flex items-center gap-2">
         <Button size="sm" disabled>
-          <Spinner />
+          <PendingIcon />
           Saving…
         </Button>
         <Button variant="outline" size="sm" disabled>
-          <Spinner />
+          <PendingIcon />
           Checking…
         </Button>
       </div>
@@ -160,8 +160,8 @@ export const fieldsAndChoices = defineFixture({
         <Switch aria-label="Notify when a session needs you" defaultChecked />
       </div>
       <div className="flex min-h-control-md items-center justify-between gap-4">
-        <span className="text-sm">Reasoning</span>
-        <ToggleGroup type="single" aria-label="Reasoning" defaultValue="folded">
+        <span className="text-sm">Thinking</span>
+        <ToggleGroup type="single" aria-label="Thinking" defaultValue="folded">
           <ToggleGroupItem value="hidden">Hidden</ToggleGroupItem>
           <ToggleGroupItem value="folded">Folded</ToggleGroupItem>
           <ToggleGroupItem value="open">Open</ToggleGroupItem>

@@ -128,7 +128,7 @@ lies beyond the representable range counts as none.
 | Armed | Archive, manual or by inactivity | Refused with "This Session will resume when its usage limit resets. Cancel the resume, then archive."; the inactivity sweep skips it ([archive](session-archive.md)). An archived Session never wakes, so archiving would drop the resume. |
 | Limited, not armed | The Session is archived | Nothing can be armed or claimed while archived (Resume and Resume at reset are refused until restore). Restoring it rechecks eligibility. An arm saved on a Session archived before this rule (GEN-309) also waits for the restore, then claims once if due. |
 | Limited or armed | The Session is deleted | The limit, arm and timer go with it. |
-| Continuation working | It fails with a limit failure again | A new identity. It arms only for a reset later than its own settlement. |
+| Continuation working | It fails with a limit failure again | A new identity. A later reset can arm again when the automatic continuation produced work. A retry that hits another limit before any work stays disarmed, explains why, and keeps manual Resume and Resume at reset available. |
 | Saved arm | The application starts | After startup has ended the previous run's owned runtimes, the timer is created again and eligibility rechecked. A due arm claims once. |
 | Turn stopping | Its limit failure arrives after the user's Stop | The Turn is limited but not armed automatically. The user may still choose Resume at reset. |
 
@@ -136,6 +136,12 @@ When both a limit and a paused nonempty queue offer actions, the notice
 says Resume turn (Resume turn now when armed) and the tray says Resume queue.
 The latter starts at the queue head. A saved delivery awaiting confirmation
 can itself be that first entry. The two commands retain the rules above.
+
+Work here is the same evidence that confirms a queued delivery after its
+prompt, including agent output, tool work, a new provider-native root child
+launch or a Request. Reports about existing children and terminal cleanup
+alone do not qualify. Setup, connection and failure alone do not qualify.
+Distinct productive continuations have no fixed count limit.
 
 Eligibility for a claim: the limited Turn is still the latest Turn and the
 Session limit names it; no Turn is active; the Session is not archived or
@@ -168,7 +174,7 @@ the reset reached and the current run's timer.
 ## Display
 
 - The limited Turn shows a notice where its failure notice would be: one faint
-  line with the Usage glyph in the warning tone, "Usage limit reached." and the
+  line with a clock in the warning tone, "Usage limit reached." and the
   reset, with its actions inline (owner choice on 2026-12-06 of three compared
   placements). The reset is given the reset in local time without a zone,
   as the app shows other times: the time alone today, else the short date and
@@ -184,11 +190,11 @@ the reset reached and the current run's timer.
   An obstacle is shown in the notice.
 - A continuation Turn started automatically says so in its opening: "Resumed
   automatically after the usage limit reset."
-- The Session row shows a Limited state, "Usage limit reached", as the Usage
-  glyph in a warning tone, armed or not. In Activity a limited Session is in
+- The Session row shows a Limited state, "Usage limit reached", as a clock
+  in a warning tone, armed or not. In Activity a limited Session is in
   Needs you whether read or not, ranked with failures.
 - The held queue shows the reason "Usage limit reached".
-- Settings → General has the switch "Resume after usage limits": "Continue a
+- Settings → Sessions has the switch "Resume after usage limits": "Continue a
   session once when its usage limit resets. You can cancel it in each
   session."
 
@@ -253,7 +259,7 @@ at reset, the automatic continuation and the Limited row, light and dark.
 - Snooze (`snoozeLimitedThreads`, Snooze until reset, Wake now) is not part of
   O16 and is left out.
 - T3 Code's ChatGPT-sharing codes, their partner wording and "Copy request for
-  admin" belong to its managed ChatGPT connection, which Sphyrna does not have.
+  admin" belong to its managed ChatGPT connection, which ByteBite Code does not have.
 - T3 Code shows the limit in a banner above the composer. Placement follows the
   approved design (D-50 leaves appearance to it).
 - T3 Code's adapters also add a Claude notice when a window is first rejected

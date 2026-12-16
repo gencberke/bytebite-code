@@ -64,7 +64,7 @@ function Notices({ notice }: { notice: (view: CompactionNoticeView, turnLineShow
 }
 
 /**
- * One faint line per state, the spinner while running, Stop only in the composer as for every
+ * One faint line per state, the wait mark while running, Stop only in the composer as for every
  * running Turn; a failure is the toned notice with Details.
  */
 export const noticeA = defineFixture({

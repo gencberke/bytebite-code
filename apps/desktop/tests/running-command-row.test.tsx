@@ -55,7 +55,8 @@ const continuousLoops = (root: ParentNode) =>
   [...root.querySelectorAll('[class]')]
     .map((element) => element.getAttribute('class')!)
     .filter((className) => /(^|\s|:)animate-(spin|pulse|ping|bounce)(\s|$)/.test(className))
-const runningMarks = (root: ParentNode) => root.querySelectorAll('[aria-label="Running"], [data-slot="spinner"]')
+const runningMarks = (root: ParentNode) =>
+  root.querySelectorAll('[data-slot="tool-line"][aria-busy="true"], [data-slot="pending-icon"]')
 
 async function renderApp(t: TestContext) {
   const { window } = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
@@ -219,7 +220,7 @@ test('a running command steps while its Turn works and leaves no running mark on
       await settle()
     })
 
-  await t.test('a command running in a working Turn shows a stepped mark, never a continuous loop', async () => {
+  await t.test('a command running in a working Turn says what is running, never a continuous loop', async () => {
     await select(claude.id)
     const turn = turnElement(claudeTurn.id)
     const run = turn.querySelector<HTMLElement>('[data-slot="tool-run"]')!
@@ -228,9 +229,12 @@ test('a running command steps while its Turn works and leaves no running mark on
     // The Turn's "Working for" line is its one working sign (GEN-282): the run's sentence stays still.
     const summary = run.querySelector<HTMLElement>('[data-slot="tool-run-summary"]')!
     assert.ok(summary.classList.contains('text-chat-foreground'))
-    assert.equal(summary.classList.contains('text-breathe'), false)
+    assert.equal(run.querySelector('[data-slot="pending-icon"]'), null)
     await click(run.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!)
-    assert.ok(run.querySelector('[aria-label="Running"]'), 'the opened command still says it is running')
+    assert.ok(
+      run.querySelector('[data-slot="tool-line"][aria-busy="true"]'),
+      'the opened command still says it is running'
+    )
     assert.deepEqual(continuousLoops(turn), [])
   })
 

@@ -211,7 +211,15 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
     item('ping', 1, {
       kind: 'subagent',
       completed: false,
-      subagent: subagent({ title: 'Ping', role: 'Explore', state: 'running', background: true })
+      subagent: subagent({
+        title: 'Ping',
+        role: 'Explore',
+        model: 'sonnet',
+        state: 'running',
+        background: true,
+        progress: `Checking [main.rs](https://example.org/${'x'.repeat(250)}) ${'a'.repeat(222)}😀more`,
+        brief: 'Investigate the reader.'
+      })
     }),
     item('pong', 2, {
       kind: 'subagent',
@@ -302,7 +310,9 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.match(group.textContent!, /2 subagents/)
   assert.match(group.textContent!, /1 awaiting approval/, 'a child with a pending Request waits')
   assert.match(row('ping').textContent!, /awaiting approval/)
+  assert.ok(row('ping').textContent!.includes(`Checking main.rs ${'a'.repeat(222)}😀…`))
   assert.match(row('pong').textContent!, /failed/)
+  assert.match(row('pong').textContent!, /Pong crashed\./)
   assert.equal(row('ping').querySelector('[aria-expanded]'), null, 'a line never opens in place')
   assert.equal(
     row('ping').querySelector('button')!.getAttribute('aria-label'),
@@ -321,6 +331,7 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.match(panel().textContent!, /Subagents/, 'in its Subagents tab')
   const detail = panel().querySelector('[data-slot="child-work-panel"][data-child-id="ping"]')!
   assert.ok(detail, "on that child's detail")
+  assert.match(detail.querySelector('dl')!.textContent!, /ModelsonnetEffortNot reported/)
   assert.deepEqual(
     activityReads().map(({ args }) => args.childItemId),
     ['ping'],
@@ -339,6 +350,12 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   const list = panel().querySelector('[data-slot="subagents-panel"]')!
   assert.match(list.textContent!, /Active · 1/)
   assert.match(list.textContent!, /Done · 1/)
+  const pingPreview = list.querySelector('button[data-child-id="ping"]')!.textContent!
+  assert.match(pingPreview, /awaiting approval/)
+  assert.match(pingPreview, /Checking main\.rs/)
+  assert.doesNotMatch(pingPreview, /Investigate the reader/)
+  assert.match(list.querySelector('button[data-child-id="pong"]')!.textContent!, /Pong crashed\./)
+  assert.equal(activityReads().length, 1, 'the list shows previews without reading more child histories')
   assert.equal(row('ping').querySelector('[data-current]'), null)
   const pong = [...list.querySelectorAll('button')].find((button) => /Pong/.test(button.textContent!))!
   await click(pong)

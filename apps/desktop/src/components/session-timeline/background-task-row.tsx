@@ -1,7 +1,7 @@
 import { RobotIcon, StopCircleIcon, TerminalIcon, ToolsIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
-import { WorkingRing } from '@/components/ui/spinner'
+import { ActivityMark } from '@/components/ui/activity-mark'
 import { cn } from '@/lib/class-names'
 import type { BackgroundTaskEndView, BackgroundTaskView } from './background-task-view'
 import {
@@ -21,11 +21,11 @@ const kindIcon = { command: TerminalIcon, agent: RobotIcon, other: ToolsIcon } s
 
 /**
  * The mark of a background task that still runs: the app's one working mark, the stationary
- * dashed ring, in the text step around it rather than the working color, which stays the
+ * ring, in the text step around it rather than the working color, which stays the
  * agent's own. The same mark shows in the sidebar row and on the Session popover's trigger.
  */
 export function BackgroundTaskMark({ className }: { className?: string }) {
-  return <WorkingRing className={cn('text-current', className)} />
+  return <ActivityMark state="background" className={className} />
 }
 
 /** Quiet meta at the row's end, as a tool row's exit code and duration. */

@@ -4,8 +4,8 @@ import { alive, chooseHarness, CodexApp, exists, jsonLines, modelPickerSelector,
 import { openProviders, closeProviders } from './provider-profiles.mjs'
 
 // GEN-302 on the assembled app (D-76): an OpenCode Session through the scripted OpenCode peer's
-// `subagent-stop` scenario, whose first prompt starts a child that works until the app stops
-// it, and whose reopened conversation answers like `text`. Only the peer is scripted.
+// `subagent-stop-question` scenario, whose first prompt starts a child that works until the app stops
+// it, and whose reopened conversation asks one question. Only the peer is scripted.
 
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 const extraRegions = { settingsPage: '[data-slot="settings-page"]', modeMenu: '[role="menu"][data-state="open"]' }
@@ -14,9 +14,9 @@ export class OpenCodeApp extends CodexApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
-      SPHYRNA_OPENCODE_EXECUTABLE: join(dirname(binary), 'sphyrna-scripted-opencode'),
-      SPHYRNA_OPENCODE_SCENARIO: 'subagent-stop',
-      SPHYRNA_OPENCODE_CONTROL_DIR: this.control
+      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-opencode'),
+      BYTEBITE_CODE_OPENCODE_SCENARIO: 'subagent-stop-question',
+      BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
     }
   }
   launches() {
@@ -102,6 +102,16 @@ export async function openCodeStates(app, { shot }) {
     'no mode other than build is set'
   )
   await app.capture('opencode-subagent-working')
+  // OC5: open the running child's own work, not just its summary in chat.
+  const childId = await child.getAttribute('data-child-id')
+  await child.$('button').click()
+  const detail = browser.$('[data-slot="child-work-panel"]')
+  await detail.waitForDisplayed()
+  await until(async () => (await detail.getAttribute('data-child-id')) === childId, 'the selected child opens')
+  assert.match(await detail.$('h3').getText(), /Echo probe/)
+  await until(async () => /sleep 30/.test(await detail.getText()), 'the child shows its command')
+  observed.childDetail = await detail.getText()
+  await app.capture('opencode-subagent-detail')
   await browser.$('button[aria-label="Stop the agent"]').click()
   await until(async () => (await lastTurn(app)) === 'interrupted', 'the Turn ends Interrupted', 30000)
   await until(() => !alive(first.pid), 'Stop closed the OpenCode process', 10000)
@@ -116,10 +126,29 @@ export async function openCodeStates(app, { shot }) {
   assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
   await app.capture('opencode-stopped')
 
-  // The follow-up loads the conversation in a new process and completes.
-  await app.send('Reply once more.')
+  // OC2: the follow-up loads the conversation in a new process and asks on one card.
+  await app.send('Ask me which color to use.')
   await until(async () => (await turns(app)).length === 2, 'the follow-up Turn')
+  const card = browser.$('[data-question-request]')
+  await card.waitForDisplayed({ timeout: 30000 })
+  assert.equal((await browser.$$('[data-question-request]')).length, 1)
+  assert.match(await card.getText(), /Which color\?/)
+  await app.capture('opencode-question')
+  await card.$('[role="radio"]*=Blue').click()
+  await card.$('button=Submit').click()
   await until(async () => (await lastTurn(app)) === 'completed', 'the follow-up completes', 30000)
+  const answers = (await app.received()).filter((frame) => frame.result?.action)
+  assert.deepEqual(
+    answers.map((frame) => frame.result),
+    [{ action: 'accept', content: { q0: 'Blue' } }]
+  )
+  assert.equal(await card.isExisting(), false)
+  const receipt = browser.$('[data-question-receipt]')
+  await receipt.waitForDisplayed()
+  await until(async () => /Blue/.test(await receipt.getText()), 'the receipt shows the selected answer')
+  observed.receipt = await receipt.getText()
+  assert.doesNotMatch(observed.receipt, /Red/)
+  assert.equal(await exists(join(app.control, 'violation')), false, 'the peer accepted the answer')
   const launches = await app.launches()
   observed.launches = launches.map(({ pid }) => pid)
   assert.equal(launches.length, 2, 'the follow-up started one new OpenCode process')

@@ -1,5 +1,5 @@
 /**
- * GEN-62 send: Sphyrna's own share of a send (click to the engine's durable
+ * GEN-62 send: ByteBite Code's own share of a send (click to the engine's durable
  * acceptance, including app preparation and the version probe), with the
  * provider process start and its first output reported apart. Three sends in
  * new Sessions per run; the first follows the startup provider check.

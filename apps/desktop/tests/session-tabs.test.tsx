@@ -5,6 +5,7 @@ import {
   draftTab,
   followSelection,
   openSessionTabs,
+  placeSessionTab,
   visibleSessionTabs,
   type SessionTabs
 } from '../src/components/session-tabs/session-tabs'
@@ -76,4 +77,12 @@ test('the strip keeps tab order and uses the latest rows only for available Sess
   assert.equal(rows.has('missing'), false)
   assert.equal(rows.has(draftTab), false)
   assert.equal(rows.has('unopened'), false)
+})
+
+test('dropping a Session beside the draft preserves it and dragging an existing tab only reorders it', () => {
+  const tabs = openSessionTabs(draftTab, ['a', draftTab])
+  const opened = followSelection(placeSessionTab(tabs, 'b', draftTab), 'b')
+  assert.deepEqual(opened.ids, ['a', 'b', draftTab])
+  assert.deepEqual(placeSessionTab(opened, 'a'), { ...opened, ids: ['b', draftTab, 'a'] })
+  assert.deepEqual(placeSessionTab(opened, 'b', 'a').ids, ['b', 'a', draftTab])
 })

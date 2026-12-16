@@ -68,9 +68,7 @@ Built:
   `SessionSummary.created_by_session_id`, generated into TypeScript.
 - `send_message` (GEN-301 slice 2): the tool and its receipts, with the
   sender recorded on the Item or queued entry; see the
-  [as-built notes](#sendmessage). The tool definitions number eleven with
-  `delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`, past the five
-  whose cost the cap below was measured for; probe P3 re-measures them.
+  [as-built notes](#sendmessage) and the [current tools](#tools).
 - Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
   parent and child Session, each indexed, parent task, state, delivery
   state, the ID of the queued entry a delivery rides in, and the rest of the
@@ -162,8 +160,8 @@ The agent:
 
 The user:
 
-- Sees each delegated child as one line in the parent's Turn, with the child's
-  provider mark, title and state, and opens its detail in the side panel's
+- Sees each delegated child as one row in the parent's Turn, with the child's
+  provider mark, title, time, state and latest work, and opens its detail in the side panel's
   Subagents tab, with Open Session to go to the child Session itself. The
   line stands for the `delegate` call that started the child, which leaves no
   row of its own, so children delegated one after another share one "N
@@ -273,9 +271,9 @@ the task, so nothing is pushed before it; the caller's Stop, its Turn
 ending or a dropped connection ends it with nothing acknowledged, as
 `task_wait`. `wait` is no part of the request's identity: a replay with it
 starts no second child and waits on the task that exists. A provider that
-runs its tool calls one at a time would run several waiting `delegate`
-calls in turn, so the tool's text sends an agent with several tasks to
-`delegate` without `wait` and one `task_wait`.
+runs tool calls serially also runs waiting `delegate` calls serially.
+Without `wait`, several tasks can run concurrently and a single `task_wait`
+can watch them.
 
 Rules:
 
@@ -299,7 +297,7 @@ Rules:
   commit.
 - It returns once everything is committed, not when the provider starts.
 
-As built (GEN-69 slice 3, commit only; `crates/sphyrna-engine/src/agent_delegate.rs`),
+As built (GEN-69 slice 3, commit only; `crates/bytebite-code-engine/src/agent_delegate.rs`),
 where the rules above leave a detail open:
 
 - **On the endpoint since slice 4,** once settlement and result delivery
@@ -412,13 +410,13 @@ Rules:
   earlier task's result does not change (T3 `t3_thread_send`: "A send to a
   finished child thread starts a fresh task"). The child keeps its
   conversation, so the message is the whole brief and nothing is briefed
-  again; both tool descriptions say so. While the task runs, such a
+  again. While the task runs, such a
   message is ordinary input and the task stays the same: steered, it is read
   in the task's Turn; queued, it runs as the child's next Turn and the task
   ends with the reply to it. A message from anyone
   else, or the user typing in the child, is ordinary work in the child Session.
 
-As built (GEN-301 slice 2; `crates/sphyrna-engine/src/agent_messages.rs`),
+As built (GEN-301 slice 2; `crates/bytebite-code-engine/src/agent_messages.rs`),
 where the rules above leave a detail open:
 
 - **Which modes the ceiling reads.** A steer is held to the working Turn's
@@ -474,7 +472,8 @@ where the rules above leave a detail open:
   result.`, then `Delegated task <id> (<title>) says:`, the message, and
   `To reply, call send_message with session_id <child>.`; the task is the
   child's latest. A message over 4,000 bytes is cut as a pushed result is,
-  its line naming `read_session` for the whole. This holds on each way in:
+  its line naming `read_session` with the receiving Session and a cursor to
+  the saved message. This holds on each way in:
   - **Steered** into the parent's working Turn, it goes by the route a
     pushed result takes on that provider (Codex `thread/inject_items`,
     Claude Code a synthetic `next` frame), so it cuts nothing the parent's
@@ -522,7 +521,7 @@ where the rules above leave a detail open:
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `task_status` | `task_id` (from `delegate`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `activity`, `idle_seconds` and `next` as `delegate`'s. |
+| `task_status` | `task_id` (from `delegate` or a follow-up `send_message`) | `task_id`, `session_id` (the child), `title`, `status` (`running`, `waiting` with a Request open in the child, `completed`, `failed`, `interrupted`, `cancelled`), `open_requests` and, while it runs, `requests` (each unanswered one with what it asks, [below](#taskanswer)), `failure` and `result` once settled, whole within the reply's 16 KiB and not cut at the 4,000 characters of a read message, since a result its parent asks for comes whole as a provider's own subagent's does (D-79; `result_truncated` when cut), `delivery` (`pending`, `queued`, `delivered`, `acknowledged`, `disposed`) and, while it runs, `activity`, `idle_seconds` and `next` as `delegate`'s. |
 | `task_cancel` | `task_id` | `task_id` and the task's `status` after the call. |
 
 Rules (T3 `task_status`, `task_cancel`):
@@ -542,7 +541,7 @@ Rules (T3 `task_status`, `task_cancel`):
   stop (`permission_escalation_denied`). A settled task keeps its state,
   result and delivery, and the call answers that state.
 
-As built (GEN-69 slice 6; `crates/sphyrna-engine/src/agent_tasks.rs`):
+As built (GEN-69 slice 6; `crates/bytebite-code-engine/src/agent_tasks.rs`):
 
 - The title and a failure are cut at 500 characters; the result is cut to
   the room the result's 16 KiB leaves.
@@ -578,12 +577,16 @@ asks.
   `asking_task_ids`, the running tasks whose child has
   an open Request the caller's agent was not yet told of, each list at most
   eight and absent when empty; and `next`: "Call task_wait: it returns
-  these at once." An entry being pushed now is left out.
+  these at once." An entry being pushed now is left out. The active
+  delivery Turn's own result also stays out of this hint. It is already
+  in the prompt but remains recoverable until work confirms delivery.
+  A default `task_wait` skips the same result. Other pending results,
+  named waits and explicit lookups are unaffected.
 - **It tells and acknowledges nothing.** Naming a task here neither
   delivers its result nor counts its Request as told. `task_wait` returns
   the result or Request at once. The caller confirms receipt of a result
   separately and can repeat the wait after a lost reply.
-- As built (`crates/sphyrna-engine/src/agent_pending.rs`, added by the
+- As built (`crates/bytebite-code-engine/src/agent_pending.rs`, added by the
   endpoint after the call's answer): read from the caller's queue in
   memory under one more hold of the engine lock; a caller with nothing
   waiting gets no field.
@@ -649,7 +652,7 @@ Rules (approvals by the owner's answer to [question 7](#open-questions),
   clears as for the user's answer: the same Request change reaches the
   parent's summary.
 
-As built (GEN-69; `crates/sphyrna-engine/src/agent_task_requests.rs`):
+As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_requests.rs`):
 
 - **Which option is which** is the adapter's: `ApprovalOption.kind`
   (`allowOnce` or `deny`, generated into TypeScript and saved with the
@@ -756,7 +759,7 @@ Rules:
   the child is deleted, and at the deadline. Nothing of it survives a
   restart beyond the acknowledgements it committed.
 
-As built (GEN-69; `crates/sphyrna-engine/src/agent_task_wait.rs`):
+As built (GEN-69; `crates/bytebite-code-engine/src/agent_task_wait.rs`):
 
 - **Which Requests were told** is kept in memory per parent Session and
   pruned to the Requests still open in its running tasks' children; a
@@ -810,7 +813,7 @@ New error codes: `session_archived`, `not_steerable`, `task_not_found`,
 | settled | The child is deleted | Allowed when no Turn is active (built rule). The child entry keeps its brief and result; Open Session says the Session was deleted. Inferred; T3 Code was not traced for this case. |
 
 As built (GEN-69 slice 5; `Engine::stop_delegated_tasks` and
-`cancel_task` in `crates/sphyrna-engine/src/delegated_tasks.rs`), where the
+`cancel_task` in `crates/bytebite-code-engine/src/delegated_tasks.rs`), where the
 rules above leave a detail open:
 
 - **Which Stop.** The walk follows a Stop that moves a Session's working
@@ -871,8 +874,12 @@ The delivery Turn's provider input names each task and its outcome, in this
 form (T3 `delegatedCompletionWakeDetail`):
 `Delegated task <task id> (<title>) [<state>]:` and the result on the next
 line, the tasks together within 16,000 bytes; a result that does not fit is
-replaced by "Use read_session with session_id `<child>` to read the result.",
-which follows a failure's error when that still fits (fifth outside review).
+replaced by a `read_session` pointer to the child's final reply, following
+a failure's error when that still fits. If neither a reply nor a failure
+was recorded, the delivery says so without suggesting another lookup.
+The batch reserves space for later task IDs, statuses and lookups before
+filling it with replies. After deletion a retained long result points at
+`task_status`, which clearly identifies a retained excerpt.
 The visible line that opens the delivery Turn names the child, as the line for
 a Turn a provider child's end woke does (GEN-308).
 
@@ -904,7 +911,7 @@ a Turn a provider child's end woke does (GEN-308).
   Recovery, before any work is admitted, settles a task whose child has no
   active Turn and owes nothing, and queues any delivery still pending.
 
-As built (GEN-69 slice 4; `crates/sphyrna-engine/src/delegated_tasks.rs`),
+As built (GEN-69 slice 4; `crates/bytebite-code-engine/src/delegated_tasks.rs`),
 where the rules above leave a detail open:
 
 - **When a task settles.** After any committed change that ends a child
@@ -953,7 +960,7 @@ where the rules above leave a detail open:
   changed: the task leaves the entry, whose visible text then names the
   rest, and an entry left with none leaves the queue, in one commit. The
   queue starts its next entry if it can.
-- **Pushed** (D-79; `crates/sphyrna-engine/src/delivery_push.rs`): a
+- **Pushed** (D-79; `crates/bytebite-code-engine/src/delivery_push.rs`): a
   result still joins a delivery entry when its task settles; the push then
   steers that entry, with the steer's durable receipt
   ([steer](session-continuation.md#steer-an-active-turn)).
@@ -1001,8 +1008,11 @@ where the rules above leave a detail open:
     it there (Codex cuts its own subagent's notice at about 1,000 tokens):
     a result over 4,000 bytes goes as its first 3,000 and last 1,000
     bytes, cut at a line break near each cut or else on a character
-    boundary, around the line "[... `<n>` bytes left out. task_status with
-    task_id `<id>` returns the whole result.]". The delivery Turn's prompt
+    boundary, around the line "[... `<n>` bytes left out. Use task_status with
+    task_id `<id>` and follow next if truncated.]". Even a stored result can
+    exceed a JSON reply once escaped. A shorter batch excerpt of a deleted
+    child points to the larger retained excerpt in `task_status`.
+    The delivery Turn's prompt
     and every tool reply carry the result whole within their room.
   - **While it is submitting** `task_status` answers the task's state with
     no result, acknowledges nothing and says "Its result is being delivered
@@ -1074,7 +1084,7 @@ The child entry is the provider subagents entry
   an active Session (deleted or archived) is listed like any Session, since
   nothing else leads to it.
 
-As built (GEN-69 slice 7; `crates/sphyrna-engine/src/delegated_children.rs`
+As built (GEN-69 slice 7; `crates/bytebite-code-engine/src/delegated_children.rs`
 and the desktop's child-work screens), where the rules above leave a detail
 open:
 
@@ -1099,11 +1109,12 @@ open:
   with no kind and no role before it (owner, 2026-12-07: "No need to write
   Task"); so has the end line that opens a delivery Turn, which truncates a
   long title and keeps how the child ended in sight. A provider's own
-  subagent keeps its kind.
-- **Usage.** The detail's usage line is the child's model id and, when it
-  runs with one, its effort: "claude-opus-5-5 · High" (owner, 2026-12-07:
-  the raw model id is fine, with the effort). The child entry carries the
-  effort its Session started with.
+  subagent keeps its kind. Chat and list rows share a second line with
+  the state and latest reported progress or outcome. Open Session sits
+  below the detail title so it can wrap at narrow panel widths.
+- **Model and effort.** The detail header shows the child's model id and the
+  effort its Session started with. Both fields stay visible while the reader
+  scrolls the child's work. An unavailable value reads "Not reported".
 - **After the parent's Turn** a running child stays below the folded Turn
   and counts in the Session popover's trigger. The parent's summary counts
   the tasks it delegated that still run (`running_delegated_tasks`, live
@@ -1143,7 +1154,7 @@ open:
 T3 Code's `DelegatedTaskQuestionReactor` wakes the parent's agent when its
 child asks. The owner agreed on 2026-12-08 to the cheaper design here,
 which adds a visible queued line in the parent ("fine, no problem").
-As built (GEN-69; `crates/sphyrna-engine/src/child_request_notices.rs`):
+As built (GEN-69; `crates/bytebite-code-engine/src/child_request_notices.rs`):
 
 - **One message per Request.** When a running task's child gains an open
   Request, approval or question, one ordinary queued agent message goes to
@@ -1227,8 +1238,8 @@ GEN-301's rules are those of `send_message` above. In addition:
   `session_not_found` from then on.
 - **Receipts.** With a `request_id`, a repeat with the same input returns the
   first receipt with `replayed: true`, across runtime replacement and restart;
-  changed input is `request_conflict`. Without one, every call is a new
-  message. A message's receipt commits with the message.
+  changed input is `request_conflict`. Without one, a call that passes admission
+  creates a new message. A message's receipt commits with the message.
 - **What the sender learns later.** `read_session` on the target shows the
   message once it is in the target's history, with its Turn; a queued message
   appears there when its Turn starts. A held queue, a rejected or uncertain
@@ -1237,8 +1248,21 @@ GEN-301's rules are those of `send_message` above. In addition:
   the target's history and in its queue; the user can go to that Session. An
   independent recipient gains no parent task and no lineage from a message.
 - **Replies.** A reply is the recipient's agent calling `send_message` back;
-  nothing links it to the message it answers. A per-request receipt does
-  not limit a chain of fresh replies. Check [subscription usage](../testing.md#subscription-usage)
+  it is a separate message. After two alternating rounds of direct starts
+  with the same text each way, the app refuses a fresh call that would repeat
+  the exchange and start another Turn on the idle recipient. It checks the
+  exact sequence of originating Turns, so sending the same message to a
+  different Session or sending different content remains available. A user
+  starting a Turn or steering, a Request, recorded independent work, or
+  changed model or work mode breaks the match. When a Turn has tool records,
+  the match holds only if it has a single record identifying the ByteBite
+  `send_message` call. Unknown tool activity and tools from other servers break
+  the match. Existing `request_id` receipts still replay. The refusal sends
+  nothing and asks the agent to end its Turn or send the new information needed
+  to advance the task.
+  The guard remembers only direct starts from this app run. Turns opened from
+  the queue and steers do not establish the pattern. Calls to a busy or held
+  recipient still follow ordinary delivery rules. Check [subscription usage](../testing.md#subscription-usage)
   separately from [delegation limits](#limits).
 
 ## Permissions and ceilings
@@ -1327,7 +1351,7 @@ GEN-301's rules are those of `send_message` above. In addition:
 | Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
 
 Archive of a parent with running tasks, as built (GEN-69 slice 9;
-`crates/sphyrna-engine/src/session_archive.rs`, and the desktop's
+`crates/bytebite-code-engine/src/session_archive.rs`, and the desktop's
 `archive-choice.ts` and archive screens), [answer 4](#open-questions):
 
 - **Blocker.** `ArchiveSession` on a Session that runs delegated tasks is
@@ -1407,7 +1431,7 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
 | Result pushed into a working parent Turn | Yes (`thread/inject_items`) | Yes (`next` frame, marked synthetic) | Yes (a second `session/prompt`; refused while a Request is open) | Yes (`_session/steering`) |
 | `send_message` with `steer` | Codex Default Turns that accept guidance | Turns that accept guidance (not Plan) | Turns that accept guidance | Turns that accept guidance |
-| The user's own steer in the composer | Yes | Not offered (owner, 2026-12-08) | Not offered: the capability stays off, as on Claude Code and OpenCode | Not offered (owner, 2026-12-08) |
+| The user's own steer in the composer | Yes | Yes (D-83) | Yes (D-83) | Yes, when the agent advertises `_session/steering` (D-83) |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
 | Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
 | Longest waiting call ([call length](#limits)) | 280 s | 240 s | 170 s | 240 s |
@@ -1603,24 +1627,35 @@ the app's own data.
 
 ### Tools
 
-Five tools, each with a short description and the parameters below; their
-definitions were measured at about 725 tokens on any provider. GEN-301 adds
-`send_message` and GEN-69 `delegate`, `task_status`, `task_cancel`,
-`task_answer` and `task_wait`
-([tools for delegation and messages](#tools-for-delegation-and-messages)),
-eleven in all; probe P3 re-measures the eleven and replaces this cap with
-their cost. Results are MCP `structuredContent` with the same JSON as text. A
+The endpoint offers eleven tools. The five below handle Session operations.
+[Delegation and messages](#tools-for-delegation-and-messages) use `send_message`,
+`delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`.
+The [original cost measurement](../reference/m2-agent-interface-findings.md#context-cost-measured)
+covered only the first five. [Later measurements](../reference/m2-subagent-flow-findings.md#seventh-round-the-lookup-before-the-first-call-verified-live)
+used all eleven as defined on December 8. Neither establishes the cost of
+the current wording across providers.
+
+Results are MCP `structuredContent` with the same JSON as text. A
 result never exceeds 16 KiB: message text is cut at 4,000 characters with
 `truncated: true`, and lists are paged. Permission levels are the app's, as
 each provider offers them.
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds`, the caller's [call length](#limits). |
+| `capabilities` | none | The caller (Session, provider instance, and the calling Turn's model, effort, permission level and interaction mode, which the other tools hold it to); each provider instance with `available` or the reason it is not (not installed, signed out, incompatible, updating), its models (custom and the caller's own first, at most 8 others plus a count of the rest) and the permission levels it offers; `wait_max_seconds`, the caller's [call length](#limits), and `delegation` with eligibility, depth and running task limits. |
 | `start_session` | `message` (literal text, required); optional `provider_instance`, `model`, `effort`, `permission_level`, `title`, `request_id` | `session_id`, `turn_id`, the effective provider instance, model, effort, permission level and interaction mode, and `replayed`. |
 | `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
-| `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (1 to 50, default 50) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
+| `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (minimum 1, default and cap from `capabilities.wait_max_seconds`) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
 | `stop_session` | `session_id`; optional `turn_id` | `turn_id` and `stopping`, `interrupted` or `already_settled`. |
+
+An `after` cursor supplied with a shortened report or result retrieves that
+one message, even after later Turns. Use its indicated Session and follow
+`next` while present. Each page is bounded as above and carries the next
+piece of the original text without the steer's status prefix. Only final
+assistant replies and the receiving Session's own agent messages are
+eligible. This mode adds no access to tool output, reasoning or other
+notices. Earlier saved results without an Item reference retain normal
+history paging.
 
 Rules:
 
@@ -1732,36 +1767,28 @@ models".
 out of the prompt until the model looks them up, one more model request
 before the first call. `delegate` and `task_wait` carry `_meta`
 `anthropic/alwaysLoad`, so Claude Code puts those two in the prompt from
-the start, as its own subagent tool is: about 530 tokens more in each
-request against a request and about 2 s at a Session's first delegation
+the start. On December 8, those definitions added about 530 tokens per
+request and saved one request and about 2 s at the first delegation
 ([measured](../reference/m2-subagent-flow-findings.md#seventh-round-the-lookup-before-the-first-call-verified-live)).
 The other nine stay behind the lookup. Codex and OpenCode offer no such
 switch and ignore the mark, as Antigravity does.
 
 ### What an agent is told about where it runs
 
-The owner's idea of 2026-12-08: an agent knows it works inside ByteBite
-Code and in which role, in a few sentences, because every Session pays
-for them once in its context (a 63-word text cost 58 input tokens on
-Codex, cached after the first request). The text depends on the caller
-(`crates/sphyrna-engine/src/agent_introduction.rs`):
+The [role introduction](../../crates/bytebite-code-engine/src/agent_introduction.rs)
+and [tool descriptions](../../crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs)
+describe app capabilities and protocol requirements. They leave work style
+and report format to user and project instructions. They express no
+preference about starting or reusing native or delegated agents.
 
-- **A Session the user directs:** "You are working inside ByteBite Code,
-  a desktop app in which a user directs coding agents on several
-  providers. These tools let you hand work to other agents: `delegate`
-  starts a child Session on any provider. A child's result reaches you by
-  itself, in this Turn or as your next message, so do not poll or sleep
-  for it. Text that starts with [ByteBite Code] comes from the app, not
-  from the user."
-- **A delegated child:** "You are working inside ByteBite Code on a task
-  another agent delegated to you. That agent, not a person, reads only
-  your final message, as your report: give the result first, then what
-  you checked and what you did not, and leave out how you got there. If
-  you cannot go on without a decision, ask instead of guessing. If the
-  task asks you to report on the way, `send_message` with session_id
-  "parent" reaches that agent while it works."
+- **A Session the user directs** learns about Session management, messaging,
+  delegated tasks and `capabilities`. Unread task results arrive as messages.
+  The prefix `[ByteBite Code]` identifies app messages.
+- **A delegated child** learns that its final reply is the task result and
+  that `send_message` with `session_id: "parent"` sends a separate message
+  to the parent agent.
 
-It travels as the `instructions` of the endpoint's `initialize` answer,
+The introduction travels as the `instructions` of the endpoint's `initialize` answer,
 which Claude Code, Codex and OpenCode put before the model (observed
 live). Antigravity does not, so its adapter sends the same text, carried
 on the launch's endpoint grant, as `_meta.antigravity.systemPrompt.append`
@@ -1939,7 +1966,7 @@ For delegation and messages, against T3 Code:
   and `freshContext` send modes, `t3_workflow_stop`, `t3_background_wait`,
   `request_secret`, thread links (`t3-thread://`), scheduled tasks, linked
   environments and remote delegation.
-- Sphyrna-specific: the endpoint's credential, origin check and stdin-only
+- ByteBite Code-specific: the endpoint's credential, origin check and stdin-only
   handover (below); results and messages are plain engine records with no
   context-transfer objects.
 
@@ -2009,7 +2036,7 @@ answers:
    it. Later the same day the owner agreed to a tool that answers a
    child's question: built as `task_answer`, a task tool, and on
    2026-12-08 `task_wait` ([question 8](#open-questions)). The endpoint
-   lists eleven tools; probe P3 has not re-measured their cost.
+   lists eleven tools. See [Tools](#tools) for the measurements.
 2. **Depth and count limits.** "At first a subagent must not delegate to
    other subagents: depth 1." Built: a delegated child's `delegate` is
    `limit_reached`, and `capabilities` says so. The count limit of eight

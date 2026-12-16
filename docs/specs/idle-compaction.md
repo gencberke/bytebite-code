@@ -54,9 +54,9 @@ threshold, and summarising history in the app.
 
 | Entity | Identity and fields |
 | --- | --- |
-| Compaction Item | The compaction's notice in its Turn (`Item.compaction`, `crates/sphyrna-contracts/src/compaction.rs`): trigger, state (`running`, `completed`, `failed`, `stopped`), the context tokens before and after when they are known, the provider's failure reason and output. Saved with the Turn; unfinished until its Turn ends. |
+| Compaction Item | The compaction's notice in its Turn (`Item.compaction`, `crates/bytebite-code-contracts/src/compaction.rs`): trigger, state (`running`, `completed`, `failed`, `stopped`), the context tokens before and after when they are known, the provider's failure reason and output. Saved with the Turn; unfinished until its Turn ends. |
 | Compaction Turn | An ordinary Turn with its trigger (`Turn.compaction`). A `manual` Turn has the user's message (`/compact`, with Claude's optional instructions after it) shown as typed, then the compaction Item. An automatic Turn is started by the app (origin `provider`) and has no user message; the compaction Item opens it. |
-| Context usage | Already reported per Turn: tokens used and the window (`TurnContextUsage`, `crates/sphyrna-contracts/src/turn_progress.rs:113`). Added for Claude Code: the prompt-cache lifetime of the Turn's last model request (one hour or five minutes) and that request's start time, which give the cache expiry. |
+| Context usage | Already reported per Turn: tokens used and the window (`TurnContextUsage`, `crates/bytebite-code-contracts/src/turn_progress.rs:113`). Added for Claude Code: the prompt-cache lifetime of the Turn's last model request (one hour or five minutes) and that request's start time, which give the cache expiry. |
 | Setting | `general.idleCompaction`: `onReturn` (When you return, the default), `beforeCacheExpires` (Before the cache expires) or `off` (Never). Saved with the other settings ([settings storage](settings-storage.md#defined-keys)). Until slice 5, `beforeCacheExpires` behaves as `onReturn` on every provider, and the setting neither offers it nor shows it: a saved one reads as When you return. The stored key keeps all three values. |
 | Compaction timer | For `beforeCacheExpires` only: one per Session, in memory, keyed by the completed Turn it was set for. Not saved: a restart drops waiting timers, as in T3 Code. |
 
@@ -64,8 +64,8 @@ threshold, and summarising history in the app.
 
 | Provider | How it starts | What proves it finished | Tokens shown | Cache expiry | Evidence |
 | --- | --- | --- | --- | --- | --- |
-| Codex | `thread/compact/start {threadId}`, which answers `{}`; the shared host adopts the native Turn whose `turn/started` follows as the compaction Turn (`crates/sphyrna-codex/src/turn_connection.rs`, `start_compaction`). | A `contextCompaction` Item completes, then `turn/completed`. A failed compaction can end the Turn without completing the Item (T3 Code handles it); the Item is then failed. | None shown: Codex reports no context after a compaction, and the compaction Turn's `thread/tokenUsage/updated` is the compaction request's own usage (CPL1), so the completed line has no counts, as Antigravity's. | None reported. | Verified live: about 5 s, the conversation continued and remembered. Built: only exactly `/compact`, without attachments or Skills, compacts; the slash menu's row comes from the operation table. A `contextCompaction` inside an ordinary Turn is still the notice "Context compacted". |
-| Claude Code | The user message `/compact` (optional instructions after it), sent like any message. | `system/status` with `compact_result: "success"` and `system/compact_boundary` with `compact_metadata {trigger, pre_tokens, post_tokens}`; `compact_result: "failed"` with `compact_error` fails it (`crates/sphyrna-claude/src/compaction.rs`). A Turn that ends without either is failed. | `pre_tokens` and `post_tokens`. | From `usage.cache_creation`: tokens written with a one-hour lifetime mean one hour, otherwise five-minute ones mean five minutes, counted from the request's start (T3 Code). Reported, not verified on the adapter's stream (Probe C2); not read yet. | Verified live: 29,516 to 9,196 tokens in 8 s. Built against the scripted peer. |
+| Codex | `thread/compact/start {threadId}`, which answers `{}`; the shared host adopts the native Turn whose `turn/started` follows as the compaction Turn (`crates/bytebite-code-codex/src/turn_connection.rs`, `start_compaction`). | A `contextCompaction` Item completes, then `turn/completed`. A failed compaction can end the Turn without completing the Item (T3 Code handles it); the Item is then failed. | None shown: Codex reports no context after a compaction, and the compaction Turn's `thread/tokenUsage/updated` is the compaction request's own usage (CPL1), so the completed line has no counts, as Antigravity's. | None reported. | Verified live: about 5 s, the conversation continued and remembered. Built: only exactly `/compact`, without attachments or Skills, compacts; the slash menu's row comes from the operation table. A `contextCompaction` inside an ordinary Turn is still the notice "Context compacted". |
+| Claude Code | The user message `/compact` (optional instructions after it), sent like any message. | `system/status` with `compact_result: "success"` and `system/compact_boundary` with `compact_metadata {trigger, pre_tokens, post_tokens}`; `compact_result: "failed"` with `compact_error` fails it (`crates/bytebite-code-claude/src/compaction.rs`). A Turn that ends without either is failed. | `pre_tokens` and `post_tokens`. | From `usage.cache_creation`: tokens written with a one-hour lifetime mean one hour, otherwise five-minute ones mean five minutes, counted from the request's start (T3 Code). Reported, not verified on the adapter's stream (Probe C2); not read yet. | Verified live: 29,516 to 9,196 tokens in 8 s. Built against the scripted peer. |
 | Antigravity | The prompt `/compact` (exactly). | Nothing explicit: the prompt ends with `end_turn` and no message text. The app takes that as completed. A reply with message text means the agent answered `/compact` as ordinary input (older agy did, per T3 Code's comment); the compaction is then failed with "Antigravity did not compact the conversation." and the stop reason behind Details. Any other stop reason fails it with "Antigravity stopped: …". | Before: the latest Turn's reported context. After: none, since agy reports no usage of its own for `/compact`; the next Turn's `usage_update` shows the smaller context. | None reported. | Verified live on agy 1.5.24: 12,641 tokens before; the next Turn sent 11,762 with no cached read and still recalled the word. T3 Code switches compaction off for Antigravity because of older agy. |
 | OpenCode | `compact` is in its command list (read from the 2.4.5 bundle, [OpenCode](opencode.md)). | Unknown: nothing on ACP says a compaction ran or finished. | Unknown. | None reported. | Not built: the adapter does not recognise `/compact`, so it is sent as text like any command and runs as an ordinary Turn, and OpenCode Sessions never compact automatically. A probe of what `opencode acp` reports for `/compact` comes first. |
 
@@ -101,7 +101,8 @@ T3 Code:
 - The latest reported context is at least 200,000 tokens.
 - The provider offers compaction: Codex, Claude Code and Antigravity; on
   Claude Code and Antigravity, a command list read for the folder must
-  include `compact` (no list read yet counts as offered). Not OpenCode.
+  include `compact` (no list read yet counts as offered). A successful
+  empty list excludes it even after a failed refresh. OpenCode is excluded.
 
 **When you return** also needs: the user's message is not itself `/compact`,
 the queue is empty and not held, and the Session is stale. Stale means its
@@ -217,10 +218,10 @@ the provider still works.
 | CPL2 | Live Claude Code | Haiku 5.5 at medium: the same, with tokens shown. |
 | CPL3 | Live Antigravity | Gemini 4 Hydrogen at medium (D-73): the same. |
 
-Engine cases are in `crates/sphyrna-engine/src/compaction_tests.rs` (in the
+Engine cases are in `crates/bytebite-code-engine/src/compaction_tests.rs` (in the
 crate, since a stale Session is made by moving its latest Turn's settle time
 back in live state). The agent's send and receipt replay are exercised in
-`crates/sphyrna-engine/src/agent_messages_tests.rs`. Scripted adapter cases are
+`crates/bytebite-code-engine/src/agent_messages_tests.rs`. Scripted adapter cases are
 beside each adapter's existing suites (`work_modes.rs` for Codex, `process.rs`
 for Claude and Antigravity);
 the app's mapping in `apps/desktop/tests/compaction.test.tsx`,
@@ -252,8 +253,8 @@ minutes while the app is quit, then relaunching. CPL1 is
 
 | Surface | Built as |
 | --- | --- |
-| Compaction in the conversation | Variant A, the owner's choice (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`): one faint line in every state but failed. Running: "Compacting context…", with a spinner unless the Turn line already says it works (a manual Turn). Completed: "Context compacted", "Context compacted before sending" (on return) or "Context compacted before the cache expired", followed by "· 29,516 → 9,196 tokens" when the provider reported the context after (Claude Code); otherwise no counts. Stopped: "Context compaction stopped". Failed: the toned notice "Context compaction failed" with the reason and Details. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A line seen running is a status region, so its settling is announced; a settled line read back from history is not. |
-| Setting "Compact idle sessions" | Settings → General, Sessions group, after "Resume after usage limits" (`settings/compaction-setting:*`): the select row with T3 Code's description, "When to compact an idle session over 200,000 tokens: when you return, or never. OpenCode sessions are not compacted.", and the options When you return and Never. Before the cache expires, with T3 Code's words and the note that only Claude Code reports when its cache expires, joins them once slice 5 is built. |
+| Compaction in the conversation | Variant A, the owner's choice (`session-timeline/compaction-notice:noticeA`, `noticeNarrow`): one faint line in every state but failed. Running: "Compacting context…", with a still clock unless the Turn line already says it works (a manual Turn). Completed: "Context compacted", "Context compacted before sending" (on return) or "Context compacted before the cache expired", followed by "· 29,516 → 9,196 tokens" when the provider reported the context after (Claude Code); otherwise no counts. Stopped: "Context compaction stopped". Failed: the toned notice "Context compaction failed" with the reason and Details. An automatic Turn is its notice alone, without a Turn line; a manual Turn shows the user's `/compact`, its Turn line and the notice. Stop stays in the composer, as for every running Turn. A line seen running is a status region, so its settling is announced; a settled line read back from history is not. |
+| Setting "Compact idle sessions" | Settings → Sessions, Behavior group, after "Resume after usage limits" (`settings/compaction-setting:*`): the select row with T3 Code's description, "When to compact an idle session over 200,000 tokens: when you return, or never. OpenCode sessions are not compacted.", and the options When you return and Never. Before the cache expires, with T3 Code's words and the note that only Claude Code reports when its cache expires, joins them once slice 5 is built. |
 | A message waiting behind a compaction | The existing queue tray: the message waits there with Edit and Delete and no Steer, on every provider, and starts when the compaction settles. The row adds no note: the tray and the running notice already show that it waits. No Compact/Keep choice and no change to Send (D-78). |
 | `/compact` in the slash menu | The provider's own entries; Codex's row from the operation table (`slash-menu.md`), with the refusal removed. |
 | Held queue after a failed compaction | The existing held-queue tray with its reason, "Compaction failed". |
@@ -362,6 +363,6 @@ Following T3 Code or existing rules (for the owner's information):
    Code, because only Claude reports when its cache expires. The owner may
    still choose Claude only.
 2. **One setting or one per provider instance.** Built on the lead's choice:
-   one setting in Settings → General, no per-instance override. Provider
+   one setting in Settings → Sessions, no per-instance override. Provider
    profiles carry no behaviour settings today; an override can follow if one
    provider's trade-off differs in use.

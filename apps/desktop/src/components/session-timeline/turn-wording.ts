@@ -31,4 +31,4 @@ export function turnUsageLabel(usage: TurnUsageCounts | undefined) {
 export const turnStoppingLabel = 'Stopping…'
 
 /** The title of a reasoning row. */
-export const reasoningLabel = 'Reasoning'
+export const reasoningLabel = 'Thinking'

@@ -11,7 +11,7 @@ const stylesheet = fileURLToPath(new URL('./src/styles/main.css', import.meta.ur
  */
 function refreshStylesOnNewFiles(): Plugin {
   return {
-    name: 'sphyrna:refresh-styles-on-new-files',
+    name: 'bytebite-code:refresh-styles-on-new-files',
     apply: 'serve',
     configureServer(server) {
       server.watcher.on('add', (file) => {
@@ -29,7 +29,7 @@ const page = (name: string) => fileURLToPath(new URL(`./${name}.html`, import.me
  */
 function appPageOnlyForPackage(): Plugin {
   return {
-    name: 'sphyrna:app-page-only-for-package',
+    name: 'bytebite-code:app-page-only-for-package',
     apply: 'build',
     config(config, { mode }) {
       if (mode !== 'package') return

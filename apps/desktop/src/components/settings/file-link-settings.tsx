@@ -1,9 +1,7 @@
-import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
+import { ChoiceRow, SettingsGroup } from './settings-rows'
 
 export type FileLinkTarget = 'side-panel' | 'editor'
 export type EditorSetting = 'system' | 'vscode' | 'cursor'
-
-const editorNames: Record<EditorSetting, string> = { system: 'Default app', vscode: 'VS Code', cursor: 'Cursor' }
 
 /** The General page's destination and external editor choices (GEN-250). */
 export function FileLinkSettings({
@@ -15,44 +13,25 @@ export function FileLinkSettings({
   openIn: FileLinkTarget
   /** `null`: the saved editor is not one the app knows. */
   editor: EditorSetting | null
-  onOpenIn?: (value: FileLinkTarget) => void
+  onOpenIn: (value: FileLinkTarget) => void
   onEditor: (value: EditorSetting) => void
 }) {
   return (
     <SettingsGroup title="Editor">
-      <SettingsRow
+      <ChoiceRow
         label="Open file links in"
-        description="A file and line in a conversation opens in the side panel, or in your editor."
-      >
-        <SettingsChoice
-          label="Open file links in"
-          value={openIn}
-          choices={[
-            { value: 'side-panel', label: 'Side panel' },
-            { value: 'editor', label: editor ? editorNames[editor] : 'Editor' }
-          ]}
-          onValueChange={(value) => onOpenIn?.(value)}
-        />
-      </SettingsRow>
-      <SettingsRow
+        description="Choose where file links in conversations open."
+        value={openIn}
+        options={{ 'side-panel': 'Side panel', editor: 'Preferred editor' }}
+        onChange={onOpenIn}
+      />
+      <ChoiceRow
         label="Preferred editor"
-        description={
-          editor === null
-            ? 'The saved editor is unrecognized. Choose an editor.'
-            : 'Used by Open in editor, and by file links when they open in the editor.'
-        }
-      >
-        <SettingsChoice
-          label="Editor"
-          value={editor ?? undefined}
-          choices={[
-            { value: 'system', label: 'System' },
-            { value: 'vscode', label: 'VS Code' },
-            { value: 'cursor', label: 'Cursor' }
-          ]}
-          onValueChange={onEditor}
-        />
-      </SettingsRow>
+        value={editor}
+        description={editor === null ? 'The saved editor is unrecognized. Choose an editor.' : undefined}
+        options={{ system: 'Default app', vscode: 'VS Code', cursor: 'Cursor' }}
+        onChange={onEditor}
+      />
     </SettingsGroup>
   )
 }

@@ -112,7 +112,7 @@ const worktreeInspector: SessionInspectorView = {
   ...inspector,
   workspace: {
     name: 'bytebite-1a2b3c4d-9f2e41c07b6d5a83',
-    path: '~/Library/Application Support/dev.sphyrna.desktop/worktrees/sphyrna-v2/bytebite-1a2b3c4d-9f2e41c07b6d5a83',
+    path: '~/Library/Application Support/dev.bytebite.code/worktrees/bytebite-code/bytebite-1a2b3c4d-9f2e41c07b6d5a83',
     git: { branch: 'bytebite/1a2b3c4d' },
     worktree: true
   }

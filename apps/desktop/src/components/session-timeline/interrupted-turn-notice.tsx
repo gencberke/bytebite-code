@@ -38,15 +38,18 @@ export function InterruptedTurnNotice({
     )
   }
 
+  const blockedReason = notice.body ?? 'Work is unavailable.'
   return (
     <TonedNotice
       notice={{
         ...notice,
         body: continueDisabled
-          ? `${notice.body ?? 'Work is unavailable.'} Automatic continuation is still scheduled in ${seconds}s; you can cancel it.`
-          : seconds > 0
-            ? `Continuing in ${seconds}s. The provider picks up where it stopped.`
-            : 'Continuing…'
+          ? seconds === 0
+            ? blockedReason
+            : `${blockedReason} Automatic continuation is scheduled in ${seconds}s. You can cancel it.`
+          : seconds === 0
+            ? 'Continuing…'
+            : `Continuing in ${seconds}s. The provider picks up where it stopped.`
       }}
       actions={
         <>
@@ -54,7 +57,7 @@ export function InterruptedTurnNotice({
             Continue now
           </Button>
           {onCancelAutoContinue ? (
-            <Button variant="ghost" size="sm" onClick={onCancelAutoContinue} disabled={seconds === 0}>
+            <Button variant="ghost" size="sm" onClick={onCancelAutoContinue}>
               Cancel
             </Button>
           ) : null}

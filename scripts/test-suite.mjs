@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Permanent, dynamic domain & holistic test runner for Sphyrna (`pnpm test:suite`).
+ * Permanent, dynamic domain & holistic test runner for ByteBite Code (`pnpm test:suite`).
  *
  * Reads `tests/domain-manifest.mjs` and runs selected domains or holistic
  * multi-domain user journeys across any combination of layers while keeping

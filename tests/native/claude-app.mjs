@@ -20,15 +20,15 @@ export class ClaudeApp extends CodexApp {
     super(service, binary, run, id, scenario, live)
     const wrapper = join(this.output, executableName('claude-proxy'))
     this.environment = {
-      SPHYRNA_CODEX_EXECUTABLE: this.scriptedExecutable,
-      SPHYRNA_CODEX_SCENARIO: 'ordinary',
-      SPHYRNA_CLAUDE_EXECUTABLE: wrapper,
-      SPHYRNA_CLAUDE_TARGET: live
+      BYTEBITE_CODE_CODEX_EXECUTABLE: this.scriptedExecutable,
+      BYTEBITE_CODE_CODEX_SCENARIO: 'ordinary',
+      BYTEBITE_CODE_CLAUDE_EXECUTABLE: wrapper,
+      BYTEBITE_CODE_CLAUDE_TARGET: live
         ? '/opt/homebrew/bin/claude'
-        : join(dirname(binary), executableName('sphyrna-scripted-claude')),
-      SPHYRNA_CLAUDE_TRACE: join(this.trace, 'claude.jsonl'),
-      SPHYRNA_CLAUDE_CONTROL_DIR: this.control,
-      SPHYRNA_CLAUDE_SCENARIO: scenario
+        : join(dirname(binary), executableName('bytebite-code-scripted-claude')),
+      BYTEBITE_CODE_CLAUDE_TRACE: join(this.trace, 'claude.jsonl'),
+      BYTEBITE_CODE_CLAUDE_CONTROL_DIR: this.control,
+      BYTEBITE_CODE_CLAUDE_SCENARIO: scenario
     }
   }
   async open() {
@@ -37,10 +37,10 @@ export class ClaudeApp extends CodexApp {
     // native executables start.
     const recorder =
       process.platform === 'win32'
-        ? join(dirname(this.binary), executableName('sphyrna-wire-recorder'))
+        ? join(dirname(this.binary), executableName('bytebite-code-wire-recorder'))
         : 'tests/native/claude-proxy.py'
-    await copyFile(recorder, this.environment.SPHYRNA_CLAUDE_EXECUTABLE)
-    await chmod(this.environment.SPHYRNA_CLAUDE_EXECUTABLE, 0o755)
+    await copyFile(recorder, this.environment.BYTEBITE_CODE_CLAUDE_EXECUTABLE)
+    await chmod(this.environment.BYTEBITE_CODE_CLAUDE_EXECUTABLE, 0o755)
     await super.open()
     if (!(await exists(join(this.workspace, '.git')))) {
       const git = (...args) => execFileSync('git', ['-C', this.workspace, ...args], { stdio: 'pipe' })
@@ -48,7 +48,7 @@ export class ClaudeApp extends CodexApp {
       git('add', 'fixture.txt')
       git(
         '-c',
-        'user.name=Sphyrna acceptance',
+        'user.name=ByteBite Code acceptance',
         '-c',
         'user.email=acceptance@example.invalid',
         '-c',

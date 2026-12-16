@@ -65,11 +65,10 @@ or accessibility problems and recommend a remedy.
 
 ### The lead session
 
-The session the owner talks to is the lead. It plans, delegates and reports, and
-may also do the work itself. Detail goes down, not up: the lead gives each worker
-a full brief ([parallel sessions](#parallel-sessions)), reads the workers' reports
-and checks the decisive evidence itself. The owner gets the lead's brief, never a
-worker's report passed along.
+The session the owner talks to is the lead. It does the work and reports the
+outcome. When [delegating](#when-to-delegate), it gives each worker a
+[full brief](#parallel-sessions), reads the reports and checks the decisive
+evidence itself. The owner gets one report from the lead.
 
 ### The owner brief
 
@@ -144,12 +143,13 @@ that harness unconfigured.
 
 ### When to delegate
 
-A role does not require a separate session. Handle a small inline fix directly,
-including its affected checks. For larger changes group related tasks by
-outcome, give each writer distinct paths and reuse context. Add a worker
-only for parallel work with a clear payoff or required independence. Do not
-start another round without new evidence, changed inputs or an unresolved
-risk. Account for the available budget when deciding which roles to run.
+Work solo by default. Roles describe responsibilities one agent can cover.
+Unless the owner requests delegation or an independent check is required,
+first identify a distinct task that can run alongside your own work and
+whose benefit outweighs the extra context and coordination. Otherwise do it
+yourself. Give writers distinct paths. Reuse an available agent for related
+follow-ups when independence allows. Start another round only for new evidence,
+changed inputs or an unresolved risk. Respect the available budget.
 
 Use independent design evaluation for major redesigns and new surfaces or
 composites. Critical reliability changes such as potential data loss, duplicate

@@ -8,10 +8,45 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
-**December 13 follow-up (GEN-299, GEN-310, GEN-307).** The earlier pins
-stand. Pending review are the General index and fixed save feedback in
-`settings/application-settings` (generalNavigation, pinnedSessionView,
-pinnedSaveFailed), the full question prompt and duplicate Project paths.
+**Turn navigator ([GEN-327](https://linear.app/gencberke/issue/GEN-327)).**
+The owner approved `session-view/turn-navigator:interactive` at `abbd669d`
+on 2026-12-15. Use the compact hover and selected captures on the issue.
+This approval covers the fixture only.
+
+**Product name ([GEN-325](https://linear.app/gencberke/issue/GEN-325)).**
+The idle composer and its demo say “Message ByteBite Code”. Review the
+`app-shell/app-shell:settledSession` sample alongside a completed native Turn.
+
+**Settings ([GEN-299](https://linear.app/gencberke/issue/GEN-299)).**
+On 2026-12-15 the owner accepted the connected Settings B and Providers
+setup at `c9f2e78e` (D-85). Keep the section links, compact choices and
+fixed save feedback. Use `settings/settings-directions:groupedGeneral`,
+`groupedAppearance`, `groupedSessions`, `groupedTranscript`, `groupedArchive` and
+`groupedSaveFailed`. The setup references are `settings/provider-management:setup`
+and `setupNarrow`.
+
+**CLI updates ([GEN-323](https://linear.app/gencberke/issue/GEN-323)).**
+On 2026-12-15 the owner accepted the connected Provider updates design at
+`c9f2e78e` (D-85), including the persistent shortcut, availability dot,
+refresh states and Update all. Use `settings/provider-management:updateAll`,
+`status-bar/status-bar:updateAvailable`, `updateIdle`, `updateChecking`,
+`updateChecksOff`, `updateCurrent` and `updateCheckUnavailable`.
+
+**Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
+The two-line rows in `session-timeline/child-work:narrowColumn`,
+`severalChildren`, `subagentsTabList` and `subagentsTabAllDone`, and the detail header in
+`delegatedChild` and `splitPanelSettled`, are provisional pending owner review.
+
+**Compact activity ([GEN-316](https://linear.app/gencberke/issue/GEN-316)).**
+The owner selected grouped Thinking and tools, task-style rings and an
+icon-free working time on December 13. The new references are
+`session-timeline/tool-run:compactActivity`, `expandedActivity`,
+`runningActivity` and `session-list/session-state-icon:allStates`.
+They supersede earlier motion and glyph choices for these states and remain
+provisional until the owner accepts the connected views.
+
+**December 13 follow-up (GEN-310, GEN-307).** The earlier pins stand.
+The full question prompt and duplicate Project paths await review.
 `session-list/archive-tray` and `settings/provider-management:accountsReady`
 exercise current components. They do not replace the selected directions.
 
@@ -30,7 +65,7 @@ pins `app-shell/design-comparison:compare` at `fb2f63b9`. Compose A's body
 with B's question, approval and queue tray. Working follows the latest message,
 Completed lives inside Worked for. Use Summary A, fixed Archived without an
 outer box, New tab B with A tabs and Changes A, and Usage C with bars in both
-states. Settings A is provisional. [GEN-304](https://linear.app/gencberke/issue/GEN-304)
+states. Settings B superseded A on December 15. [GEN-304](https://linear.app/gencberke/issue/GEN-304)
 uses the top-row activity time at `e65abea7`. The sender state
 `session-timeline/user-message:agentMessage` is pending
 [GEN-301](https://linear.app/gencberke/issue/GEN-301) review. These choices
@@ -131,6 +166,8 @@ in [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 `queueEditing`, `queueInsteadOfSteer`, `queueSteerNotReady`, `queueThumbnails`,
 `resuming` and `resumeTriedAgain`; the existing `paused`, `queuedAttachment` and
 `composer/held-queued-messages:heldMessage` now draw in the same tray.
+`queueInsteadOfSteer` gives a Turn in Plan as its reason since 2026-12-14,
+when Claude Code began to steer (D-83); only its words changed.
 
 **Sidebar Show more (2026-12-05).** A Project or Recents that lists only its
 newest five Sessions, the ones waiting past them, and its Show more and Show
@@ -258,7 +295,7 @@ owner's look on [GEN-73](https://linear.app/gencberke/issue/GEN-73), are
 (`compactIdleSessionsBeforeExpiry` was removed on 2026-12-08 with the
 option until slice 5 is built; its neighbour rows show the General page's
 current rows). The app wires both: the timeline maps every
-compaction Item onto the notice and Settings → General shows the row. While a
+compaction Item onto the notice and Settings → Sessions shows the row. While a
 compaction runs, a queued message waits in the existing queue tray with no
 Steer (Send now was removed on the owner's decision of 2026-12-08). Pictures of the
 wired states beside the fixtures, light and dark:

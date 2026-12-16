@@ -671,7 +671,9 @@ for (const outcome of ['accepted', 'refused']) {
   })
 }
 
-test('with Steer chosen, Enter in a Claude Code Session queues and the queued row says why it did not steer', async () => {
+// Every shipped provider steers since D-83; the capability, not the provider's name, still decides,
+// so this check declares none on a stand-in.
+test('with Steer chosen, Enter queues when the provider declares no steering and the queued row says why', async () => {
   await withComposer(
     'working',
     async ({ enter, visible, draft, accepted, hasButton }) => {

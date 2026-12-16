@@ -1,7 +1,7 @@
 # Open work
 
 Open work lives in Linear, not in this file:
-[sphyrna project](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
+[ByteBite Code project](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
 [Tracking](workflows/tracking.md) explains states and how to work an issue;
 [status](status.md) says where things stand. An issue is a record, not permission
 to start.
@@ -84,7 +84,7 @@ and research stay in the [journey record](journeys.md#journey-stages).
 | U-21 | Automatic archiving settings | [GEN-45](https://linear.app/gencberke/issue/GEN-45) |
 | U-22 | Native notification permission | [GEN-41](https://linear.app/gencberke/issue/GEN-41) |
 | U-23 | Remaining keyboard shortcuts | [GEN-40](https://linear.app/gencberke/issue/GEN-40) |
-| U-24 | Sphyrna commands in the slash menu | [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
+| U-24 | ByteBite Code commands in the slash menu | [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
 
 ### Provisional choices
 

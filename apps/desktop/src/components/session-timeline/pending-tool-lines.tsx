@@ -2,7 +2,6 @@
 // reasoning that has no text. Approved `ToolLine` and `ReasoningRow` stay as they are.
 import { BrainIcon, PencilIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
-import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import type { FileWriteView } from './pending-turn-view'
 import { ChangeCountLabels } from './turn-changes-line'
@@ -38,9 +37,7 @@ export function FileWriteLine({ write }: { write: FileWriteView }) {
     <StaticLine
       icon={<PencilIcon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />}
       trailing={
-        write.status === 'running' ? (
-          <Spinner role="img" aria-hidden={false} aria-label="Running" className="size-3.5" />
-        ) : failed ? (
+        write.status === 'running' ? null : failed ? (
           <span className="shrink-0 text-xs text-destructive">failed</span>
         ) : (
           <>

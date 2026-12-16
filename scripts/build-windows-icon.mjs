@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 const desktop = fileURLToPath(new URL('../apps/desktop/', import.meta.url))
 const icons = join(desktop, 'src-tauri', 'icons')
 const tauri = createRequire(join(desktop, 'package.json')).resolve('@tauri-apps/cli/tauri.js')
-const output = mkdtempSync(join(tmpdir(), 'sphyrna-windows-icon-'))
+const output = mkdtempSync(join(tmpdir(), 'bytebite-code-windows-icon-'))
 
 try {
   execFileSync(process.execPath, [tauri, 'icon', join(icons, 'icon.png'), '--output', output], { stdio: 'inherit' })

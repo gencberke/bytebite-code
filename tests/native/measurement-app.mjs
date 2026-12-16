@@ -1,5 +1,5 @@
 /**
- * A Sphyrna window for GEN-62 measurement runs: the ordinary native CodexApp on
+ * A ByteBite Code window for GEN-62 measurement runs: the ordinary native CodexApp on
  * the staged measurement build, with the host's measure recording switched on,
  * the Codex wire trace off (it writes every frame to disk) and the launch moment
  * kept, so host events can be put on one clock with the WebDriver side.
@@ -26,7 +26,7 @@ export class MeasuredApp extends CodexApp {
     }
     super(timed, binary, root, id, scenario)
     this.measureDir = join(this.output, 'measure')
-    this.environment = { SPHYRNA_MEASURE_DIR: this.measureDir }
+    this.environment = { BYTEBITE_CODE_MEASURE_DIR: this.measureDir }
     this.traceCodex = false
     if (workspace) this.workspace = workspace
   }

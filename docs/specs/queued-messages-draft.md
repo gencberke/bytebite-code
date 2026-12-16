@@ -135,14 +135,15 @@ for background tasks says which task is still running. The dock summarizes each 
 next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers
 [Steer](session-continuation.md#steer-an-active-turn) for text-only entries when
-the active Codex Default Turn accepts guidance. While a Turn works, a row that
+the working Turn accepts guidance, on every provider (D-83). While a Turn works, a row that
 cannot steer keeps a disabled Steer whose tooltip says why (attachments,
 another message still steering the Turn, or a Turn not yet ready); the row
 being steered waits with Steer and Delete disabled until its Steer settles,
-and has no Edit; a provider that never steers, such as Claude Code, and a
-Turn in Plan, which never opens steering (D-60), offer no Steer. With Steer chosen as the follow-up behavior, a row Enter queued
-instead says why under its text, for example "Sends after this turn. Claude
-Code can't steer a turn in progress." (GEN-292). The queue source requires a
+and has no Edit; a provider whose `steering` capability is off (none of the
+four today) and a Turn in Plan, which never opens steering (D-60), offer no
+Steer. With Steer chosen as the follow-up behavior, a row Enter queued
+instead says why under its text, for example "Sends after this turn. A turn
+in Plan can't be steered." (GEN-292). The queue source requires a
 current matching provider catalog to enqueue. A cached display catalog cannot
 supply a current selection. The engine remains the final authority on version,
 workspace, provider identity and queue dispatch.
@@ -158,7 +159,7 @@ accepts them). When the message starts, is steered or is removed meanwhile,
 also while a save of it awaits its receipt whatever that receipt says, the edit ends; changed text joins the Session's draft
 (after a blank line when the draft has text) and the composer says
 "Queued message is no longer queued. The edited text is in the draft." T3 Code
-discards the edit when the thread draft is not empty; Sphyrna keeps it.
+discards the edit when the thread draft is not empty; ByteBite Code keeps it.
 
 Historical native checks with the scripted provider covered FIFO, Stop, restart,
 failure and explicit Resume. The [assembled mode integration](../journeys.md#assembled-mode-integration--2026-11-16)

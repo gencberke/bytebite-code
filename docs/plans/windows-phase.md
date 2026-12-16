@@ -1,17 +1,16 @@
 # Windows phase
 
 Status: active. The owner started the phase on 2026-12-14
-([D-83](../decisions.md#d-83-windows-is-a-separate-phase-on-the-same-codebase))
+([D-86](../decisions.md#d-86-windows-is-a-separate-phase-on-the-same-codebase))
 as unattended work on a Windows 11 machine, with leave to install the compiler
 and what the build needs. Work is on the branch `windows-phase-w0`, cut from
 `main` `4d74d7f9` and pushed to the remote on the owner's word on 2026-12-15;
 [progress](#progress) says what it holds.
 Written 2026-12-13 from `main` `9d7bbbbb`. Everything under "proposed" is
 still a recommendation: starting the work accepted none of the
-[owner decisions](#owner-decisions) but the first. Linear was unreachable
-from that machine, so no milestone or package issue exists;
-[GEN-37](https://linear.app/gencberke/issue/GEN-37) covers only the runtime
-part. Completion owner: the lead session of the Windows phase.
+[owner decisions](#owner-decisions) but the first. [GEN-330](https://linear.app/gencberke/issue/GEN-330) tracks integration with
+ByteBite Code 0.2.20. [GEN-37](https://linear.app/gencberke/issue/GEN-37)
+records the former macOS-only process ownership limitation.
 
 This is a phase plan, larger than a package plan: it holds the rules for
 maintaining several platforms, the slices, the probes and the owner decisions.
@@ -109,9 +108,10 @@ on Windows are not verified.
 
 ## Maintaining several platforms
 
-Proposed. The question is not how to port once but how two platforms, and
-probably Linux later, stay working while most development happens on a Mac.
-The terms below enter the glossary when the owner accepts them.
+[Platform maintenance](../workflows/platform-maintenance.md) governs current
+work. The proposals below record the initial design and remain subject to
+that policy. Crate and executable names in the original baseline and progress
+records predate the rename from `sphyrna-*` to `bytebite-code-*` (D-84).
 
 ### One codebase, one version
 
@@ -689,12 +689,12 @@ Limits found while building:
 
 In order:
 
-1. Turn Changes under line-ending conversion: reuse keyed by a file's stamp
-   (identity, size, write time) instead of its index blob, so a checkout with
-   `core.autocrlf=true` does not hash every text file on each capture or
-   count them toward the changed-path limit. Until then Turn Changes on
-   Windows is only good for small checkouts and for checkouts without
-   conversion.
+1. Reduce the cost of converted checkouts. The Windows integration now
+   counts exact LF-to-CRLF conversions separately from the 4,096 changed
+   paths. The 4,200-file regression detects an edit even when its size and
+   write time are restored. A file stamp alone cannot prove equality. Each
+   capture still reads and hashes converted files within its byte and time
+   limits. Measure before adding any reuse of verified content.
 2. Operation lifetime: one deadline from admission for a Changes or Files
    read, and a barrier per worktree that drains readers and confirms owned
    processes have exited before any destructive Git. Branch switching and
@@ -702,8 +702,9 @@ In order:
 3. A release build measured on Windows: clean and dirty repositories of about
    100,000 files, small and large `packed-refs`, one and four Sessions; Git
    starts, time to first row, time until handles are released.
-4. The native cases that waited on W4: Files (`workspace-files`), Turn
-   Changes (`turn-changes`), and the paged-history cases that failed.
+4. Recheck the paged-history cases that failed. The December 16 Windows
+   build passed Files, workspace Changes and Turn Changes (see
+   [platforms](../platforms.md#capability-by-platform)).
 5. W5 (notifications, closing the last window, the hidden window's page, the
    frame), then W6 (installer) and W7 (OpenCode and Antigravity suites
    through the staged scripted provider, test debt).
@@ -720,7 +721,7 @@ The owner:
 - Decisions 2 and 8 to 11 below (9: this branch was pushed once on the owner's word,
   which is not yet a standing answer; 11 covers what was added: `windows-sys` in the engine, runtime,
   checkpoint and desktop host, `tauri-plugin-single-instance`, and the new
-  workspace crate `sphyrna-owned-process`).
+  workspace crate `bytebite-code-owned-process`).
 - Product choices found on the way: whether a provider update waits for that
   provider's running processes to exit on Windows; whether a workspace under
   OneDrive must work (its placeholder folders read as links today); the

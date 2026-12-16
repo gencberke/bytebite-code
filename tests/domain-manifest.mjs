@@ -1,8 +1,8 @@
 /**
- * Declarative domain and holistic-journey test manifest for Sphyrna.
+ * Declarative domain and holistic-journey test manifest for ByteBite Code.
  *
  * WHY THIS FILE EXISTS
- * Every product domain in Sphyrna spans multiple verification layers (pure app
+ * Every product domain in ByteBite Code spans multiple verification layers (pure app
  * state, React components, Rust engine/adapters, real Tauri WebKit acceptance,
  * and release-build performance matrices). This manifest maps every domain and
  * every holistic end-to-end user journey in ONE maintainable place so:
@@ -145,17 +145,17 @@ export const DOMAINS = [
     ],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-engine::sphyrna_engine',
-      'sphyrna-engine::admission_races',
-      'sphyrna-engine::process_lifecycle',
-      'sphyrna-engine::restart_continuation',
-      'sphyrna-engine::limit_recovery',
-      'sphyrna-engine::runtime_shutdown',
-      'sphyrna-engine::stop_answer_permits',
-      'sphyrna-engine::managed_workspaces',
-      'sphyrna-engine::default_runtime_mode',
-      'sphyrna-engine::followup_preflight',
-      'sphyrna-engine::live_work'
+      'bytebite-code-engine::bytebite_code_engine',
+      'bytebite-code-engine::admission_races',
+      'bytebite-code-engine::process_lifecycle',
+      'bytebite-code-engine::restart_continuation',
+      'bytebite-code-engine::limit_recovery',
+      'bytebite-code-engine::runtime_shutdown',
+      'bytebite-code-engine::stop_answer_permits',
+      'bytebite-code-engine::managed_workspaces',
+      'bytebite-code-engine::default_runtime_mode',
+      'bytebite-code-engine::followup_preflight',
+      'bytebite-code-engine::live_work'
     ],
     nativeCases: [
       {
@@ -205,6 +205,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'm2-parity'],
         evidenceTier: 'native-scripted-provider',
         description: 'Activity view and Session archive and restore beside their fixtures (GEN-77, GEN-45)'
+      },
+      {
+        id: 'window-layout',
+        args: ['--codex', '--case', 'C7-window-layout'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Window frame, sidebar visibility and preferred panel widths survive relaunch'
       },
       {
         id: 'window-close',
@@ -299,6 +305,7 @@ export const DOMAINS = [
       'apps/desktop/tests/history-text-remount.test.tsx',
       'apps/desktop/tests/history-tool-run.test.tsx',
       'apps/desktop/tests/history-top-edge.test.tsx',
+      'apps/desktop/tests/history-turn-navigator.test.tsx',
       'apps/desktop/tests/history-turn-settlement.test.tsx',
       'apps/desktop/tests/paced-text.test.tsx',
       'apps/desktop/tests/reply-paragraph-layout.test.tsx',
@@ -307,7 +314,7 @@ export const DOMAINS = [
       'apps/desktop/tests/tool-run-summary.test.tsx'
     ],
     toolingTests: [],
-    engineSuites: ['sphyrna-engine::measurement_store', 'sphyrna-engine::measurement'],
+    engineSuites: ['bytebite-code-engine::measurement_store', 'bytebite-code-engine::measurement'],
     nativeCases: [
       {
         id: 'covered-replacement',
@@ -369,10 +376,10 @@ export const DOMAINS = [
     ],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-queue::sphyrna_queue',
-      'sphyrna-engine::queue_questions',
-      'sphyrna-engine::queue_start_admission',
-      'sphyrna-engine::model_memory'
+      'bytebite-code-queue::bytebite_code_queue',
+      'bytebite-code-engine::queue_questions',
+      'bytebite-code-engine::queue_start_admission',
+      'bytebite-code-engine::model_memory'
     ],
     nativeCases: [
       {
@@ -438,7 +445,7 @@ export const DOMAINS = [
     appTests: ['tests/app/attachment-send-fences.test.mjs', 'tests/app/real-attachment-source.test.mjs'],
     componentTests: ['apps/desktop/tests/composer-drop-owner.test.tsx'],
     toolingTests: [],
-    engineSuites: ['sphyrna-engine::message_attachments'],
+    engineSuites: ['bytebite-code-engine::message_attachments'],
     nativeCases: [
       {
         id: 'attachments',
@@ -466,25 +473,25 @@ export const DOMAINS = [
     ],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-codex::sphyrna_codex',
-      'sphyrna-codex::admission_checks',
-      'sphyrna-codex::approval_lifecycle',
-      'sphyrna-codex::automatic_checks',
-      'sphyrna-codex::capabilities',
-      'sphyrna-codex::crash_diagnostics',
-      'sphyrna-codex::discovery_lifecycle',
-      'sphyrna-codex::finder_path',
-      'sphyrna-codex::measurement',
-      'sphyrna-codex::question_lifecycle',
-      'sphyrna-codex::runtime_ownership',
-      'sphyrna-codex::sign_in',
-      'sphyrna-codex::work_modes',
-      'sphyrna-codex::limit_recovery',
-      'sphyrna-engine::provider_checks',
-      'sphyrna-engine::provider_registry',
-      'sphyrna-engine::provider_sign_in',
-      'sphyrna-engine::provider_updates',
-      'sphyrna-engine::update_gate'
+      'bytebite-code-codex::bytebite_code_codex',
+      'bytebite-code-codex::admission_checks',
+      'bytebite-code-codex::approval_lifecycle',
+      'bytebite-code-codex::automatic_checks',
+      'bytebite-code-codex::capabilities',
+      'bytebite-code-codex::crash_diagnostics',
+      'bytebite-code-codex::discovery_lifecycle',
+      'bytebite-code-codex::finder_path',
+      'bytebite-code-codex::measurement',
+      'bytebite-code-codex::question_lifecycle',
+      'bytebite-code-codex::runtime_ownership',
+      'bytebite-code-codex::sign_in',
+      'bytebite-code-codex::work_modes',
+      'bytebite-code-codex::limit_recovery',
+      'bytebite-code-engine::provider_checks',
+      'bytebite-code-engine::provider_registry',
+      'bytebite-code-engine::provider_sign_in',
+      'bytebite-code-engine::provider_updates',
+      'bytebite-code-engine::update_gate'
     ],
     nativeCases: [
       {
@@ -534,12 +541,12 @@ export const DOMAINS = [
     componentTests: [],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-claude::sphyrna_claude',
-      'sphyrna-claude::engine_sessions',
-      'sphyrna-claude::process',
-      'sphyrna-claude::limit_recovery',
-      'sphyrna-claude::sign_in',
-      'sphyrna-provider-test-support::claude_peer'
+      'bytebite-code-claude::bytebite_code_claude',
+      'bytebite-code-claude::engine_sessions',
+      'bytebite-code-claude::process',
+      'bytebite-code-claude::limit_recovery',
+      'bytebite-code-claude::sign_in',
+      'bytebite-code-provider-test-support::claude_peer'
     ],
     nativeCases: [
       {
@@ -571,9 +578,9 @@ export const DOMAINS = [
     componentTests: [],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-opencode::sphyrna_opencode',
-      'sphyrna-opencode::process',
-      'sphyrna-opencode::engine_sessions'
+      'bytebite-code-opencode::bytebite_code_opencode',
+      'bytebite-code-opencode::process',
+      'bytebite-code-opencode::engine_sessions'
     ],
     nativeCases: [],
     measureCases: [],
@@ -591,9 +598,9 @@ export const DOMAINS = [
     componentTests: ['apps/desktop/tests/question-card-keyboard.test.tsx'],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-codex::approval_lifecycle',
-      'sphyrna-codex::question_lifecycle',
-      'sphyrna-engine::queue_questions'
+      'bytebite-code-codex::approval_lifecycle',
+      'bytebite-code-codex::question_lifecycle',
+      'bytebite-code-engine::queue_questions'
     ],
     nativeCases: [
       {
@@ -635,7 +642,7 @@ export const DOMAINS = [
     appTests: ['tests/app/conversation-progress.test.mjs', 'tests/app/real-background-tasks-source.test.mjs'],
     componentTests: ['apps/desktop/tests/background-task-surfaces.test.tsx'],
     toolingTests: [],
-    engineSuites: ['sphyrna-runtime::sphyrna_runtime', 'sphyrna-provider::sphyrna_provider'],
+    engineSuites: ['bytebite-code-runtime::bytebite_code_runtime', 'bytebite-code-provider::bytebite_code_provider'],
     nativeCases: [
       {
         id: 'C4-background-tasks',
@@ -688,7 +695,7 @@ export const DOMAINS = [
       'apps/desktop/tests/side-panel-controls.test.tsx'
     ],
     toolingTests: [],
-    engineSuites: ['sphyrna-engine::workspace_files'],
+    engineSuites: ['bytebite-code-engine::workspace_files'],
     nativeCases: [
       {
         id: 'workspace-files',
@@ -727,14 +734,14 @@ export const DOMAINS = [
     ],
     toolingTests: [],
     engineSuites: [
-      'sphyrna-checkpoint::sphyrna_checkpoint',
-      'sphyrna-checkpoint::branches',
-      'sphyrna-checkpoint::real_git',
-      'sphyrna-checkpoint::turn_checkpoints',
-      'sphyrna-checkpoint::working_changes',
-      'sphyrna-checkpoint::worktrees',
-      'sphyrna-engine::turn_changes',
-      'sphyrna-engine::session_worktrees'
+      'bytebite-code-checkpoint::bytebite_code_checkpoint',
+      'bytebite-code-checkpoint::branches',
+      'bytebite-code-checkpoint::real_git',
+      'bytebite-code-checkpoint::turn_checkpoints',
+      'bytebite-code-checkpoint::working_changes',
+      'bytebite-code-checkpoint::worktrees',
+      'bytebite-code-engine::turn_changes',
+      'bytebite-code-engine::session_worktrees'
     ],
     nativeCases: [
       {
@@ -771,7 +778,7 @@ export const DOMAINS = [
     ],
     componentTests: ['apps/desktop/tests/settings-action-error.test.tsx', 'apps/desktop/tests/ui-patterns.test.tsx'],
     toolingTests: [],
-    engineSuites: ['sphyrna-engine::settings_storage', 'sphyrna-engine::local_errors'],
+    engineSuites: ['bytebite-code-engine::settings_storage', 'bytebite-code-engine::local_errors'],
     nativeCases: [
       {
         id: 'appearance',
@@ -824,15 +831,27 @@ export const DOMAINS = [
     description: 'Plan usage windows, reset timers, and token/cost history aggregation across providers.',
     tags: ['usage', 'providers'],
     appTests: ['tests/app/usage-mapping.test.mjs', 'tests/app/usage-history-mapping.test.mjs'],
-    componentTests: ['apps/desktop/tests/provider-usage-clock.test.tsx'],
+    componentTests: ['apps/desktop/tests/provider-usage-clock.test.tsx', 'apps/desktop/tests/usage-chart.test.tsx'],
     toolingTests: [],
-    engineSuites: ['sphyrna-codex::usage_limits', 'sphyrna-codex::usage_history', 'sphyrna-engine::usage_limits_watch'],
+    engineSuites: [
+      'bytebite-code-codex::usage_limits',
+      'bytebite-code-antigravity::usage_limits',
+      'bytebite-code-opencode::usage_limits',
+      'bytebite-code-codex::usage_history',
+      'bytebite-code-engine::usage_limits_watch'
+    ],
     nativeCases: [
       {
         id: 'usage-limits',
         args: ['--ui-parity', '--case', 'usage-limits'],
         evidenceTier: 'native-scripted-provider',
         description: 'Provider usage limits popover and live updates'
+      },
+      {
+        id: 'usage-providers',
+        args: ['--ui-parity', '--case', 'usage-providers'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Antigravity and OpenCode limits in the popover and on Settings → Usage'
       },
       {
         id: 'usage-page',
@@ -885,9 +904,9 @@ export const DOMAINS = [
       'tests/tooling/test-suite.test.mjs'
     ],
     engineSuites: [
-      'sphyrna-contracts::sphyrna_contracts',
-      'sphyrna-contracts::tool_action',
-      'sphyrna-contracts::wire_representation'
+      'bytebite-code-contracts::bytebite_code_contracts',
+      'bytebite-code-contracts::tool_action',
+      'bytebite-code-contracts::wire_representation'
     ],
     nativeCases: [],
     measureCases: [],

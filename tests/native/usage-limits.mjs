@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
-import { until } from './codex-app.mjs'
+import { dirname, join } from 'node:path'
+import { CodexApp, until } from './codex-app.mjs'
 import { passiveStartup } from './durable-history.mjs'
 
 const states = ['beforeRefill', 'afterRefill']
@@ -84,5 +84,98 @@ export async function usageLimits(app, { shot }) {
   assert.equal(await reads(), 4)
   app.result.assertions.push(
     'Opening reads Codex Plus again. Refresh shows Session 1%, then the reset clears the warning and shows 100% without a read. Weekly stays at 93%. A fresh read restores Session 58%.'
+  )
+}
+
+/** The app with the scripted Antigravity and OpenCode peers registered beside the scripted Codex peer. */
+export class UsageProvidersApp extends CodexApp {
+  constructor(service, binary, run, id) {
+    super(service, binary, run, id, 'ordinary')
+    this.environment = {
+      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-antigravity'),
+      BYTEBITE_CODE_ANTIGRAVITY_SCENARIO: 'text',
+      BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR: this.control,
+      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-opencode'),
+      BYTEBITE_CODE_OPENCODE_SCENARIO: 'text',
+      BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
+    }
+  }
+}
+
+/**
+ * Antigravity's quota groups and OpenCode's Go allowance in the Usage popover and on Settings →
+ * Usage, over each adapter's real usage read (GEN-318). Only the two executables are scripted:
+ * Antigravity reports Gemini at 60% of its five hours and 25% of its week with an untouched Claude
+ * and GPT group, OpenCode 12%, 30% and 55% of its session, week and month.
+ */
+export async function usageProviders(app, { shot }) {
+  const { browser } = app
+  const icon = browser.$('[data-slot="status-bar"] button[aria-label="Usage"]')
+  await icon.waitForDisplayed({ timeout: 30000 })
+  await icon.click()
+  const popover = browser.$('[role="dialog"][aria-label="Usage limits"]')
+  const provider = (name) => popover.$(`section[aria-label="${name}"]`)
+  const shown = async (name, pattern) =>
+    until(
+      async () => (await provider(name).isExisting()) && pattern.test(await provider(name).getText()),
+      `${name} limits shown`,
+      30000
+    )
+  await shown('Antigravity', /40% left/)
+  await shown('OpenCode', /45% left/)
+  const collapsed = async (name) => provider(name).$('button[aria-expanded]').getProperty('textContent')
+  const observed = { antigravity: await collapsed('Antigravity'), openCode: await collapsed('OpenCode') }
+  app.result.usageText = observed
+  // Each provider leads with the limit closest to running out.
+  assert.match(observed.antigravity, /Antigravity40% left.*Session · Gemini.*Refills in/, observed.antigravity)
+  assert.match(observed.openCode, /OpenCodeGo45% left.*Monthly.*Refills in/, observed.openCode)
+  await shot(app, 'usage-providers', { keepFocus: true })
+
+  const expand = async (name) => {
+    await provider(name).$('button[aria-expanded]').click()
+    const card = (label) => provider(name).$(`section[aria-label="${label}"]`).getProperty('textContent')
+    return { session: await card('Session'), weekly: await card('Weekly'), card }
+  }
+  const antigravity = await expand('Antigravity')
+  Object.assign(observed, { antigravitySession: antigravity.session, antigravityWeekly: antigravity.weekly })
+  // An untouched group names no refill time; each family keeps its own meter.
+  assert.match(antigravity.session, /Claude and GPT100% left—/, antigravity.session)
+  assert.match(antigravity.session, /Gemini Argon100% left—/, antigravity.session)
+  assert.match(antigravity.session, /Gemini40% left\d/, antigravity.session)
+  assert.match(antigravity.weekly, /Claude and GPT100% left—/, antigravity.weekly)
+  assert.match(antigravity.weekly, /Gemini75% left\d/, antigravity.weekly)
+  const openCode = await expand('OpenCode')
+  observed.openCodeWindows = [openCode.session, openCode.weekly, await openCode.card('Monthly')]
+  assert.match(observed.openCodeWindows[0], /^Session.*88% left/, observed.openCodeWindows[0])
+  assert.match(observed.openCodeWindows[1], /^Weekly.*70% left/, observed.openCodeWindows[1])
+  assert.match(observed.openCodeWindows[2], /^Monthly.*45% left/, observed.openCodeWindows[2])
+  await shot(app, 'usage-providers-expanded', { keepFocus: true })
+  await browser.keys('Escape')
+
+  // Settings → Usage shows the same limits as cards. A card's figure is the family with the least
+  // left, never the average of two separately metered families.
+  await browser.$('button[aria-label="Settings"]').click()
+  await browser.$('aside[aria-label="Settings pages"]').$('button=Usage').click()
+  const page = (name) => browser.$(`[data-slot="usage-page"] section[aria-label="${name}"]`)
+  await until(
+    async () => (await page('Antigravity').isExisting()) && (await page('OpenCode').isExisting()),
+    'both providers on the Usage page',
+    30000
+  )
+  observed.page = {
+    antigravity: await page('Antigravity').getProperty('textContent'),
+    openCode: await page('OpenCode').getProperty('textContent')
+  }
+  assert.match(observed.page.antigravity, /Session40%left/, observed.page.antigravity)
+  assert.match(observed.page.antigravity, /Gemini Argon100%/, observed.page.antigravity)
+  assert.match(observed.page.antigravity, /Weekly75%left/, observed.page.antigravity)
+  assert.match(
+    observed.page.openCode,
+    /OpenCodeGoSession88%left.*Weekly70%left.*Monthly45%left/,
+    observed.page.openCode
+  )
+  await shot(app, 'usage-providers-page')
+  app.result.assertions.push(
+    'Antigravity shows Gemini and Claude and GPT apart in Session and Weekly, leading with Gemini Session 40%. OpenCode shows its Go allowance, leading with Monthly 45%. Settings → Usage shows the same figures.'
   )
 }

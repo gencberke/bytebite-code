@@ -8,7 +8,7 @@ type PanelResizeHandleProps = {
   width: number
   min: number
   max: number
-  onWidthChange: (width: number) => void
+  onWidthChange: (width: number, dragging?: boolean) => void
 }
 
 const KEY_STEP = 16
@@ -26,7 +26,7 @@ function setPageSelectable(selectable: boolean) {
  */
 export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange }: PanelResizeHandleProps) {
   const direction = edge === 'right' ? 1 : -1
-  const drag = useRef<{ startX: number; startWidth: number; lastWidth: number } | null>(null)
+  const drag = useRef<{ startX: number; startWidth: number; lastWidth: number; changed?: boolean } | null>(null)
   const clamp = (value: number) => Math.min(Math.max(value, min), max)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -42,10 +42,12 @@ export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange 
     // A drag against a limit must not save a temporarily compressed width.
     if (next === drag.current.lastWidth) return
     drag.current.lastWidth = next
-    onWidthChange(next)
+    drag.current.changed = true
+    onWidthChange(next, true)
   }
   const onPointerUp = () => {
     if (!drag.current) return
+    if (drag.current.changed) onWidthChange(drag.current.lastWidth)
     drag.current = null
     setPageSelectable(true)
   }

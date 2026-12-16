@@ -5,18 +5,22 @@ import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
 import type {
+  Command,
   EngineUpdate,
   HistoryItem,
   HistoryTextValue,
+  ProviderCheck,
   ReadWorkspaceFileRequest,
   SessionSummary,
+  Snapshot,
   TurnOverview
 } from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Harness = {
   ScriptedEngine: new () => {
-    snapshot: { epoch: string; sequence: number }
+    snapshot: Snapshot
+    dispatched: Command[]
     handlers: Map<string, (args: Record<string, unknown>) => unknown>
     addSession(id: string, options?: { turns?: number; summary?: Partial<SessionSummary> }): unknown
     latestTurn(id: string): TurnOverview | undefined
@@ -24,6 +28,7 @@ type Harness = {
     emit(update: EngineUpdate): void
   }
   openRealController(engine: unknown): Promise<{ controller: SessionController; close(): void }>
+  providerCheck(instanceId: string, name: string): ProviderCheck
   sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary
   historyItem(
     sessionId: string,
@@ -118,6 +123,15 @@ async function mountScreen(setup: (engine: InstanceType<Harness['ScriptedEngine'
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
+    ['HTMLInputElement', window.HTMLInputElement],
+    ['HTMLFormElement', window.HTMLFormElement],
+    ['HTMLButtonElement', window.HTMLButtonElement],
+    ['Document', window.Document],
+    ['DocumentFragment', window.DocumentFragment],
+    ['CustomEvent', window.CustomEvent],
+    ['NodeFilter', window.NodeFilter],
+    ['MouseEvent', window.MouseEvent],
+    ['FocusEvent', window.FocusEvent],
     ['Element', window.Element],
     ['Node', window.Node],
     ['KeyboardEvent', window.KeyboardEvent],
@@ -190,6 +204,90 @@ async function mountScreen(setup: (engine: InstanceType<Harness['ScriptedEngine'
     }
   }
 }
+
+test('a locked Session names its account without offering a switch', async () => {
+  const screen = await mountScreen((engine, harness) => {
+    engine.snapshot.providerChecks.push(harness.providerCheck('work', 'Codex'))
+    engine.snapshot.providerProfiles.push({
+      id: 'p1',
+      revision: 'r1',
+      providerInstance: 'work',
+      driver: 'codex',
+      displayName: 'Work',
+      configHome: '/work',
+      executablePath: null
+    })
+    engine.addSession('locked', { summary: { providerInstance: 'work' } })
+  })
+  const { React, app, container, flush } = screen
+  try {
+    await React.act(async () => {
+      await app.controller.select('locked')
+    })
+    await flush()
+    const trigger = container.querySelector<HTMLButtonElement>('[data-model-picker]')!
+    assert.equal(trigger.getAttribute('aria-label'), 'Model and options, Codex · Work')
+    await React.act(async () => trigger.click())
+    assert.ok(document.querySelector('[role="img"][aria-label="Codex · Work"]'))
+    assert.equal(document.querySelector('[role="group"][aria-label="Harness"]'), null)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('the first OpenCode Session can change its newly learned effort without choosing a different model', async () => {
+  const screen = await mountScreen((engine, harness) => {
+    const check = harness.providerCheck('opencode', 'OpenCode')
+    check.catalogRevision = 'r1'
+    check.availability!.models[0]!.efforts = []
+    check.availability!.models[0]!.defaultEffort = ''
+    engine.snapshot.providerChecks.push(check)
+    engine.addSession('first', {
+      summary: {
+        provider: 'OpenCode',
+        providerInstance: 'opencode',
+        latestModelSelection: { provider: 'OpenCode', model: 'model-a', effort: null }
+      }
+    })
+  })
+  const { React, app, container, engine, flush, window } = screen
+  try {
+    await React.act(async () => {
+      await app.controller.select('first')
+    })
+    await flush()
+    const trigger = container.querySelector<HTMLButtonElement>('[data-model-picker]')!
+    assert.doesNotMatch(trigger.textContent!, /Default/)
+    const check = engine.snapshot.providerChecks.find((item) => item.providerInstance === 'opencode')!
+    const model = { ...check.availability!.models[0]!, efforts: ['low', 'high', 'default'], defaultEffort: 'default' }
+    await React.act(async () =>
+      engine.emit({
+        kind: 'providerCheckChanged',
+        check: {
+          ...check,
+          availability: { ...check.availability!, models: [model] }
+        }
+      })
+    )
+    await flush()
+    await React.act(async () => trigger.click())
+    const effort = document.querySelector('[role="slider"][aria-label="Effort"]')
+    assert.equal(effort?.getAttribute('aria-valuetext'), 'Default')
+    assert.equal(
+      engine.dispatched.some((command) => command.kind === 'configureSessionModel'),
+      false
+    )
+    await React.act(async () => {
+      effort!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    await flush()
+    const command = engine.dispatched.find((entry) => entry.kind === 'configureSessionModel')
+    assert.equal(command?.modelSelection.effort, 'high')
+    assert.equal(command?.expectedProviderInstance, 'opencode')
+  } finally {
+    await screen.close()
+  }
+})
 
 test("another Session's title change renders its sidebar row, not the open Session", async () => {
   const screen = await mountScreen((engine) => {

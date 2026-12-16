@@ -113,11 +113,15 @@ settings the provider reports for the Turn are still verified as today.
 | Turn active | The user stops the Turn | The Turn is interrupted. Running tasks are not stopped. |
 
 The conversation shows a running task at its original work item while its Turn
-is active. After the Turn settles, the row stays visible below the Turn line.
-When the task ends, its work row folds with the rest of the work. Its end line
-opens the provider-origin continuation, when present in the timeline, or sits
-below the owning Turn's answer and changes. Expanded task output can be retried
-after a read error.
+is active. A task that ends at or before the Turn settles folds with the work.
+Expanding the Turn shows its outcome and output there, including a failed exit.
+A task still running when the Turn settles stays visible below the Turn line.
+When it ends, its work row folds and its end line opens the provider-origin
+continuation, when present in the timeline, or sits below the owning Turn's
+answer and changes. The engine records whether the owning Turn was already
+settled at the first terminal task event. Only older records use wall times
+for this comparison and keep the end line if the settlement time is missing.
+Expanded task output can be retried after a read error.
 
 ### Continuation
 
@@ -330,7 +334,7 @@ task from an earlier Turn on the same attachment. Closing one attachment
 retires its RPC and request routes without closing a sibling.
 
 Codex's default unsubscribe delay retains native thread state and grants
-after the reply. Sphyrna sets `thread_unload_delay_secs` to zero at start and
+after the reply. ByteBite Code sets `thread_unload_delay_secs` to zero at start and
 resume and waits for `thread/closed` or a `notLoaded` reply before it can
 reattach. A release with known live terminals also sends the thread-scoped
 cleanup request. If the thread unloads before cleanup is confirmed, the

@@ -1,6 +1,7 @@
 {
-  "name": "sphyrna",
+  "name": "bytebite-code",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
@@ -14,8 +15,8 @@
     "package": "node scripts/package.mjs",
     "check": "node scripts/check.mjs",
     "test:engine": "node scripts/engine-integration.mjs",
-    "contracts": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts",
-    "contracts:check": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts -- --check",
+    "contracts": "node scripts/rust-command.mjs run -p bytebite-code-contracts --bin generate-contracts",
+    "contracts:check": "node scripts/rust-command.mjs run -p bytebite-code-contracts --bin generate-contracts -- --check",
     "lint": "eslint apps/desktop/src scripts tests eslint.config.mjs",
     "check:rust-boundaries": "node scripts/rust-boundaries.mjs",
     "check:platform-seams": "node scripts/platform-seams.mjs",

@@ -77,6 +77,7 @@ const history = {
 
 test('providers without usage leave the summary and chart; buckets split by the providers shown', () => {
   const view = usageHistoryView(history)
+  assert.equal(view.scannedAtMs, history.scannedAtMs)
   assert.deepEqual(
     view.providers.map((entry) => [entry.provider.name, entry.sessions, entry.costShare, entry.tokenShare]),
     [['Claude', 4, 1, 1]]
@@ -92,6 +93,18 @@ test('providers without usage leave the summary and chart; buckets split by the 
   )
   assert.deepEqual(view.tokens, { total: 1000, input: 100, cacheRead: 600, cacheWrite: 100, output: 200 })
   assert.equal(view.unpricedTokens, 400)
+})
+
+test('an unpriced day has no cost even when the same provider had priced models on other days', () => {
+  const bucket = history.buckets[1]
+  const view = usageHistoryView({
+    ...history,
+    buckets: [{ ...bucket, costUsd: 0, providers: [{ ...bucket.providers[0], costUsd: null }] }, bucket]
+  })
+  assert.deepEqual(
+    view.buckets.map((day) => day.costByProvider),
+    [[undefined], [3]]
+  )
 })
 
 test('an unpriced model keeps its tokens and has no cost or cost share', () => {
@@ -185,4 +198,34 @@ test('leaving Usage drops a waiting scan and reopening reads the selected period
   requests[1].resolve({ ...history, period: 'past90Days' })
   await new Promise((resolve) => setImmediate(resolve))
   source.close()
+})
+
+test('unpriced ACP prompt totals retain their own provider, tokens and missing price', () => {
+  const view = usageHistoryView({
+    ...history,
+    providers: ['Antigravity', 'OpenCode'].map((provider) => ({
+      provider,
+      sessions: 1,
+      sources: [],
+      totals: totals(tokens(100, 200, 0, 100), 0, 400)
+    }))
+  })
+  assert.deepEqual(
+    view.providers.map((entry) => [entry.provider.name, entry.unpricedTokens]),
+    [
+      ['Antigravity', 400],
+      ['OpenCode', 400]
+    ]
+  )
+})
+
+test('missing local prompt totals remain visible even without a complete session', () => {
+  const view = usageHistoryView({
+    ...history,
+    providers: [{ ...history.providers[0], provider: 'Antigravity', sources: [], skippedPromptTurns: 2 }]
+  })
+  assert.deepEqual(
+    view.sources.map(({ provider, state }) => [provider.name, state]),
+    [['Antigravity', { kind: 'skippedPromptTurns', count: 2 }]]
+  )
 })

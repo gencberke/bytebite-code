@@ -10,7 +10,7 @@ import {
   type ReactNode
 } from 'react'
 import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import type { FileChangeMark, FileTreeRowView, FileTreeState } from './files-view'
 import { folderReadFailed, loadingFiles, retry, unavailable } from './files-wording'
@@ -47,7 +47,7 @@ export function FileTree({
   if (state.kind === 'loading') {
     return (
       <TreeMessage>
-        <Spinner />
+        <PendingIcon />
         {loadingFiles}
       </TreeMessage>
     )
@@ -331,7 +331,7 @@ function TreeRow({
     >
       <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
         {row.children === 'loading' || action === 'loading' ? (
-          <Spinner className="size-3.5" />
+          <PendingIcon className="size-3.5" />
         ) : action === 'more' ? (
           <DotsHorizontalIcon className="size-3.5" />
         ) : folder ? (

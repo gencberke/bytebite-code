@@ -1,5 +1,7 @@
-use sphyrna_contracts::{EditorOpenRequest, EditorOpenResult, EditorPreference, path_spelling};
-use sphyrna_engine::Engine;
+use bytebite_code_contracts::{
+    EditorOpenRequest, EditorOpenResult, EditorPreference, path_spelling,
+};
+use bytebite_code_engine::Engine;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},

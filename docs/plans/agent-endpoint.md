@@ -27,7 +27,7 @@ afterwards.
   app's own tools never ask, and the connection origin check is built. The
   check is in `agent_credentials`, behind both the endpoint's gate and
   `Engine::agent_call`, using the client address the listener already passes;
-  the lookup code is `sphyrna-runtime`'s `connection_owner`, which gives the
+  the lookup code is `bytebite-code-runtime`'s `connection_owner`, which gives the
   engine its one new dependency edge.
 - **Completion owner:** the implementer named on GEN-300 in Linear. One writer
   per path below; GEN-69 starts only after slice 3 lands, since it adds tools
@@ -52,19 +52,19 @@ an address and a token. No new edge crosses the existing boundaries.
 
 | Path | Owns | May depend on |
 | --- | --- | --- |
-| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler`: a gate it awaits once per request before reading the body, with the raw token and the client socket's address, and an answer that receives what the gate accepted and the call. The drop-on-disconnect signal is the answer's future itself: the listener drops it when the client's connection closes mid-call (half-close stays off) or the endpoint closes, as the trait documents, so a `wait` that keeps everything inside that future ends holding nothing. It knows nothing about Sessions. | contracts |
-| `sphyrna-contracts`, new module `agent_calls` | Serializable call and reply types, error codes and admission `reason` codes for the five tools. Not generated into TypeScript until a screen needs them. `SessionSummary` gains the creator attribution (user or agent with the creating Session), which is generated. | nothing of ours |
-| `sphyrna-engine`, new module `agent_credentials` | Issuing a `bbc_` token in `open_attachment`; a registration guard kept on the attachment record whose drop removes the hash from the index, so every path that ends an attachment revokes it; the hash-to-scope index behind its own lock, outside the engine lock; resolving a token to a caller with the attachment-generation check. | adds `sha2` and `getrandom` (both in the lockfile) |
-| `sphyrna-engine`, new module `agent_calls` | `Engine::accept_agent_credential`, the gate, which runs the origin lookup on a blocking thread, and `Engine::agent_call`, the one entry for the answer, which takes the blocking hop off the async runtime (the command dispatcher blocks its thread on the admission worker). The five operations: caller and Turn fences, permission and interaction-mode ceilings, request receipts, the history read, and Stop through the user's command. `wait` subscribes to the event broadcast before reading and reads again on lag. All changes go through `Engine::transition`. | existing engine modules |
-| `sphyrna-engine`, `admission` and a new `agent_session_start` | `start_session`'s own admission with explicit provider, model, effort, modes, project and workspace, typed obstacles, no draft fences and no selection change. Shares the obstacle checks that do not depend on the draft. | existing engine modules |
-| `sphyrna-engine`, `history_store` | A migration adding the creator attribution to the Session row and a durable agent request receipt table keyed by calling Session and `request_id`, holding the input digest and the first receipt. | — |
-| `sphyrna-provider` | `AgentEndpointGrant { url, authorization }` with a redacting `Debug`, as `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant>`, filled only when the launch opens an attachment. | unchanged |
-| `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity`, `sphyrna-acp` | Injection and own-tool approval per the spec; ACP gains the HTTP `McpServer` form; Claude the `mcp_set_servers` control request. Each adapter removes text matching the token pattern from provider output, failure detail and the stderr tail before it leaves the adapter. | unchanged |
-| `sphyrna-runtime` | The origin check's lookup, `connection_owner`: whether the runtime's root process, or a process below it (bounded walk), holds the connection from a loopback client address to the endpoint (`proc_pidinfo` and `proc_pidfdinfo`, as `lsof` does); the stderr tail removes credentials. | unchanged; the engine now depends on it for this lookup |
-| `sphyrna-provider-test-support`, `sphyrna-codex/bin/scripted_codex` | Scripted peers report the server configuration they received and their own arguments and environment, and make a real HTTP MCP call with the header they were given (plain `std::net::TcpStream`, no new dependency). | unchanged |
+| new crate `crates/bytebite-code-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler`: a gate it awaits once per request before reading the body, with the raw token and the client socket's address, and an answer that receives what the gate accepted and the call. The drop-on-disconnect signal is the answer's future itself: the listener drops it when the client's connection closes mid-call (half-close stays off) or the endpoint closes, as the trait documents, so a `wait` that keeps everything inside that future ends holding nothing. It knows nothing about Sessions. | contracts |
+| `bytebite-code-contracts`, new module `agent_calls` | Serializable call and reply types, error codes and admission `reason` codes for the five tools. Not generated into TypeScript until a screen needs them. `SessionSummary` gains the creator attribution (user or agent with the creating Session), which is generated. | nothing of ours |
+| `bytebite-code-engine`, new module `agent_credentials` | Issuing a `bbc_` token in `open_attachment`; a registration guard kept on the attachment record whose drop removes the hash from the index, so every path that ends an attachment revokes it; the hash-to-scope index behind its own lock, outside the engine lock; resolving a token to a caller with the attachment-generation check. | adds `sha2` and `getrandom` (both in the lockfile) |
+| `bytebite-code-engine`, new module `agent_calls` | `Engine::accept_agent_credential`, the gate, which runs the origin lookup on a blocking thread, and `Engine::agent_call`, the one entry for the answer, which takes the blocking hop off the async runtime (the command dispatcher blocks its thread on the admission worker). The five operations: caller and Turn fences, permission and interaction-mode ceilings, request receipts, the history read, and Stop through the user's command. `wait` subscribes to the event broadcast before reading and reads again on lag. All changes go through `Engine::transition`. | existing engine modules |
+| `bytebite-code-engine`, `admission` and a new `agent_session_start` | `start_session`'s own admission with explicit provider, model, effort, modes, project and workspace, typed obstacles, no draft fences and no selection change. Shares the obstacle checks that do not depend on the draft. | existing engine modules |
+| `bytebite-code-engine`, `history_store` | A migration adding the creator attribution to the Session row and a durable agent request receipt table keyed by calling Session and `request_id`, holding the input digest and the first receipt. | — |
+| `bytebite-code-provider` | `AgentEndpointGrant { url, authorization }` with a redacting `Debug`, as `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant>`, filled only when the launch opens an attachment. | unchanged |
+| `bytebite-code-codex`, `bytebite-code-claude`, `bytebite-code-antigravity`, `bytebite-code-acp` | Injection and own-tool approval per the spec; ACP gains the HTTP `McpServer` form; Claude the `mcp_set_servers` control request. Each adapter removes text matching the token pattern from provider output, failure detail and the stderr tail before it leaves the adapter. | unchanged |
+| `bytebite-code-runtime` | The origin check's lookup, `connection_owner`: whether the runtime's root process, or a process below it (bounded walk), holds the connection from a loopback client address to the endpoint (`proc_pidinfo` and `proc_pidfdinfo`, as `lsof` does); the stderr tail removes credentials. | unchanged; the engine now depends on it for this lookup |
+| `bytebite-code-provider-test-support`, `bytebite-code-codex/bin/scripted_codex` | Scripted peers report the server configuration they received and their own arguments and environment, and make a real HTTP MCP call with the header they were given (plain `std::net::TcpStream`, no new dependency). | unchanged |
 | `apps/desktop/src-tauri/src/agent_endpoint.rs` | Binding the listener at startup, giving the engine its address, implementing `AgentCallHandler` over `Engine::agent_call`, and closing it when Quit begins. | everything |
 
-`pnpm check:rust-boundaries` gains the rule that `sphyrna-agent-endpoint`
+`pnpm check:rust-boundaries` gains the rule that `bytebite-code-agent-endpoint`
 reaches neither the engine, an adapter, Tauri nor the desktop crate, and that
 the engine does not depend on it.
 
@@ -91,7 +91,7 @@ Nothing here opens a window.
    `RuntimeLaunch::agent_endpoint` filled when an attachment opens, which no
    adapter reads until slice 2. The origin check came with slice 2. Checks,
    all passing:
-   - `sphyrna-agent-endpoint::endpoint` over a real loopback socket: wrong
+   - `bytebite-code-agent-endpoint::endpoint` over a real loopback socket: wrong
      `Host`, any `Origin`, wrong path, `GET` and `DELETE` refused before the
      handler; missing, non-bearer and unknown credentials `401` with nothing
      else; a declared and a chunked oversized body `413` without the handler;
@@ -160,7 +160,7 @@ Nothing here opens a window.
      and otherwise waits on the async runtime holding only its subscription
      and a timer. Messages page through a new partial index of a Session's
      own completed user and assistant Items, created on every store open as
-     `paging_items_own` is. Checks: `sphyrna-agent-endpoint::endpoint`
+     `paging_items_own` is. Checks: `bytebite-code-agent-endpoint::endpoint`
      (`a_client_that_goes_away_drops_its_call`, failing with half-close on;
      each error code an `isError` result; unfit arguments refused before the
      handler) and `agent_calls_tests` in the engine library (paging within
@@ -218,7 +218,7 @@ Nothing here opens a window.
    Already covered: Quit revoking every credential and issuing no more
    (`agent_credentials_tests::quit_revokes_every_credential_and_issues_no_more`),
    the listener closing and dropping its calls
-   (`sphyrna-agent-endpoint::endpoint`
+   (`bytebite-code-agent-endpoint::endpoint`
    `close_drops_calls_in_flight_and_refuses_new_connections`, which now also
    waits for the held call's future to be dropped and fails when the
    listener detaches its connections instead of shutting them down), and
@@ -260,7 +260,7 @@ Nothing here opens a window.
    `agent_task_wait`, `agent_pending`, `agent_introduction`,
    `delegated_tasks`, `delegated_children`, `child_request_notices`,
    `delivery_push`, `subagents`); the gate, the descendant walk and the
-   eleven tools are named; the engine's `sphyrna-runtime` edge also serves
+   eleven tools are named; the engine's `bytebite-code-runtime` edge also serves
    the resource readout, and the host registers OpenCode too. The four
    provider specs already carried the endpoint (none still said
    `mcpServers: []`); each gains its waiting-call length, and Antigravity
@@ -375,7 +375,7 @@ Session, durable, with `replayed`.
      and a client found with every slot admitted was held with no limit
      (GEN-309). A connection at the gate or younger than 250 ms is never
      evicted, and a waiting client is closed after the header limit (three
-     tests in `sphyrna-agent-endpoint::endpoint`).
+     tests in `bytebite-code-agent-endpoint::endpoint`).
   7. Claude Plan allowed an endpoint tool for a background child before the
      Turn's `init` verified it; the allow now needs a verified Turn
      (`plan_allows_the_apps_tool_for_a_child_only_after_the_turn_is_verified`).

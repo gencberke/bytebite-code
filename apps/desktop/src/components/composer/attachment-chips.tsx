@@ -1,6 +1,6 @@
 import { FileDocumentIcon, ImageSquareIcon, XIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import type { AttachmentView } from './composer-view'
 
@@ -86,7 +86,7 @@ function AttachmentChip({ attachment, number }: { attachment: AttachmentView; nu
       ) : null}
       {attachment.status === 'pending' ? (
         <span className="absolute inset-0 flex items-center justify-center bg-background/60">
-          <Spinner role="img" aria-hidden={false} aria-label="Uploading" />
+          <PendingIcon role="img" aria-hidden={false} aria-label="Uploading" />
         </span>
       ) : null}
     </div>

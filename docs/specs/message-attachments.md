@@ -63,7 +63,9 @@ The store retains an independent copy of each attachment on disk under
 `attachments/` alongside its SQLite metadata row. A staged attachment belongs
 to the New session draft or an identified existing Session. Draft removal
 releases only an unclaimed attachment in that draft and deletes its disk file.
-Startup reclaims abandoned draft rows and files. Accepted attachments belong to
+During preparation the body is written to a temporary file outside the engine
+lock. Startup reclaims interrupted writes as well as abandoned draft rows and
+files, including after Quit during preparation. Accepted attachments belong to
 the message or queue entry and survive restart.
 
 Each claim commits in the same transaction as the accepted receipt and message

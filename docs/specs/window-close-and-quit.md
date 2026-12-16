@@ -8,7 +8,7 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 
 ## Purpose
 
-GEN-76 (CL7, X20) gives the owner control over work when the last window closes. The General row "Keep sessions running when the window closes" in `components/settings/application-settings.tsx` shows and saves the close preference. The host (`apps/desktop/src-tauri/src/window_close.rs`) applies it at each close and routes every explicit Quit into the one awaited shutdown in `main.rs`.
+GEN-76 (CL7, X20) gives the owner control over work when the last window closes. The Sessions row "Keep sessions running when the window closes" in `components/settings/application-settings.tsx` shows and saves the close preference. The host (`apps/desktop/src-tauri/src/window_close.rs`) applies it at each close and routes every explicit Quit into the one awaited shutdown in `main.rs`.
 
 ## Entities
 
@@ -33,7 +33,7 @@ The application owns one saved close preference, the engine and its runtime atta
 
 ## Commands and events
 
-- Saving the preference uses the ordinary `saveSetting` command. The switch shows the saved value; it acknowledges only a saved value. A refused or failed write shows the saved value again and reports the error with the other General save failures; Retry sends the refused choice again. A change affects the next close, because the host reads the preference at each close.
+- Saving the preference uses the ordinary `saveSetting` command. The switch shows the saved value; it acknowledges only a saved value. A refused or failed write shows the saved value again and reports the error with the other Sessions save failures; Retry sends the refused choice again. A change affects the next close, because the host reads the preference at each close.
 - Close window, Reopen and Quit are host actions. The host asks for confirmation with the window event `window-close-confirmation`; the window answers Quit with the host command `confirm_window_close` and Cancel with nothing, because the host already kept the window.
 - macOS sends Dock Quit and other quit requests through AppKit's terminate. The host answers it by starting the awaited shutdown and cancelling AppKit's immediate termination; the shutdown then ends the process.
 

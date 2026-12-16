@@ -10,7 +10,7 @@ Judging existing work. A review changes nothing.
    - whether running-app evidence demonstrates the required user flows ([testing.md](../testing.md)), and whether tests or fixtures would catch a regression rather than only mirror the implementation.
    For UI interaction or accessibility, use the applicable [focused checks](ui-review.md).
    For a whole connected UI screen, also use the shared reviewer protocol in
-   [UI parity](ui-parity.md); upstream Orca-only criteria are not Sphyrna requirements.
+   [UI parity](ui-parity.md); upstream Orca-only criteria are not ByteBite Code requirements.
 3. Report findings most severe first, each with a file and line and a concrete consequence. Do not report style preferences the rules do not support.
 4. Split the findings into owner decisions and mechanical fixes. Apply fixes only
    within an authorized change. Preserve each review as a dated observation.

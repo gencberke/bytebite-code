@@ -1,3 +1,4 @@
+import { chooseSetting } from './steps/settings-steps.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -33,6 +34,7 @@ const pairStates = [
   ['m2-archive-refused', 'center', sessionArchive, 'archiveRefused', 'root', false],
   ['m2-restore-before-sending', 'composer', sessionArchive, 'restoreBeforeSending', 'composer', false],
   ['m2-archive-off', 'settingsPage', archiveSettings, 'archiveOff', 'root', false],
+  ['m2-archive-confirm', 'settingsPage', archiveSettings, 'archiveConfirm', 'root', false],
   ['m2-archive-on', 'settingsPage', archiveSettings, 'archiveOn', 'root', false],
   ['m2-archive-days-invalid', 'settingsPage', archiveSettings, 'archiveDaysInvalid', 'root', false],
   ['m2-archive-save-failed', 'settingsPage', archiveSettings, 'archiveSaveFailed', 'root', false],
@@ -88,17 +90,17 @@ export function m2Comparison(captures) {
 
 /** Three Project folders outside the owner's folders: two Projects and the projectless workspace. */
 export async function prepareM2Parity(app) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-m2-parity-')))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'bytebite-code-m2-parity-')))
   app.m2Folders = {}
-  for (const name of ['sphyrna', 'ledger-api', 'scratch']) {
+  for (const name of ['bytebite-code', 'ledger-api', 'scratch']) {
     const folder = join(root, name)
     await mkdir(join(folder, '.codex'), { recursive: true })
-    await writeFile(join(folder, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    await writeFile(join(folder, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
     // The paged-history peer reads its approval subject from the Session's workspace.
     await writeFile(join(folder, 'paging-approval-command.txt'), 'deploy staging with the rotated certificates')
     app.m2Folders[name] = folder
   }
-  // ledger-api is a linked worktree on a feature branch, so its Activity cards name it; sphyrna
+  // ledger-api is a linked worktree on a feature branch, so its Activity cards name it; bytebite-code
   // stays outside Git and shows nothing. A plain checkout's branch is left to the composer.
   const git = (cwd, ...args) =>
     execFileSync(
@@ -247,7 +249,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     await app.newSession()
     const picker = browser().$('[data-slot="headline-project"]')
     const text = await picker.getText()
-    if (text.includes('sphyrna') || text.includes('ledger-api')) {
+    if (text.includes('bytebite-code') || text.includes('ledger-api')) {
       await picker.click()
       const option = await until(async () => {
         for (const row of await browser().$$('[role="option"]'))
@@ -265,11 +267,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     return (await app.identity()).session
   }
 
-  const openGeneral = async () => {
+  const openSettingsPage = async (page) => {
     if (!(await browser().$(settingsPageSelector).isExisting()))
       await browser().$('button[aria-label="Settings"]').click()
-    await browser().$('aside[aria-label="Settings pages"]').$('button=General').click()
-    await browser().$('h1=General').waitForDisplayed()
+    await browser().$('aside[aria-label="Settings pages"]').$(`button=${page}`).click()
+    await browser().$(`h1=${page}`).waitForDisplayed()
   }
   const closeSettings = async () => {
     await browser().$('button[aria-label="Close settings"]').click()
@@ -280,7 +282,6 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       (selector) => document.querySelector(selector)?.scrollIntoView({ block: 'start' }),
       `${settingsPageSelector} section[aria-label="${label}"]`
     )
-  const choice = (group, label) => browser().$(`[aria-label="${group}"]`).$(`button=${label}`)
   /** Right-clicks the view button, which opens the Activity order menu, and lists its orders. */
   /**
    * Right-clicks the view button for the Activity order menu. The embedded web view may not turn a
@@ -322,7 +323,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((entry) => entry.textContent === label)
       item.click()
     }, label)
-  const chosen = async (group, label) => (await choice(group, label).getAttribute('data-state')) === 'on'
+  const chosen = (group, label) => browser().$(`button[aria-label="${group}, ${label}"]`).isExisting()
   const settingsText = () => browser().$(settingsPageSelector).getText()
   const noticeTexts = () =>
     browser().execute(() =>
@@ -421,7 +422,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await app.send('Check why the nightly build failed')
   await app.terminal('failed', { expand: false })
   ids.failed = (await app.identity()).session
-  for (const name of ['sphyrna', 'ledger-api']) await app.seedProject(app.m2Folders[name])
+  for (const name of ['bytebite-code', 'ledger-api']) await app.seedProject(app.m2Folders[name])
 
   // Launch 2, paged-history: settled Sessions with the gate open, then a pending approval and a working Turn.
   await relaunch('paged-history')
@@ -429,9 +430,9 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await draftInFolder()
   await app.setup()
   ids.projectless = await settle('Scratch notes on the release checklist')
-  await draftIn('sphyrna')
+  await draftIn('bytebite-code')
   ids.read = await settle('Engine IPC sketch')
-  await draftIn('sphyrna')
+  await draftIn('bytebite-code')
   ids.open = await settle('Pick a chart library')
   await draftIn('ledger-api')
   ids.pinned = await settle('Add idempotency keys to payments')
@@ -445,7 +446,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await app.approval()
   ids.approval = (await app.identity()).session
   await rm(join(app.control, 'paging-approval'))
-  await draftIn('sphyrna')
+  await draftIn('bytebite-code')
   await app.send('Design reference HTML')
   await until(async () => (await app.state()) === 'working', 'a working Turn held by the peer')
   ids.working = (await app.identity()).session
@@ -563,13 +564,14 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await browser().keys('Escape')
 
   // Settings → General: the Sidebar rows, the default Archive rows and the empty archived list.
-  await openGeneral()
+  await openSettingsPage('General')
   await observe('Settings shows the Activity view chosen by ⌘2', () => chosen('Sidebar view', 'Activity'))
   await observe(
     'Settings no longer chooses the Activity order',
     async () => !(await browser().$('[aria-label="Activity order"]').isExisting())
   )
   await capture('m2-settings-sidebar')
+  await openSettingsPage('Archive')
   await scrollToGroup('Archive')
   observed.archive.defaultSwitch = await archiveSwitch().getAttribute('aria-checked')
   expect(
@@ -689,11 +691,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
 
   // A refused sidebar save, last in this launch: a store fault latches until the engine reopens.
   await reach(`${sidebarSettings}:sidebarSaveFailed`, async () => {
-    await openGeneral()
+    await openSettingsPage('General')
     const fault = refuseSetting('general.sidebar')
     try {
       const before = fault.stored()
-      await choice('Sidebar view', 'Projects').click()
+      await chooseSetting(browser(), 'Sidebar view', 'Projects')
       await observe('a refused sidebar save says so in Settings', async () =>
         (await settingsText()).includes('The sidebar view could not be saved')
       )
@@ -753,7 +755,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     observed.archive.landing
   )
 
-  await openGeneral()
+  await openSettingsPage('Archive')
   await scrollToGroup('Archive')
   const listed = await archivedSessions()
   observed.archive.listOrder = listed.map((row) => row.sessionId)
@@ -772,7 +774,18 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   )
   await capture('m2-archive-off')
   await archiveSwitch().click()
-  await observe('turning automatic archive on saves seven days', async () => (await archiveDays()) === 7)
+  await daysField().waitForDisplayed()
+  expect((await archiveDays()) === null, 'the suggested period has not started a sweep', await archiveDays())
+  await capture('m2-archive-confirm')
+  await daysField().setValue('14')
+  await browser().$('button=Cancel').click()
+  await observe(
+    'cancelling leaves automatic archive off',
+    async () => !(await daysField().isExisting()) && (await archiveDays()) === null
+  )
+  await archiveSwitch().click()
+  await browser().$('button=Turn on').click()
+  await observe('confirming the suggested period saves seven days', async () => (await archiveDays()) === 7)
   await observe('the period field shows 7', async () => (await daysField().getValue()) === '7')
   await capture('m2-archive-on')
   observed.archive.invalidDays = {}
@@ -843,7 +856,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await observe('a restored Session is back in the sidebar', () => rowExists(ids.open))
   expect((await sidebar()).open === ids.open, 'the restored Session stays open', (await sidebar()).open)
 
-  await openGeneral()
+  await openSettingsPage('Archive')
   await scrollToGroup('Archived sessions')
   const idleTitle = await archivedTitle(ids.idle)
   await browser().$(`button[aria-label="Restore ${idleTitle}"]`).click()
@@ -867,7 +880,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
 
   // A refused period save, last in this launch for the same reason as the sidebar fault.
   await reach(`${archiveSettings}:archiveSaveFailed`, async () => {
-    await openGeneral()
+    await openSettingsPage('Archive')
     await scrollToGroup('Archive')
     const fault = refuseSetting('general.archiveAfterInactiveDays')
     try {
@@ -912,7 +925,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'the 30-day period survives relaunch and the refused save',
     observed.archive.afterRelaunch.days
   )
-  await openGeneral()
+  await openSettingsPage('Archive')
   await scrollToGroup('Archived sessions')
   expect(
     (await settingsText()).includes('Without a project · Archived'),

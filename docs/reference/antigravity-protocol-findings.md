@@ -53,7 +53,7 @@ Every finding carries one of three labels:
     `agent-platform`.
 - `session/new {cwd, mcpServers: []}` succeeded **without an `authenticate`
   call**: the ACP server reuses the sign-in the user already made in the CLI.
-  This matches D-10 (the user signs in; Sphyrna detects it). T3 Code manages
+  This matches D-10 (the user signs in; ByteBite Code detects it). T3 Code manages
   its own runtime and sign-in instead (Read, T3 user doc), which is P5, Later.
 - The `session/new` result carries the session id, `models`
   (`availableModels`, `currentModelId`), `modes` and `configOptions`:

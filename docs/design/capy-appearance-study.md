@@ -1,7 +1,7 @@
 # Capy appearance study
 
 The owner examined the installed Capy Mac app as a second visual reference and,
-on 2026-11-20, chose its frame and distribution for Sphyrna. The first candidate
+on 2026-11-20, chose its frame and distribution for ByteBite Code. The first candidate
 only recolored the existing shell; the connected revision below changes the
 shared composites, so the fixtures and the real app move together. The owner
 approved the resulting fixtures in the design walk-through
@@ -32,7 +32,7 @@ The installed bundle identifies Electron and React. The compiled stylesheet
 identifies Tailwind CSS 4.3.3, its text stack points to Inter Variable, and the
 renderer includes Base UI's portal and focus-guard markers. Those are traces of
 the underlying runtime and primitives. The palette, dither and shell layout
-are application-level design choices. Sphyrna can try them with its existing
+are application-level design choices. ByteBite Code can try them with its existing
 Radix, shadcn and Tailwind setup. [Base UI](https://base-ui.com/react/overview)
 
 Projectless Capy chats ran Claude Haiku 5.5 and GPT-6 Luna at Medium effort.
@@ -49,11 +49,11 @@ observations of the UI for those turns.
   sidebar's foot (a row of icons), a borderless user
   bubble, the centered Turn bar (since D-62 a left-aligned Turn line), a rounded-square send button and a mark on the
   empty New session canvas.
-- **Color:** Sphyrna stays monochrome. Capy's orange accent is not taken; the
+- **Color:** ByteBite Code stays monochrome. Capy's orange accent is not taken; the
   mark is ink of the text color.
 - **Tabs:** one Session tab strip, after Capy's window tabs. Capy's second, inner
   strip of thread tools is not taken: Changes stays the right side of the panel.
-- **Kept from Sphyrna:** the model picker with its effort and options panel, the
+- **Kept from ByteBite Code:** the model picker with its effort and options panel, the
   launch pickers, the Turn receipt and every conversation composite.
 - **Second look, same day:** search and New session went back into the sidebar
   as wide rows (Capy's sidebar icons on the window bar were dropped). The status
@@ -65,7 +65,7 @@ observations of the UI for those turns.
 - **Third round, same day:** Capy's cohesion carried into the system. Surfaces
   separate by a step of tone instead of a box; four type sizes and two weights;
   radii of 8, 12 and 16 px and spacing on 4 px steps. A Session row lost its
-  branch line. The dither texture on New session gave way to Sphyrna's own mark,
+  branch line. The dither texture on New session gave way to ByteBite Code's own mark,
   the still ASCII hammerhead from its first app, which is also the app icon.
 - **Approved:** after an independent design review and its fixes, the owner
   approved the fixtures. An open Session's branch is not shown for now, and
@@ -94,7 +94,7 @@ appeared in the Captain's Drive and could be read there. Capy showed a failed
 step and a delay before the file surfaced. The crew was empty. Automation
 exploration reached the unsaved editor. [Capy Captains](https://docs.capy.ai/captains)
 
-For Sphyrna's proposed Bot, the useful pattern is a durable identity and chat
+For ByteBite Code's proposed Bot, the useful pattern is a durable identity and chat
 alongside a short work summary, a visible Needs you signal and links to child
 Sessions. A child Session can open in the same Session strip. Present the
 summary as current after its storage receipt and show pending requests from

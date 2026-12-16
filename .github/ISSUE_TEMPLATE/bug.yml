@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a reproducible problem in ByteBite Code.
+body:
+  - type: markdown
+    attributes:
+      value: Use sample data. Remove access tokens, private code, personal paths and account details. Do not attach your session database or raw provider logs.
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and ByteBite Code version or commit
+      description: For a source build, run git rev-parse --short HEAD in the checkout.
+    validations:
+      required: true
+  - type: input
+    id: provider
+    attributes:
+      label: Provider and CLI version, if relevant
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from a new session or a small sample project if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened instead?
+      description: Include a redacted screenshot or the exact error if available.
+    validations:
+      required: true

@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-13. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
+Updated 2026-12-16. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
 [stabilization before M3](roadmap.md#stabilization-before-m3).**
 For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
@@ -29,14 +29,21 @@ and [domain specs](specs/README.md) for provider differences.
 
 ## Before resuming
 
-The December 13 candidate builds on the December 12 conversation and delivery
-changes. It integrates the [selected designs](design/ui-implementation-checkpoint.md),
-sender navigation, and checks for duplicate or unintended provider work.
-The signed daily install in `/Applications/ByteBite Code.app` was updated
-on December 13 from clean `main` at `8b01fa81`, still numbered 0.2.16.
-The schema remains 16. The installed build includes the Settings and
-navigation changes and the delegated recovery safeguards. M3 readiness
-remains open, including large-output memory and Settings dismissal latency.
+On December 16 the signed private macOS arm64 install in
+`/Applications/ByteBite Code.app` advanced from 0.2.19 (`547538ca`) to
+0.2.20 (clean `ea242db9`, 15/15 quick and 16/16 package checks).
+Schema 16, 36 Sessions, 90 Turns, Settings and 20 attachment records
+matched across the upgrade. The four native checks covered paging,
+selection, scrolling and traversal. See [GEN-328](https://linear.app/gencberke/issue/GEN-328)
+and [GEN-329](https://linear.app/gencberke/issue/GEN-329) for the physical
+trackpad and tab drag review.
+
+The installed build guards against repeated agent messages and quota
+retries without progress, handles uncertain Steer receipts and withdraws
+stale provider readiness. Usage includes complete local Antigravity and
+OpenCode prompt reports. Enabling automatic archive now requires confirming
+the threshold. See the [review and limits](plans/m2-stabilization.md#implementation-review).
+M3 readiness remains open, including large-output memory and Settings dismissal latency.
 Use the [development app with its own store](README.md#development-commands)
 for isolated testing.
 See [GEN-70](https://linear.app/gencberke/issue/GEN-70) for the candidate
@@ -47,17 +54,11 @@ for the next batch.
   reading position, long child lists, tool output and usage limits.
 - [Delivery recovery](plans/delivery-recovery.md) covers interrupted results,
   replay and confirmation.
-- Handoff note, 2026-12-15, from a session on a Windows machine: the
-  [Windows phase](plans/windows-phase.md) is active (D-83) on the
-  branch `windows-phase-w0`, pushed on 2026-12-15, in the worktree `../sphyrna-w0` of that
-  machine. Its [progress](plans/windows-phase.md#progress) table is the
-  state and its [next step](plans/windows-phase.md#next-step) the order of
-  what remains; nothing on the branch has run on macOS, and it must pass
-  `pnpm check --quick --all` there before it merges. `main` holds none of it.
-  The main checkout on that machine still has CRLF files, because it was
-  checked out before `.gitattributes` existed. Linear was unreachable there,
-  so no milestone or package issue exists and GEN-37 carries no note. Move
-  this into Linear once access returns.
+- [GEN-330](https://linear.app/gencberke/issue/GEN-330) tracks the
+  [experimental Windows port](plans/windows-phase.md) on `windows-phase-w0`.
+  The [platform table](platforms.md) separates Windows evidence from the
+  installed Mac build. Run `pnpm check --quick --all` on macOS before merging
+  the port into `main`.
 
 Recheck `git worktree list`, `git status -sb` in each relevant checkout and
 branch ancestry. Match [checks](testing.md#command-routes) and

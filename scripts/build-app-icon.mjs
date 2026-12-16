@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const icons = fileURLToPath(new URL('../apps/desktop/src-tauri/icons/', import.meta.url))
 const draft = fileURLToPath(new URL('../apps/desktop/icon-drafts/', import.meta.url))
 const appIcon = join(icons, 'AppIcon.icon')
-const output = mkdtempSync(join(tmpdir(), 'sphyrna-app-icon-'))
+const output = mkdtempSync(join(tmpdir(), 'bytebite-code-app-icon-'))
 
 try {
   // The centered foreground scale in icon.json is 1024 / 824, so the system

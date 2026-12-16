@@ -50,7 +50,7 @@ export async function largeDiff({ service, binary, root, fixtures, index }) {
   const app = new MeasuredApp({ service, binary, root, id: `large-diff-${index}`, scenario: 'diff-large', workspace })
   const openings = []
   let appearance
-  const counters = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
+  const counters = process.env.BYTEBITE_CODE_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
   let before
   let resources
   let after

@@ -1,0 +1,16 @@
+[package]
+name = "bytebite-code-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+serde_json.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

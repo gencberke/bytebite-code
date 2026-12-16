@@ -1,12 +1,13 @@
 [package]
-name = "sphyrna-desktop"
+name = "bytebite-code-desktop"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
-acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support", "sphyrna-codex/acceptance"]
+acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:bytebite-code-provider-test-support", "bytebite-code-codex/acceptance"]
 # Measurement builds only (GEN-62); see docs/testing-native.md.
-measure = ["sphyrna-engine/measure", "sphyrna-codex/measure"]
+measure = ["bytebite-code-engine/measure", "bytebite-code-codex/measure"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -16,21 +17,21 @@ async-trait.workspace = true
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
-sphyrna-antigravity = { path = "../../../crates/sphyrna-antigravity" }
-sphyrna-claude = { path = "../../../crates/sphyrna-claude" }
-sphyrna-opencode = { path = "../../../crates/sphyrna-opencode" }
+bytebite-code-antigravity = { path = "../../../crates/bytebite-code-antigravity" }
+bytebite-code-claude = { path = "../../../crates/bytebite-code-claude" }
+bytebite-code-opencode = { path = "../../../crates/bytebite-code-opencode" }
 tauri = { version = "2", features = [] }
 tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 
-sphyrna-agent-endpoint = { path = "../../../crates/sphyrna-agent-endpoint" }
-sphyrna-contracts = { path = "../../../crates/sphyrna-contracts" }
-sphyrna-engine = { path = "../../../crates/sphyrna-engine" }
-sphyrna-provider = { path = "../../../crates/sphyrna-provider" }
-sphyrna-runtime = { path = "../../../crates/sphyrna-runtime" }
-sphyrna-provider-test-support = { path = "../../../crates/sphyrna-provider-test-support", optional = true }
+bytebite-code-agent-endpoint = { path = "../../../crates/bytebite-code-agent-endpoint" }
+bytebite-code-contracts = { path = "../../../crates/bytebite-code-contracts" }
+bytebite-code-engine = { path = "../../../crates/bytebite-code-engine" }
+bytebite-code-provider = { path = "../../../crates/bytebite-code-provider" }
+bytebite-code-runtime = { path = "../../../crates/bytebite-code-runtime" }
+bytebite-code-provider-test-support = { path = "../../../crates/bytebite-code-provider-test-support", optional = true }
 tokio.workspace = true
 
-sphyrna-codex = { path = "../../../crates/sphyrna-codex" }
+bytebite-code-codex = { path = "../../../crates/bytebite-code-codex" }
 tauri-plugin-dialog = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

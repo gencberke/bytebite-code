@@ -2,10 +2,10 @@
 //! window material that shows through translucent surfaces. The webview paints the tokens; the
 //! host owns only what the webview cannot draw.
 
-use sphyrna_contracts::{
+use bytebite_code_contracts::{
     APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, EngineUpdate, Translucency,
 };
-use sphyrna_engine::Engine;
+use bytebite_code_engine::Engine;
 use tauri::utils::config::WindowEffectsConfig;
 use tauri::window::{Effect, EffectState};
 use tauri::{Theme, WebviewWindow};
@@ -24,6 +24,34 @@ pub fn saved(engine: &Engine) -> AppearancePreferences {
         })
         .map(|setting| AppearancePreferences::from_setting(&setting.value))
         .unwrap_or_default()
+}
+
+/// AppKit restores the frame in screen coordinates and tracks subsequent moves and resizes.
+#[cfg(target_os = "macos")]
+pub fn show_restored(window: &WebviewWindow) -> tauri::Result<()> {
+    let name = if crate::acceptance::ENABLED {
+        let Ok(name) = std::env::var("BYTEBITE_CODE_ACCEPTANCE_LAYOUT") else {
+            return window.show();
+        };
+        name
+    } else {
+        "ByteBiteMain".to_owned()
+    };
+    // Setup runs on the main thread. AppKit needs the window on a screen
+    // to restore its origin. Order it in transparently until the frame is set.
+    if let Ok(handle) = window.ns_window()
+        && let Some(native) = unsafe { handle.cast::<objc2_app_kit::NSWindow>().as_ref() }
+    {
+        let alpha = native.alphaValue();
+        native.setAlphaValue(0.);
+        native.makeKeyAndOrderFront(None);
+        let name = objc2_foundation::NSString::from_str(&name);
+        native.setFrameUsingName(&name);
+        native.setFrameAutosaveName(&name);
+        native.setAlphaValue(alpha);
+        return Ok(());
+    }
+    window.show()
 }
 
 fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {
@@ -56,7 +84,7 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
     // Measurement builds only (GEN-228): keep the transparent window but drop the native
     // material, so a run can separate the material's cost from the window's transparency.
     #[cfg(feature = "measure")]
-    let effects = if std::env::var_os("SPHYRNA_MEASURE_WINDOW_MATERIAL")
+    let effects = if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_MATERIAL")
         .is_some_and(|value| value == "none")
     {
         None
@@ -88,7 +116,7 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
             // can reproduce the redraw cost the faint fill removes.
             #[cfg(feature = "measure")]
             let color = if !opaque
-                && std::env::var_os("SPHYRNA_MEASURE_WINDOW_BACKGROUND")
+                && std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_BACKGROUND")
                     .is_some_and(|value| value == "clear")
             {
                 NSColor::clearColor()
@@ -100,7 +128,7 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
             // Measurement builds only (GEN-228): drop the window shadow, so a run can test
             // whether a non-opaque window's shadow keeps WindowServer compositing at rest.
             #[cfg(feature = "measure")]
-            if std::env::var_os("SPHYRNA_MEASURE_WINDOW_SHADOW")
+            if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_SHADOW")
                 .is_some_and(|value| value == "none")
             {
                 native.setHasShadow(false);
@@ -108,7 +136,7 @@ fn apply_material(window: &WebviewWindow, translucency: Translucency) {
             // Measurement builds only (GEN-228): mark the window opaque while it keeps its
             // material, so a run can tell the window's opacity flag from what it draws.
             #[cfg(feature = "measure")]
-            if std::env::var_os("SPHYRNA_MEASURE_WINDOW_OPAQUE")
+            if std::env::var_os("BYTEBITE_CODE_MEASURE_WINDOW_OPAQUE")
                 .is_some_and(|value| value == "true")
             {
                 native.setOpaque(true);

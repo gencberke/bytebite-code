@@ -6,6 +6,7 @@ import React from 'react'
 import type { SessionController } from '../src/app/session-controller'
 import type {
   ApprovalRequest,
+  Command,
   EngineUpdate,
   HistoryItem,
   HistoryTextValue,
@@ -26,7 +27,7 @@ import type {
  */
 
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
-type CallArgs = { sessionId?: string; turnId?: string; window?: unknown }
+type CallArgs = { command?: Command; sessionId?: string; turnId?: string; window?: unknown }
 type Engine = {
   snapshot: Snapshot
   addSession(
@@ -38,11 +39,12 @@ type Engine = {
   emit(update: EngineUpdate): void
   resync(): void
   hold(match: string): { release(): void }
+  fail(match: (call: { name: string; args: CallArgs }) => boolean, error: unknown): () => void
   decide: (command: { kind: string }) => string | undefined
   items: Map<string, HistoryItem[]>
   controls: Map<string, Partial<Pick<SessionControl, 'pendingRequests' | 'runtimePresent'>>>
   calls: { name: string; args: CallArgs }[]
-  dispatched: { kind: string; sessionId?: string; requestId?: string; optionId?: string }[]
+  dispatched: Command[]
 }
 type Harness = {
   ScriptedEngine: new (snapshot: Partial<Snapshot>) => Engine
@@ -187,7 +189,7 @@ test('a delegated child is followed, answered and opened from its parent, never 
       kind: 'tool',
       completed: true,
       work: {
-        title: textValue('child-read:title', 'Read crates/sphyrna-queue/src/lib.rs'),
+        title: textValue('child-read:title', 'Read crates/bytebite-code-queue/src/lib.rs'),
         status: 'succeeded',
         output: textValue('child-read:output', ''),
         outputDroppedBytes: 0,
@@ -247,14 +249,15 @@ test('a delegated child is followed, answered and opened from its parent, never 
   assert.equal(sidebarRow(child.id), null, 'its delegated child is not')
 
   // One line in the parent's Turn: the task's title alone, with the child's own provider's mark.
-  assert.match(line().textContent!, new RegExp(`^Claude${title}running`), "the mark's name, then the title")
+  assert.match(line().textContent!, new RegExp(`^Claude${title}`), "the mark's name, then the title")
   assert.doesNotMatch(line().textContent!, /\bTask\b|\breview\b/, 'no kind or role before the title')
   assert.match(line().textContent!, /running/)
+  assert.match(line().textContent!, /Brief · Review the pause/)
   assert.ok(line().querySelector('[data-slot="provider-mark"][title="Claude"]'), "the child's mark, not Codex's")
   assert.equal(line().querySelector('[data-slot="provider-mark"][title="Codex"]'), null)
 
   // Its progress follows the child Session's latest work.
-  await act(() => changeEntry({ progress: 'Reading crates/sphyrna-queue/src/pause.rs' }))
+  await act(() => changeEntry({ progress: 'Reading crates/bytebite-code-queue/src/pause.rs' }))
   assert.match(line().textContent!, /pause\.rs/, 'the line updates with the live progress')
 
   // The child waits on an approval: its parent waits, and shows the child's own Request.
@@ -322,7 +325,18 @@ test('a delegated child is followed, answered and opened from its parent, never 
     'never as a provider child of the parent'
   )
   assert.match(panel().textContent!, /Activity\s*Used 1 tool/, "the child's own work shows as its activity")
-  assert.match(panel().textContent!, /claude-haiku-5-5 · High/, 'its model id with its effort')
+  const metadata = panel().querySelector('dl')!
+  assert.deepEqual(
+    [...metadata.querySelectorAll('div')].map((field) => [
+      field.querySelector('dt')?.textContent,
+      field.querySelector('dd')?.textContent
+    ]),
+    [
+      ['Model', 'claude-haiku-5-5'],
+      ['Effort', 'High']
+    ]
+  )
+  assert.ok(!metadata.closest('[data-history-scroll]'), 'the child configuration stays visible when activity scrolls')
   assert.ok(panel().querySelector('[data-slot="provider-mark"][title="Claude"]'))
 
   // The parent's Turn ends while the child runs: it stays in view and lights Session details, and
@@ -534,7 +548,7 @@ test("a delegated child's later Turns load in the Subagents tab, on a budget apa
   )
 })
 
-test("a refused answer to a delegated child's question shows in the parent it was given from", async (t) => {
+test("a lost answer receipt locks a delegated child's question until retry is refused", async (t) => {
   const ui = await renderApp(t)
   const { SessionScreen } = await import('../src/screens/session-screen')
   const { ScriptedEngine, openRealController, settle } = (await import(harnessUrl)) as Harness
@@ -562,7 +576,10 @@ test("a refused answer to a delegated child's question shows in the parent it wa
         {
           id: 'crate',
           prompt: 'Which crate should I test?',
-          options: [{ id: 'engine', label: 'sphyrna-engine' }],
+          options: [
+            { id: 'engine', label: 'bytebite-code-engine' },
+            { id: 'provider', label: 'bytebite-code-provider' }
+          ],
           multiSelect: false,
           allowFreeText: false,
           optional: false
@@ -602,28 +619,59 @@ test("a refused answer to a delegated child's question shows in the parent it wa
     await app.controller.select(parent.id)
     await settle()
   })
-  const card = ui.container.querySelector('[data-question-request="child-question"]')
-  assert.ok(card, "the child's question shows in the parent's dock")
+  const button = (label: RegExp) => {
+    const card = ui.container.querySelector('[data-question-request="child-question"]')
+    assert.ok(card, "the child's question shows in the parent's dock")
+    const found = [...card.querySelectorAll<HTMLButtonElement>('button')].find((item) => label.test(item.textContent!))
+    assert.ok(found, `question action ${label}`)
+    return found
+  }
   const choose = (label: RegExp) =>
     ui.act(async () => {
-      ;[...card!.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => label.test(button.textContent!))!
-        .click()
+      button(label).click()
       await settle()
     })
-  await choose(/sphyrna-engine/)
-  await choose(/^Submit$/)
-  assert.deepEqual(
-    engine.dispatched
-      .filter((command) => command.kind === 'answerQuestion')
-      .map(({ sessionId, requestId }) => ({ sessionId, requestId })),
-    [{ sessionId: child.id, requestId: 'child-question' }]
+  const answerCommands = () => engine.dispatched.filter((command) => command.kind === 'answerQuestion')
+  await choose(/bytebite-code-engine/)
+  const restoreReceipts = engine.fail(
+    ({ name, args }) => name === 'dispatch' && args.command?.kind === 'answerQuestion',
+    new Error('Receipt lost')
   )
+  await choose(/^Submit$/)
+  restoreReceipts()
+  await ui.act(async () => {
+    await app.controller.select()
+    await settle()
+    await app.controller.select(parent.id)
+    await settle()
+  })
+  assert.equal(button(/bytebite-code-engine/).getAttribute('aria-checked'), 'true')
+  assert.equal(button(/bytebite-code-engine/).disabled, true, 'the selected original answer remains locked')
+  assert.equal(button(/bytebite-code-provider/).disabled, true, 'the user cannot edit another answer')
+  await choose(/bytebite-code-provider/)
+  assert.equal(answerCommands().length, 1)
+  const [original] = answerCommands()
+  assert.ok(original)
+  await choose(/^Retry original answer$/)
+  assert.deepEqual(
+    answerCommands(),
+    [original, original],
+    'only the original command and its exact answers are retried'
+  )
+  assert.equal(original.sessionId, child.id)
+  assert.equal(original.requestId, 'child-question')
   assert.match(
     ui.container.textContent!,
     /That Request was answered already/,
     'the refusal shows in the parent, where the answer was given'
   )
+  assert.equal(button(/bytebite-code-provider/).disabled, false, 'a definite refusal releases the draft')
+  await choose(/bytebite-code-provider/)
+  await choose(/^Submit$/)
+  const edited = answerCommands()[2]
+  assert.ok(edited)
+  assert.notEqual(edited.commandId, original.commandId)
+  assert.deepEqual(edited.answers, [{ questionId: 'crate', optionIds: ['provider'], text: '' }])
 })
 
 test("what a parent's agent received from its delegated child shows as the child's lines in the work", async (t) => {

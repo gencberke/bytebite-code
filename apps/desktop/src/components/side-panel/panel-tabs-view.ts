@@ -1,5 +1,11 @@
 export type PanelTabView =
-  | { id: 'changes'; kind: 'changes'; title: string; /** Files changed now, once known. */ files?: number }
+  | {
+      id: 'changes'
+      kind: 'changes'
+      title: string
+      /** Files changed now, once known. */ files?: number
+      truncated?: boolean
+    }
   | { id: 'files'; kind: 'files'; title: string }
   /** A file opened from the tree, a link in the conversation or Changes: named by its file name. */
   | { id: string; kind: 'file'; title: string; path: string }

@@ -92,16 +92,18 @@ available.
   A Session absent from the refreshed active list also leaves the window,
   but its draft is removed only on confirmed deletion. If the control read
   fails for another reason the draft survives. Focus that fell to the page moves to the row
-  that took its place, else the one before. A refusal reads the engine's
-  reason where other sidebar action failures show (the open Session's or New
-  session's notice, or Settings'); nothing is interrupted. Dismissing the menu
-  changes nothing.
-- **Settings → General → Archive.** A switch, Off by default; turning it on
-  saves seven days. While on, an "Archive after" field takes whole days from 1
+  that took its place, else the one before. A refusal names the Session
+  chosen for archive and gives the engine's reason where other sidebar action
+  failures show (the open Session, New session or Settings). Nothing is
+  interrupted. Dismissing the menu changes nothing.
+- **Settings → Archive → Automatic archive.** A switch, Off by default. Turning it on
+  proposes seven days in a confirmation dialog. Only Turn on or Enter with
+  a valid period saves it and runs the first sweep. Cancel, Escape and
+  dismissal leave the switch off and start no sweep. While on, an "Archive after" field takes whole days from 1
   to 90 and saves on Enter or blur; other input is not saved and the row says
   why; Escape puts back the saved value. A refused save shows the saved period
   again and says so where preference failures show.
-- **Settings → General → Archived sessions.** Title, Project ("Without a
+- **Settings → Archive → Archived sessions.** Title, Project ("Without a
   project" when none) and local archive date and time, newest archived first;
   50 rows per read with Show more. Each row has Open and Restore. Loading,
   empty, failed read with Retry and a failed Restore (reason on its row) are
@@ -138,7 +140,7 @@ A failed write leaves the previous membership visible and retryable. A failed qu
 
 ## Differences from the reference
 
-T3 distinguishes automatic settlement from an explicit archive. GEN-45 requires automatic archive. PR merge triggers, retention and deletion are deferred. T3 sweeps every minute; Sphyrna sweeps at the next due time and at least hourly.
+T3 distinguishes automatic settlement from an explicit archive. GEN-45 requires automatic archive. PR merge triggers, retention and deletion are deferred. T3 sweeps every minute; ByteBite Code sweeps at the next due time and at least hourly.
 
 Adopted from T3 Code (D-50): the 1-to-90-day range, skipping pinned Sessions
 and Sessions with a pending Request, active run, live background work or
@@ -146,7 +148,7 @@ queued Turn start, and the strict "longer than the period" comparison.
 
 ## Verification
 
-Engine tests in `crates/sphyrna-engine/src/session_archive_tests.rs` cover
+Engine tests in `crates/bytebite-code-engine/src/session_archive_tests.rs` cover
 durable, idempotent archive and restore across restart (archiving an
 archived Session keeps it selected for reading), the blocker refusals in their
 order (deletion last), including a live background task, an armed
@@ -169,7 +171,7 @@ were verified by `m2-parity`. GEN-45 records owner acceptance on 2026-12-05.
 
 Automatic archive is off by default, with seven
 days prefilled when turned on, and the Archived sessions list in Settings →
-General. This makes automatic hiding opt-in and
+Archive. This makes automatic hiding opt-in and
 gives restore a stable home.
 
 Opening an archived Session to read and the Open action on its row are a

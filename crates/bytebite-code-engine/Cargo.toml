@@ -1,0 +1,61 @@
+[package]
+name = "bytebite-code-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+diagnostics = []
+# Measurement builds only (GEN-62): lock, commit and event recording.
+measure = []
+
+[dependencies]
+bytebite-code-queue = { path = "../bytebite-code-queue" }
+bytebite-code-checkpoint = { path = "../bytebite-code-checkpoint" }
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+bytebite-code-provider = { path = "../bytebite-code-provider" }
+# The agent endpoint's origin check: which process holds a connection (GEN-300).
+bytebite-code-runtime = { path = "../bytebite-code-runtime" }
+tokio.workspace = true
+uuid.workspace = true
+libc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["now", "clock"] }
+serde.workspace = true
+serde_json.workspace = true
+base64 = "0.22"
+getrandom = "0.3"
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+lopdf = { version = "0.47", default-features = false }
+quick-xml = "0.42"
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
+
+# Startup reclaim of interrupted attachment writes, bound to one directory.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.6", features = ["fs"] }
+
+# The history store's ownership lock (a byte-range lock on Windows).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+bytebite-code-provider-test-support = { path = "../bytebite-code-provider-test-support" }
+tempfile = "3"
+async-trait.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+bytebite-code-claude = { path = "../bytebite-code-claude" }
+
+[[bin]]
+name = "bytebite-code-measure-store"
+required-features = ["measure"]
+
+[[test]]
+name = "measurement"
+required-features = ["measure"]
+
+[[test]]
+name = "measurement_store"
+required-features = ["measure"]

@@ -20,7 +20,7 @@ export function commitWorkspaceBaseline(workspace) {
   runGit(workspace, ['add', '.'])
   runGit(workspace, [
     '-c',
-    'user.name=Sphyrna native fixture',
+    'user.name=ByteBite Code native fixture',
     '-c',
     'user.email=test@example.invalid',
     '-c',
@@ -131,29 +131,62 @@ async function expectStagedRows(app, path, expected) {
   assert.deepEqual(visible, expected)
 }
 
+// Git for Windows materializes a mode-120000 entry as a plain file when
+// symlink creation is unavailable. Verify the applied index as well as its bytes.
+const windows = process.platform === 'win32'
+async function stageLink(app, path, target) {
+  if (windows) {
+    await writeFile(join(app.workspace, path), target)
+    const oid = runGit(app.workspace, ['hash-object', '-w', '--stdin'], target).trim()
+    git(app, 'update-index', '--add', '--cacheinfo', '120000', oid, path)
+  } else {
+    await symlink(target, join(app.workspace, path))
+    git(app, 'add', path)
+  }
+}
+
+async function checkAppliedLink(applied, path, target) {
+  assert.match(runGit(applied, ['ls-files', '--stage', '--', path]), /^120000 /)
+  const link = join(applied, path)
+  if (windows) assert.equal(await readFile(link, 'utf8'), target)
+  else {
+    assert.ok((await lstat(link)).isSymbolicLink())
+    assert.equal(await readlink(link), target)
+  }
+}
+
 async function applyCopiedPatches(app) {
-  const applied = await mkdtemp(join(tmpdir(), 'sphyrna-patch-copy-'))
+  const applied = await mkdtemp(join(tmpdir(), 'bytebite-code-patch-copy-'))
   try {
     runGit(applied, ['init', '-q'])
+    runGit(applied, ['config', 'core.autocrlf', 'false'])
     await writeReplacementBaseline(applied)
     runGit(applied, ['add', '.'])
 
     await writeFile(join(app.workspace, 'run.sh'), '#!/bin/sh\necho exact\n')
-    await chmod(join(app.workspace, 'run.sh'), 0o755)
-    await symlink('run.sh', join(app.workspace, 'shortcut'))
+    const layer = windows ? 'staged' : 'untracked'
+    if (windows) {
+      for (const folder of [applied, app.workspace]) runGit(folder, ['config', 'core.symlinks', 'false'])
+      git(app, 'add', '--chmod=+x', 'run.sh')
+      await stageLink(app, 'shortcut', 'run.sh')
+    } else {
+      await chmod(join(app.workspace, 'run.sh'), 0o755)
+      await symlink('run.sh', join(app.workspace, 'shortcut'))
+    }
     await refresh(app, 2)
     for (const path of ['run.sh', 'shortcut']) {
-      await expand(app, path, 'untracked')
-      runGit(applied, ['apply', '--index', '-'], await copiedDiff(app, path, 'untracked'))
+      await expand(app, path, layer)
+      runGit(applied, ['apply', '--index', '-'], await copiedDiff(app, path, layer))
     }
-    assert.notEqual((await lstat(join(applied, 'run.sh'))).mode & 0o111, 0)
+    assert.match(runGit(applied, ['ls-files', '--stage', '--', 'run.sh']), /^100755 /)
+    if (!windows) assert.notEqual((await lstat(join(applied, 'run.sh'))).mode & 0o111, 0)
     assert.equal(await readFile(join(applied, 'run.sh'), 'utf8'), '#!/bin/sh\necho exact\n')
-    assert.ok((await lstat(join(applied, 'shortcut'))).isSymbolicLink())
-    assert.equal(await readlink(join(applied, 'shortcut')), 'run.sh')
+    await checkAppliedLink(applied, 'shortcut', 'run.sh')
     await app.appearance('workspace-mode-preserving-copy')
     app.result.assertions.push(
-      'Actual OS clipboard patches preserve executable permission and symlink type when applied in a disposable repository; unavailable counts are not announced as zero'
+      'Actual OS clipboard patches preserve executable and symlink Git modes when applied in a disposable repository; unavailable counts are not announced as zero'
     )
+    if (windows) git(app, 'rm', '--cached', '-f', '--', 'run.sh', 'shortcut')
     await rm(join(app.workspace, 'shortcut'))
     await rm(join(app.workspace, 'run.sh'))
 
@@ -161,8 +194,7 @@ async function applyCopiedPatches(app) {
     git(app, 'config', 'diff.dstprefix', 'destination tree:')
     git(app, 'config', 'diff.noprefix', 'false')
     await rm(join(app.workspace, typeChangePath))
-    await symlink(linkTarget, join(app.workspace, typeChangePath))
-    git(app, 'add', typeChangePath)
+    await stageLink(app, typeChangePath, linkTarget)
     await refresh(app, 1)
     await expectStagedRows(app, typeChangePath, typeChangeRows)
     await app.appearance('workspace-type-change')
@@ -184,7 +216,7 @@ async function applyCopiedPatches(app) {
       )
     )
     runGit(applied, ['apply', '--index', '-'], typePatch)
-    assert.equal(await readlink(join(applied, typeChangePath)), linkTarget)
+    await checkAppliedLink(applied, typeChangePath, linkTarget)
     app.result.assertions.push(
       'Both tracked type-change sections render and apply from the OS clipboard with configured prefixes'
     )
@@ -239,7 +271,7 @@ async function captureTypeChangeFixture(app) {
 export async function workspaceChanges(app) {
   await app.setup()
   git(app, 'init', '-q')
-  git(app, 'config', 'user.name', 'Sphyrna native fixture')
+  git(app, 'config', 'user.name', 'ByteBite Code native fixture')
   git(app, 'config', 'user.email', 'test@example.invalid')
   await writeFile(join(app.workspace, '.gitignore'), '.codex/\nignored.txt\n')
   await writeFile(join(app.workspace, 'same.txt'), 'original\n')
@@ -386,7 +418,7 @@ export async function workspaceChanges(app) {
   const originalWorkspace = app.workspace
   const otherWorkspace = originalWorkspace + '-other'
   await mkdir(otherWorkspace)
-  await writeFile(join(otherWorkspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  await writeFile(join(otherWorkspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   await app.browser.$('button[aria-label="Close side panel"]').click()
   await app.newSession()
   await app.seedProject(otherWorkspace)

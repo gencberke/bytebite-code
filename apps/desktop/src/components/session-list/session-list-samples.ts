@@ -2,7 +2,7 @@
 import type { ProjectView, ProviderView, SessionCardView } from './session-list-view'
 
 export const projects = {
-  sphyrna: { id: 'sphyrna', name: 'sphyrna' },
+  bytebiteCode: { id: 'bytebite-code', name: 'bytebite-code' },
   ledger: { id: 'ledger-api', name: 'ledger-api' },
   thesis: { id: 'thesis-notes', name: 'thesis-notes' }
 } satisfies Record<string, ProjectView>
@@ -27,7 +27,7 @@ export const sessions = {
     unread: true,
     state: 'done',
     timeLabel: 'now',
-    project: projects.sphyrna,
+    project: projects.bytebiteCode,
     provider: providers.claude,
     preview:
       'The pill is gone: the card is now quiet rows with project and state, title, the latest status and the meta line.'
@@ -37,7 +37,7 @@ export const sessions = {
     title: 'Engine IPC sketch',
     state: 'needs-approval',
     timeLabel: '2m',
-    project: projects.sphyrna,
+    project: projects.bytebiteCode,
     provider: providers.codex,
     preview: 'Wants to run cargo test -p engine protocol::'
   },
@@ -47,7 +47,7 @@ export const sessions = {
     unread: true,
     state: 'done',
     timeLabel: '9m',
-    project: projects.sphyrna,
+    project: projects.bytebiteCode,
     branch: { kind: 'worktree', name: 'engine-spike' },
     provider: providers.codex,
     preview: 'The reader now pauses when the buffer passes 64 KiB and resumes below 16 KiB.'
@@ -126,7 +126,7 @@ export const sessions = {
     title: 'Pick a chart library',
     state: 'needs-answer',
     timeLabel: '4m',
-    project: projects.sphyrna,
+    project: projects.bytebiteCode,
     provider: providers.claude,
     preview: 'Which library should the usage page use: a small SVG one or a canvas one?'
   },
@@ -166,6 +166,6 @@ export const manySessions = [
       unread: false,
       ...session,
       timeLabel: `${index + 1}d`,
-      project: projects.sphyrna
+      project: projects.bytebiteCode
     }) as SessionCardView
 )

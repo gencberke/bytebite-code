@@ -32,15 +32,18 @@ test('a new continuation deadline counts down from the current time between shar
       const time = usePresentationTime()
       return <span data-testid="existing-tick">{time}</span>
     }
-    const render = (at?: number) =>
+    let cancellations = 0
+    const render = (at?: number, block?: string) =>
       React.act(async () =>
         root.render(
           <PresentationClock.Provider value={clock}>
             <ExistingSubscriber />
             <InterruptedTurnNotice
-              notice={{ tone: 'warning', title: 'Work was interrupted' }}
+              notice={{ tone: 'warning', title: 'Work was interrupted', body: block }}
+              continueDisabled={Boolean(block)}
               autoContinueAt={at}
               onContinue={() => {}}
+              onCancelAutoContinue={() => cancellations++}
             />
           </PresentationClock.Provider>
         )
@@ -63,6 +66,17 @@ test('a new continuation deadline counts down from the current time between shar
       assert.match(container.textContent, /Continuing in 9s/)
       await React.act(async () => t.mock.timers.tick(9_000))
       assert.match(container.textContent, /Continuing…/)
+      const cancel = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Cancel')!
+      await React.act(async () => cancel.click())
+      assert.equal(cancellations, 1, 'a scheduled continuation is cancellable during admission')
+      await render(at, 'The provider is updating.')
+      assert.match(container.textContent, /The provider is updating\./)
+      assert.doesNotMatch(container.textContent, /Continuing…|in 0s/)
+      assert.ok(container.querySelector('button')?.disabled)
+      await React.act(async () => cancel.click())
+      assert.equal(cancellations, 2, 'the block still allows cancellation after the deadline')
+      await render(undefined, 'The provider is updating.')
+      assert.doesNotMatch(container.textContent, /Cancel/)
     } finally {
       await React.act(async () => root.unmount())
     }

@@ -69,7 +69,7 @@ title prompt. Claude uses print mode with an empty tool list,
 strict empty MCP settings, hooks and slash commands disabled, no settings
 layers, and no Session persistence. A provider error, unusable selection,
 invalid response, or deadline leaves the fallback title. A failed title job
-adds a classified entry to the [local error log](local-error-log.md). Sphyrna
+adds a classified entry to the [local error log](local-error-log.md). ByteBite Code
 never substitutes another title provider.
 
 An explicit rename wins even when the user enters the current title. Deleting
@@ -82,7 +82,7 @@ Sources: D-39 and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 (`ThreadTitleRegenerationService.ts`, `CodexTextGeneration.ts`,
 `ClaudeTextGeneration.ts`). T3 Code supplies the separate title-job pattern.
 The configuration-layer isolation and explicit unavailability reasons are
-Sphyrna's implementation for [GEN-135](https://linear.app/gencberke/issue/GEN-135).
+ByteBite Code's implementation for [GEN-135](https://linear.app/gencberke/issue/GEN-135).
 Codex execution flags follow the
 [0.167.0 CLI source](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/exec/src/cli.rs).
 
@@ -116,7 +116,7 @@ below. Two Projects never share a workspace root.
 | Session | Pin or unpin | A pinned Session appears in the Pinned section at the top, without its Project shown, and not in its group. |
 | Session not selected | Its Turn settles or a Request appears | It becomes unread. |
 | Session | Select it, or mark read or unread | Unread is cleared or set. |
-| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from Sphyrna for good. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
+| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from ByteBite Code for good. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
 | Session, Turn active | Delete | Refused; stop the Turn first. |
 | Project | Remove, after confirmation | Only the Project record is removed. Its Sessions stay, in the same folder, as Sessions without a Project. Nothing on disk changes. |
 | Project whose folder is missing | Launch or select | Its Sessions stay listed and readable. Starting or continuing work there is refused with the folder named. |
@@ -124,7 +124,7 @@ below. Two Projects never share a workspace root.
 ## Managed workspaces
 
 The desktop host uses the `scratch` subdirectory of its application-local data
-directory (on macOS, `~/Library/Application Support/dev.sphyrna.desktop/scratch`).
+directory (on macOS, `~/Library/Application Support/dev.bytebite.code/scratch`).
 The data directory must be outside a Git repository. Each managed workspace is
 a new plain directory named for the current UTC date, up to five lowercase
 ASCII words from the first message (at most 48 characters), and a short Session
@@ -135,7 +135,7 @@ before starting the Turn. Repeated delivery of an accepted command returns the
 same Session and workspace. Later sends, including after restart, use that
 stored path and the original provider conversation. Existing Session paths and
 Projects require no migration. Deleting a Session keeps its managed folder and
-files, even after restart. If a folder disappears outside Sphyrna, its Session
+files, even after restart. If a folder disappears outside ByteBite Code, its Session
 history remains readable and sending fails with the saved path.
 
 An allocation failure refuses the first send and names the folder involved. An
@@ -185,13 +185,15 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 
 ## Failure modes
 
-- **Folder removed or renamed outside Sphyrna:** nothing is repaired automatically. History is readable; work is refused with the reason.
+- **Folder removed or renamed outside ByteBite Code:** nothing is repaired automatically. History is readable; work is refused with the reason.
 - **Write failure:** as in the foundation; the list keeps the last committed state.
 - **Loss during a list operation:** the operation is either fully stored or absent.
 
 ## UI
 
 - Sidebar: the Project view above, with group headers, the Pinned section and collapse; the Projects heading ends with Add project. The New session row sits under the search pill at the top of the sidebar. The session row menu and each Session tab's "···" menu offer Rename (in place), Pin, Mark read or unread and Delete; Fork and Archive stay hidden until their packages. How a row and a group header look is in [surfaces](../design/surfaces.md#shell-and-sidebar).
+- Window layout (GEN-317): macOS restores the main window size and position on launch. The window remembers sidebar visibility and both preferred panel widths across Sessions and launches. Fitting a narrow window temporarily reduces the displayed widths without replacing the preferences.
+- Drag a Session row or Activity card to the tab strip to open it at the insertion mark. An existing tab moves there and becomes current. Apply the change only after selection succeeds. Dragging a tab itself only reorders it. Escape or dropping outside the strip cancels. Neither gesture changes sidebar order. Clicking the current, read, loaded Session preserves its reading position.
 - Session tabs: the window bar shows open Sessions as tabs, each with its provider's mark, title and the Session's state as its sidebar row shows it, and the New session draft as one tab at most. Selecting a Session anywhere (sidebar, ⌘↑/⌘↓, the draft's first message) shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside the current one. Closing the current tab selects the tab that takes its place, else the one before it; closing the last tab leaves the draft's tab, which has no close button while it is alone. A deleted Session's tab goes away. Tabs are view state of the window: nothing is stored, and a relaunch opens with the selected Session in one tab.
 - Side panel (after T3 Code's right panel): each Session keeps its own side panel, open or closed and showing its tool list or one tool. The window bar's side panel button opens or closes the selected Session's panel; it reopens on the tool shown last, otherwise on the tool list. The list offers only available tools (Changes today, letter D); a tool's letter opens it while focus is not in a text field, and the arrow keys move between tools. A tool's back button returns to the list. ⌘⇧D shows Changes, or closes the panel when it already shows Changes. As in T3 Code the panels survive a restart (owner choice 2026-11-20): they are kept in the settings store's `sidePanels` key ([Settings storage](settings-storage.md#defined-keys)), and a deleted Session's panel is dropped, including one deleted while the app was closed, while an archived Session keeps its panel.
 - New session: the Project picker, opened from the place named in the headline (GEN-290), lists existing Projects, "Without a project" and "Add project…". A new draft defaults to "Without a project". The app allocates the workspace on first send. The Session then shows its saved workspace above the conversation. Earlier projectless Sessions keep their folders in Recents and can continue there. To start new work in an existing folder, add it as a Project. A "+" on each group header starts a draft in that Project.
@@ -229,7 +231,7 @@ a Project are first-class and can be promoted.
 
 None. Owner answers of 2026-11-13, already applied above:
 
-1. Deleting a Session removes its Sphyrna history permanently, leaves files and the provider's conversation alone, and is refused while a Turn is active.
+1. Deleting a Session removes its ByteBite Code history permanently, leaves files and the provider's conversation alone, and is refused while a Turn is active.
 2. Removing a Project removes only its record; its Sessions become Sessions without a Project.
 3. Unread is part of this package.
 4. Promotion attaches every Session without a Project that uses the folder.

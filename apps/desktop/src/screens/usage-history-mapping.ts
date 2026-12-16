@@ -32,15 +32,19 @@ const costTypes = (cost: UsageCostSplit): UsageTypeSplit => ({
 export function usageHistoryView(history: UsageHistory): UsageHistoryView {
   const { totals } = history
   const active = history.providers.filter((entry) => entry.sessions > 0 || entry.totals.tokens.totalTokens > 0)
-  const sources = history.providers.flatMap((entry) =>
-    entry.sources.flatMap((source): UsageSourceNoticeView[] =>
-      source.state.kind === 'complete'
-        ? []
-        : [{ provider: providerMark(entry.provider), directory: source.directory, state: source.state }]
+  const sources = history.providers.flatMap((entry) => {
+    const provider = providerMark(entry.provider)
+    const notices = entry.sources.flatMap((source): UsageSourceNoticeView[] =>
+      source.state.kind === 'complete' ? [] : [{ provider, directory: source.directory, state: source.state }]
     )
-  )
+    if (entry.skippedPromptTurns) {
+      notices.push({ provider, directory: '', state: { kind: 'skippedPromptTurns', count: entry.skippedPromptTurns } })
+    }
+    return notices
+  })
   return {
     bucketSize: history.bucketSize,
+    scannedAtMs: history.scannedAtMs,
     sessions: history.providers.reduce((sum, entry) => sum + entry.sessions, 0),
     costUsd: totals.costUsd,
     tokens: { total: totals.tokens.totalTokens, ...tokenTypes(totals.tokens) },
@@ -51,6 +55,7 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
       provider: providerMark(entry.provider),
       sessions: entry.sessions,
       costUsd: entry.totals.costUsd,
+      unpricedTokens: entry.totals.unpricedTokens,
       tokens: entry.totals.tokens.totalTokens,
       costShare: share(entry.totals.costUsd, totals.costUsd),
       tokenShare: share(entry.totals.tokens.totalTokens, totals.tokens.totalTokens)
@@ -61,7 +66,7 @@ export function usageHistoryView(history: UsageHistory): UsageHistoryView {
         startMs: bucket.startMs,
         costUsd: bucket.costUsd,
         tokens: bucket.tokens.totalTokens,
-        costByProvider: byProvider.map((part) => part?.costUsd ?? 0),
+        costByProvider: byProvider.map((part) => (part ? (part.costUsd ?? undefined) : 0)),
         tokensByProvider: byProvider.map((part) => part?.tokens.totalTokens ?? 0)
       }
     }),

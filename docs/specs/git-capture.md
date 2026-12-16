@@ -22,8 +22,10 @@ The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from
   including content that predated the capture. Regular-file bytes are hashed
   without Git clean filters or line-ending conversions. On a checkout that
   converts line endings, files therefore differ from their index blobs and
-  each capture hashes them; a Turn still compares its two checkpoints, so an
-  untouched file never appears. Symbolic links, and on Windows junctions and
+  each capture hashes them. An exact LF-to-CRLF expansion of tracked text
+  at the same path and mode uses the byte budget but does not consume a
+  changed-path slot. A Turn compares raw checkpoint bytes, so an untouched
+  file never appears and a line-ending edit remains visible. Symbolic links, and on Windows junctions and
   mount points, are recorded as links and are not followed. Selected paths use the physical
   spelling of their directory entries, so an unstaged case-only rename is
   represented even on a case-insensitive filesystem. Ambiguous physical
@@ -37,7 +39,7 @@ The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from
   checks its loose namespace and packed-refs file for symlink redirection.
 - A private temporary Git index and object directory create a tree and its
   objects. Capture publishes loose objects and a unique hidden
-  `refs/sphyrna/checkpoints/` loose ref pointing directly to that tree, using
+  `refs/bytebite-code/checkpoints/` loose ref pointing directly to that tree, using
   Git-compatible reference locking and no-replace publication. It does not
   change the user's branch, HEAD, index or workspace files. Git hooks, external
   diff commands, text conversion and replacement objects are disabled for

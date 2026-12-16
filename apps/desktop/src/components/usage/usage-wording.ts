@@ -61,18 +61,28 @@ export const readFailedLabel = 'Usage history could not be read.'
 export const rereadFailedLabel = 'Usage history could not be read again; the figures are from the last read.'
 
 export const sessionsLabel = (count: number) => `${formatCount(count)} ${count === 1 ? 'session' : 'sessions'}`
+const scanTime = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit'
+})
+export const lastScan = (ms: number) => `Last read ${scanTime.format(ms)}.`
+export const historyCoverage =
+  'Codex and Claude Code include local history from other apps. Antigravity and OpenCode include main agent usage reported in ByteBite Code only.'
 export const apiEstimateLabel = 'API estimate'
 export const estimateInfoLabel = 'About the estimate'
 
 /** The info tooltip beside the total: what the estimate is and what it leaves out. */
 export function estimateNote(unpricedTokens: number) {
-  const note =
-    'What this usage would cost through each provider’s API at public list prices. An estimate, not a bill: subscriptions, plan limits and discounts are not counted.'
-  return unpricedTokens > 0 ? `${note} ${formatTokens(unpricedTokens)} tokens of unpriced models add no cost.` : note
+  const note = 'Estimates use public API prices. Your bill may differ with subscriptions and discounts.'
+  return unpricedTokens > 0 ? `${note} ${formatTokens(unpricedTokens)} tokens are excluded from this estimate.` : note
 }
 
 /** A provider's second line: its share of the measure, then the other measure. */
-export function providerShareLabel(metric: UsageMetric, share: number, costUsd: number, tokens: number) {
+export function providerShareLabel(metric: UsageMetric, share: number, costUsd: number, tokens: number, unpriced = 0) {
+  if (unpriced > 0 && unpriced === tokens)
+    return metric === 'cost' ? `${formatTokens(tokens)} tokens` : `${formatPercent(share)} of tokens · Unpriced`
   return metric === 'cost'
     ? `${formatPercent(share)} of cost · ${formatTokens(tokens)} tokens`
     : `${formatPercent(share)} of tokens · ${formatUsd(costUsd)}`
@@ -115,12 +125,16 @@ export const columnLabels = {
   total: 'Total'
 }
 export const unpricedLabel = 'Unpriced'
-export const unpricedNote = 'No list price for this model; its tokens are counted, its cost is not.'
+export const unpricedNote = 'There is no reliable per-request price for these tokens.'
 
 export const sourcesLabel = 'History sources'
 
 /** A source that was not read completely, said plainly: what happened and what it means for the totals. */
 export function sourceNotice({ provider, directory, state }: UsageSourceNoticeView) {
+  if (state.kind === 'skippedPromptTurns') {
+    const turns = state.count === 1 ? '1 turn' : `${formatCount(state.count)} turns`
+    return `${provider.name} totals exclude ${turns} without a complete token count.`
+  }
   if (state.kind === 'missing') return `${provider.name}: no session history at ${directory}.`
   if (state.kind === 'unreadable') return `${provider.name}: ${directory} could not be read (${state.message}).`
   const parts = [

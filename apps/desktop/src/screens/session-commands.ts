@@ -1,5 +1,6 @@
 import type { SessionController } from '@/app/session-controller'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
+import { archiveFailed } from '@/components/session-list/session-list-wording'
 import { rememberMenuOpener, rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -119,9 +120,13 @@ export function sessionMenuActions(
           const returnFocus = rememberMenuOpener(row.id)
           void controller.workAction(async () => {
             const receipt = await archive.archive(row.id)
-            if (receipt.accepted) restoreFocus()
+            if (receipt.accepted) {
+              restoreFocus()
+              return receipt
+            }
             const blocker = receipt.archiveBlocker
-            if (blocker?.kind !== 'delegatedTasks') return receipt
+            if (blocker?.kind !== 'delegatedTasks')
+              return { ...receipt, error: archiveFailed(row.title, receipt.error) }
             controller.archiveChoice.open(row.id, blocker.tasks, { opener: returnFocus, neighbors: restoreFocus })
             // The choice answers this refusal, so it is not shown as an error.
             return { ...receipt, accepted: true, error: null }

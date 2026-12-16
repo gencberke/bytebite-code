@@ -20,14 +20,14 @@ Read: `docs/internals/performance-regressions.md`, paging/sequence passages in
   messages alone do not establish bounded server reads or memory.
 - Current control records accompany bounded history separately. Work bodies can
   be deferred, and live command output has its own subscriber path. That service
-  layout is not a requirement for Sphyrna's local connection.
+  layout is not a requirement for ByteBite Code's local connection.
 - Startup selects recovery candidates from indexed current state instead of
   loading every completed conversation. Snapshot sequence is authoritative for
   its covered projection; reconnect can replace it with a fresh snapshot.
 - Live retention accounts for both entries and encoded bytes. Overflow reports
   a synchronization failure rather than retaining an unlimited catch-up buffer.
 
-## Sphyrna constraints found in the current implementation
+## ByteBite Code constraints found in the current implementation
 
 - `HistoryStore::load` decodes all Turns, Items, Requests and receipts;
   `SessionState::loaded` indexes their complete bodies. UI-only paging would
@@ -51,11 +51,11 @@ Read: `docs/internals/performance-regressions.md`, paging/sequence passages in
 ## Application to this package
 
 [paged-history.md](../specs/paged-history.md) and [paged-history-contract.md](../specs/paged-history-contract.md) independently define
-the Sphyrna behavior: bounded Turn overviews with nested work/receipt pages,
+the ByteBite Code behavior: bounded Turn overviews with nested work/receipt pages,
 versioned text chunks, page-local fences and first-access corruption detection.
 No T3 HTTP API, event replay, fork ancestry, version-negotiated full snapshot,
 separate output hub or oversized-row exception is adopted. Exact budgets in the
-contract are Sphyrna engineering defaults, not compatibility requirements copied
+contract are ByteBite Code engineering defaults, not compatibility requirements copied
 from T3. Implementation and measured acceptance remain future work.
 
 ## A4 loading and exact-copy follow-up — 2026-11-14
@@ -70,7 +70,7 @@ no reference was modified, built or executed and no code was copied.
   and merges them; it can read more bounded pages to reach a user message.
 - `WireProjection.ts` passes ordinary message items through, but caps on-demand
   command input/output at 256 KiB. The paging budget can admit a first oversized
-  row, so it does not prove Sphyrna's hard byte/retention bounds.
+  row, so it does not prove ByteBite Code's hard byte/retention bounds.
 - `CommandOutputHub.ts` normalizes retained output through `terminalOutput.ts`'s
   64 Ki-character tail. The panel explicitly indicates omitted earlier output;
   its tests require truncation for large multiline and single-line values.
@@ -80,7 +80,7 @@ no reference was modified, built or executed and no code was copied.
   This is not a byte-exact-source guarantee for every T3 reply.
 
 Consequently no T3 HTTP/output service or clipboard transformation is adopted.
-Sphyrna's existing bounded descriptor/text seam remains authoritative; the
+ByteBite Code's existing bounded descriptor/text seam remains authoritative; the
 [A4 native record](../journeys.md#a4-large-messages-and-command-output) separately
 proves full retained content and exact OS clipboard under its own 8 MiB output
 policy. T3's deliberate clipping is not used to weaken that acceptance.

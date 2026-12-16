@@ -1,0 +1,295 @@
+use super::{live_output::LiveOutputTail, session_preview};
+use bytebite_code_contracts::{
+    ApprovalRequest, HistoryItem, Item, ItemKind, Session, SessionSummary, Turn,
+};
+use std::collections::{HashMap, hash_map::RandomState};
+use std::hash::BuildHasher;
+
+/// Live indexing is local to a Session. Provider references are scoped by Turn.
+pub(super) struct SessionState {
+    pub summary: SessionSummary,
+    pub detail: Session,
+    pub next_turn: u64,
+    pub next_item: u64,
+    /// Stop can race a successful terminal. Late background events on the same
+    /// runtime must still wait for Resume, until a new Turn replaces this one.
+    pub latest_stop_requested: bool,
+    completed_assistant_position: Option<u32>,
+    pub live_headers: HashMap<String, HistoryItem>,
+    pub live_revisions: HashMap<String, LiveRevisions>,
+    /// Owns unfinished Work output. Its in-memory Item keeps only the metadata
+    /// until a detail read or completion materializes the retained bytes.
+    pub live_outputs: HashMap<String, LiveOutputTail>,
+    pub turns: HashMap<String, usize>,
+    pub items: HashMap<String, usize>,
+    pub item_references: HashMap<(String, String), usize>,
+    pub requests: HashMap<String, usize>,
+    pub request_references: HashMap<(String, String), usize>,
+}
+#[derive(Clone)]
+pub(super) struct LiveRevisions {
+    pub text: LiveFieldRevision,
+    pub output: LiveFieldRevision,
+    pub files: String,
+}
+
+impl LiveRevisions {
+    pub(super) fn new(item: &Item) -> Self {
+        Self {
+            text: LiveFieldRevision::new(
+                (item.kind == ItemKind::AssistantMessage).then_some(item.text.len()),
+            ),
+            output: LiveFieldRevision::new(item.work.as_ref().map(|work| work.output.len())),
+            files: uuid::Uuid::new_v4().to_string(),
+        }
+    }
+}
+
+/// A field's token identifies the immutable prefix preceding any later appends.
+/// The key belongs to a single field of a single unfinished Item.
+#[derive(Clone)]
+pub(super) struct LiveFieldRevision {
+    pub token: String,
+    prefix_key: Option<RandomState>,
+}
+
+impl LiveFieldRevision {
+    fn new(prefix_length: Option<usize>) -> Self {
+        let prefix_key = prefix_length.map(|_| RandomState::new());
+        Self {
+            token: Self::revision(prefix_key.as_ref(), prefix_length.unwrap_or_default()),
+            prefix_key,
+        }
+    }
+
+    fn revision(key: Option<&RandomState>, byte_length: usize) -> String {
+        match key {
+            Some(key) => format!("{byte_length}:{:016x}", key.hash_one(byte_length)),
+            None => uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    pub(super) fn advance(&mut self, byte_length: usize, append_only: bool) {
+        if !append_only && self.prefix_key.is_some() {
+            self.prefix_key = Some(RandomState::new());
+        }
+        self.token = Self::revision(self.prefix_key.as_ref(), byte_length);
+    }
+
+    /// A replacement or head trim retires the key. No older body needs to be retained.
+    pub(super) fn prefix_length(&self, revision: &str) -> Option<usize> {
+        let key = self.prefix_key.as_ref()?;
+        let (length, _) = revision.split_once(':')?;
+        let bytes = length.parse().ok()?;
+        (Self::revision(Some(key), bytes) == revision).then_some(bytes)
+    }
+}
+
+impl SessionState {
+    pub fn new(summary: SessionSummary) -> Self {
+        let detail = Session {
+            provider_config_home: summary.provider_config_home.clone(),
+            next_model_selection: summary.next_model_selection.clone(),
+            next_work_modes: summary.next_work_modes.clone(),
+            queue: summary.queue.clone(),
+            project_id: summary.project_id.clone(),
+            pinned: summary.pinned,
+            unread: summary.unread,
+            id: summary.id.clone(),
+            title: summary.title.clone(),
+            workspace: summary.workspace.clone(),
+            provider: summary.provider.clone(),
+            provider_instance: summary.provider_instance.clone(),
+            provider_conversation_reference: summary.provider_conversation_reference.clone(),
+            created_at_ms: summary.created_at_ms,
+            last_activity_at_ms: summary.last_activity_at_ms,
+            turns: vec![],
+            items: vec![],
+            requests: vec![],
+        };
+        Self {
+            summary,
+            detail,
+            next_turn: 0,
+            next_item: 0,
+            latest_stop_requested: false,
+            completed_assistant_position: None,
+            live_headers: HashMap::new(),
+            live_revisions: HashMap::new(),
+            live_outputs: HashMap::new(),
+            turns: HashMap::new(),
+            items: HashMap::new(),
+            item_references: HashMap::new(),
+            requests: HashMap::new(),
+            request_references: HashMap::new(),
+        }
+    }
+    pub fn from_summary(summary: SessionSummary, next_turn: u64, next_item: u64) -> Self {
+        let mut state = Self::new(summary);
+        state.next_turn = next_turn;
+        state.next_item = next_item;
+        state
+    }
+    pub fn turn(&mut self, turn: Turn) {
+        if self
+            .detail
+            .turns
+            .last()
+            .is_none_or(|latest| latest.id != turn.id)
+        {
+            self.completed_assistant_position = None;
+            self.latest_stop_requested = false;
+        }
+        self.latest_stop_requested |= turn.status == bytebite_code_contracts::TurnStatus::Stopping;
+        self.next_turn = self.next_turn.max(u64::from(turn.position) + 1);
+        self.turns.clear();
+        self.turns.insert(turn.id.clone(), 0);
+        self.detail.turns.clear();
+        self.detail.turns.push(turn);
+    }
+    pub fn item(&mut self, item: &Item) {
+        self.next_item = self.next_item.max(u64::from(item.position) + 1);
+        // A child's own reply is not the parent's: it never hides the parent's streaming one.
+        if item.completed && item.kind == ItemKind::AssistantMessage && item.child_item_id.is_none()
+        {
+            self.completed_assistant_position =
+                self.completed_assistant_position.max(Some(item.position));
+        }
+        // TextCompleted can replace the unreferenced assistant while preserving
+        // its Work. Keep that provider-owned value only until the Turn settles.
+        let preserve_work = item.completed
+            && item.kind == ItemKind::AssistantMessage
+            && item.work.is_some()
+            && item.provider_reference.as_deref().is_none_or(str::is_empty);
+        let live_copy = if item.completed {
+            self.live_headers.remove(&item.id);
+            self.live_revisions.remove(&item.id);
+            self.live_outputs.remove(&item.id);
+            preserve_work.then(|| item.clone())
+        } else {
+            self.live_revisions
+                .insert(item.id.clone(), LiveRevisions::new(item));
+            let (copy, output) = LiveOutputTail::split_item(item);
+            if let Some(output) = output {
+                self.live_outputs.insert(item.id.clone(), output);
+            } else {
+                self.live_outputs.remove(&item.id);
+            }
+            Some(copy)
+        };
+        if let Some(index) = self
+            .items
+            .get(&item.id)
+            .copied()
+            .filter(|index| *index < self.detail.items.len())
+        {
+            if let Some(copy) = live_copy {
+                let previous = &self.detail.items[index];
+                // The indexes key an Item by its id, Turn, reference and
+                // kind; an Item replaced in place with the same ones keeps them.
+                let same_keys = previous.turn_id == item.turn_id
+                    && previous.provider_reference == item.provider_reference
+                    && previous.kind == item.kind;
+                self.detail.items[index] = copy;
+                if same_keys {
+                    return;
+                }
+            } else {
+                self.detail.items.remove(index);
+            }
+        } else if let Some(copy) = live_copy {
+            self.detail.items.push(copy);
+        }
+        self.reindex_items();
+    }
+    pub fn live_preview(&self) -> Option<String> {
+        let turn = self
+            .detail
+            .turns
+            .last()
+            .filter(|turn| turn.status.is_active())?;
+        self.detail
+            .items
+            .iter()
+            .filter(|item| {
+                item.turn_id == turn.id
+                    && !item.completed
+                    && item.kind == ItemKind::AssistantMessage
+                    && item.child_item_id.is_none()
+                    && Some(item.position) > self.completed_assistant_position
+            })
+            .filter_map(|item| session_preview::line(&item.text).map(|line| (item.position, line)))
+            .max_by_key(|(position, _)| *position)
+            .map(|(_, line)| line)
+    }
+    pub fn visible_summary(&self) -> SessionSummary {
+        let mut summary = self.summary.clone();
+        let request = if summary.pending_requests > summary.pending_questions {
+            self.detail
+                .requests
+                .iter()
+                .find(|request| request.question.is_none())
+        } else {
+            self.detail
+                .requests
+                .iter()
+                .find(|request| request.question.is_some())
+        };
+        if let Some(preview) = request
+            .map(session_preview::request)
+            .or_else(|| self.live_preview())
+        {
+            summary.latest_turn_preview = Some(preview);
+        }
+        summary
+    }
+    fn reindex_items(&mut self) {
+        self.items.clear();
+        self.item_references.clear();
+        for (index, item) in self.detail.items.iter().enumerate() {
+            self.items.insert(item.id.clone(), index);
+            if item.provider_reference.is_some()
+                || item.kind == bytebite_code_contracts::ItemKind::AssistantMessage
+            {
+                self.item_references.insert(
+                    (
+                        item.turn_id.clone(),
+                        item.provider_reference.clone().unwrap_or_default(),
+                    ),
+                    index,
+                );
+            }
+        }
+    }
+    pub fn discard_completed(&mut self) {
+        self.detail.items.retain(|item| !item.completed);
+        self.reindex_items();
+        self.live_outputs
+            .retain(|id, _| self.items.contains_key(id));
+    }
+    pub fn request(&mut self, request: ApprovalRequest) {
+        if let Some(index) = self
+            .requests
+            .get(&request.id)
+            .copied()
+            .filter(|index| *index < self.detail.requests.len())
+        {
+            if request.status != bytebite_code_contracts::RequestStatus::Pending {
+                self.detail.requests.remove(index);
+            } else {
+                self.detail.requests[index] = request;
+            }
+        } else if request.status == bytebite_code_contracts::RequestStatus::Pending {
+            self.detail.requests.push(request);
+        }
+        self.requests.clear();
+        self.request_references.clear();
+        for (index, request) in self.detail.requests.iter().enumerate() {
+            self.requests.insert(request.id.clone(), index);
+            self.request_references.insert(
+                (request.turn_id.clone(), request.provider_reference.clone()),
+                index,
+            );
+        }
+    }
+}

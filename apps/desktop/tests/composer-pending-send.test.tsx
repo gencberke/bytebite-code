@@ -56,7 +56,7 @@ test('a waiting send shows progress in the send slot, and Enter sends nothing mo
       await render({ disabledReason: 'Sending…', pending: true })
       assert.equal(slot()?.getAttribute('aria-label'), 'Sending…')
       assert.equal(slot()?.disabled, true)
-      assert.ok(slot()?.querySelector('[data-slot="spinner"]'), 'progress replaces the Send arrow')
+      assert.ok(slot()?.querySelector('[data-slot="pending-icon"]'), 'progress replaces the Send arrow')
       await enter()
       assert.deepEqual(events, [])
       assert.equal(container.querySelector('textarea')?.value, 'Run the checks', 'the draft stays editable')

@@ -38,7 +38,7 @@ async function withSettings(
   verify: (screen: {
     container: HTMLElement
     controller: SessionController
-    click(button: HTMLButtonElement): Promise<void>
+    click(button: HTMLElement): Promise<void>
     closed(): boolean
     flush(): Promise<void>
   }) => Promise<void>,
@@ -175,6 +175,47 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
   )
 })
 
+test('Providers names the eligible CLI and sends one Update all request alongside a manual install', async () => {
+  const targets: (string | null)[] = []
+  await withSettings(
+    'providers',
+    (engine) => {
+      const codex = engine.snapshot.providerChecks[0]!
+      engine.snapshot.providerChecks.push({ ...codex, provider: 'Claude', providerInstance: 'claude' })
+      engine.snapshot.providerUpdates = {
+        checksEnabled: true,
+        manualCommands: [],
+        entries: [
+          { providerInstance: 'default', state: 'available', currentVersion: '0.172.0', latestVersion: '0.177.3' },
+          {
+            providerInstance: 'claude',
+            state: 'available',
+            currentVersion: '2.1.311',
+            latestVersion: '2.1.320',
+            manualCommand: 'brew upgrade --cask claude-code'
+          }
+        ]
+      }
+      engine.decide = (command) => {
+        if (command.kind === 'updateProviders') targets.push(command.providerInstance)
+        return undefined
+      }
+    },
+    async ({ container, click, flush }) => {
+      const summary = container.querySelector('[data-slot="provider-update-all"]')
+      assert.match(summary?.textContent ?? '', /Codex/)
+      assert.doesNotMatch(summary?.textContent ?? '', /Claude/)
+      assert.match(container.textContent ?? '', /brew upgrade --cask claude-code/)
+      const update = summary?.querySelector('button')
+      assert.ok(update)
+      assert.equal(update.textContent?.trim(), 'Update all')
+      await click(update)
+      await flush()
+      assert.deepEqual(targets, [null])
+    }
+  )
+})
+
 test('the first subscription reconciles an appearance save made after the startup read', async () => {
   let connect!: () => void
   let persisted = { mode: 'dark' }
@@ -205,22 +246,31 @@ test('the first subscription reconciles an appearance save made after the startu
       }
     },
     async ({ container, controller, click, flush }) => {
-      const modes = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Theme"] button')]
-      const [system, light, dark] = modes
-      assert.ok(system && light && dark)
+      const theme = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Theme, "]')!
+      const choose = async (label: string) => {
+        const { act } = await import('react')
+        await act(async () => {
+          theme().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        })
+        const item = [...container.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+          (item) => item.textContent === label
+        )
+        assert.ok(item, label)
+        await click(item)
+      }
       try {
-        assert.equal(dark.getAttribute('data-state'), 'on', 'the startup read sets the initial theme')
+        assert.equal(theme().textContent, 'Dark', 'the startup read sets the initial theme')
         assert.equal(Boolean(controller.read().snapshot), false, 'the first subscription is still pending')
-        await click(light)
+        await choose('Light')
         await flush()
         assert.equal(persisted.mode, 'light', 'the host accepted the new theme before subscribing')
         connect()
         await flush()
         assert.equal(Boolean(controller.read().snapshot), true)
-        await click(system)
+        await choose('System')
         await flush()
         assert.match(container.textContent ?? '', /Appearance could not be changed/)
-        assert.equal(light.getAttribute('data-state'), 'on', 'the UI returns to the theme that was saved')
+        assert.equal(theme().textContent, 'Light', 'the UI returns to the theme that was saved')
       } finally {
         connect()
       }
@@ -250,7 +300,7 @@ test('General jumps to the chosen group and another page opens at the top', asyn
       )
       assert.ok(appearance)
       await click(appearance)
-      assert.ok(container.querySelector('[aria-label="Color theme"]'))
+      assert.ok(container.querySelector('button[aria-label^="Color theme, "]'))
       assert.equal(content().scrollTop, 0)
       assert.equal(container.querySelector('nav[aria-label="General sections"]'), null)
     },
@@ -258,9 +308,34 @@ test('General jumps to the chosen group and another page opens at the top', asyn
   )
 })
 
+test('Archive offers a retry when automatic archive preferences cannot load', async () => {
+  let failed = true
+  await withSettings(
+    'archive',
+    (engine) => {
+      engine.handlers.set('read_settings', () => {
+        if (failed) throw new Error('Settings are unavailable')
+        return { sequence: engine.snapshot.sequence, settings: [{ key: 'general.archiveAfterInactiveDays', value: 7 }] }
+      })
+    },
+    async ({ container, click, flush }) => {
+      const retry = [...container.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Retry reading settings'
+      )
+      assert.ok(retry)
+      failed = false
+      await click(retry)
+      await flush()
+      assert.equal(container.querySelector<HTMLInputElement>('input[aria-label="Archive after, days"]')?.value, '7')
+      assert.equal(retry.isConnected, false)
+    },
+    true
+  )
+})
+
 test('Escape reverts edited archive days before closing the Settings dialog', async () => {
   await withSettings(
-    'general',
+    'archive',
     (engine) => {
       engine.handlers.set('read_settings', () => ({
         sequence: engine.snapshot.sequence,

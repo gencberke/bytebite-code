@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { TonedNotice } from '@/components/session-timeline/notice-row'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
-import { Spinner } from '@/components/ui/spinner'
+import { PendingIcon } from '@/components/ui/pending-icon'
 import { Switch } from '@/components/ui/switch'
 import { NotificationSettings } from './notification-settings'
 import { notificationsOff, notificationsOn } from './notification-settings-samples'
@@ -138,13 +138,13 @@ export const unavailableGroupDescription = defineFixture({
   )
 })
 
-/** Wired. Turning on waits for macOS: the switch is busy beside a spinner and says what it waits for. */
+/** Wired. Turning on waits for macOS: the switch is busy beside a wait mark and says what it waits for. */
 export const askingPermission = defineFixture({
   width: 1100,
   render: page({ value: notificationsOff, asking: true })
 })
 
-/** Alternative: the switch already shows on while macOS answers, without a spinner. */
+/** Alternative: the switch already shows on while macOS answers, without a wait mark. */
 export const askingPermissionSwitchOn = defineFixture({
   width: 1100,
   render: () => (
@@ -159,14 +159,14 @@ export const askingPermissionSwitchOn = defineFixture({
   )
 })
 
-/** Alternative: a spinner takes the switch's place until macOS answers. */
+/** Alternative: a wait mark takes the switch's place until macOS answers. */
 export const askingPermissionSpinner = defineFixture({
   width: 1100,
   render: () => (
     <Page>
       <SettingsGroup title={labels.group} description={labels.groupDescription}>
         <SettingsRow label={labels.master} description={labels.asking}>
-          <Spinner aria-label={labels.asking} className="size-3.5 text-muted-foreground" />
+          <PendingIcon aria-label={labels.asking} className="size-3.5 text-muted-foreground" />
         </SettingsRow>
         <Categories disabled />
       </SettingsGroup>

@@ -249,7 +249,17 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
     const resumed = { ...held, paused: false }
     // Read when it settled: a Done or Failed mark would fade 30 seconds later; a held queue's does not.
     const summaries = (queue: SessionSummary['queue']) => [
+      sessionSummary('blocked', {
+        continuationUnavailableReason: 'Provider profile removed.',
+        lastActivityAtMs: finishedAt
+      }),
       sessionSummary('stopped', { queue, lastActivityAtMs: finishedAt }),
+      sessionSummary('unread-failure', {
+        queue,
+        unread: true,
+        latestTurnStatus: 'failed',
+        lastActivityAtMs: finishedAt
+      }),
       sessionSummary('failed', { queue, latestTurnStatus: 'failed', lastActivityAtMs: finishedAt }),
       sessionSummary('tasks', { queue, lastActivityAtMs: finishedAt }),
       sessionSummary('interrupted', { queue, latestTurnStatus: 'interrupted', lastActivityAtMs: finishedAt }),
@@ -293,8 +303,12 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
       await render(held)
       for (const id of ['stopped', 'tasks', 'interrupted'])
         assert.deepEqual(marks(id), ['Queue paused', 'Queue paused'], `${id}: its held messages wait for Resume`)
-      // A failure holds its queue too, but the failure is the news (Gemini review, 2026-12-05).
-      assert.deepEqual(marks('failed'), ['Failed', 'Failed'], 'a failed Turn ranks above its held queue')
+      assert.deepEqual(marks('unread-failure'), ['Failed', 'Failed'], 'the unread failure is the news')
+      assert.deepEqual(
+        marks('failed'),
+        ['Queue paused', 'Queue paused'],
+        'after reading the error the queue still waits'
+      )
       assert.deepEqual(marks('working'), ['Working', 'Working'], 'a Turn still at work ranks above the held queue')
       assert.deepEqual(marks('asking'), ['Needs approval', 'Needs approval'], 'a waiting Request ranks above it too')
       assert.deepEqual(marks('emptied'), ['Done', 'Done'], 'a pause with nothing queued holds nothing')
@@ -305,6 +319,7 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
       // Resume: the queue no longer holds, and each Session shows its own state again.
       await render(resumed)
       assert.deepEqual(marks('failed'), [undefined, undefined], 'a read failure has faded by now')
+      assert.deepEqual(marks('blocked'), ['Error', 'Error'], 'a Session that cannot continue still needs attention')
       assert.deepEqual(marks('tasks'), ['Background tasks running', 'Background tasks running'])
       assert.deepEqual(marks('stopped'), [undefined, undefined])
       assert.deepEqual(marks('interrupted'), [undefined, undefined])

@@ -5,7 +5,7 @@ new recovery spec. Research date: 2026-11-14. **Read** means inspected,
 **observed** means run in this investigation, **inferred** means a conclusion or
 recommendation. No runtime or provider was run for this dossier.
 
-Sources: Sphyrna `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
+Sources: ByteBite Code `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
 T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`;
 Orca `668089d638c0b72ddf43384696438f61b3b72193`. Both reference checkouts
 matched their pins; reference paths are relative to the checkout.
@@ -45,7 +45,7 @@ that document differ, the concrete implementation is recorded separately.
   Cancel during the countdown, then work resumes only if not cancelled.
 - **Read:** Orca presentation references are documented in
   [orca-screens](orca-screens.md) and
-  [orca-timeline-findings](orca-timeline-findings.md); Sphyrna's
+  [orca-timeline-findings](orca-timeline-findings.md); ByteBite Code's
   `apps/desktop/src/components/session-timeline/interrupted-turn-notice.tsx`
   implements a notice and optional countdown, with the engine owning continuation.
 
@@ -61,7 +61,7 @@ that document differ, the concrete implementation is recorded separately.
   history behavior, effective policy verification and interrupted-work eligibility
   remain untested for the installed Claude CLI; mock capabilities cannot establish them.
 
-## Sphyrna today
+## ByteBite Code today
 
 - **Read:** [session continuation](../specs/session-continuation.md) and
   [durable history](../specs/durable-history.md) describe the implemented Codex
@@ -96,7 +96,7 @@ that document differ, the concrete implementation is recorded separately.
 
 - **Read:** T3 `docs/orchestration-v2/feature-lifecycles.md` treats a Stop
   acknowledgement as a request, not terminal evidence; its interrupted/failed
-  checkpoint may instead be recorded missing/error. Sphyrna's continuation spec
+  checkpoint may instead be recorded missing/error. ByteBite Code's continuation spec
   forbids replaying old work, reopening old Requests, or duplicating Items.
 - **Inferred:** A failed older read should retain already loaded content and allow
   retry at the same cursor. A storage error must be distinct from no history;
@@ -108,16 +108,16 @@ that document differ, the concrete implementation is recorded separately.
   eligible persisted questions with valid text become answerable by a later
   message, not by the lost callback. A waiting checkpoint effect can remain
   replayable; this is not replay of a provider action. These are T3 implementation
-  details, not permission to replay Sphyrna's dead-process effects.
+  details, not permission to replay ByteBite Code's dead-process effects.
 - **Read:** T3 `RestartContinuation.ts` selects the latest eligible running or
   waiting work, requires a strong native reference for the same provider instance,
   excludes blocking Requests and intentionally stopped work, checks for a newer
   Turn, and caps a rapid restart chain at three within five minutes. Its
   continuation prompt tells the agent to check uncertain state-changing effects
   before repeating them. **Inferred:** a fresh continuation is still new work,
-  not proof an interrupted action did or did not take effect; Sphyrna needs its
+  not proof an interrupted action did or did not take effect; ByteBite Code needs its
   own precise eligibility and countdown spec.
-- **Read:** Sphyrna `crates/sphyrna-engine/src/lib.rs` recovery marks active
+- **Read:** ByteBite Code `crates/bytebite-code-engine/src/lib.rs` recovery marks active
   Turns interrupted, expires their Requests, clears unfinished Item text/output
   and marks unfinished work unconfirmed. [Durable history](../specs/durable-history.md)
   retains completed content and last committed history; a write failure withholds
@@ -132,7 +132,7 @@ that document differ, the concrete implementation is recorded separately.
 ## Integration reconciliation — 2026-11-14
 
 - **Read:** At `c78501b`, `HistoryStore::load` in
-  `crates/sphyrna-engine/src/history_store.rs` reads full Turn/Item/Request payloads
+  `crates/bytebite-code-engine/src/history_store.rs` reads full Turn/Item/Request payloads
   and all command receipts. `Engine::detail` clones the resident full Session.
   Current schema is v6, including settings and provider-instance runtime ownership;
   the older paging brief's v4 migration target is stale.

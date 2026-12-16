@@ -8,6 +8,7 @@ export const changesLoadingSummary = 'Loading changes…'
 export const newTabTitle = 'New tab'
 export const subagentsTitle = 'Subagents'
 
-export function changedFilesSummary(files: number) {
+export function changedFilesSummary(files: number, truncated = false) {
+  if (truncated) return files > 0 ? `At least ${files} ${files === 1 ? 'file' : 'files'}` : 'Incomplete changes'
   return files === 0 ? 'No changes' : files === 1 ? '1 file' : `${files} files`
 }

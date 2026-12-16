@@ -292,7 +292,7 @@ export function ComposerComparison({ design, sample }: { design: ComposerDesign;
             scene !== 'complete' || design === 'Current'
               ? undefined
               : design === 'A'
-                ? 'Message ByteBite'
+                ? 'Message ByteBite Code'
                 : 'Ask anything or type / for commands'
         }}
       />

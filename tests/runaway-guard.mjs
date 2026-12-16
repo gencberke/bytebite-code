@@ -8,7 +8,7 @@
  * whole process's resident memory and ends the process with SIGKILL when it passes the ceiling,
  * or, for one test file's process, when it outlives its time limit.
  *
- * SPHYRNA_TEST_RSS_LIMIT_MB (default 1536) and SPHYRNA_TEST_FILE_LIMIT_S (default 180) change
+ * BYTEBITE_CODE_TEST_RSS_LIMIT_MB (default 1536) and BYTEBITE_CODE_TEST_FILE_LIMIT_S (default 180) change
  * the limits; 0 turns a limit off.
  */
 import { Worker } from 'node:worker_threads'
@@ -39,8 +39,8 @@ setInterval(() => {
 }, 250)
 `
 
-const rssMb = limit('SPHYRNA_TEST_RSS_LIMIT_MB', 1536)
-const fileSeconds = testFile ? limit('SPHYRNA_TEST_FILE_LIMIT_S', 180) : 0
+const rssMb = limit('BYTEBITE_CODE_TEST_RSS_LIMIT_MB', 1536)
+const fileSeconds = testFile ? limit('BYTEBITE_CODE_TEST_FILE_LIMIT_S', 180) : 0
 if (rssMb || fileSeconds) {
   const worker = new Worker(watch, {
     eval: true,

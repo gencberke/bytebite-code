@@ -11,8 +11,8 @@ export const firstRunKey = 'firstRun.completed'
  */
 function skippedForAcceptance() {
   return (
-    import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' &&
-    globalThis.sessionStorage?.getItem('__SPHYRNA_FIRST_RUN__') !== '1'
+    import.meta.env?.VITE_BYTEBITE_CODE_ACCEPTANCE === '1' &&
+    globalThis.sessionStorage?.getItem('__BYTEBITE_CODE_FIRST_RUN__') !== '1'
   )
 }
 

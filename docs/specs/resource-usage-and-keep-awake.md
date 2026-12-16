@@ -110,7 +110,7 @@ display on either.
 ## Commands and events
 
 - `WatchResourceUsage { commandId, watching }`, always accepted, as
-  `WatchUsageLimits` is (`crates/sphyrna-contracts/src/lib.rs:984`). Several
+  `WatchUsageLimits` is (`crates/bytebite-code-contracts/src/lib.rs:984`). Several
   watchers count once; the UI sends one watch per window.
 - `ResourceUsageChanged { sample: { generation, sequence, sampledAtMs, total,
   rows, coverage, windowCounted, error? } }`, an update that is not part of the

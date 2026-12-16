@@ -8,7 +8,7 @@ const reviewer: InspectorTaskView = { id: 'reviewer', label: 'reviewer agent', s
 const tests: InspectorTaskView = { id: 'tests', label: 'cargo test', state: 'running', elapsedLabel: '48s' }
 
 export const inspector: SessionInspectorView = {
-  workspace: { name: 'sphyrna-v2', path: '~/code/sphyrna-v2', git: { branch: 'gen-250-panel-fixtures' } },
+  workspace: { name: 'bytebite-code', path: '~/code/bytebite-code', git: { branch: 'gen-250-panel-fixtures' } },
   changes: { files: 5, additions: 128, deletions: 14 },
   tasks: { live: [dev], ended: 2 },
   provider: providers.codex,

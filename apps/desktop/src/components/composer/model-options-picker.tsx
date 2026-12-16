@@ -83,7 +83,11 @@ export function ModelOptionsPicker({
     })
   ].filter((label): label is string => label !== undefined)
   const currentHarness = harness?.instances.find((instance) => instance.id === harness.instanceId)
-  const unavailable = harness?.instances.find((instance) => instance.id === unavailableId)
+  const unavailable = harness?.onChange
+    ? harness.instances.find((instance) => instance.id === unavailableId && instance.unavailableReason !== undefined)
+    : undefined
+  // A recovered or removed account ends the preview. It never selects itself.
+  if (unavailableId !== undefined && !unavailable) setUnavailableId(undefined)
   const providerName =
     harness && currentHarness
       ? harnessLabel(currentHarness, harness.instances)

@@ -10,6 +10,8 @@ export type QuestionRequest = {
   status: RequestStatus
   submitting: boolean
   uncertain: boolean
+  /** The command's receipt was lost. Its original answers are kept for an explicit retry. */
+  answerReceiptLost?: boolean
   canCancel: boolean
   /** The provider subagent or delegated child that asked, by name (GEN-68, GEN-69). */
   childTitle?: string
@@ -24,5 +26,6 @@ export interface ConversationSource {
   read(): ConversationState
   subscribe(listener: () => void): () => void
   answer(requestId: string, answers: QuestionAnswer[], commandId: string): Promise<CommandReceipt>
+  retryAnswer?(requestId: string): Promise<CommandReceipt>
   cancel?(requestId: string, commandId: string): Promise<CommandReceipt>
 }

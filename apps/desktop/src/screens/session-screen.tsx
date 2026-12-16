@@ -2,6 +2,7 @@ import { ChatImageContext } from '@/components/session-timeline/chat-workspace-i
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
+import { useSidebarCollapsed } from '@/components/app-shell/window-layout'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
@@ -67,7 +68,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const { select, openDraft, addProject } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useSidebarCollapsed()
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
   // The first run can end in Settings → Providers, where a signed-out account signs in (GEN-245).
   const [settingsOpen, setSettingsOpen] = useState(
@@ -172,14 +173,24 @@ export function SessionScreen({ controller }: { controller: SessionController })
   }, [workspaceChanges, inspectorOpen, sidePanel.open])
   useEffect(() => () => workspaceChanges?.open(), [workspaceChanges])
   sessionIds.current = new Set(frame.sessionIds)
+  const selectListed = (id: string) => {
+    const view = controller.selectedSession.read()
+    if (
+      view.selected === id &&
+      !view.selectionPending &&
+      view.timeline &&
+      !view.historyRead &&
+      controller.sidebar.read().sessions.some((row) => row.id === id && !row.unread)
+    )
+      return
+    void select(id)
+  }
   const tabs = useSessionTabs({
     selected,
     selectionPending: frame.selectionPending,
     exists: (id) => sessionIds.current.has(id),
     listed: frame.connected,
-    onSelect: (id) => {
-      void select(id)
-    },
+    onSelect: selectListed,
     onOpenDraft: () => {
       void openDraft()
     }
@@ -244,7 +255,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     }),
     [dismissedVersionWarnings, dismissVersionWarning, updateRequests, openProviderSettings]
   )
-  const latestUpdates = providerUpdatesView(providers)
+  const latestUpdates = providerUpdatesView(providers, updateRequests.refreshPending())
   const retryable = providerUpdates?.entries.some(
     (entry) => (entry.state === 'failed' || entry.state === 'outdated') && !entry.manualCommand
   )
@@ -296,6 +307,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     <TimelineDetailSettings source={controller.source.settings}>
       <OpenFileContext.Provider value={openFile}>
         <AppShell
+          rememberLayout
           className="h-dvh"
           translucent={appearance ? appearance.translucency !== 'off' : false}
           covered={modalCovered}
@@ -315,9 +327,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               selected={selected}
               renaming={renaming}
               onRenameDone={() => setRenaming(undefined)}
-              onSelect={(id) => {
-                void select(id)
-              }}
+              onSelect={selectListed}
               onNew={(project) => {
                 void openDraft(project)
               }}
@@ -373,6 +383,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 providerUpdates ? (
                   <ProviderUpdateIndicator
                     updates={latestUpdates}
+                    onRefresh={() => void updateRequests.refresh()}
                     onUpdate={() => void updateRequests.update(null)}
                     onRetry={retryable ? () => void updateRequests.retry() : undefined}
                     onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}

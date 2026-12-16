@@ -10,6 +10,7 @@ The linked entries carry the decision, its status and any later corrections.
 
 | For work on | Start with |
 | --- | --- |
+| Name, license and public preview | [ByteBite Code (D-84)](#d-84-bytebite-code-and-the-public-preview) |
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code), [OpenCode in Full access only (D-76)](#d-76-opencode-offers-only-full-access-and-stop-closes-its-process), [no Compact/Keep choice (D-78)](#d-78-no-compact-or-keep-choice-on-the-composer) |
@@ -1817,12 +1818,13 @@ result, and proposed that an agent know where it runs:
 - **What an agent is told about its role** replaces the fixed line before
   a child's brief: a short text per role, given with the endpoint's
   `initialize` answer and, on Antigravity, with its system prompt. The
-  user's steer on Claude Code and OpenCode stays off.
+  user's steer on Claude Code and OpenCode stayed off until
+  [D-83](#d-83-the-users-steer-is-offered-on-every-provider).
 - **The push is built on all four providers** as of that day, Antigravity
   last: its second prompt is refused while a Request is open, and the
   entry then waits for the delivery Turn. The spec's provider table holds
-  them. The capability that offers the user's steer is off on Antigravity
-  as well, until the owner asks for it.
+  them. The capability that offers the user's steer was off on Antigravity
+  as well, until D-83.
 - **A child's Request is pushed** as decided, with the Request itself in
   the notice so the agent answers in one call. A push does not count as
   read: `task_wait` still returns the Request, since an agent that waits
@@ -1876,7 +1878,61 @@ pins these and the related panel, archive, Usage and Activity choices. Settings
 remains open. These decisions supersede the earlier task dock and card age
 rules in those states.
 
-## D-83: Windows is a separate phase on the same codebase
+## D-83: The user's steer is offered on every provider
+
+2026-12-14 · Owner, [GEN-320](https://linear.app/gencberke/issue/GEN-320).
+The user's own steer from the composer is supported on Claude Code,
+Antigravity and OpenCode as on Codex. This ends the hold of 2026-12-08
+recorded under [D-79](#d-79-a-childs-events-are-pushed-into-the-parents-working-turn)
+and the scope note of [GEN-292](https://linear.app/gencberke/issue/GEN-292).
+Each adapter already took the app's own input into a working Turn by its
+provider's route (a `next` frame, a second prompt, `_session/steering`); the
+`steering` capability now offers that route to the user as well. A Turn in
+Plan, a compaction, a message with attachments and an OpenCode agent that
+advertises no steering still queue, and the row says why
+([Steer an active Turn](specs/session-continuation.md#steer-an-active-turn)).
+Where a provider or state has no native route, or one steer still waits to
+be read, a steer queue of the app's own is a possible second step with its
+own scope ([GEN-322](https://linear.app/gencberke/issue/GEN-322)).
+
+## D-84: ByteBite Code and the public preview
+
+Status: accepted
+
+2026-12-15 · Owner, [GEN-325](https://linear.app/gencberke/issue/GEN-325).
+Extending [D-58](#d-58-the-app-ships-as-bytebite-code-first-release-010),
+use ByteBite Code in the app and documentation, `bytebite-code` in package
+and executable names, and `BYTEBITE_CODE` in test environment variables.
+Keep existing application identifiers and storage keys so upgrades retain
+user data. Historical records and captured migration fixtures keep their
+original names.
+
+Use the existing repository and the MIT license for the project's own
+work. Keep the repository private until the Windows port is ready and the
+owner approves publication. Review the history, local paths, agent permissions
+and [Claude Code distribution decision](#d-44-claude-code-integration-modes-and-sign-in)
+before changing visibility.
+
+## D-85: Group Settings by task and keep Provider updates in reach
+
+Status: accepted
+
+2026-12-15 · Owner, [GEN-299](https://linear.app/gencberke/issue/GEN-299)
+and [GEN-323](https://linear.app/gencberke/issue/GEN-323). Use B at
+`5c90b93d`, with the current page's sections below the page list. Give
+Sessions, Transcript and Archive their own pages. Prefer menus for choices
+and switches for binary settings. See [Settings](design/surfaces.md).
+
+Extend D-54 by keeping Provider updates beside Settings even when no update
+is known. A dot signals availability. Refresh requests release information
+once, including when automatic checks are off. Only an explicit update action
+may run an installer. Providers should help people install a missing CLI and
+check it again.
+
+On 2026-12-15 the owner accepted the connected Settings B, Providers setup
+and Provider updates designs shown at `c9f2e78e`.
+
+## D-86: Windows is a separate phase on the same codebase
 
 Status: accepted
 

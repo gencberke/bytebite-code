@@ -1,62 +1,16 @@
-import type { DetailLevel, TimelineDetail } from '@/components/session-timeline/timeline-detail'
+import type { TimelineDetail } from '@/components/session-timeline/timeline-detail'
+import { Switch } from '@/components/ui/switch'
 import { shortcutLabel } from '@/lib/shortcuts'
-import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
-import type { ChoiceView } from './settings-view'
+import { ChoiceRow, SettingsGroup, SettingsRow } from './settings-rows'
 
 export type SidebarViewSetting = 'projects' | 'activity'
-
-const sidebarViewChoices: ChoiceView<SidebarViewSetting>[] = [
-  { value: 'projects', label: 'Projects' },
-  { value: 'activity', label: 'Activity' }
-]
-
 export type SidebarSettingsValue = { sidebarView: SidebarViewSetting }
-
-/** The sidebar's view (answer 12, activity-view.md). Activity's order is chosen from the view toggle's right-click. */
-export function SidebarSettingsGroup({
-  value,
-  onValueChange
-}: {
-  value: SidebarSettingsValue
-  onValueChange: (value: SidebarSettingsValue) => void
-}) {
-  return (
-    <SettingsGroup title="Sidebar">
-      <SettingsRow
-        label="View"
-        description={`Sessions under their projects, or sorted by what they need from you. ${shortcutHint}`}
-      >
-        <SettingsChoice
-          label="Sidebar view"
-          value={value.sidebarView}
-          choices={sidebarViewChoices}
-          onValueChange={(sidebarView) => onValueChange({ ...value, sidebarView })}
-        />
-      </SettingsRow>
-    </SettingsGroup>
-  )
-}
-
-const shortcutHint = `${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')} switch views; right-click the view button to order Activity.`
-
 export type ThemeSetting = 'system' | 'light' | 'dark'
 export type MotionSetting = 'system' | 'full' | 'reduced'
-
-const themeChoices: ChoiceView<ThemeSetting>[] = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' }
-]
-const motionChoices: ChoiceView<MotionSetting>[] = [
-  { value: 'system', label: 'System' },
-  { value: 'full', label: 'Full' },
-  { value: 'reduced', label: 'Reduced' }
-]
-
-/** The theme: background tone, text and a restrained accent (main.css, D-46, D-59). */
 export type PaletteSetting = 'neutral' | 'warm' | 'cool' | 'midnight' | 'forest' | 'graphite'
 export type ContrastSetting = 'standard' | 'high'
-
+export type FontSetting = 'system' | 'geist'
+export type TranslucencySetting = 'off' | 'medium' | 'high' | 'max'
 export type AppearanceSettingsValue = {
   theme: ThemeSetting
   palette: PaletteSetting
@@ -71,178 +25,132 @@ export type AppearanceSettingsValue = {
   codeFontSize: number
 }
 
-export type FontSetting = 'system' | 'geist'
-
-const fontChoices: ChoiceView<FontSetting>[] = [
-  { value: 'system', label: 'System' },
-  { value: 'geist', label: 'Geist' }
-]
-const sizeChoices = (sizes: readonly number[]): ChoiceView<string>[] =>
-  sizes.map((size) => ({ value: String(size), label: String(size) }))
-const uiSizeChoices = sizeChoices([13, 14, 15, 16])
-const codeSizeChoices = sizeChoices([12, 13, 14])
-
-/** How much of the desktop shows through the blurred window material: off, 40%, 60% or 80% (D-66). */
-export type TranslucencySetting = 'off' | 'medium' | 'high' | 'max'
-
-const translucencyChoices: ChoiceView<TranslucencySetting>[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'medium', label: '40%' },
-  { value: 'high', label: '60%' },
-  { value: 'max', label: '80%' }
-]
-
-const paletteChoices: ChoiceView<PaletteSetting>[] = [
-  { value: 'neutral', label: 'Neutral' },
-  { value: 'warm', label: 'Warm' },
-  { value: 'cool', label: 'Cool' },
-  { value: 'midnight', label: 'Midnight' },
-  { value: 'forest', label: 'Forest' },
-  { value: 'graphite', label: 'Graphite' }
-]
-const contrastChoices: ChoiceView<ContrastSetting>[] = [
-  { value: 'standard', label: 'Standard' },
-  { value: 'high', label: 'High' }
-]
-
-/** Theme, color theme, motion and transparency (orca-screens.md, answer 18). */
-export function AppearanceSettings({
+export function SidebarSettingsGroup({
   value,
   onValueChange
+}: {
+  value: SidebarSettingsValue
+  onValueChange(value: SidebarSettingsValue): void
+}) {
+  return (
+    <SettingsGroup title="Sidebar">
+      <ChoiceRow
+        label="Sidebar view"
+        description={`Switch views with ${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')}. Right-click the view switch to sort Activity.`}
+        value={value.sidebarView}
+        options={{ projects: 'Projects', activity: 'Activity' }}
+        onChange={(sidebarView) => onValueChange({ sidebarView })}
+      />
+    </SettingsGroup>
+  )
+}
+
+export function AppearanceSettings({
+  value,
+  onValueChange: onChange
 }: {
   value: AppearanceSettingsValue
   onValueChange: (value: AppearanceSettingsValue) => void
 }) {
   return (
     <>
-      <SettingsGroup title="Appearance" showTitle={false}>
-        <SettingsRow label="Theme">
-          <SettingsChoice
-            label="Theme"
-            value={value.theme}
-            choices={themeChoices}
-            onValueChange={(theme) => onValueChange({ ...value, theme })}
+      <SettingsGroup title="Theme" showTitle={false}>
+        <ChoiceRow
+          label="Theme"
+          value={value.theme}
+          options={{ system: 'System', light: 'Light', dark: 'Dark' }}
+          onChange={(theme) => onChange({ ...value, theme })}
+        />
+        <ChoiceRow
+          label="Color theme"
+          value={value.palette}
+          options={{
+            neutral: 'Neutral',
+            warm: 'Warm',
+            cool: 'Cool',
+            midnight: 'Midnight',
+            forest: 'Forest',
+            graphite: 'Graphite'
+          }}
+          onChange={(palette) => onChange({ ...value, palette })}
+        />
+        <SettingsRow label="High contrast" description="Make text and dividers stand out.">
+          <Switch
+            aria-label="High contrast"
+            checked={value.contrast === 'high'}
+            onCheckedChange={(high) => onChange({ ...value, contrast: high ? 'high' : 'standard' })}
           />
         </SettingsRow>
-        <SettingsRow label="Color theme" description="Background tone, text and accent, in light and in dark.">
-          <SettingsChoice
-            label="Color theme"
-            value={value.palette}
-            choices={paletteChoices}
-            onValueChange={(palette) => onValueChange({ ...value, palette })}
-          />
-        </SettingsRow>
-        <SettingsRow label="Contrast" description="High makes text and dividers stand out more from the background.">
-          <SettingsChoice
-            label="Contrast"
-            value={value.contrast}
-            choices={contrastChoices}
-            onValueChange={(contrast) => onValueChange({ ...value, contrast })}
-          />
-        </SettingsRow>
-        <SettingsRow
+        <ChoiceRow
           label="Motion"
-          description="Reduced turns off animations and shows a streaming reply as it arrives, without pacing it."
-        >
-          <SettingsChoice
-            label="Motion"
-            value={value.motion}
-            choices={motionChoices}
-            onValueChange={(motion) => onValueChange({ ...value, motion })}
-          />
-        </SettingsRow>
+          description="Reduced turns off animations and shows replies as they arrive."
+          value={value.motion}
+          options={{ system: 'System', full: 'Full', reduced: 'Reduced' }}
+          onChange={(motion) => onChange({ ...value, motion })}
+        />
       </SettingsGroup>
       <SettingsGroup title="Text">
-        <SettingsRow label="Font" description="System uses the macOS interface face, SF Pro.">
-          <SettingsChoice
-            label="Font"
-            value={value.font}
-            choices={fontChoices}
-            onValueChange={(font) => onValueChange({ ...value, font })}
-          />
-        </SettingsRow>
-        <SettingsRow
+        <ChoiceRow
+          label="Font"
+          value={value.font}
+          options={{ system: 'System', geist: 'Geist' }}
+          onChange={(font) => onChange({ ...value, font })}
+        />
+        <ChoiceRow
           label="Interface size"
-          description="The sidebar, the conversation and the controls, in pixels. Every text size follows it."
-        >
-          <SettingsChoice
-            label="Interface size"
-            value={String(value.uiFontSize)}
-            choices={uiSizeChoices}
-            onValueChange={(size) => onValueChange({ ...value, uiFontSize: Number(size) })}
-          />
-        </SettingsRow>
-        <SettingsRow label="Code size" description="Code blocks, diffs and command output, in pixels.">
-          <SettingsChoice
-            label="Code size"
-            value={String(value.codeFontSize)}
-            choices={codeSizeChoices}
-            onValueChange={(size) => onValueChange({ ...value, codeFontSize: Number(size) })}
-          />
-        </SettingsRow>
+          value={String(value.uiFontSize)}
+          options={{ 13: '13 px', 14: '14 px', 15: '15 px', 16: '16 px' }}
+          onChange={(size) => onChange({ ...value, uiFontSize: Number(size) })}
+        />
+        <ChoiceRow
+          label="Code size"
+          description="Applies to code blocks, diffs and command output."
+          value={String(value.codeFontSize)}
+          options={{ 12: '12 px', 13: '13 px', 14: '14 px' }}
+          onChange={(size) => onChange({ ...value, codeFontSize: Number(size) })}
+        />
       </SettingsGroup>
       <SettingsGroup title="Transparency" showTitle={false}>
-        <SettingsRow
+        <ChoiceRow
           label="Transparency"
-          description="How much of the desktop shows through the sidebar, the conversation, the composer and Settings, blurred. The conversation stays more opaque so text stays easy to read."
-        >
-          <SettingsChoice
-            label="Transparency"
-            value={value.translucency}
-            choices={translucencyChoices}
-            onValueChange={(translucency) => onValueChange({ ...value, translucency })}
-          />
-        </SettingsRow>
+          description="Show the desktop through the window. Conversations stay more opaque for readability."
+          value={value.translucency}
+          options={{ off: 'Off', medium: '40%', high: '60%', max: '80%' }}
+          onChange={(translucency) => onChange({ ...value, translucency })}
+        />
       </SettingsGroup>
     </>
   )
 }
 
-const reasoningChoices: ChoiceView<DetailLevel>[] = [
-  { value: 'hidden', label: 'Hidden' },
-  { value: 'folded', label: 'Folded' },
-  { value: 'open', label: 'Open' }
-]
-const openChoices: ChoiceView<Exclude<DetailLevel, 'hidden'>>[] = [
-  { value: 'folded', label: 'Folded' },
-  { value: 'open', label: 'Open' }
-]
-
-/** X20: how much of the agent's work the timeline shows by default. */
 export function SessionViewSettings({
-  detail,
-  onDetailChange
+  detail: value,
+  onDetailChange: onChange
 }: {
   detail: TimelineDetail
-  onDetailChange: (detail: TimelineDetail) => void
+  onDetailChange: (value: TimelineDetail) => void
 }) {
   return (
-    <SettingsGroup
-      title="Detail level"
-      description="How much of the agent's work the timeline shows before you open it."
-    >
-      <SettingsRow label="Reasoning" description="The agent's thinking, when the provider shares it.">
-        <SettingsChoice
-          label="Reasoning"
-          value={detail.reasoning}
-          choices={reasoningChoices}
-          onValueChange={(reasoning) => onDetailChange({ ...detail, reasoning })}
+    <SettingsGroup title="Detail level" description="Choose how much of the agent’s work opens by default.">
+      <ChoiceRow
+        label="Thinking"
+        description="Shown when the provider shares it."
+        value={value.reasoning}
+        options={{ hidden: 'Hidden', folded: 'Folded', open: 'Open' }}
+        onChange={(reasoning) => onChange({ ...value, reasoning })}
+      />
+      <SettingsRow label="Expand tool calls" description="When off, reads, edits and searches start folded.">
+        <Switch
+          aria-label="Expand tool calls"
+          checked={value.toolCalls === 'open'}
+          onCheckedChange={(open) => onChange({ ...value, toolCalls: open ? 'open' : 'folded' })}
         />
       </SettingsRow>
-      <SettingsRow label="Tool calls" description="Reads, edits and searches, grouped under one line.">
-        <SettingsChoice
-          label="Tool calls"
-          value={detail.toolCalls}
-          choices={openChoices}
-          onValueChange={(toolCalls) => onDetailChange({ ...detail, toolCalls })}
-        />
-      </SettingsRow>
-      <SettingsRow label="Command output" description="What a command printed, under the command.">
-        <SettingsChoice
-          label="Command output"
-          value={detail.commandOutput}
-          choices={openChoices}
-          onValueChange={(commandOutput) => onDetailChange({ ...detail, commandOutput })}
+      <SettingsRow label="Expand command output" description="When off, output starts folded below each command.">
+        <Switch
+          aria-label="Expand command output"
+          checked={value.commandOutput === 'open'}
+          onCheckedChange={(open) => onChange({ ...value, commandOutput: open ? 'open' : 'folded' })}
         />
       </SettingsRow>
     </SettingsGroup>

@@ -6,8 +6,8 @@ import subprocess
 import sys
 import threading
 
-target = os.environ['SPHYRNA_CLAUDE_TARGET']
-trace = os.environ['SPHYRNA_CLAUDE_TRACE']
+target = os.environ['BYTEBITE_CODE_CLAUDE_TARGET']
+trace = os.environ['BYTEBITE_CODE_CLAUDE_TRACE']
 lock = threading.Lock()
 
 

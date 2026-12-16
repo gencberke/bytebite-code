@@ -179,6 +179,8 @@ const claudeUpdate: ProviderUpdateEntryView = {
   latestVersion: '2.1.320'
 }
 
+export const updatesIdle: ProviderUpdatesView = { entries: [] }
+
 /** Both installs can be updated from ByteBite Code. */
 export const updatesAvailable: ProviderUpdatesView = { entries: [codexUpdate, claudeUpdate] }
 
