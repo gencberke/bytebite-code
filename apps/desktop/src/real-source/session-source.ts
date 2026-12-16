@@ -188,6 +188,7 @@ export function createRealSessionSource(): SessionSource & {
     sidePanels: settingsStore.sidePanels,
     sidebarPreferences: settingsStore.sidebarPreferences,
     inactivityArchive: settingsStore.inactivityArchive,
+    archiveRetention: settingsStore.archiveRetention,
     notifications: notificationSettings,
     sessionArchive,
     historyReader: realHistoryReader,

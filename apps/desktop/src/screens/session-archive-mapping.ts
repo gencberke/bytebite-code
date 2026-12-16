@@ -10,6 +10,7 @@ export function archivedSessionsView(state: ArchivedSessionsState, nowMs: number
     status: 'ready',
     rows: state.sessions.map((session) => ({
       id: session.sessionId,
+      threadId: session.providerConversationReference ?? undefined,
       title: session.title,
       projectName: session.projectName ?? undefined,
       archivedLabel: archivedAtLabel(session.archivedAtMs, nowMs),

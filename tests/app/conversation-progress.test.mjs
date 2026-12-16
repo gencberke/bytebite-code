@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contextUsageView, turnTaskList, turnTokensLabel } from '../../apps/desktop/src/screens/conversation-mapping.ts'
+import {
+  observedTurnProgress,
+  contextUsageView,
+  turnTaskList,
+  turnTokensLabel
+} from '../../apps/desktop/src/screens/conversation-mapping.ts'
 /** @import { TurnTask, TurnUsage, TurnUsageCoverage } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {(inputTokens: number | null, outputTokens: number | null, coverage?: TurnUsageCoverage) => TurnUsage} */
@@ -52,4 +57,60 @@ test('a context count without a reported maximum has no percentage', () => {
     fraction: 0.24
   })
   assert.equal(contextUsageView(null), undefined)
+})
+
+test('observed progress advances on work, excludes children and never claims success on Stop or failure', () => {
+  const start = observedTurnProgress('working', [])
+  assert.deepEqual(
+    start?.tasks.map((t) => t.status),
+    ['in-progress', 'pending']
+  )
+  /** @type {Parameters<typeof observedTurnProgress>[1][number]} */
+  const row = { kind: 'commandExecution', work: { status: 'running' } }
+  /** @type {Parameters<typeof observedTurnProgress>[1]} */
+  const rows = [row, { kind: 'fileChange', work: { status: 'succeeded' }, childItemId: 'child' }]
+  const live = observedTurnProgress('working', rows)
+  assert.deepEqual(
+    live.tasks.map((t) => t.status),
+    ['done', 'in-progress', 'pending']
+  )
+  row.work.status = 'succeeded'
+  assert.deepEqual(
+    observedTurnProgress('working', rows).tasks.map((t) => t.status),
+    ['done', 'done', 'in-progress']
+  )
+  assert.deepEqual(
+    observedTurnProgress('completed', rows).tasks.map((t) => t.status),
+    ['done', 'done', 'done']
+  )
+  row.work.status = 'failed'
+  assert.equal(observedTurnProgress('completed', rows).tasks.length, 2)
+  assert.equal(observedTurnProgress('failed', rows), undefined)
+  assert.equal(observedTurnProgress('interrupted', rows), undefined)
+})
+
+test('a provider asking first advances progress even without any tool or message', () => {
+  assert.deepEqual(
+    observedTurnProgress('working', [], 'pending').tasks.map((t) => t.status),
+    ['done', 'in-progress', 'pending']
+  )
+  assert.deepEqual(
+    observedTurnProgress('working', [], 'closed').tasks.map((t) => t.status),
+    ['done', 'done', 'in-progress']
+  )
+  assert.deepEqual(
+    observedTurnProgress('completed', [], 'closed').tasks.map((t) => t.status),
+    ['done', 'done', 'done']
+  )
+})
+
+test('observed progress groups MCP calls without action metadata as connected tools', () => {
+  const list = observedTurnProgress('working', [
+    { kind: 'mcpToolCall', work: { status: 'running' } },
+    { kind: 'tool', work: { status: 'succeeded' } }
+  ])
+  assert.deepEqual(
+    list?.tasks.slice(1, 3).map((task) => task.text),
+    ['Use connected tools', 'Use tools']
+  )
 })

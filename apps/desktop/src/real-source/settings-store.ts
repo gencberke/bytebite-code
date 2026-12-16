@@ -1,7 +1,7 @@
 import type { Command, CommandReceipt, EngineEvent, SettingsSnapshot } from '../generated/contracts'
 import { appearanceKey, RealAppearance } from './appearance-source.ts'
 import { firstRunKey, RealFirstRun } from './first-run-source.ts'
-import { RealInactivityArchive } from './inactivity-archive-setting.ts'
+import { archiveRetentionKey, RealInactivityArchive } from './inactivity-archive-setting.ts'
 import { MarkdownModeSetting, markdownModeKey } from './markdown-mode-setting.ts'
 import { notificationsKey, RealNotificationSettings } from './notification-settings.ts'
 import type { NotificationHost } from '../app-source/notifications-source.ts'
@@ -23,6 +23,7 @@ export class SettingsStore {
   readonly markdownMode: MarkdownModeSetting
   readonly firstRun: RealFirstRun
   readonly inactivityArchive: RealInactivityArchive
+  readonly archiveRetention: RealInactivityArchive
   /** Absent without a host that can deliver notifications. */
   readonly notifications?: RealNotificationSettings
   private generation = 0
@@ -43,6 +44,7 @@ export class SettingsStore {
     this.markdownMode = new MarkdownModeSetting(submit, commandId)
     this.firstRun = new RealFirstRun(submit, commandId)
     this.inactivityArchive = new RealInactivityArchive(submit, commandId)
+    this.archiveRetention = new RealInactivityArchive(submit, commandId, archiveRetentionKey)
     if (notificationHost) this.notifications = new RealNotificationSettings(submit, commandId, notificationHost)
     this.settings = new RealSettings(submit, readSettings, () => void this.load(), commandId)
   }
@@ -78,6 +80,7 @@ export class SettingsStore {
     this.sidebarPreferences.snapshot(snapshot)
     this.firstRun.snapshot(snapshot)
     this.inactivityArchive.snapshot(snapshot)
+    this.archiveRetention.snapshot(snapshot)
     this.notifications?.snapshot(snapshot)
     this.markdownMode.setting(snapshot.sequence, snapshot.settings.find(({ key }) => key === markdownModeKey)?.value)
     if (generation === this.generation) this.settings.loaded(snapshot)
@@ -95,6 +98,7 @@ export class SettingsStore {
     else if (key === firstRunKey) this.firstRun.setting(event.sequence, value)
     else if (key === markdownModeKey) this.markdownMode.setting(event.sequence, value)
     else if (key === inactivityArchiveKey) this.inactivityArchive.setting(event.sequence, value)
+    else if (key === archiveRetentionKey) this.archiveRetention.setting(event.sequence, value)
     else if (key === notificationsKey) this.notifications?.setting(event.sequence, value)
     else this.settings.setting(key, event.sequence, value)
   }

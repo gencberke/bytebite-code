@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { executableName } from '../../scripts/toolchain.mjs'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import { startSentinel, windowsParent } from './os-processes.mjs'
 import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
@@ -569,7 +570,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     )
   })
   await scenario('C6', 'running', async (app) => {
-    const sentinel = spawn('/bin/sleep', ['120'], { stdio: 'ignore' })
+    const windows = process.platform === 'win32'
+    const sentinel = startSentinel()
     const sentinelExited = new Promise((resolve, reject) => {
       sentinel.once('exit', resolve)
       sentinel.once('error', reject)
@@ -593,12 +595,20 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       detached = await until(async () => {
         const pid = Number(await readFile(join(app.control, 'detached.pid'), 'utf8'))
         return Number.isInteger(pid) && pid > 1 ? pid : undefined
-      }, 'double-forked work reparented')
-      birth = execFileSync('/bin/ps', ['-p', String(detached), '-o', 'lstart='], { encoding: 'utf8' })
-      const before = processState(detached)
-      assert.equal(Number(before.split(/\s+/)[1]), 1)
+      }, 'external work reports its PID')
       assert.ok(alive(detached) && alive(sentinel.pid))
-      app.result.ownership.beforeQuit = { detachedPid: detached, detachedProcess: before, separateGroupPid: peer }
+      if (windows) {
+        const provider = (await peerJournal(app)).find((row) => row.stage === 'turn-started').pid
+        assert.notEqual(detached, peer)
+        assert.equal(await windowsParent(detached), provider)
+        assert.equal(await windowsParent(peer), provider)
+        app.result.ownership.beforeQuit = { detachedPid: detached, provider, childPid: peer }
+      } else {
+        birth = execFileSync('/bin/ps', ['-p', String(detached), '-o', 'lstart='], { encoding: 'utf8' })
+        const before = processState(detached)
+        assert.equal(Number(before.split(/\s+/)[1]), 1)
+        app.result.ownership.beforeQuit = { detachedPid: detached, detachedProcess: before, separateGroupPid: peer }
+      }
       const closing = Date.now()
       await app.close()
       app.result.ownership.cleanupMs = Date.now() - closing
@@ -624,12 +634,14 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.capture('relaunch-history')
       app.result.fileEffects = { priorWriteRetained: true }
       app.result.assertions.push(
-        'Acceptance shutdown cleaned reparented/double-forked work and separate process group; no delayed effect; unrelated sentinel survived; relaunch restores interrupted history and omits unfinished text with prior disk write retained'
+        windows
+          ? 'Shutdown stopped both provider children and preserved the unrelated process. Relaunch restored interrupted history and the prior file write.'
+          : 'Acceptance shutdown cleaned reparented/double-forked work and separate process group; no delayed effect; unrelated sentinel survived; relaunch restores interrupted history and omits unfinished text with prior disk write retained'
       )
     } finally {
       let emergencyKill = false
       try {
-        if (detached && alive(detached)) {
+        if (!windows && detached && alive(detached)) {
           const current = execFileSync('/bin/ps', ['-p', String(detached), '-o', 'lstart='], { encoding: 'utf8' })
           if (current === birth) {
             process.kill(detached, 'SIGKILL')
@@ -880,10 +892,19 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'Closing the last window under the quit policy during a working Turn asked "Stop running work and quit?"; Cancel kept the window and the working Turn and provider; Quit in the confirmation took the awaited shutdown, reaped every owned provider process and ended the host'
     )
   })
-  // GEN-41: with Notifications on, a Turn that completes while the window is closed under the continue
-  // policy delivers one notification with the Session title, and coming to the foreground removes it
-  // and the Dock badge. Acceptance builds record deliveries instead of calling macOS, whose center
-  // needs an installed bundle. Needs a visible session with Accessibility access.
+  // On Windows the last window cannot close in the background. Minimize
+  // it while the Turn runs. Acceptance records delivery on both platforms.
+  const backgroundForNotification = async (app) => {
+    if (process.platform === 'win32') {
+      const minimized = await hostWindow(app.control, 'hide')
+      assert.equal(minimized.requested.minimize, true)
+      await until(async () => (await hostWindow(app.control)).minimized, 'the owned window minimizes')
+      return
+    }
+    const close = await hostWindow(app.control, 'close')
+    assert.equal(close.requested.close, true, 'the close button was pressed')
+    await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
+  }
   await scenario('C8-notify-completed', 'streamed', async (app) => {
     await app.setup()
     await turnOnNotifications(app)
@@ -892,9 +913,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     const session = app.result.initialIdentity.session
     // The click must open the Session, so the window leaves it first.
     await app.newSession()
-    const close = await hostWindow(app.control, 'close')
-    assert.equal(close.requested.close, true, 'the close button was pressed')
-    await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
+    await backgroundForNotification(app)
     assert.deepEqual((await notificationRecord(app)).delivered, [], 'nothing is delivered while the Turn works')
     await app.gate('more')
     await app.gate('continue')
@@ -902,7 +921,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       const record = await notificationRecord(app)
       // The sink writes the delivery and then the badge.
       return record.delivered.length > 0 && record.badge === 1 && record
-    }, 'a notification and the Dock badge are recorded for the completed Turn')
+    }, 'a notification and the app badge are recorded for the completed Turn')
     const [control] = await app.browser.execute(
       async (sessionId) => [await window.__TAURI_INTERNALS__.invoke('read_session_control', { sessionId })],
       session
@@ -912,21 +931,27 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       { sessionId: session, kind: 'completion', title: 'Session completed', body: control.summary.title }
     ])
     assert.equal(delivered.shown.length, 1)
-    assert.equal(delivered.badge, 1, 'the Dock badge counts the shown notification')
+    assert.equal(delivered.badge, 1, 'the app badge counts the shown notification')
     app.result.whileClosed = delivered
-    const reopen = await hostWindow(app.control, 'reopen')
-    assert.equal(reopen.requested.dock, true, 'the Dock tile was clicked')
+    if (process.platform === 'win32') {
+      const restored = await hostWindow(app.control, 'restore')
+      assert.equal(restored.requested.restore, true)
+      await until(async () => (await hostWindow(app.control)).active, 'the restored window takes focus')
+    } else {
+      const reopen = await hostWindow(app.control, 'reopen')
+      assert.equal(reopen.requested.dock, true, 'the Dock tile was clicked')
+    }
     const forward = await until(async () => {
       const record = await notificationRecord(app)
       return record.shown.length === 0 && record.badge === 0 && record
-    }, 'coming to the foreground removes the shown notification and clears the Dock badge')
+    }, 'coming to the foreground removes the shown notification and clears the app badge')
     assert.equal(forward.delivered.length, 1, 'one delivery for the one completed Turn')
     app.result.afterForeground = forward
     app.result.assertions.push(
-      'With Notifications turned on (macOS asked once), a streamed Turn that completed while the window was closed recorded one notification titled Session completed with the Session title and a Dock badge of 1; reopening from the Dock removed it and cleared the badge'
+      'A background Turn recorded one Session completed notification with the Session title and a badge of 1. Returning to the foreground cleared both.'
     )
   })
-  // GEN-41: an approval that arrives while the window is closed delivers Approval needed; clicking it
+  // GEN-41: an approval that arrives in the background delivers Approval needed; clicking it
   // shows the window on that Session with the Request, removes the notification and clears the badge.
   await scenario('C8-notify-approval', 'paged-history', async (app) => {
     // The paged-history peer reads its approval subject from the workspace.
@@ -937,14 +962,12 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.partial()
     const session = app.result.initialIdentity.session
     await app.newSession()
-    const close = await hostWindow(app.control, 'close')
-    assert.equal(close.requested.close, true, 'the close button was pressed')
-    await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
+    await backgroundForNotification(app)
     await app.gate('paging-approval')
     const delivered = await until(async () => {
       const record = await notificationRecord(app)
       return record.delivered.length > 0 && record.badge === 1 && record
-    }, 'a notification and the Dock badge are recorded for the approval')
+    }, 'a notification and the app badge are recorded for the approval')
     assert.deepEqual(
       delivered.delivered.map(({ sessionId, kind, title }) => ({ sessionId, kind, title })),
       [{ sessionId: session, kind: 'approval', title: 'Approval needed' }]
@@ -961,7 +984,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       (sessionId) => window.__TAURI_INTERNALS__.invoke('click_notification', { sessionId }),
       session
     )
-    await until(async () => (await hostWindow(app.control)).windows >= 1, 'the click shows the window again')
+    await until(async () => {
+      const host = await hostWindow(app.control)
+      return host.windows >= 1 && !host.minimized
+    }, 'the click shows the window again')
     await until(
       async () =>
         (await app.browser
@@ -974,12 +1000,12 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     const cleared = await until(async () => {
       const record = await notificationRecord(app)
       return record.shown.length === 0 && record.badge === 0 && record
-    }, 'the clicked notification is removed and the Dock badge cleared')
+    }, 'the clicked notification is removed and the app badge cleared')
     assert.equal(await app.state(), 'working', 'clicking answers nothing')
     app.result.afterClick = { record: cleared, window: await hostWindow(app.control) }
     await app.capture('clicked')
     app.result.assertions.push(
-      'An approval that arrived while the window was closed recorded one Approval needed notification with the Session title, not the command; a click on it showed the window on that Session with the Request still waiting, removed the notification and cleared the badge'
+      'An approval that arrived in the background recorded one Approval needed notification with the Session title, not the command; a click on it showed the window on that Session with the Request still waiting, removed the notification and cleared the badge'
     )
   })
   // GEN-75: the scripted peer lists one repo Skill for the workspace (`skills/list`); chosen from

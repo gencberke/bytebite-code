@@ -2,6 +2,8 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import type { HistoryPageState } from '@/app/history-page-state'
 import { historyGaps } from '@/app/history-window'
 import { useHistoryChild } from './use-history-child'
+import { LiveTaskList, TaskList } from '@/components/session-timeline/task-list'
+import { observedTurnProgress } from './conversation-mapping'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
 import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
 import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
@@ -414,6 +416,32 @@ function BackgroundWorkItem({
       <SessionBackgroundTaskRow sessionId={item.sessionId} taskId={taskId} command={command.text} />
     </HistoryEntry>
   )
+}
+
+/** Reuse the work disclosure's resident page. Never open another read for progress. */
+export function ObservedProgress({
+  history,
+  turn,
+  waiting
+}: {
+  history: SessionHistoryState
+  turn: TurnOverview
+  waiting: boolean
+}) {
+  const page = useHistoryChild(
+    history,
+    `items:${turn.id}`,
+    () => history.items(turn.id, 'all'),
+    (expected) => history.releaseItems(turn.id, 'all', expected)
+  )
+  useSyncExternalStore(page.subscribe, page.version)
+  const list = observedTurnProgress(
+    turn.status,
+    page.entries(),
+    waiting ? 'pending' : turn.requestCount ? 'closed' : undefined
+  )
+  if (!list) return null
+  return turn.status === 'working' ? <LiveTaskList list={list} /> : <TaskList list={list} />
 }
 
 export function HistoryWork({

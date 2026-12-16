@@ -800,6 +800,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             ),
           `${name} fixture rendered`
         )
+        if (file === 'session-list/session-archive' && state === 'quickArchive') {
+          await openMenu(app, 'button[aria-label^="Session actions: "]')
+        }
         if (selection === 'local-error-log') {
           const expected = {
             connectedLogEmpty: 'No errors recorded.',

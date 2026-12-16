@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { jsonLines, showModelList, until } from './codex-app.mjs'
+import { jsonLines, showModelList, until, steerKeys } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
 import { seedPlan } from './work-modes.mjs'
 
@@ -226,7 +226,7 @@ export async function queuedWork(app) {
   await until(() => queue(app).$('button=Steer').isDisplayed(), 'Codex is ready to steer the active Turn')
   const guidance = 'Limit the work to the current file'
   await message(app).setValue(guidance)
-  await app.browser.keys(['Meta', 'Enter'])
+  await app.browser.keys(steerKeys)
   await steerReceipt(app, 'applied', guidance)
   assert.equal(await message(app).getValue(), '', 'admitted steering clears only the submitted draft')
   assert.deepEqual(stored(app, id).queue.entries, expected)
@@ -307,7 +307,7 @@ export async function queuedWork(app) {
   await app.send('Start a Plan without steering')
   await lastTurn(app, 4, 'working')
   await message(app).setValue('Queue this while Plan works')
-  await app.browser.keys(['Meta', 'Enter'])
+  await app.browser.keys(steerKeys)
   await until(async () => (await queue(app).$$('li')).length === 1, 'Plan needs queued follow-up')
   assert.equal(await queue(app).$('button=Steer').isExisting(), false)
   await captureRegion(app, 'queue-only', queuePanel)

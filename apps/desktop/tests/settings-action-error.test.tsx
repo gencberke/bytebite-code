@@ -326,14 +326,14 @@ test('Archive offers a retry when automatic archive preferences cannot load', as
       failed = false
       await click(retry)
       await flush()
-      assert.equal(container.querySelector<HTMLInputElement>('input[aria-label="Archive after, days"]')?.value, '7')
+      assert.ok(container.querySelector('button[aria-label="Archive inactive sessions after, 7 days"]'))
       assert.equal(retry.isConnected, false)
     },
     true
   )
 })
 
-test('Escape reverts edited archive days before closing the Settings dialog', async () => {
+test('Escape dismisses the archive period menu before closing the Settings dialog', async () => {
   await withSettings(
     'archive',
     (engine) => {
@@ -344,23 +344,23 @@ test('Escape reverts edited archive days before closing the Settings dialog', as
     },
     async ({ container, closed }) => {
       const { act } = await import('react')
-      const field = container.querySelector<HTMLInputElement>('input[aria-label="Archive after, days"]')
+      const field = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Archive inactive sessions after, 7 days"]'
+      )
       assert.ok(field)
-      await act(async () => {
-        field.focus()
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '14')
-        field.dispatchEvent(new Event('input', { bubbles: true }))
-      })
-      assert.equal(field.value, '14')
-      const escape = () =>
+      const key = (target: Element, key: string) =>
         act(async () => {
-          field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+          target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
         })
-      await escape()
+      field.focus()
+      await key(field, 'Enter')
+      const option = container.querySelector('[role="menuitemradio"]')
+      assert.ok(option)
+      await key(option, 'Escape')
       assert.equal(closed(), false)
-      assert.equal(field.value, '7')
-      assert.equal(container.ownerDocument.activeElement, field)
-      await escape()
+      assert.equal(container.querySelector('[role="menuitemradio"]'), null)
+      assert.equal(field.textContent, '7 days')
+      await key(field, 'Escape')
       assert.equal(closed(), true)
     },
     true

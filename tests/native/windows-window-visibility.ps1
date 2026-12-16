@@ -1,15 +1,16 @@
 # Reports one acceptance host's windows by its exact PID; never by application name. Prints one JSON
 # object with the state fields the macOS helper prints. Windows has no application-wide hide:
-# `hidden` means none of the host's windows is shown. There is no hide or restore: hiding the host
-# window leaves its WebView2 page visible and drawing, so no case can use it as on macOS.
+# minimizing the one acceptance window backgrounds the WebView2 controller.
 param(
   [Parameter(Mandatory = $true)][int]$HostPid,
-  [Parameter(Mandatory = $true)][ValidateSet('state', 'close')][string]$Mode
+  [Parameter(Mandatory = $true)][ValidateSet('state', 'close', 'hide', 'restore')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 
 Add-Type -Namespace SphyrnaAcceptance -Name User32 -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr hwnd, uint message, System.IntPtr wParam, System.IntPtr lParam);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr hwnd, int command);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr hwnd);
 public delegate bool EnumWindowsProc(System.IntPtr hwnd, System.IntPtr lParam);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, System.IntPtr lParam);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint pid);
@@ -65,12 +66,19 @@ if (-not (Get-Process -Id $HostPid -ErrorAction SilentlyContinue)) {
   exit 0
 }
 $shown = @($windows | Where-Object { $user32::IsWindowVisible($_) })
-if ($Mode -eq 'close') {
+if ($Mode -ne 'state') {
   if ($shown.Count -ne 1) { throw "Expected one visible acceptance window" }
   $owner = 0
   [void]$user32::GetWindowThreadProcessId($shown[0], [ref]$owner)
   if ($owner -ne $HostPid) { throw "Acceptance window changed owner" }
-  $report.requested = @{ close = $user32::PostMessage($shown[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+  switch ($Mode) {
+    'close' { $report.requested = @{ close = $user32::PostMessage($shown[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) } }
+    'hide' { $report.requested = @{ minimize = $user32::ShowWindowAsync($shown[0], 6) } }
+    'restore' {
+      $report.requested = @{ restore = $user32::ShowWindowAsync($shown[0], 9) }
+      [void]$user32::SetForegroundWindow($shown[0])
+    }
+  }
 }
 $foreground = $user32::GetForegroundWindow()
 $report.running = $true

@@ -15,9 +15,11 @@ GEN-77 / GEN-45 (O20) removes inactive Sessions from ordinary lists and lets the
 Each Session has an optional archive (archive time and reason, manual or
 inactivity) and a last restore time. They are part of the saved Session
 summary; schema 12 marks stores that may hold them, and Sessions saved before
-it migrate as unarchived. One global setting,
-`general.archiveAfterInactiveDays`, holds a whole number of days from 1 to 90;
-no value means Off, the default. Work eligibility and visibility use the same
+it migrate as unarchived. Two independent global settings default to Off
+(absent). `general.archiveAfterInactiveDays` controls inactivity and
+`general.deleteAfterArchivedDays` controls time in Archived. Both offer 3, 7,
+14, 20 and 30 days. Preserve an older custom inactivity value of 1–90 days
+until changed. Work eligibility and visibility use the same
 committed archive state.
 
 ## States and transitions
@@ -28,6 +30,7 @@ committed archive state.
 | Unarchived | Inactivity exceeds configured interval | Skip pinned Sessions, as upstream does. Use the same guarded operation. Measure from the latest user message, Turn request/start/settlement or restore, falling back to creation. Archive once more than the period's 24-hour days have passed, as upstream compares. |
 | Busy or actionable | Manual action or inactivity scan | Explain the blocker for manual actions and skip automatic archive. Archive applies only to a Session that is not working (owner, 2026-12-07): it never interrupts a Turn, Request, subagent, live task, accepted queue or armed recovery (an interrupted Turn's countdown or a usage-limit resume). |
 | Archived | Open archive list | Show title, Project and archive time, newest archived first. History remains readable. Restore before sending. |
+| Archived | Retention expires | Delete the Session without another prompt. Applies to manual archives, including manually archived pins, and automatic archives alike. Never remove worktrees, branches or original workspace files. |
 | Archived | Restore | Clear archive state and reset the inactivity anchor. Return the original Session to both sidebar projections. Resuming a provider remains an explicit subsequent action. |
 | Pending action | Dismiss menu or abandon action before submission | Leave membership and selection intact. |
 
@@ -55,12 +58,14 @@ has its own blocker, typed on the receipt as `archiveBlocker`, and its own
 commands, `ArchiveWithDelegatedTasks` and `CancelArchiveWait`, with a
 dialog in place of the refusal notice
 ([session delegation](session-delegation.md#stop-quit-restart-archive-and-delete)). A generic `SaveSetting` of the
-inactivity key gets the same 1-to-90 validation. Archiving an archived Session
+inactivity key gets the same 1-to-90 validation. Retention uses `SaveSetting`
+with one of the five presets or `ClearSetting` for Off. Invalid values never
+enable deletion. Archiving an archived Session
 and restoring an active one are accepted without a change.
 
 The host read `read_archived_sessions(query)` returns archived Sessions,
 newest archived first, with title, Project id and current name, workspace,
-archive time and reason. Pages default to 50 rows (at most 200) and continue
+archive time, reason and the provider conversation reference when available. Pages default to 50 rows (at most 200) and continue
 from the previous page's opaque cursor; an unknown cursor is refused.
 
 Membership changes publish only after the durable commit. A committed archive
@@ -69,12 +74,26 @@ background-task and continuation lists and every later summary event leave the
 Session out. A restore publishes `sessionChanged` with the unarchived summary.
 
 The sweep runs once startup recovery has settled and continuations are armed,
-when the period changes, after a restore, and at the next due time. While the
+when either period changes, after a restore, and at the next due time. While the
 period is on it also checks again at least hourly, so a due Session that still
 had work, or one unpinned since, is not missed. After an archive commits, the
 engine cancels a pending title job, removes any continuation offer, clears the
 engine's selection of it and closes its quiet provider runtime through the
 existing release path.
+
+[GEN-335](https://linear.app/gencberke/issue/GEN-335), owner decision 2026-12-16.
+Retention counts full 24-hour days from the actual archive timestamp. When
+the app runs continuously, 3 days idle plus 7 days archived means about 10
+days. If the app was closed, a newly archived Session still gets the full
+retention period. Reading does not reset it. Restore cancels expiry, and
+archiving again starts a new period. Enabling or shortening retention applies
+to existing archives immediately. Off leaves them in place.
+
+The engine checks committed state under the same lock as Restore and skips
+work and cleanup blockers. It uses the ordinary durable Session deletion
+transaction and publishes `sessionRemoved` only on success. The local history,
+draft and managed attachments follow normal deletion. An aborted transaction
+keeps the archive and its attachments for retry after recovery.
 
 Sending to an archived Session is refused with "This Session is archived.
 Restore it before sending." (also for Queue, Steer, Resume queue and Continue);
@@ -84,6 +103,14 @@ available.
 
 ## UI
 
+- **Sidebar shortcuts ([GEN-334](https://linear.app/gencberke/issue/GEN-334)).**
+  Hover or focus an Activity card to reveal Archive beside the menu. It uses
+  the same guarded command without opening the Session. The Archived section
+  above the footer uses the sidebar accent across its heading and list.
+  Right-click a Project row, Activity card or archived card to copy its
+  ByteBite Session ID or, when confirmed, the provider's thread ID. Copying
+  never selects, restores or resumes the Session. Clipboard failure shows the
+  ID for manual copying. The active Session menus offer the same actions.
 - **Session menu.** Archive sits in its own group before Delete in the row's
   and the card's right-click menu, their "···" menu and the tab's menu. On
   success the Session leaves both sidebar views; if it was open, the window
@@ -96,13 +123,12 @@ available.
   chosen for archive and gives the engine's reason where other sidebar action
   failures show (the open Session, New session or Settings). Nothing is
   interrupted. Dismissing the menu changes nothing.
-- **Settings → Archive → Automatic archive.** A switch, Off by default. Turning it on
-  proposes seven days in a confirmation dialog. Only Turn on or Enter with
-  a valid period saves it and runs the first sweep. Cancel, Escape and
-  dismissal leave the switch off and start no sweep. While on, an "Archive after" field takes whole days from 1
-  to 90 and saves on Enter or blur; other input is not saved and the row says
-  why; Escape puts back the saved value. A refused save shows the saved period
-  again and says so where preference failures show.
+- **Settings → Archive → Automatic archive.** Two independent menus show
+  Off or the number of days. Selection saves immediately. Escape dismisses
+  the menu without saving. Explain permanent deletion without confirmation
+  and the effect on existing archives before selection. Show the combined
+  timeline when both are enabled. A refused save reports the failure and
+  leaves the saved value in effect.
 - **Settings → Archive → Archived sessions.** Title, Project ("Without a
   project" when none) and local archive date and time, newest archived first;
   50 rows per read with Show more. Each row has Open and Restore. Loading,
@@ -124,10 +150,10 @@ available.
   and forgets its draft. A temporary read failure does neither. After
   Restore it is back in both sidebar views and takes messages.
 
-Composites for the accepted archive flow (GEN-45): `session-list/session-archive`
-(`menuWithArchive`, `archiveRefused`, `restoreBeforeSending`) and
+Archive composites (GEN-45 baseline, GEN-334 and GEN-335 changes pending review): `session-list/session-archive`
+(`menuWithArchive`, `menuWithIds`, `quickArchive`, `archiveRefused`, `restoreBeforeSending`) and
 `settings/session-archive-settings` (`archiveOff`, `archiveOn`,
-`archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`, `listEmpty`,
+`deletionOnly`, `archiveSaveFailed`, `listLoading`, `listEmpty`,
 `listReadFailed`, `listMore`, `restoreStates`).
 
 ## Invariants
@@ -140,7 +166,7 @@ A failed write leaves the previous membership visible and retryable. A failed qu
 
 ## Differences from the reference
 
-T3 distinguishes automatic settlement from an explicit archive. GEN-45 requires automatic archive. PR merge triggers, retention and deletion are deferred. T3 sweeps every minute; ByteBite Code sweeps at the next due time and at least hourly.
+T3 distinguishes automatic settlement from an explicit archive. GEN-45 requires automatic archive. PR merge triggers are deferred. Automatic deletion follows GEN-335. T3 sweeps every minute; ByteBite Code sweeps at the next due time and at least hourly.
 
 Adopted from T3 Code (D-50): the 1-to-90-day range, skipping pinned Sessions
 and Sessions with a pending Request, active run, live background work or
@@ -162,17 +188,14 @@ refusing archive until it ends. `tests/admission_races.rs` covers the Send race 
 over the scripted engine: archive from the menu (dismiss, refusal, selected
 and pinned Session, both sidebar views), the archived list (order, paging,
 Restore, refused Restore, live changes, failed read and Retry, empty), the
-automatic archive setting (default, prefill, bounds, refused save, Off),
+archive and retention settings (presets, refused save, Off, legacy values),
 reading an archived Session until Restore, and preserving its side panel across
 archive and restore while deleting prunes it. Native behavior and fixture pairs
 were verified by `m2-parity`. GEN-45 records owner acceptance on 2026-12-05.
 
 ## Delivered defaults
 
-Automatic archive is off by default, with seven
-days prefilled when turned on, and the Archived sessions list in Settings →
-Archive. This makes automatic hiding opt-in and
-gives restore a stable home.
+Automatic archive and automatic deletion are both off by default. Settings → Archive holds both controls and the Archived sessions list.
 
 Opening an archived Session to read and the Open action on its row are a
-ByteBite extension to T3 Code, whose archived list offers only Unarchive and Delete. Deleting from the archived list is not built.
+ByteBite extension to T3 Code, whose archived list offers only Unarchive and Delete. Manual deletion directly from the archived list is not built.

@@ -1,18 +1,15 @@
 // The words of Settings' archive rows and the archived list (GEN-45).
 
-export const automaticArchiveDays = { min: 1, max: 90, prefill: 7 } as const
-
 export const sessionArchiveLabels = {
   group: 'Archive',
-  automatic: 'Archive inactive sessions automatically',
+  automatic: 'Archive inactive sessions after',
   automaticDescription:
-    'A session with no activity for the chosen number of days moves to Archived. Pinned sessions and sessions with work in progress stay.',
-  after: 'Archive after',
-  afterDescription: `A whole number of days from ${automaticArchiveDays.min} to ${automaticArchiveDays.max}.`,
-  invalidDays: `Enter a whole number of days from ${automaticArchiveDays.min} to ${automaticArchiveDays.max}.`,
-  days: 'days',
+    'Applies immediately to inactive sessions. Pinned sessions and sessions with work in progress stay active.',
+  deleteAfter: 'Delete archived sessions after',
+  deleteDescription:
+    'Permanently deletes history and attachments without confirmation, including manually archived sessions. Older archives may be deleted immediately. Project files stay.',
   list: 'Archived sessions',
-  listDescription: 'Archived sessions keep their history. Restore one to send to it again.',
+  listDescription: 'Restore a session to cancel its deletion timer and send messages again.',
   loading: 'Reading archived sessions…',
   readFailed: 'Archived sessions could not be read.',
   empty: 'No archived sessions.',
@@ -24,10 +21,10 @@ export const sessionArchiveLabels = {
 }
 
 /** An automatic archive period the engine did not save; the last saved period is still in use. */
-export function automaticArchiveFailed(error: string | null | undefined): string {
+export function automaticArchiveFailed(error: string | null | undefined, deleting = false): string {
   const reason = error?.trim()
   const prefix = reason ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} ` : ''
-  return `${prefix}Automatic archive could not be saved. Your last saved choice is still in use.`
+  return `${prefix}Automatic ${deleting ? 'deletion' : 'archive'} could not be saved. Your last saved choice is still in use.`
 }
 
 /** "Archived" with the local date and time it happened, the year only when it is not this year. */

@@ -24,16 +24,16 @@ export const pageWindow = (browser) =>
   browser.execute(() => ({ visibility: document.visibilityState, focused: document.hasFocus() }))
 
 /**
- * Asks macOS about, hides or restores the owned host: `state`, `hide` or `restore`. The result
+ * Queries or controls the owned host. Windows uses minimization for hide: `state`, `hide` or `restore`. The result
  * holds `screenLocked`, `running`, `hidden`, `active` (read before acting) and `requested`.
  * The first call compiles the Swift helper; later calls reuse the toolchain's cache.
  */
 export async function hostWindow(control, mode = 'state') {
   const pid = await hostPid(control)
   if (process.platform === 'win32') {
-    // Hiding the host window leaves the WebView2 page visible and drawing, so a hide or restore
-    // would not do what the cases rely on; a close request uses WM_CLOSE on the one owned window.
-    if (mode !== 'state' && mode !== 'close') throw new Error(`No Windows window helper for ${mode}`)
+    // A hidden HWND may keep drawing. Minimize the owned window and
+    // let the caller verify WebView2 visibility independently.
+    if (!['state', 'close', 'hide', 'restore'].includes(mode)) throw new Error(`No Windows window helper for ${mode}`)
     const { stdout } = await run(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsWindow, String(pid), mode],

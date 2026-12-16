@@ -112,8 +112,8 @@ Any change to engine or host structure keeps these:
 - Runtime, response permits, shutdown/recovery and workspace ownership stay
   truthful. A missing cache entry proves neither deletion nor a terminal outcome.
 - Unfinished content stays readable until relaunch (D-24): no silent eviction,
-  persistence or truncation. Saved history and receipts are never pruned
-  automatically. Normal Markdown, whole-reply copy and supported large-output
+  persistence or truncation. History and receipts are never silently pruned. Only an explicit
+  [archive retention rule](specs/session-archive.md) schedules Session deletion. Normal Markdown, whole-reply copy and supported large-output
   and diff behavior are preserved.
 - Provider I/O stays outside decision and SQL work; Tauri and UI types stay out
   of the engine.
@@ -438,7 +438,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
 | `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
 | `organization` | Projects, Session order, pin and deletion after attachment cleanup | sessions, projects, runtimes, recovery state | deletion reservations |
-| `session_archive` | Archive and restore, and the inactivity sweep that archives quiet Sessions (GEN-45) | sessions, settings, order, selection, closing, store | the archive sweep |
+| `session_archive` | Archive and restore, and the shared inactivity and retention sweep (GEN-45, GEN-335) | sessions, settings, order, selection, closing, store | the archive sweep |
 | `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
 | `model_memory` | The model and effort last chosen per provider instance and model, recalled for a new draft or follow-up | settings | nothing; proposes the saved setting |
 | `reported_model_options` | Efforts and labels a Session reported for models its catalog lists without them (OpenCode, GEN-302), saved per instance, merged into each check and shown at once | settings, provider checks, draft | listed models per instance |

@@ -76,8 +76,10 @@ Without that identity the host reports delivery unavailable. If permission is
 denied, point to Settings › System › Notifications › ByteBite Code. Clicking a
 toast while the app runs opens the corresponding Session. Quit retires the
 toasts because this build cannot route a notification click after exit.
-The Windows taskbar has no attention count yet. Installed delivery, activation
-and removal still need a real Windows installation check.
+The Windows taskbar overlay counts Sessions with a shown notification.
+Show 1 through 99, use `99+` above that and clear the overlay at zero.
+Installed delivery, activation, removal and taskbar appearance still need
+a real Windows installation check.
 
 ## Differences from the reference
 

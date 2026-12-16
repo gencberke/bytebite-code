@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
-import { alive, chooseHarness, CodexApp, exists, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
+import { executableName } from '../../scripts/toolchain.mjs'
+import {
+  alive,
+  chooseHarness,
+  CodexApp,
+  exists,
+  jsonLines,
+  modelPickerSelector,
+  until,
+  waitForPopoverControl
+} from './codex-app.mjs'
+import { chooseMode } from './work-modes.mjs'
 import { openProviders, closeProviders } from './provider-profiles.mjs'
 
 // GEN-302 on the assembled app (D-76): an OpenCode Session through the scripted OpenCode peer's
@@ -14,7 +25,7 @@ export class OpenCodeApp extends CodexApp {
   constructor(service, binary, run, id) {
     super(service, binary, run, id, 'ordinary')
     this.environment = {
-      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-opencode'),
+      BYTEBITE_CODE_OPENCODE_EXECUTABLE: join(dirname(binary), executableName('bytebite-code-scripted-opencode')),
       BYTEBITE_CODE_OPENCODE_SCENARIO: 'subagent-stop-question',
       BYTEBITE_CODE_OPENCODE_CONTROL_DIR: this.control
     }
@@ -43,7 +54,7 @@ export async function openCodeStates(app, { shot }) {
   const { browser } = app
   const composer = browser.$('textarea[aria-label="Message"]')
 
-  // OpenCode chosen from the harness strip; its models carry their ids and it offers one mode.
+  // OpenCode chosen from the harness strip; its models carry their ids.
   await chooseHarness(browser, 'OpenCode', 45000)
   const picker = browser.$('button[aria-label="Model and options, OpenCode"]')
   await until(
@@ -70,13 +81,14 @@ export async function openCodeStates(app, { shot }) {
   assert.equal(observed.permissions, 'Permissions: Full access', 'OpenCode runs in Full access')
   assert.equal(await browser.$('button=Plan').isExisting(), false, 'no Plan control')
   await shot(app, 'opencode-composer-idle', { extraRegions })
-  // The one mode opens as a popover that describes it: no menu without items is announced.
+  // Switching modes changes how OpenCode is launched.
   await permissions.click()
-  const menu = browser.$('[data-slot="popover-content"][data-state="open"]')
-  await menu.waitForDisplayed()
+  const menu = browser.$('[role="menu"][data-state="open"]')
+  await browser.keys('ArrowDown')
+  await waitForPopoverControl(browser, menu)
   observed.modeMenu = await menu.getText()
   assert.match(observed.modeMenu, /Full access/)
-  assert.equal(await browser.$('[role="menu"][data-state="open"]').isExisting(), false, 'the one mode offers no menu')
+  assert.match(observed.modeMenu, /Manual/)
   await shot(app, 'opencode-mode-menu', { keepFocus: true, extraRegions })
   await browser.keys('Escape')
   await menu.waitForDisplayed({ reverse: true })
@@ -133,6 +145,8 @@ export async function openCodeStates(app, { shot }) {
   await card.waitForDisplayed({ timeout: 30000 })
   assert.equal((await browser.$$('[data-question-request]')).length, 1)
   assert.match(await card.getText(), /Which color\?/)
+  assert.match(await card.getText(), /Cool/)
+  await browser.$('[data-slot="live-task-list"][aria-label="Progress 1/3"]').waitForDisplayed()
   await app.capture('opencode-question')
   await card.$('[role="radio"]*=Blue').click()
   await card.$('button=Submit').click()
@@ -157,6 +171,23 @@ export async function openCodeStates(app, { shot }) {
     'the new process loaded the conversation'
   )
   await app.capture('opencode-resumed')
+
+  await chooseMode(app, 'Manual')
+  await app.send('Write hello.txt after approval.')
+  await until(async () => (await turns(app)).length === 3, 'the Manual Turn')
+  const approval = browser.$('[aria-label="Approval request"]')
+  await approval.waitForDisplayed({ timeout: 30000 })
+  assert.match(await approval.getText(), /hello\.txt/)
+  const progress = browser.$('[data-slot="live-task-list"]')
+  await progress.waitForDisplayed()
+  assert.match(await progress.getText(), /Progress/)
+  await app.capture('opencode-manual-approval')
+  await app.choose('Allow once')
+  await until(async () => (await lastTurn(app)) === 'completed', 'Manual edit completes')
+  assert.equal((await app.launches()).length, 3)
+  assert.equal(await approval.isExisting(), false)
+  assert.equal(await progress.isExisting(), false)
+  assert.equal((await app.received()).filter((frame) => frame.result?.outcome?.optionId === 'once').length, 1)
 
   // Settings → Providers lists OpenCode with its mark.
   await openProviders(app)

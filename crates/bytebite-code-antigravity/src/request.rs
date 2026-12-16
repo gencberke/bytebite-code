@@ -14,6 +14,7 @@ pub(crate) use bytebite_code_acp::request::{Pending, reference};
 const WORDING: RequestWording = RequestWording {
     agent: "Antigravity",
     own_words_suffix: "_other",
+    description_is_prompt: false,
 };
 /// Older runtimes ask a question through the permission method (read from T3
 /// Code, not observed): the tool call id carries this prefix and the options

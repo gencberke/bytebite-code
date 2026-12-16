@@ -107,15 +107,24 @@ export async function cleanupStage(stage) {
 // every regular fixture before removing this stage.
 export async function preserveFixtures(stage, destination) {
   const sockets = []
+  const links = []
   await cp(stage.temporary, destination, {
     recursive: true,
     filter: async (source) => {
-      if ((await lstat(source)).isSocket()) {
+      const metadata = await lstat(source)
+      // Git read contexts may still contain junctions after host shutdown.
+      // Never copy their targets or recreate links into a disposable stage.
+      if (process.platform === 'win32' && metadata.isSymbolicLink()) {
+        links.push(relative(stage.temporary, source))
+        return false
+      }
+      if (metadata.isSocket()) {
         sockets.push(relative(stage.temporary, source))
         return false
       }
       return true
     }
   })
+  if (links.length) await writeFile(join(destination, 'omitted-links.json'), JSON.stringify(links.sort(), null, 2))
   await writeFile(join(destination, 'transport-sockets.json'), JSON.stringify(sockets.sort(), null, 2))
 }

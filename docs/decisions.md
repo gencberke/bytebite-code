@@ -1273,6 +1273,10 @@ that could not be previewed.
 
 ## D-60: No Plan control; the model's own task list sits on the composer
 
+**Clarified 2026-12-16 ([GEN-306](https://linear.app/gencberke/issue/GEN-306)).**
+Show [observed progress](specs/turn-progress.md#progress-without-a-task-report)
+until a provider supplies its own list. No additional instructions are sent.
+
 Status: accepted
 
 Owner, 2026-11-22 ([GEN-211](https://linear.app/gencberke/issue/GEN-211)).
@@ -1682,6 +1686,11 @@ stay, marked as planned. The checkpoint's commit pins keep every retired
 picture.
 
 ## D-76: OpenCode offers only Full access, and Stop closes its process
+
+**Amended 2026-12-16 by the owner ([GEN-306](https://linear.app/gencberke/issue/GEN-306)).**
+OpenCode also offers Manual. Full access still answers permission requests
+automatically. Questions still wait for user input. The process and child
+Stop decision stands. See [runtime modes](specs/opencode.md#runtime-modes).
 
 Status: accepted
 

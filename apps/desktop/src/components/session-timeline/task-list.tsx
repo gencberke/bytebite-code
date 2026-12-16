@@ -13,12 +13,19 @@ const statusIcon: Record<TaskStatus, { state: ActivityState; label: string }> = 
 
 export function taskProgress(list: TaskListView) {
   const done = list.tasks.filter((task) => task.status === 'done').length
-  return { done, total: list.tasks.length, label: `Tasks ${done}/${list.tasks.length}` }
+  return {
+    done,
+    total: list.tasks.length,
+    label: `${list.observed ? 'Progress' : 'Tasks'} ${done}/${list.tasks.length}`
+  }
 }
 
 /** One task: a status icon and its text. Done tasks fade; the current one reads strongest. */
-export function TaskRow({ task }: { task: TaskListView['tasks'][number] }) {
-  const status = statusIcon[task.status]
+export function TaskRow({ task, settled }: { task: TaskListView['tasks'][number]; settled?: boolean }) {
+  const status =
+    settled && task.status === 'in-progress'
+      ? { state: 'paused' as const, label: 'Completion not reported' }
+      : statusIcon[task.status]
   return (
     <li className="flex items-start gap-2">
       <ActivityMark state={status.state} label={status.label} className="mt-0.5" />
@@ -26,7 +33,7 @@ export function TaskRow({ task }: { task: TaskListView['tasks'][number] }) {
         className={cn(
           'min-w-0 flex-1',
           task.status === 'done' && 'text-chat-foreground-faint',
-          task.status === 'in-progress' && 'text-chat-foreground-strong'
+          !settled && task.status === 'in-progress' && 'text-chat-foreground-strong'
         )}
       >
         {task.text}
@@ -37,7 +44,7 @@ export function TaskRow({ task }: { task: TaskListView['tasks'][number] }) {
 
 /** The live list follows the last message even while the agent waits for an answer. */
 export function LiveTaskList({ list }: { list: TaskListView }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(!list.observed)
   const current =
     list.tasks.find((task) => task.status === 'in-progress') ?? list.tasks.find((task) => task.status === 'pending')
   const { label } = taskProgress(list)
@@ -82,7 +89,7 @@ export function TaskList({ list }: { list: TaskListView }) {
       </header>
       <ul className="flex flex-col gap-1">
         {list.tasks.map((task) => (
-          <TaskRow key={task.id} task={task} />
+          <TaskRow key={task.id} task={task} settled />
         ))}
       </ul>
     </section>

@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type WheelEvent,
+  type ReactNode
+} from 'react'
 import { HistoryScrollbar, historyProgress, updateHistoryScrollbar } from './history-scrollbar'
 import { useHistoryOpening } from './use-history-opening'
 import { motionReduced } from '@/lib/motion-preference'
@@ -212,8 +223,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]')
     const visibleIds: string[] = []
     const nav = latestHistory.current?.navigator
-    let first = 0,
-      end = 0
+    let first = 0
+    let end: number | undefined
     let readingId: string | undefined
     // Turns are stacked in document order. When following the end, the upper edge
     // is often inside the newest Turn; no earlier Turn can then be visible.
@@ -225,7 +236,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
           const position = nav.entries.find((turn) => turn.id === row.dataset.turnId)?.position
           if (position !== undefined) {
             first = position + Math.max(0, (viewport.top - box.top) / box.height)
-            if (!visibleIds.length) end = position + Math.min(1, (viewport.bottom - box.top) / box.height)
+            end ??= position + Math.min(1, (viewport.bottom - box.top) / box.height)
           }
         }
         visibleIds.push(row.dataset.turnId!)
@@ -233,7 +244,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       }
       if (box.height > 0 && box.top <= viewport.top) break
     }
-    if (track.current && nav && visibleIds.length) {
+    if (track.current && nav && end !== undefined) {
       const { top, maximum } = scrollGeometry(element)
       const atEnd = !latestHistory.current?.hasNewer && maximum - top <= 1
       const atStart = !latestHistory.current?.hasOlder && top <= 1
@@ -543,6 +554,56 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     observer.observe(element)
     return () => observer.disconnect()
   }, [settleLayout, reportViewport, loadOlderInView])
+  // At a resident edge the reader can ask for another page without moving a pixel.
+  const readerIntent = (delta: number) => {
+    if (history?.task && 'position' in history.task) navigator?.cancel()
+    if (jump.current) {
+      jump.current = undefined
+      reportViewport()
+    }
+    automaticTop.current = undefined
+    const element = scroller.current
+    if (!element) return
+    // Release following before the scroll event so layout cannot snap back.
+    if (delta < 0 && following.current && element.scrollTop > 0) {
+      following.current = false
+      rememberAnchor()
+    }
+    if (delta < 0 && element.scrollTop <= EDGE_THRESHOLD && !history?.error) loadOlder()
+    if (
+      delta > 0 &&
+      element.scrollHeight - element.scrollTop - element.clientHeight <= EDGE_THRESHOLD &&
+      !history?.newerError
+    )
+      history?.onLoadNewer?.()
+  }
+  const onWheel = (event: WheelEvent<HTMLDivElement>) => {
+    const element = scroller.current
+    if (!element || !event.deltaY) return
+    readerIntent(event.deltaY)
+    // The transcript scrolls natively. Its sibling track needs a pixel offset.
+    if (event.currentTarget === element) return
+    const unit =
+      event.deltaMode === 1
+        ? parseFloat(getComputedStyle(element).lineHeight) || 16
+        : event.deltaMode === 2
+          ? element.clientHeight
+          : 1
+    element.scrollTop += event.deltaY * unit
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const element = scroller.current
+    if (!element || event.defaultPrevented || event.target !== event.currentTarget) return
+    automaticTop.current = undefined
+    const delta = { ArrowUp: -40, ArrowDown: 40, PageUp: -element.clientHeight, PageDown: element.clientHeight }
+    if (!Object.hasOwn(delta, event.key)) return
+    const pixels = delta[event.key as keyof typeof delta]
+    readerIntent(pixels)
+    if (event.currentTarget !== element) {
+      event.preventDefault()
+      element.scrollTop += pixels
+    }
+  }
   return (
     <HistoryLayout.Provider value={layout}>
       <div data-slot="session-view" className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground">
@@ -565,32 +626,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
           onPointerDown={() => {
             automaticTop.current = undefined
           }}
-          onKeyDown={() => {
-            automaticTop.current = undefined
-          }}
-          onWheel={(event) => {
-            if (history?.task && 'position' in history.task) navigator?.cancel()
-            if (jump.current) {
-              jump.current = undefined
-              reportViewport()
-            }
-            automaticTop.current = undefined
-            const element = scroller.current
-            if (!element) return
-            // The wheel is the reader's own: turning it up stops following before the scroll it
-            // causes arrives, so no layout in between returns the view to the end.
-            if (event.deltaY < 0 && following.current && element.scrollTop > 0) {
-              following.current = false
-              rememberAnchor()
-            }
-            if (event.deltaY < 0 && element.scrollTop <= EDGE_THRESHOLD && !history?.error) loadOlder()
-            if (
-              event.deltaY > 0 &&
-              element.scrollHeight - element.scrollTop - element.clientHeight <= EDGE_THRESHOLD &&
-              !history?.newerError
-            )
-              history?.onLoadNewer?.()
-          }}
+          onKeyDown={onKeyDown}
+          onWheel={onWheel}
           className={`${navigator ? '@max-[54rem]:pl-14' : ''} ${paged ? 'history-paged' : 'scrollbar-stable'}${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
@@ -604,7 +641,16 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
             ) : null}
           </div>
         </div>
-        {paged && <HistoryScrollbar track={track} scrollId={scrollId} view={navigator} latest={jumpToLatest} />}
+        {paged && (
+          <HistoryScrollbar
+            track={track}
+            scrollId={scrollId}
+            view={navigator}
+            latest={jumpToLatest}
+            onKeyDown={onKeyDown}
+            onWheel={onWheel}
+          />
+        )}
         <div ref={bottom} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3">
           {awayFromEnd || history?.hasNewer ? (
             <div className="absolute inset-x-0 -top-12 flex justify-center *:pointer-events-auto">

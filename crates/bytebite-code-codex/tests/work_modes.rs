@@ -663,3 +663,48 @@ async fn a_compaction_codex_ends_without_completing_its_item_is_not_confirmed() 
         ProviderEvent::Terminal { outcome: Outcome::Failed { message, .. } }
             if message == "Codex could not compact the conversation.")));
 }
+
+#[tokio::test]
+async fn default_mode_preserves_async_prose_without_claiming_interrupted_items_completed() {
+    let (dir, provider) = setup("question-async-prose");
+    let (result, events) = run(
+        &provider,
+        dir.path(),
+        "workspace-write",
+        InteractionMode::Default,
+        None,
+    )
+    .await;
+    result.unwrap();
+    let mut messages = vec![];
+    for event in &events {
+        match event {
+            ProviderEvent::ItemDelta {
+                reference,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+            } => messages.push((reference.as_str(), text.as_str(), false)),
+            ProviderEvent::ItemUpdated {
+                reference,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+                completed,
+                ..
+            } => messages.push((reference.as_str(), text.as_str(), *completed)),
+            ProviderEvent::Question { .. } => panic!("ordinary prose opened a question"),
+            _ => {}
+        }
+    }
+    // The peer also streams a normal startup message.
+    messages.retain(|(id, _, _)| *id != "assistant");
+    messages.sort_unstable();
+    assert_eq!(
+        messages,
+        [
+            ("empty", "Some prose", true),
+            ("finished", "Some prose.", true),
+            ("partial", "Some prose", false),
+            ("replayed", "Some prose", false),
+        ]
+    );
+}

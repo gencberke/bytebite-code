@@ -42,8 +42,7 @@ also accept the requested value from the `config_option_update` that follows
 its reply, as the Interface section requires (today it accepts only the
 reply). And the launch must carry an environment value: the client and the
 runtime pass only a configuration directory today, not a string such as
-`OPENCODE_CONFIG_CONTENT`. (Since D-76 OpenCode launches without one; the
-client keeps the capability.) The Turn loop, Request bookkeeping and question form
+`OPENCODE_CONFIG_CONTENT`. (Manual uses this capability.) The Turn loop, Request bookkeeping and question form
 mapping are in the Antigravity crate, not in the client, so the plan decides
 whether they are shared or adapted.
 
@@ -85,7 +84,7 @@ OpenCode's shared background service during a Turn.
 | --- | --- | --- |
 | Continuation (follow-up, resume after restart) | yes | `session/load` in a fresh process replayed history and kept settings (observed); a follow-up after it completed (live OL2, 2026-12-07) |
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval, a pending question and a running command (observed); with children open, the process is closed instead (D-76) |
-| Approvals | answered by the adapter | `session/request_permission` with allow once and reject (observed); in Full access, the only mode, the adapter allows once (D-76) |
+| Approvals | Manual or Full access | `session/request_permission` opens a card in Manual. Full access allows once. |
 | Questions | yes | A form `elicitation/create` from the `question` tool, answered on its card (live OL5, 2026-12-07) |
 | Steering a running Turn | yes, when the agent advertises it | The user's steer from the composer and the app's own input take the same route (D-83; the user's steer was off from 2026-12-08 until the owner asked for it on 2026-12-14). When the runtime does not advertise the extension, the adapter reports steering unavailable for this Turn. The composer offers Queue and hides Steer. The ACP extension `_session/steering {sessionId, prompt}`, when `initialize` advertises `_meta.steering.supported`: `injected` is the receipt, the running tool is not cancelled and the one prompt response still ends the Turn; a steer during the final answer makes the Turn take one more step (observed live on 2026-12-08, [findings](../reference/m2-subagent-flow-findings.md#what-an-outside-host-can-use)). A second `session/prompt` is refused and never used. Steering opens at the Turn's first update; a steer with Skills is refused. Scripted peer, and live through the adapter on 2026-12-08 ([findings](../reference/m2-subagent-flow-findings.md#sixth-round-a-parent-and-its-child-on-different-providers-verified-live)). |
 | Rollback | no | Not offered over ACP |
@@ -114,35 +113,25 @@ usage stay in history.
 
 OpenCode has no permission modes of its own. Whether it asks is decided by
 permission rules in its configuration, and its default rules never ask
-(observed: a file write ran without a request). The app offers one mode
-(owner, 2026-12-07, D-76, replacing D-74's asking in Manual):
+(observed: a file write ran without a request). The owner restored Manual alongside
+Full access on 2026-12-16 (GEN-306, amending D-76).
 
 | App mode | OpenCode behavior |
 | --- | --- |
-| Full access (the only mode; its control opens a popover describing it, not a menu with nothing to choose) | Native mode `build`, launched without any rules of the app's: OpenCode's own policy and the user's own rules apply, and OpenCode itself enforces the user's denials. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
+| Full access (default) | Launch `build` with the inherited configuration unchanged. OpenCode enforces denials and the adapter answers permission requests with `allow_once` when offered. |
+| Manual | Launch `build` with per-agent ask rules for edits and shell commands. Present permission requests for an explicit one-time choice. |
 
-The app offers no Plan for OpenCode: its catalog does not support Plan, so
-the engine refuses Plan for it as for any provider without it. The launch
-sets no `OPENCODE_CONFIG_CONTENT` and reads none of the user's configuration;
-one the user's own environment carries passes through unchanged. Every Turn
-shares one launch, so the runtime reuse key is the same for every Turn of a
-Session.
+Questions open cards in either mode. Plan and Accept edits remain unavailable.
+The global approval-required default selects Manual. Unsupported saved modes
+fall back to the provider default. Mode changes require a new process and
+load the same conversation. Ordinary follow-ups can reuse the process.
 
-A Session or draft stored in a mode its provider no longer offers continues in
-the provider's default modes, read again whenever the engine loads Sessions:
-an OpenCode Session saved in Manual, Accept edits or Plan (before D-76) and its
-queued messages continue in Full access with Plan off. The default
-permission setting (GEN-222) leaves OpenCode in Full access, since it has no
-mode at another level. An agent in a narrower Session that starts or
-delegates to an OpenCode Session is refused as widening, as for any provider
-whose narrowest mode is wider than the caller's
-([session delegation](session-delegation.md)).
-
-(Superseded by D-76, 2026-12-07.) Until then Manual, Accept edits and Plan
-launched with ask rules in `OPENCODE_CONFIG_CONTENT` that repeated the user's
-own rules, read from `opencode --standalone debug config`; the
-[plan](../plans/opencode-adapter.md#owner-answers-and-decisions) and the
-commit history keep that design.
+Manual reads effective agents with `opencode --standalone debug agents`.
+In launch-local `OPENCODE_CONFIG_CONTENT`, append matching rules in order
+for each agent's edit and shell actions, preserving denials and changing
+allows to asks. Keep other inline settings. Refuse an unreadable or incomplete
+policy or a changed policy on recheck after opening the conversation, before
+prompting. No user configuration is written.
 
 The adapter never answers with the `allow_always` option and never shows it,
 so no permission rule is saved. A request that offers no `allow_once` is
@@ -260,8 +249,7 @@ What the adapter does:
 
 Of the points the build left open, the owner settled two on 2026-12-07
 (D-76): Stop now ends children, and a background child holds its runtime.
-Manual and its rules are gone, so the point about agents defined in Markdown
-files no longer arises. Still as built: a child's request between Turns is
+Manual now uses the effective agent list. Still as built: a child's request between Turns is
 refused, and the conversation's own reply after a child ends is not shown
 ([plan](../plans/opencode-adapter.md#subagents-on-opencode)).
 
@@ -284,8 +272,8 @@ tools as the other providers' do
   `opencode` process and admitted.
 - **Approvals.** OpenCode's own policy allows every tool, so the app's tools
   normally ask nothing. A request that still arrives, as a user's own ask
-  rule would make it, is answered once with Allow once in Full access, the
-  only mode, and creates no Request (D-76). A child's request between Turns
+  rule would make it, is answered with Allow once in Full access and
+  opens a card in Manual. A child's request between Turns
   is refused as every such request is.
 - **Refusal.** When OpenCode refuses the request carrying the server, the
   credential is withdrawn and the conversation is opened once more without
@@ -300,9 +288,8 @@ tools as the other providers' do
 - **Credential text** that OpenCode echoes in a reply, an error or its
   stderr is removed by the shared ACP client and stderr tail before it
   becomes an event or saved detail.
-- **Delegation.** An OpenCode Session offers only Full access, so it can
-  delegate, and it is a target only for a caller in Full access outside
-  Plan; a narrower caller or one in Plan is refused as widening.
+- **Delegation.** The shared [permission ceiling](session-delegation.md) applies
+  to both Manual and Full access. A narrower caller cannot select Full access.
 
 ## Entities
 
@@ -313,7 +300,10 @@ tools as the other providers' do
   the tool call id and the offered options.
 - **Question:** as in [Antigravity](antigravity.md#entities): one form is one
   question card, a field with choices is one question, shown in key order
-  (`q0`, `q1`, …). OpenCode's own-words field is `<key>_custom`. The
+  (`q0`, `q1`, …). OpenCode 2.5.1 sends the prompt in the description and
+  the short header in the title. Title-only prompts remain supported.
+  Show choice descriptions and keep the original answer values.
+  OpenCode's own-words field is `<key>_custom`. The
   `question` tool call is not shown as work.
 - **Turn model selection:** a `provider/model` value, an effort where the
   model offers one, and the mode.
@@ -439,20 +429,20 @@ Scripted, through real owned processes against `bytebite-code-scripted-opencode`
 (`pnpm test:engine --suite bytebite-code-opencode::process` and
 `--suite bytebite-code-opencode::engine_sessions`):
 
-- A first Turn launches `opencode acp` without `OPENCODE_CONFIG_CONTENT` and
+- A first Full access Turn launches `opencode acp` without `OPENCODE_CONFIG_CONTENT` and
   reads no configuration, opens a conversation, applies the model and mode
-  `build` and writes no prompt before each setting is acknowledged; only Full
-  access runs (Manual, Accept edits and Plan are refused before a launch), and
-  every Turn shares one reuse key.
+  `build` and writes no prompt before each setting is acknowledged.
+- Manual asks before both writes and commands. Modes have separate reuse keys.
+  Changed launch rules prevent prompting. Accept edits and Plan are refused.
 - A follow-up keeps its runtime; a restart loads the conversation without its
   replayed history and sets `default` over the effort it restored.
-- A Session saved in Manual or Plan before D-76 reopens in Full access with
+- A Session saved in Plan before D-76 reopens in Full access with
   Plan off, and its next Turn Completes in Full access
   (`a_session_saved_in_another_mode_continues_in_full_access`).
 - Settings acknowledged only by the update after their reply are applied; a
   refused setting and an effort for a model without one write no prompt; a
   missing conversation fails without a new one.
-- Every approval is answered with Allow once without asking, carries the
+- In Full access every approval is answered with Allow once without asking, carries the
   request's diff to the completed item and echoes the number id.
 - A question form is one card answered under `q0`/`q0_custom`, and the
   `question` tool is not work; a withdrawn request closes as cancelled
@@ -689,7 +679,7 @@ existing rules and informs the owner):
 Decided by the owner on 2026-12-07 (D-76), after the build showed what Manual
 and its rules cost:
 
-10. **Full access only, and Stop ends children.** OpenCode offers one mode,
+10. **Full access only, and Stop ends children.** (The one-mode limit was superseded on 2026-12-16, see [Runtime modes](#runtime-modes).) OpenCode offers one mode,
     Full access, and no Plan ("for OpenCode one permission mode is enough"),
     launched without the app's rules; a Session stored in another mode
     continues in Full access. A Stop while children are open closes the

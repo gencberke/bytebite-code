@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
+import { startSentinel } from './os-processes.mjs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, alive, jsonLines } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
-import { platformLimit, throwIfUnverified, unverifiedResult } from './platform-limits.mjs'
 
 async function dispatch(app, command) {
   // The embedded driver treats a top-level `error` field as its own transport error.
@@ -113,12 +113,6 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   const failures = []
   const scenario = async (id, script, body, prepare) => {
     if (only && only !== id) return
-    const limit = platformLimit(id)
-    if (limit) {
-      results.push(unverifiedResult(id, limit))
-      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
-      return
-    }
     const app = new CodexApp(service, binary, run, id, script, live)
     try {
       await prepare?.(app)
@@ -344,7 +338,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       }, 'detached work running')
       const other = new CodexApp(service, binary, run, 'T5-other-store', 'ordinary')
       other.port = 4446
-      const sentinel = spawn('/bin/sleep', ['120'], { stdio: 'ignore' })
+      const sentinel = startSentinel()
       try {
         await other.open()
         await other.setup()
@@ -357,9 +351,11 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         await until(() => !alive(pid), 'host killed')
         await service.cleanupWdioSession(app.browser)
         app.browser = undefined
-        assert.ok(alive(detached), 'detached work survives host death before application recovery')
+        const job = process.platform === 'win32'
+        if (job) await until(() => !alive(detached), 'the Windows job ended its child before relaunch')
+        else assert.ok(alive(detached), 'detached work survives host death before application recovery')
         await app.open()
-        await until(() => !alive(detached), 'application reaped detached work')
+        await until(() => !alive(detached), 'no detached work remains after recovery')
         assert.ok(alive(otherPid) && alive(sentinel.pid), 'other store and unrelated process survive recovery')
         await app.selectSession()
         await lastState(app, 'interrupted')
@@ -375,14 +371,16 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         assert.equal(starts.length, 1)
         assert.equal(new Set(fresh.map((r) => r.pid)).size, 1)
         assert.ok(!beforeFollow.some((r) => r.pid === starts[0].pid), 'follow-up uses a fresh runtime PID')
-        app.result.reaping = { detached, otherPid, sentinel: sentinel.pid, applicationReaped: true }
+        app.result.reaping = { detached, otherPid, sentinel: sentinel.pid, applicationReaped: !job, endedWithHost: job }
         app.result.assertions.push(
-          'Relaunch itself reaps detached work before a follow-up while an unrelated sentinel and another store runtime remain alive'
+          job
+            ? 'Host loss ended detached work before restart. The other store and sentinel survived and the next Turn resumed.'
+            : 'Relaunch itself reaps detached work before a follow-up while an unrelated sentinel and another store runtime remain alive'
         )
       } finally {
         sentinel.kill()
         await other.close()
-        if (alive(detached)) process.kill(detached, 'SIGKILL')
+        if (process.platform !== 'win32' && alive(detached)) process.kill(detached, 'SIGKILL')
       }
     })
     await scenario('T6', 'approval-command', async (app) => {
@@ -667,5 +665,4 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   }
   assert.ok(results.length, `No continuation case selected: ${only}`)
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
-  throwIfUnverified(results)
 }

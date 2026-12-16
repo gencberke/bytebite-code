@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AntigravityApp, LIVE_MODEL } from './antigravity-app.mjs'
-import { alive, exists, until } from './codex-app.mjs'
+import { alive, exists, until, steerKeys } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 import { enqueue } from './queued-work.mjs'
 import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
@@ -19,7 +19,6 @@ const scripted = {
 // Live cases run the installed `agy` with the owner-approved model. The question
 // case is last: whether the model asks through its question tool is its choice.
 const live = ['AL1', 'AL2', 'AL3', 'AL4', 'AL5', 'AL6']
-
 const sent = (wire, method) => wire.filter((r) => r.direction === 'out' && r.message.method === method)
 const permissionRequests = (wire) =>
   wire.filter((r) => r.direction === 'in' && r.message.method === 'session/request_permission').map((r) => r.message)
@@ -102,7 +101,7 @@ async function stop(app) {
 const cases = {
   async 'AG5-steps'(app) {
     await app.send('Track the work in a checklist.')
-    const live = app.browser.$('[data-slot="live-task-list"]')
+    const live = app.browser.$('[data-slot="live-task-list"][aria-label="Tasks 1/3"]')
     await live.waitForDisplayed({ timeout: 15000 })
     assert.equal(await live.getAttribute('aria-label'), 'Tasks 1/3')
     assert.match(await live.getText(), /Write the file/)
@@ -118,7 +117,7 @@ const cases = {
       assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 2/3')
       assert.equal((await tasks.$$('li')).length, 3)
       assert.match(await tasks.getText(), /Check the output/)
-      assert.equal(await tasks.$('li:last-child [aria-label="In progress"]').isExisting(), true)
+      assert.equal(await tasks.$('li:last-child [aria-label="Completion not reported"]').isExisting(), true)
       assert.doesNotMatch(await app.browser.$('body').getText(), /update_steps/)
       assert.equal(await app.browser.$('[data-slot="tool-line"]').isExisting(), false)
     }
@@ -159,7 +158,7 @@ const cases = {
     await app.capture('five-running')
     const guidance = 'Stop all subagents'
     await composer.setValue(guidance)
-    await app.browser.keys(['Meta', 'Enter'])
+    await app.browser.keys(steerKeys)
     await until(
       async () => /Stopped before finishing/.test(await panel.getText()),
       'confirmed stop reaches the open panel'
@@ -170,7 +169,7 @@ const cases = {
     await app.capture('five-stopped')
     const followUp = 'Limit the work to the current file'
     await composer.setValue(followUp)
-    await app.browser.keys(['Meta', 'Enter'])
+    await app.browser.keys(steerKeys)
     // The peer ends the Turn after the second steer, and a settled Turn folds its
     // work: `terminal` opens it again.
     await app.terminal('completed')

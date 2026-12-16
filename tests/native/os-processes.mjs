@@ -13,6 +13,11 @@ import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { hostPid } from './app-quit.mjs'
 
+/** A process outside the provider tree that must survive shutdown and recovery. */
+export function startSentinel() {
+  return spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore', windowsHide: true })
+}
+
 const run = promisify(execFile)
 const windows = process.platform === 'win32'
 const encoded = (script) => Buffer.from(script, 'utf16le').toString('base64')
@@ -21,6 +26,13 @@ const powershell = (script) =>
     windowsHide: true,
     timeout: 60000
   })
+
+/** Identify the work child independently of the peer that announced its PID. */
+export async function windowsParent(pid) {
+  assert.ok(Number.isSafeInteger(pid) && pid > 1)
+  const { stdout } = await powershell(`(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").ParentProcessId`)
+  return Number(stdout.trim())
+}
 
 /** How the renderer was found, for the sample's attribution. */
 export const rendererAttribution = windows

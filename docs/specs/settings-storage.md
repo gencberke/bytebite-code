@@ -217,14 +217,13 @@ or enforce that restriction on arbitrary values.
 
 Group pages by task (D-85). General holds sidebar view, file links, editor
 and diagnostics. Sessions holds behavior, permissions and titles. Transcript
-controls the detail shown by default. Archive holds automatic archive and
-the paged list. Stored keys stay unchanged.
+controls the detail shown by default. Archive holds [automatic archive and deletion](session-archive.md), plus the paged list.
 
 The page index lists only available sections. A section shortcut focuses its group
 and brings it into view. Changing pages starts at the top. Keep save status
 and retry outside the scrolling content. While an action error is visible,
 hide the saved confirmation and keep progress, errors and retry available.
-Escape first reverts a changed archive interval, then closes Settings.
+Escape dismisses an open period menu before closing Settings.
 A failed settings read offers Retry
 on Archive even though the automatic interval cannot be shown yet.
 

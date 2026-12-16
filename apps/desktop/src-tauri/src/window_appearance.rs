@@ -11,6 +11,28 @@ use tauri::window::{Effect, EffectState};
 use tauri::{Theme, WebviewWindow};
 use tokio::sync::broadcast::error::RecvError;
 
+/// Minimizing the HWND alone leaves WebView2 drawing and reporting a
+/// visible document. Hide the controller on a zero-sized client area and
+/// show it again on restoration. Ordinary resizes keep the current state.
+#[cfg(windows)]
+pub(crate) fn follow_minimize(window: &WebviewWindow) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let view = window.clone();
+    let minimized = AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Resized(size) = event {
+            let hidden = size.width == 0 || size.height == 0;
+            if minimized.swap(hidden, Ordering::Relaxed) != hidden {
+                let _ = view.with_webview(move |platform| {
+                    // SAFETY: Tauri runs the callback on the controller's UI
+                    // thread. No COM reference escapes it.
+                    let _ = unsafe { platform.controller().SetIsVisible(!hidden) };
+                });
+            }
+        }
+    });
+}
+
 /// The saved preferences, or the defaults when none are saved or the store is unavailable.
 pub fn saved(engine: &Engine) -> AppearancePreferences {
     engine

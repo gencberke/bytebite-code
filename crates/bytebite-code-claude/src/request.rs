@@ -66,7 +66,12 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
         .ok_or("Claude request missing input")?
         .clone();
     if tool == "AskUserQuestion" {
-        if request["requires_user_interaction"] != true {
+        // The live can_use_tool callback and validated questions identify
+        // the request even on clients that omit the interaction hint.
+        if request
+            .get("requires_user_interaction")
+            .is_some_and(|value| value != true)
+        {
             return Err("Claude question does not require user interaction".into());
         }
         let raw = input["questions"]
@@ -281,6 +286,26 @@ pub type Requests = HashMap<String, Pending>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_question_without_interaction_hint_still_requires_an_answer() {
+        let mut request = json!({"tool_name":"AskUserQuestion","tool_use_id":"tool",
+            "input":{"questions":[{"header":"Color","question":"Which color?","multiSelect":false,
+                "options":[{"label":"Red","description":"First"},{"label":"Blue","description":"Second"}]}]}});
+        let (pending, event) = normalize("id", &request).unwrap();
+        assert!(matches!(event, ProviderEvent::Question { .. }));
+        assert!(pending.approval("allow").is_err());
+        let result = pending
+            .question(&[QuestionAnswer {
+                question_id: "question-0".into(),
+                option_ids: vec!["option-1".into()],
+                text: String::new(),
+            }])
+            .unwrap();
+        assert_eq!(result["updatedInput"]["answers"]["Which color?"], "Blue");
+        request["requires_user_interaction"] = json!(false);
+        assert!(normalize("id", &request).is_err());
+    }
 
     fn kinds(event: ProviderEvent) -> Vec<(String, Option<ApprovalOptionKind>)> {
         let ProviderEvent::Approval { options, .. } = event else {

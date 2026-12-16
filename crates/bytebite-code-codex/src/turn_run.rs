@@ -118,6 +118,7 @@ pub(crate) async fn drive(
         requested_settings: startup.requested_settings,
         approvals: HashMap::new(),
         questions: HashMap::new(),
+        async_questions: Default::default(),
         seen_question_ids: HashSet::new(),
         seen_approval_ids: HashSet::new(),
         items: HashMap::new(),
@@ -142,6 +143,8 @@ pub(crate) async fn drive(
         granted_for_turn: false,
     };
     let end = run.run().await;
+    // Also cover transport failure and Stop timeout, which have no terminal frame.
+    run.state.async_questions.flush_unfinished(events);
     thread.sent = true;
     if matches!(&end, Ok(Some(end)) if end.retain_runtime) {
         thread.confirmed_turn_settings =
@@ -557,6 +560,13 @@ impl TurnLoop<'_> {
                 // start response identified the Turn.
                 continue;
             }
+            if self.state.async_questions.handle_response(
+                &message,
+                &self.state.turn_id,
+                self.events,
+            ) {
+                continue;
+            }
             if steering::handle_response(
                 &message,
                 &self.state.turn_id,
@@ -637,6 +647,7 @@ impl TurnLoop<'_> {
 
     async fn next_message(&mut self) -> Result<Wake, String> {
         let stop_deadline = self.state.stop_deadline;
+        let answer_deadline = self.state.async_questions.deadline();
         let steer_deadline = self
             .pending_steer
             .as_ref()
@@ -656,6 +667,10 @@ impl TurnLoop<'_> {
                 } else {
                     Err(message)
                 }
+            }
+            _ = time::sleep_until(idle_until(answer_deadline)), if answer_deadline.is_some() => {
+                self.state.async_questions.expire(self.events);
+                Ok(Wake::Again)
             }
             _ = time::sleep_until(idle_until(steer_deadline)), if steer_deadline.is_some() => {
                 self.pending_steer
@@ -774,6 +789,21 @@ impl TurnLoop<'_> {
                 permit,
             }) => {
                 if !self.stopping
+                    && permit.is_live()
+                    && !self.state.questions.contains_key(&reference)
+                {
+                    self.state
+                        .async_questions
+                        .answer(
+                            self.runtime,
+                            self.events,
+                            (&self.state.thread_id, &self.state.turn_id),
+                            reference,
+                            &answers,
+                            permit,
+                        )
+                        .await?;
+                } else if !self.stopping
                     && permit.is_live()
                     && let Some(question) = self.state.questions.get_mut(&reference)
                     && !question.submitted

@@ -26,7 +26,7 @@ export async function turnOnNotifications(app) {
   await until(async () => (await master().getAttribute('aria-checked')) === 'true', 'the switch shows on')
   const record = await notificationRecord(app)
   assert.equal(record.permission, 'authorized')
-  assert.equal(record.requests, 1, 'macOS is asked once')
+  assert.equal(record.requests, 1, 'the recording sink receives one permission request')
   await app.capture('notifications-on')
   await app.browser.$('button[aria-label="Close settings"]').click()
   await app.browser.$('[data-slot="settings-page"]').waitForExist({ reverse: true })

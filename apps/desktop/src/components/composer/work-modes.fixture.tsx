@@ -45,8 +45,9 @@ const claudeModes: RuntimeModeView[] = [
   }
 ]
 
-/** OpenCode offers one mode, Full access, and no Plan (D-76). Pending for the owner (GEN-302). */
+/** Manual and Full access, without Plan (GEN-306). */
 const openCodeModes: RuntimeModeView[] = [
+  { id: 'manual', label: 'Manual', description: 'Ask before edits and commands.', icon: 'ask' },
   {
     id: 'full-access',
     label: 'Full access',
@@ -154,7 +155,7 @@ export const claudeFullAccess = defineFixture({ render: () => <WorkModeComposer 
 /** An idle Codex Session in the mode a new one starts in, beside the real app's idle composer. */
 export const codexIdle = defineFixture({ render: () => <WorkModeComposer provider="codex" mode="workspace-write" /> })
 
-/** OpenCode's one mode: its menu describes Full access and offers no choice (pending, GEN-302). */
+/** OpenCode permission menu (pending, GEN-306). */
 export const openCodeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="opencode" menuOpen /> })
 /** An idle OpenCode Session: the permission control shows Full access, with no Plan control. */
 export const openCodeIdle = defineFixture({ render: () => <WorkModeComposer provider="opencode" /> })

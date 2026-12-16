@@ -51,7 +51,12 @@ Notification permission states were accepted on 2026-12-06 ([GEN-41](https://lin
 
 A usage-limit stop is connected ([GEN-72](https://linear.app/gencberke/issue/GEN-72), [spec](../specs/limit-recovery.md)): the limited Turn shows one faint line, the owner's choice, with the reset in local time and Resume and Resume at reset inline, or Resumes at with Resume now and Cancel while armed; the row and card show the Usage glyph in the warning tone and the Session stays in Needs you; Settings → Sessions adds the switch "Resume after usage limits", off by default. See the [checkpoint](ui-implementation-checkpoint.md).
 
-Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both active lists and moves to the fixed, collapsible Archived section above the sidebar footer (GEN-310). Open reads the Session and Restore returns it to the active list. The sidebar and Settings share a paged archive. On either surface, a refusal shows where other sidebar action failures show. Settings → Archive contains automatic archiving (a switch, Off by default, seven days proposed when turned on, and the days field while on) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. The original composites are `session-list/session-archive` and `settings/session-archive-settings`.
+[GEN-334](https://linear.app/gencberke/issue/GEN-334) sidebar revision, pending visual review.
+Use the theme's sidebar accent behind the full Archived section. Activity cards
+reveal Archive and the menu in place of the state and age on hover or focus.
+See [sidebar actions](../specs/session-archive.md#ui) for the two IDs.
+
+Session archive was accepted on 2026-12-05 ([GEN-45](https://linear.app/gencberke/issue/GEN-45), [spec](../specs/session-archive.md)): Archive sits in its own group before Delete in every Session menu, and an archived Session leaves both active lists and moves to the fixed, collapsible Archived section above the sidebar footer (GEN-310). Open reads the Session and Restore returns it to the active list. The sidebar and Settings share a paged archive. On either surface, a refusal shows where other sidebar action failures show. Settings → Archive contains independent archive and deletion period menus ([GEN-335](https://linear.app/gencberke/issue/GEN-335), pending visual review) and Archived sessions (title, Project and archive time, newest first, Show more, and Open and Restore on each row); these choices are proposed, built as the default. An archived Session opened to read keeps its history and offers Restore in place of sending. The original composites are `session-list/session-archive` and `settings/session-archive-settings`.
 
 ## First run
 
@@ -386,7 +391,7 @@ expand the implementation scope above.
   updates (owner approved 2026-11-20, GEN-137).
   General contains Sidebar, Editor and Diagnostics. Sessions holds behavior,
   permissions and titles. Transcript offers a Thinking menu and switches for
-  expanding tools and command output. Archive groups automatic archiving and
+  expanding tools and command output. Archive groups automatic archiving, deletion and
   the archived list. The active page's section links follow the page list.
   A single page and section picker replaces the sidebar in narrow windows.
   Providers distinguishes missing tools from sign-in problems. A missing tool

@@ -34,8 +34,8 @@ async function liveProgress(app, capture, { provider, tasks, current, contextTex
   await app.setup()
   await app.gate('hold-progress')
   await app.send('Show the task list and reported usage.')
-  const live = app.browser.$('[data-slot="session-turn"] [data-slot="live-task-list"]')
-  await live.waitForDisplayed()
+  const live = app.browser.$(`[data-slot="session-turn"] [data-slot="live-task-list"][aria-label="${tasks}"]`)
+  await live.waitForDisplayed({ timeout: 15000 })
   assert.equal(await live.getAttribute('aria-label'), tasks)
   assert.match(await live.getText(), new RegExp(current))
   const toggle = live.$('button')
@@ -78,7 +78,7 @@ export async function codexTurnProgress(app, capture) {
   const tasks = first.$('[data-slot="task-list"]')
   assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 1/2')
   assert.equal(await tasks.$('li:first-child [aria-label="Done"]').isExisting(), true)
-  assert.equal(await tasks.$('li:last-child [aria-label="In progress"]').isExisting(), true)
+  assert.equal(await tasks.$('li:last-child [aria-label="Completion not reported"]').isExisting(), true)
   await captureBar(app, capture, 'codex-complete-usage', first)
   await capture(app, 'codex-settled-tasks')
   const session = (await app.identity()).session
@@ -111,13 +111,13 @@ export async function claudeTurnProgress(app, capture) {
   const resumed = await settled(app, 1, '15 tokens reported (partial)')
   await openWork(resumed)
   assert.equal(await resumed.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 0/1')
-  assert.equal(await resumed.$('[data-slot="task-list"] [aria-label="In progress"]').isExisting(), true)
+  assert.equal(await resumed.$('[data-slot="task-list"] [aria-label="Completion not reported"]').isExisting(), true)
   await captureBar(app, capture, 'claude-partial-usage', resumed)
   await app.gate('no-progress')
   await app.send('Complete a Turn without a usable report.')
   const missing = await settled(app, 2, 'Usage not reported')
   await openWork(missing)
-  assert.equal(await missing.$('[data-slot="task-list"]').isExisting(), false)
+  assert.equal(await missing.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Progress 2/2')
   const details = await openDetails(app)
   await until(
     async () => (await details.getText()).includes('Context not reported yet'),
@@ -154,7 +154,7 @@ export async function claudeTurnProgress(app, capture) {
   for (const report of reports) await openWork(report)
   assert.equal(await reports[0].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/1')
   assert.equal(await reports[1].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 0/1')
-  assert.equal(await reports[2].$('[data-slot="task-list"]').isExisting(), false)
+  assert.equal(await reports[2].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Progress 2/2')
   app.result.assertions.push(
     'Live Claude task and context reports, complete first-Turn usage, partial resumed usage, and unavailable usage are distinct and remain attached to their Turns after relaunch and loading older work.'
   )

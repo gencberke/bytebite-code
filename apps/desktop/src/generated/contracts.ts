@@ -636,7 +636,7 @@ autoResumeAtMs?: number,
  */
 obstacle?: string, };
 
-export type ArchivedSession = { sessionId: string, title: string, projectId: string | null,
+export type ArchivedSession = { sessionId: string, providerConversationReference: string | null, title: string, projectId: string | null,
 /**
  * The Project's current name, or none when the Session has no Project.
  */

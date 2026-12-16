@@ -1338,6 +1338,7 @@ async fn serve() {
                             continue;
                         };
                         let turn = thread_state.turn.as_str();
+                        if scenario == "question-async" {journal(&dir,"async-answer",p.clone());}
                         if !thread_state.active || thread_state.interrupted || p["expectedTurnId"] != turn || dir.join("steer-refuse").exists() {
                             send(json!({"id":id,"error":{"code":-32600,"message":"scripted steer refused"}})).await;
                         } else if dir.join("steer-hold").exists() {
@@ -1675,6 +1676,41 @@ async fn serve() {
                         let outcome=if scenario.ends_with("interrupted"){"interrupted"}else{"completed"};
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
                         thread_state.active=false;journal(&dir,"terminal",json!(outcome));continue;
+                    }
+                    if scenario == "question-async-prose" {
+                        for id in ["finished", "empty", "partial", "replayed"] {
+                            let mut item=json!({"type":"agentMessage","id":id,"delivery":"async","text":""});
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item})).await;
+                            for delta in ["Some ", "prose"] {
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":id,"delta":delta})).await;
+                            }
+                            if id == "finished" || id == "empty" {
+                                if id == "finished" { item["text"]=json!("Some prose."); }
+                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item})).await;
+                            }
+                        }
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","items":[
+                            {"type":"agentMessage","id":"replayed","delivery":"async","text":""}
+                        ]}})).await;
+                        thread_state.active=false;
+                        continue;
+                    }
+                    if scenario == "question-async" || (scenario == "question-number" && dir.join("async-question").exists()) {
+                        let question=json!({"type":"agentMessage","id":"async-item","delivery":"async","text":"Duplicate markdown question",
+                            "questions":[{"title":"Which color?","options":["Amber","Blue"]},{"title":"Which shape?","options":null}]});
+                        if !thread_state.approval_sent {
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":question})).await;
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"async-item","delta":"Duplicate markdown"})).await;
+                            for _ in 0..2 {
+                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":question})).await;
+                            }
+                            thread_state.approval_sent=true;
+                        }
+                        if dir.join("continue").exists() {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[question]}})).await;
+                            thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                        }
+                        continue;
                     }
                     if scenario.starts_with("question-") {
                         if !thread_state.approval_sent {

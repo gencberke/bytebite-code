@@ -41,6 +41,23 @@ over-limit data. A snapshot admits up to 64 rows with up to 512 UTF-8 bytes per
 task text, 80 bytes per ID and 1,024 bytes for the optional explanation.
 An explicitly reported empty list is valid.
 
+## Progress without a task report
+
+For user and continuation Turns on every provider, show a compact Progress list as soon as
+work starts. Derive it from the current Turn and its loaded work rows.
+Starting work, requesting input, running and successful groups of actions, and completion
+of the Turn are observable. Group like actions with counts, omit child work,
+and never mark failed or unconfirmed actions successful. The final step
+finishes on successful settlement. Stop, failure, compaction and unsaved
+outcomes have no inferred completion. This summary uses the same history
+window as the transcript and adds no model calls, prompts or saved plan.
+
+The first valid provider snapshot takes precedence, including an explicit
+empty list. Preserve its counts and statuses. In settled history a step
+last reported in progress shows a static pause mark with “Completion not
+reported”. A successful Turn alone cannot confirm a provider's unfinished
+tasks. Claude acknowledgements may be plain text or one text content block.
+
 ## Reported token usage
 
 The Turn usage and latest context snapshot are separate. Both stay absent

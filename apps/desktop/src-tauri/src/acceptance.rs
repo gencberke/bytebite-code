@@ -430,6 +430,8 @@ mod enabled {
         }
 
         fn set_badge(&self, count: usize) {
+            #[cfg(windows)]
+            crate::notifications::windows::taskbar_count(count);
             self.update(|record| record.badge = count);
         }
     }
@@ -464,6 +466,22 @@ mod enabled {
     pub(crate) fn configure_context(
         mut context: tauri::Context<tauri::Wry>,
     ) -> tauri::Context<tauri::Wry> {
+        // Let a local acceptance run start on a chosen display from its first frame.
+        #[cfg(windows)]
+        if let Ok(origin) = std::env::var("BYTEBITE_CODE_ACCEPTANCE_ORIGIN")
+            && let Some((x, y)) = origin.split_once(',')
+            && let (Ok(x), Ok(y)) = (x.parse::<i32>(), y.parse::<i32>())
+            && let Some(main) = context
+                .config_mut()
+                .app
+                .windows
+                .iter_mut()
+                .find(|w| w.label == "main")
+        {
+            main.center = false;
+            main.x = Some(x.into());
+            main.y = Some(y.into());
+        }
         if background() {
             for window in &mut context.config_mut().app.windows {
                 window.visible = false;

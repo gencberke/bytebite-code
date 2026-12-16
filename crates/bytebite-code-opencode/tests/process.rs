@@ -385,13 +385,12 @@ async fn a_first_turn_launches_without_rules_and_streams_one_reply() {
     assert_eq!(fixture.violation(), None);
 }
 
-/// OpenCode offers only Full access, without Plan (D-76): a Turn in any
-/// other mode is refused before OpenCode starts, and Full access runs in
-/// OpenCode's `build` agent on one launch.
+/// Plan and Accept edits stay unavailable. Switching launch policies
+/// requires a new process even on a resumed conversation.
 #[tokio::test]
-async fn only_full_access_runs_and_it_shares_one_launch() {
+async fn manual_and_full_access_require_different_launches() {
     for (runtime_mode, interaction_mode) in [
-        ("manual", InteractionMode::Default),
+        ("manual", InteractionMode::Plan),
         ("accept-edits", InteractionMode::Default),
         ("full-access", InteractionMode::Plan),
     ] {
@@ -401,7 +400,12 @@ async fn only_full_access_runs_and_it_shares_one_launch() {
         let (_, result) = finish(events, task).await;
         assert_eq!(
             result,
-            Err("OpenCode offers only Full access".into()),
+            Err(if interaction_mode == InteractionMode::Plan {
+                "OpenCode does not support Plan"
+            } else {
+                "Unsupported OpenCode permission mode"
+            }
+            .into()),
             "{runtime_mode}"
         );
         assert!(fixture.launches().is_empty(), "{runtime_mode}");
@@ -435,7 +439,9 @@ async fn only_full_access_runs_and_it_shares_one_launch() {
     };
     let full_access = key("full-access", InteractionMode::Default);
     assert!(full_access.is_some());
-    assert_eq!(key("manual", InteractionMode::Default), None);
+    let manual = key("manual", InteractionMode::Default);
+    assert!(manual.is_some());
+    assert_ne!(manual, full_access);
     assert_eq!(key("full-access", InteractionMode::Plan), None);
 }
 
@@ -560,6 +566,8 @@ async fn a_question_form_is_one_card_answered_under_its_native_keys() {
         unreachable!()
     };
     assert_eq!(title, "OpenCode question");
+    assert_eq!(questions[0].header.as_deref(), Some("Color"));
+    assert_eq!(questions[0].options[0].description.as_deref(), Some("Warm"));
     assert_eq!(
         questions
             .iter()
@@ -1891,5 +1899,86 @@ async fn an_agent_without_the_extension_never_opens_steering() {
             .any(|event| matches!(event, ProviderEvent::SteeringUnavailable))
     );
     assert!(steers(&fixture).is_empty());
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn manual_waits_for_an_edit_and_command_and_does_not_persist_grants() {
+    let fixture = Fixture::new("edit-and-command");
+    let (controls, mut events, task) =
+        fixture.start_turn(Some(modes("manual", InteractionMode::Default)), None, None);
+    for command in [false, true] {
+        let (_, event) = until(&mut events, |e| matches!(e, ProviderEvent::Approval { .. })).await;
+        let ProviderEvent::Approval {
+            reference,
+            options,
+            is_command,
+            ..
+        } = event
+        else {
+            unreachable!()
+        };
+        assert_eq!(command, is_command);
+        assert_eq!(
+            options.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(),
+            ["allow", "deny"]
+        );
+        assert_eq!(fixture.workspace().join("hello.txt").exists(), command);
+        controls
+            .send(ProviderControl::Answer {
+                reference,
+                option_id: "allow".into(),
+                permit: ResponsePermit::default(),
+            })
+            .unwrap();
+    }
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        fixture.launch_values()[0]["agents"]["build"]["permissions"],
+        json!([
+           {"action":"edit","resource":"*","effect":"ask"},{"action":"shell","resource":"*","effect":"ask"}
+        ])
+    );
+    assert_eq!(fixture.responses().len(), 2);
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn changed_manual_policy_prevents_the_first_prompt() {
+    let fixture = Fixture::new("policy-changed");
+    let (_controls, events, task) =
+        fixture.start_turn(Some(modes("manual", InteractionMode::Default)), None, None);
+    let (_, result) = finish(events, task).await;
+    assert!(result.unwrap_err().contains("permissions changed"));
+    assert_eq!(fixture.launch_values().len(), 1);
+    assert!(fixture.prompted().is_empty());
+}
+
+#[tokio::test]
+async fn denying_a_manual_edit_leaves_the_file_untouched() {
+    let fixture = Fixture::new("approval");
+    let (controls, mut events, task) =
+        fixture.start_turn(Some(modes("manual", InteractionMode::Default)), None, None);
+    let (_, event) = until(&mut events, |e| matches!(e, ProviderEvent::Approval { .. })).await;
+    let ProviderEvent::Approval { reference, .. } = event else {
+        unreachable!()
+    };
+    controls
+        .send(ProviderControl::Answer {
+            reference,
+            option_id: "deny".into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(!fixture.workspace().join("hello.txt").exists());
+    assert_eq!(
+        fixture.responses()[0]["result"]["outcome"]["optionId"],
+        "reject"
+    );
     assert_eq!(fixture.violation(), None);
 }

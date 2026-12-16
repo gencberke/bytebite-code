@@ -1,4 +1,4 @@
-import { useRef, type PointerEvent, type RefObject } from 'react'
+import { useRef, type KeyboardEvent, type WheelEvent, type PointerEvent, type RefObject } from 'react'
 import type { TurnNavigatorView } from './turn-navigator'
 
 const unit = (value: number) => Math.min(1, Math.max(0, value))
@@ -28,12 +28,16 @@ export function HistoryScrollbar({
   track,
   scrollId,
   view,
-  latest
+  latest,
+  onWheel,
+  onKeyDown
 }: {
   track: RefObject<HTMLDivElement | null>
   scrollId: string
   view: TurnNavigatorView
   latest(): void
+  onWheel(event: WheelEvent<HTMLDivElement>): void
+  onKeyDown(event: KeyboardEvent<HTMLDivElement>): void
 }) {
   const drag = useRef<{ pointer: number; offset: number; start: number } | undefined>(undefined)
   const count = view.last + 1
@@ -70,10 +74,7 @@ export function HistoryScrollbar({
       aria-valuenow={100}
       tabIndex={0}
       className="absolute inset-y-1 right-0 z-10 w-3 touch-none select-none opacity-50 hover:opacity-100 focus-visible:opacity-100 data-dragging:opacity-100"
-      onWheel={(event) => {
-        const scroll = document.getElementById(scrollId)
-        if (scroll) scroll.scrollTop += event.deltaY
-      }}
+      onWheel={onWheel}
       onPointerDown={(event) => {
         if (event.button !== 0 || !event.isPrimary) return
         const node = event.currentTarget
@@ -102,18 +103,9 @@ export function HistoryScrollbar({
       onLostPointerCapture={cancel}
       onKeyDown={(event) => {
         if (event.key === 'Escape') return cancel()
-        const scroll = document.getElementById(scrollId)
-        if (!scroll) return
-        const delta: Record<string, number> = {
-          ArrowUp: -40,
-          ArrowDown: 40,
-          PageUp: -scroll.clientHeight,
-          PageDown: scroll.clientHeight
-        }
         if (event.key === 'Home') seek(0)
         else if (event.key === 'End') latest()
-        else if (Object.hasOwn(delta, event.key)) scroll.scrollTop += delta[event.key]!
-        else return
+        else return onKeyDown(event)
         event.preventDefault()
       }}
     >

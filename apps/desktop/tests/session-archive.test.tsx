@@ -63,6 +63,7 @@ async function mountScreen(setup: (engine: Engine) => void) {
   window.document.documentElement.dataset.motion = 'reduced'
   const globals = new Map<string, unknown>([
     ['window', window],
+    ['AbortController', window.AbortController],
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
@@ -169,13 +170,6 @@ async function mountScreen(setup: (engine: Engine) => void) {
     await act(() => item.focus())
     await keydown(item, 'Enter')
   }
-  const type = async (input: HTMLInputElement, value: string) => {
-    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
-    await act(() => {
-      setValue.call(input, value)
-      input.dispatchEvent(new window.Event('input', { bubbles: true }))
-    })
-  }
   const openSettings = async () => {
     await act(() => button('Settings').click())
     const archive = [...document.querySelectorAll<HTMLButtonElement>('nav[aria-label="Pages"] button')].find(
@@ -200,7 +194,6 @@ async function mountScreen(setup: (engine: Engine) => void) {
     openMenuButton,
     tabIds,
     choose,
-    type,
     openSettings,
     async close() {
       await React.act(async () => root.unmount())
@@ -280,6 +273,65 @@ test('archiving from the Session menu leaves both sidebar views, navigates away 
     await screen.openMenuButton('other')
     await screen.choose('Archive')
     assert.deepEqual(screen.rowIds(), ['busy'])
+  } finally {
+    await screen.close()
+  }
+})
+
+test('right-click copies the targeted Session or provider ID without opening active or archived work', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('current', { summary: { providerConversationReference: null } })
+    engine.addSession('other', { summary: { providerConversationReference: 'thread-2' } })
+    archivedSummary(engine, 'old', 1_000, { providerConversationReference: 'thread-3' })
+  })
+  const copied: string[] = []
+  Object.defineProperty(screen.window.navigator, 'clipboard', {
+    value: { writeText: async (value: string) => copied.push(value) }
+  })
+  const { controller } = screen.app
+  try {
+    await screen.act(() => void controller.select('current'))
+    await screen.openMenu('current')
+    assert.equal(screen.menuItem('Copy thread ID'), undefined)
+    await screen.choose('Copy session ID')
+    await screen.openMenu('other')
+    await screen.choose('Copy session ID')
+    await screen.act(() => void controller.source.sidebarPreferences!.choose({ view: 'activity' }))
+    await screen.openMenu('other')
+    await screen.choose('Copy thread ID')
+    await screen.act(() => screen.button('Archived').click())
+    const card = screen.document.querySelector('[role="button"][aria-label="Archived old"]')!
+    for (const label of ['Copy session ID', 'Copy thread ID']) {
+      await screen.act(() =>
+        card.dispatchEvent(new screen.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      )
+      assert.equal(screen.menuItem('Delete…'), undefined)
+      await screen.choose(label)
+    }
+    assert.deepEqual(copied, ['current', 'other', 'thread-2', 'old', 'thread-3'])
+    assert.equal(controller.frame.read().selected, 'current')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('the Activity shortcut archives only its own card and keeps a refused Turn working', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('busy', { status: 'working', summary: { title: 'Busy work', latestTurnStatus: 'working' } })
+    engine.addSession('other', { summary: { title: 'Other work' } })
+    engine.decide = (command) =>
+      command.kind === 'archiveSession' && command.sessionId === 'busy' ? workingRefusal : undefined
+  })
+  const { controller } = screen.app
+  try {
+    await screen.act(() => void controller.select('busy'))
+    await screen.act(() => void controller.source.sidebarPreferences!.choose({ view: 'activity' }))
+    await screen.act(() => screen.button('Archive Busy work').click())
+    assert.ok(screen.document.body.textContent?.includes(workingRefusal))
+    assert.ok(!screen.engine.dispatched.some((command) => command.kind === 'interrupt'))
+    await screen.act(() => screen.button('Archive Other work').click())
+    assert.deepEqual(screen.rowIds(), ['busy'])
+    assert.equal(controller.frame.read().selected, 'busy')
   } finally {
     await screen.close()
   }
@@ -396,98 +448,51 @@ test('Settings lists archived Sessions newest first in pages, restores them and 
   }
 })
 
-test('automatic archive is Off by default, proposes seven days, keeps to 1 to 90 days and restores a refused save', async () => {
-  let stored: number | undefined
+test('archive and deletion use independent presets, preserve legacy periods and recover from refused saves', async () => {
+  const deleteKey = 'general.deleteAfterArchivedDays'
   let refuse = false
   const screen = await mountScreen((engine) => {
-    engine.handlers.set('read_settings', () => ({
-      sequence: engine.snapshot.sequence,
-      settings: stored === undefined ? [] : [{ key: inactivityKey, value: stored }]
-    }))
-    engine.decide = (command) => {
-      if (command.kind !== 'setInactivityArchive') return
-      if (refuse) return 'Settings storage is read-only.'
-      stored = command.days ?? undefined
-      queueMicrotask(() =>
-        engine.emit(
-          command.days === null
-            ? { kind: 'settingRemoved', key: inactivityKey }
-            : { kind: 'settingChanged', setting: { key: inactivityKey, value: command.days } }
-        )
-      )
-    }
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    engine.decide = (command) =>
+      refuse && command.kind === 'saveSetting' ? 'Settings storage is read-only.' : undefined
   })
   const { engine, document } = screen
-  const toggle = () => screen.button('Archive inactive sessions automatically')
-  const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Archive after, days"]')
-  const saves = () =>
-    engine.dispatched.flatMap((command) => (command.kind === 'setInactivityArchive' ? [command.days] : []))
+  const archive = 'Archive inactive sessions after'
+  const remove = 'Delete archived sessions after'
+  const chooseDays = async (label: string, current: string, next: string) => {
+    await screen.keydown(screen.button(`${label}, ${current}`), 'Enter')
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    assert.deepEqual(
+      options.map((item) => item.textContent),
+      ['Off', '3 days', '7 days', '14 days', '20 days', '30 days']
+    )
+    const item = options.find((item) => item.textContent === next)!
+    await screen.act(() => item.click())
+  }
   try {
     await screen.openSettings()
-    assert.equal(toggle().getAttribute('aria-checked'), 'false', 'Off by default')
-    assert.equal(field(), null)
-
-    await screen.act(() => toggle().click())
-    assert.equal(field()?.value, '7')
-    assert.deepEqual(saves(), [], 'the suggested seven days must not archive anything')
-    await screen.type(field()!, '14')
-    await screen.act(() => screen.button('Cancel').click())
-    assert.deepEqual(saves(), [], 'cancel leaves automatic archiving off')
-    await screen.act(() => toggle().click())
-    await screen.type(field()!, '0')
-    await screen.keydown(field()!, 'Enter')
-    assert.deepEqual(saves(), [])
-    await screen.type(field()!, '14')
-    await screen.act(() => screen.button('Turn on').click())
-    assert.deepEqual(saves(), [14], 'only the confirmed period can start a sweep')
-
-    // Out of range or not whole days: nothing is saved and the row says why.
-    for (const value of ['0', '91', '7.5', '']) {
-      await screen.type(field()!, value)
-      await screen.act(() => field()!.dispatchEvent(new screen.window.FocusEvent('focusout', { bubbles: true })))
-      assert.equal(field()?.getAttribute('aria-invalid'), 'true', `"${value}" is refused`)
-    }
-    assert.deepEqual(saves(), [14])
-    assert.match(document.body.textContent ?? '', /Enter a whole number of days from 1 to 90\./)
-
-    for (const value of ['1', '90', '30']) {
-      await screen.type(field()!, value)
-      await screen.keydown(field()!, 'Enter')
-    }
-    assert.deepEqual(saves(), [14, 1, 90, 30])
-    assert.equal(stored, 30)
-
-    // A refused save shows the saved period again and says so.
-    refuse = true
-    await screen.type(field()!, '45')
-    await screen.keydown(field()!, 'Enter')
-    assert.equal(field()?.value, '30')
-    assert.equal(stored, 30)
-    assert.match(
-      document.body.textContent ?? '',
-      /Settings storage is read-only\. Automatic archive could not be saved\. Your last saved choice is still in use\./
+    assert.ok(screen.button(`${remove}, Off`))
+    assert.match(document.body.textContent ?? '', /without confirmation/)
+    await chooseDays(archive, 'Off', '3 days')
+    await chooseDays(remove, 'Off', '7 days')
+    assert.ok(engine.dispatched.some((c) => c.kind === 'setInactivityArchive' && c.days === 3))
+    assert.ok(
+      engine.dispatched.some((c) => c.kind === 'saveSetting' && c.setting.key === deleteKey && c.setting.value === 7)
     )
+    assert.match(document.body.textContent ?? '', /3 days of inactivity.*7 days later/)
+    refuse = true
+    await chooseDays(remove, '7 days', '20 days')
+    assert.ok(screen.button(`${remove}, 7 days`))
+    assert.match(document.body.textContent ?? '', /Automatic deletion could not be saved/)
     refuse = false
-
-    await screen.act(() => toggle().click())
-    assert.deepEqual(saves().at(-1), null, 'Off clears the period')
-    assert.equal(stored, undefined)
-    assert.equal(field(), null)
-
-    // Another window enables the suggested period while this one is still choosing a different one.
-    await screen.act(() => toggle().click())
-    await screen.type(field()!, '18')
-    await screen.act(() => engine.emit({ kind: 'settingChanged', setting: { key: inactivityKey, value: 7 } }))
-    assert.equal(toggle().getAttribute('aria-checked'), 'true')
-    assert.equal(field()?.value, '7', 'the saved interval supersedes the unconfirmed draft')
-    await screen.type(field()!, '20')
-    await screen.keydown(field()!, 'Escape')
-    assert.equal(field()?.value, '7', 'Escape reverts the edit and leaves Settings open')
-    await screen.type(field()!, '22')
-    await screen.act(() => field()!.dispatchEvent(new screen.window.FocusEvent('focusout', { bubbles: true })))
-    assert.equal(stored, 22, 'the enabled field saves on blur')
+    await chooseDays(archive, '3 days', 'Off')
+    assert.ok(screen.button(`${remove}, 7 days`))
+    await chooseDays(remove, '7 days', 'Off')
+    assert.ok(engine.dispatched.some((c) => c.kind === 'clearSetting' && c.key === deleteKey))
+    await screen.act(() => engine.emit({ kind: 'settingChanged', setting: { key: inactivityKey, value: 22 } }))
+    assert.ok(screen.button(`${archive}, 22 days`))
     await screen.act(() => engine.emit({ kind: 'settingRemoved', key: inactivityKey }))
-    assert.equal(field(), null, 'turning it off elsewhere must not reopen a stale confirmation')
+    assert.ok(screen.button(`${archive}, Off`))
   } finally {
     await screen.close()
   }
@@ -674,6 +679,64 @@ test('archiving keeps a Session side panel openable while reading and intact aft
       engine.emit({ kind: 'sessionRemoved', sessionId: 'doomed' })
     })
     assert.equal(panels().doomed, undefined, 'deleting a Session prunes its saved side panel')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('failed clipboard writes show the targeted ID without changing selection', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('current')
+    engine.addSession('other', { summary: { providerConversationReference: 'thread-to-copy' } })
+  })
+  Object.defineProperty(screen.window.navigator, 'clipboard', {
+    value: {
+      writeText: async () => {
+        throw new Error('Clipboard unavailable')
+      }
+    }
+  })
+  try {
+    const { controller } = screen.app
+    await screen.act(() => void controller.select('current'))
+    await screen.openMenu('other')
+    await screen.choose('Copy thread ID')
+    assert.match(screen.document.body.textContent ?? '', /Could not copy the ID to the clipboard\. ID: thread-to-copy/)
+    assert.equal(controller.frame.read().selected, 'current')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Escape cancels a tab drag before other keyboard handlers can act', async () => {
+  const screen = await mountScreen((engine) => engine.addSession('current'))
+  const { window, document } = screen
+  try {
+    await screen.act(() => void screen.app.controller.select('current'))
+    const tab = document.querySelector('[data-tab-handle="current"]')!
+    const pointer = (type: string, clientX: number) =>
+      tab.dispatchEvent(
+        Object.assign(new window.MouseEvent(type, { bubbles: true, buttons: 1, clientX }), {
+          isPrimary: true,
+          pointerId: 1
+        })
+      )
+    pointer('pointerdown', 0)
+    pointer('pointermove', 20)
+    assert.ok(tab.hasAttribute('data-tab-dragging'))
+    let leaked = false
+    window.addEventListener('keydown', () => {
+      leaked = true
+    })
+    document.addEventListener('keydown', () => {
+      leaked = true
+    })
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    tab.dispatchEvent(escape)
+    pointer('pointerup', 20)
+    assert.equal(tab.hasAttribute('data-tab-dragging'), false)
+    assert.equal(leaked, false)
+    assert.equal(escape.defaultPrevented, true)
   } finally {
     await screen.close()
   }

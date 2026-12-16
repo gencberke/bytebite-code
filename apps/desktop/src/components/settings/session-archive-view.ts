@@ -1,8 +1,9 @@
 /** The automatic archive period: whole days, or null for Off. */
-export type AutomaticArchiveView = { days: number | null }
+export type AutomaticArchiveView = { days: number | null; deleteDays: number | null }
 
 export type ArchivedSessionRowView = {
   id: string
+  threadId?: string
   title: string
   /** Absent for a Session without a Project. */
   projectName?: string

@@ -10,6 +10,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { sessions } from './session-list-samples'
+import { SessionCard } from './session-card'
 import { SessionMenuButton } from './session-menu'
 import { SessionRow } from './session-row'
 
@@ -38,6 +39,48 @@ export const menuWithArchive = defineFixture({
           }
         />
       </div>
+    </SidebarFrame>
+  )
+})
+
+// GEN-334 pending. Preserve the original menu above for comparison.
+const withIds = { ...actions, ids: { onCopySessionId: () => undefined, onCopyThreadId: () => undefined } }
+
+export const menuWithIds = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <div className="h-80">
+        <SessionRow
+          session={sessions.engineIpc}
+          actions={
+            <SessionMenuButton
+              title={sessions.engineIpc.title}
+              view={{ pinned: false, unread: false }}
+              actions={withIds}
+              defaultOpen
+            />
+          }
+        />
+      </div>
+    </SidebarFrame>
+  )
+})
+
+export const quickArchive = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <SessionCard
+        session={sessions.backpressure}
+        current
+        onArchive={actions.onArchive}
+        actions={
+          <SessionMenuButton
+            title={sessions.backpressure.title}
+            view={{ pinned: false, unread: true }}
+            actions={withIds}
+          />
+        }
+      />
     </SidebarFrame>
   )
 })

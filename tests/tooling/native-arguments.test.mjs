@@ -1,13 +1,37 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { parseNativeArguments } from '../../scripts/native-arguments.mjs'
-import { cleanupStage, stageAcceptanceRelease } from '../../scripts/process-staging.mjs'
+import { cleanupStage, preserveFixtures, stageAcceptanceRelease } from '../../scripts/process-staging.mjs'
 import { executableName } from '../../scripts/toolchain.mjs'
+
+test(
+  'a Windows fixture preserves regular files and records junctions without copying their targets',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fixture-links-'))
+    try {
+      const temporary = join(root, 'stage')
+      const destination = join(root, 'evidence')
+      const outside = join(root, 'outside')
+      mkdirSync(temporary)
+      mkdirSync(outside)
+      writeFileSync(join(outside, 'external'), 'outside')
+      writeFileSync(join(temporary, 'regular'), 'fixture')
+      symlinkSync(outside, join(temporary, 'junction'), 'junction')
+      await preserveFixtures({ temporary }, destination)
+      assert.equal(readFileSync(join(destination, 'regular'), 'utf8'), 'fixture')
+      assert.equal(existsSync(join(destination, 'junction')), false)
+      assert.deepEqual(JSON.parse(readFileSync(join(destination, 'omitted-links.json'), 'utf8')), ['junction'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+)
 
 test('documented native invocations are accepted', () => {
   const parsed = parseNativeArguments(['--built', '--projects', '--case', 'PJMigration-success'])

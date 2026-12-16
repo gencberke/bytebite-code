@@ -3,7 +3,15 @@ import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
 import { ClaudeApp } from './claude-app.mjs'
-import { showModelList, until, alive, showChanges, modelPickerSelector, waitForHistoryContent } from './codex-app.mjs'
+import {
+  showModelList,
+  until,
+  alive,
+  showChanges,
+  modelPickerSelector,
+  waitForHistoryContent,
+  steerKeys
+} from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 import { clearRead, gateRead, releaseRead } from './history-read-retry.mjs'
 import { enqueue } from './queued-work.mjs'
@@ -142,7 +150,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await until(async () => !(await queue.isExisting()), 'queued Claude message removed')
           const guidance = 'Limit the work to the current file'
           await composer.setValue(guidance)
-          await app.browser.keys(['Meta', 'Enter'])
+          await app.browser.keys(steerKeys)
           // The peer ends the Turn as soon as it has read the guidance, and a settled Turn folds
           // its work: `terminal` opens it again.
           await app.terminal('completed')

@@ -1,14 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { ArchivedSessionsView } from '@/components/settings/session-archive-view'
+import type { ArchivedSessionRowView, ArchivedSessionsView } from '@/components/settings/session-archive-view'
 import { sessionArchiveLabels as labels } from '@/components/settings/session-archive-wording'
 import { IconButton } from '@/components/ui/icon-button'
 import { ArchiveIcon, ArrowRotateCcwIcon, ChevronDownMdIcon, ChevronRightMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { ProjectIcon } from './project-icon'
+import { SessionContextMenu, type SessionIdActions } from './session-menu'
 import { SessionSurface } from './session-surface'
 
 /** The archive read supplies Project and archive time, without the provider or last Turn of an active card. */
 export function ArchiveTray({
+  idActions,
   watch,
   view,
   selected,
@@ -17,6 +19,7 @@ export function ArchiveTray({
   onRetry,
   onShowMore
 }: {
+  idActions: (row: ArchivedSessionRowView) => SessionIdActions
   watch: () => () => void
   view: ArchivedSessionsView
   selected?: string
@@ -30,7 +33,10 @@ export function ArchiveTray({
   const heading = useRef<HTMLButtonElement>(null)
   const listId = useId()
   return (
-    <section aria-label={labels.list} className="mt-2 flex max-h-1/2 min-h-0 shrink-0 flex-col px-2 pb-3">
+    <section
+      aria-label={labels.list}
+      className="mt-2 flex max-h-1/2 min-h-0 shrink-0 flex-col bg-sidebar-accent px-2 pt-1 pb-3"
+    >
       <RowButton
         ref={heading}
         variant="sidebar"
@@ -61,7 +67,7 @@ export function ArchiveTray({
               {view.status === 'ready' && (
                 <>
                   {view.rows.map((row) => (
-                    <div key={row.id}>
+                    <SessionContextMenu key={row.id} title={row.title} actions={idActions(row)}>
                       <SessionSurface
                         label={row.title}
                         current={selected === row.id}
@@ -97,7 +103,7 @@ export function ArchiveTray({
                           {row.restoreError}
                         </p>
                       )}
-                    </div>
+                    </SessionContextMenu>
                   ))}
                   {!view.rows.length && !view.hasMore && (
                     <p className="px-2 py-1 text-xs text-muted-foreground">{labels.empty}</p>

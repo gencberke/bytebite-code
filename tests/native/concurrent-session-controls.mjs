@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { jsonLines, until } from './codex-app.mjs'
+import { jsonLines, until, steerKeys } from './codex-app.mjs'
 
 const queueText = 'GEN-187 queued in Alpha only'
 const steerText = 'GEN-187 rejected steering in Bravo only'
@@ -289,7 +289,7 @@ export async function concurrentSessionControls(app) {
 
     // The external peer sends a real JSON-RPC refusal to this specific UI steer.
     await app.gate('steer-refuse')
-    await submitWhileWorking(browser, steerText, ['Meta', 'Enter'])
+    await submitWhileWorking(browser, steerText, steerKeys)
     await until(async () => {
       const receipt = browser.$(rejected)
       return (await receipt.isDisplayed()) && (await receipt.getText()).includes(errorText)

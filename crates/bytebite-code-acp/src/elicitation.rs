@@ -42,6 +42,7 @@ pub struct FormChoice {
     /// The value the answer carries.
     pub value: String,
     pub title: String,
+    pub description: Option<String>,
 }
 
 /// Read a form elicitation. Any other mode, such as `url`, is an error: the
@@ -112,6 +113,11 @@ fn choices(property: &Value, lists: &[&str]) -> Option<Vec<FormChoice>> {
                 Some(FormChoice {
                     value: value.into(),
                     title: option["title"].as_str().unwrap_or(value).into(),
+                    description: option["description"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
                 })
             })
             .collect(),
@@ -121,6 +127,7 @@ fn choices(property: &Value, lists: &[&str]) -> Option<Vec<FormChoice>> {
             .map(|value| FormChoice {
                 value: value.into(),
                 title: value.into(),
+                description: None,
             })
             .collect(),
         (None, None) => return None,
@@ -210,6 +217,7 @@ mod tests {
         let choice = |value: &str, title: &str| FormChoice {
             value: value.into(),
             title: title.into(),
+            description: None,
         };
         assert_eq!(
             form.fields[0],

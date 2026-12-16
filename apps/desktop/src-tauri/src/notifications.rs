@@ -381,7 +381,7 @@ pub(crate) async fn remove_notifications(
 }
 
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(target_os = "macos")]
 mod macos {

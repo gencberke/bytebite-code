@@ -35,6 +35,7 @@ function TraySample({ initial, collapsed }: { initial: ArchivedSessionsView; col
         </SessionSection>
       </div>
       <ArchiveTray
+        idActions={() => ({ onCopySessionId: () => undefined, onCopyThreadId: () => undefined })}
         watch={watch}
         view={view}
         selected={selected}

@@ -637,6 +637,8 @@ fn main() {
                 if show_main {
                     window_appearance::show_restored(&window)?;
                 }
+                #[cfg(windows)]
+                window_appearance::follow_minimize(&window);
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);

@@ -37,6 +37,7 @@ export function SettingsDemo({
     defaultPermission: 'provider'
   })
   const [days, setDays] = useState<number | null>(null)
+  const [deleteDays, setDeleteDays] = useState<number | null>(null)
   const [rows, setRows] = useState(archivedRows)
   const [log, setLog] = useState(false)
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
@@ -87,7 +88,11 @@ export function SettingsDemo({
       )}
       {page === 'archive' && (
         <>
-          <AutomaticArchiveGroup view={{ days }} onDaysChange={setDays} />
+          <AutomaticArchiveGroup
+            view={{ days, deleteDays }}
+            onDaysChange={setDays}
+            onDeleteDaysChange={setDeleteDays}
+          />
           <ArchivedSessionsGroup
             view={{ status: 'ready', rows, hasMore: false, loadingMore: false }}
             onOpen={() => setClosed(true)}

@@ -11,6 +11,13 @@ built or checked.
 
 ## Capability by platform
 
+On December 17 the Windows 11 x64 0.2.21 acceptance builds integrating
+`4850d9e3` passed the new archive settings and restore flow (`m2-parity`),
+`questions`, `codex-progress`, `claude-progress`, `opencode`, `AG4-steer`
+and `AG5-steps`. The archive run recorded no wrong behavior. It did not reach
+older Activity groups or the loading, read failure, pagination and pending
+restore fixtures. See [GEN-336](https://linear.app/gencberke/issue/GEN-336).
+
 The December 16 [GEN-333](https://linear.app/gencberke/issue/GEN-333)
 acceptance runs passed `history-traversal` on the large indented paragraph
 and `large-content` with mixed LF and CRLF copied through the system clipboard.
@@ -51,7 +58,7 @@ build. No real provider has run a Turn on Windows.
 | Branch list, switching and creating a branch                                  | Works                                                           | Verified on December 16 in the Windows app. An idle Session listed branches, switched, created a branch from HEAD and kept a local edit when Git refused a switch. A slow checkout keeps the worktree claimed until Git and its children exit. The draft path is covered in engine tests only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | W4            |
 | Session worktrees                                                             | Works                                                           | Verified in the December 16 Windows app (PJ7). New and existing worktrees, keeping a folder on delete, and removal with an untracked-file warning and branch retention worked. Removal refuses reparse points including junctions in ignored folders, unverifiable paths and handles that deny deletion. Recovery and Stop were checked in engine tests.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | W4            |
 | External links and editor links                                               | Works                                                           | Unverified in the app, written and tested in source: web links open through the shell's open of the validated http(s) address; VS Code and Cursor open at the line and column from their install folder or a PATH entry (a `.cmd` launcher is read, never run, for the editor's own executable), started detached with no inherited handles. The System editor, the default setting, is not available yet and says to choose VS Code or Cursor. Not run against a real browser or editor.                                                                                                                                                                                                                                                                                                                                                                                                                       | W3, W5        |
-| Notifications and the app badge                                               | Works from an installed build                                   | Limited in source. Installed apps use Windows toasts with Session activation while running. Development builds report unavailable. The taskbar badge is absent. Installed behavior is unverified. | W5            |
+| Notifications and the app badge                                               | Works from an installed build                                   | Limited in source. Installed apps use Windows toasts with Session activation while running. Development builds report unavailable. The taskbar overlay counts Sessions. C8 checked completion, approval, activation and clearing with recorded notifications in a minimized window. Installed delivery and the overlay's appearance remain unverified. | W5            |
 | Keep awake while work runs                                                    | Works                                                           | Unverified in the app, written and tested in source: a system-required power request with the same rules as macOS; the display may sleep. Checked through the API's results; `powercfg /requests` needs an administrator and was not read.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | W5            |
 | Closing the last window                                                       | Hides the window while work continues, by preference            | Confirmed with scripted work in C7-window-close-confirm. Cancel kept the Session and provider running. Quit stopped both. Windows hides the unsupported background continuation setting. | W5            |
 | Window frame and translucency                                                 | Approved design                                                 | Unverified: the system title bar is shown and the approved frame is not compared in WebView2.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | W5            |
@@ -70,7 +77,7 @@ pass:
   system Python.
 - Native cases are not part of the quick check. The native runner drives
   the built app on Windows for the skeleton, scripted Claude and scripted
-  Codex and Antigravity suites. Cases that hide or restore the window, read process
+  Codex, OpenCode and Antigravity suites. N7 verified that minimizing stops WebView2 frames and restoring resumes them. Cases that read process
   facts with macOS tools or require physical file symlinks remain unverified where Windows lacks those facilities. The
   [plan](plans/windows-phase.md#progress) holds the per-suite state.
 
@@ -87,7 +94,10 @@ Prerequisites, once per machine:
 The checkout must have LF line endings, which `.gitattributes` sets for a new
 clone. A checkout made before that file existed keeps CRLF files until it is
 checked out again. The [development commands](README.md#development-commands)
-are the same on both platforms; `pnpm package` is macOS only for now. `node scripts/build-windows-icon.mjs` regenerates
+are the same on both platforms. For acceptance runs on a second Windows
+monitor, set `BYTEBITE_CODE_ACCEPTANCE_ORIGIN` to its desired top-left
+coordinates as `x,y` in logical pixels before `pnpm test:native`.
+Production builds ignore the variable. `node scripts/build-windows-icon.mjs` regenerates
 `icons/icon.ico` from the tracked `icon.png` on any platform.
 
 `cargo check --target aarch64-apple-darwin -p <crate>` on a Windows machine

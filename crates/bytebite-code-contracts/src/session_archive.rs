@@ -7,6 +7,9 @@ pub const INACTIVITY_ARCHIVE_SETTING_KEY: &str = "general.archiveAfterInactiveDa
 pub const INACTIVITY_ARCHIVE_MIN_DAYS: u32 = 1;
 pub const INACTIVITY_ARCHIVE_MAX_DAYS: u32 = 90;
 
+/// Retention starts at archive time. Absent means never delete automatically.
+pub const ARCHIVE_RETENTION_SETTING_KEY: &str = "general.deleteAfterArchivedDays";
+
 /// Why a Session was archived.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +97,7 @@ pub enum ArchiveWaitState {
 #[serde(rename_all = "camelCase")]
 pub struct ArchivedSession {
     pub session_id: String,
+    pub provider_conversation_reference: Option<String>,
     pub title: String,
     pub project_id: Option<String>,
     /// The Project's current name, or none when the Session has no Project.

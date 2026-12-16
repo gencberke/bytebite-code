@@ -37,8 +37,10 @@ Secret input and other provider-specific types are outside the scope of this spe
 
 Codex and Claude Code emit live question Requests that wait for an answer. T3 Code permits
 dismissal only for a question answered by a separate message. For a live
-question it offers Answer or Stop. Codex's separate async message question in
-T3 is outside ByteBite Code's currently supported adapter forms.
+question it offers Answer or Stop. Codex can also ask without blocking its Turn.
+A structured async question on a live Default Turn uses the same card.
+The provider can keep working. A terminal Turn closes the live answer
+path and never starts another Turn automatically.
 
 For a request with several questions, the timeline identifies the group by
 its question count and the child name when present. The tray identifies the
@@ -86,6 +88,19 @@ The current storage seam adds question data to the existing approval-shaped
 Request record. A later shared Request union may be preferable when provider
 capability and UI mappings are integrated; that representation decision and
 real-provider behavior need separate evidence and owner review.
+
+## Codex async message questions
+
+In Default mode a completed root agent message with `delivery: "async"`
+and valid `questions` (titles and optional string choices) opens one Request
+for that Item. Offer free text on every question. Suppress the companion
+rendered text and repeated delivery, including terminal replay. Ordinary
+prose stays prose. Full access affects permissions only.
+
+Submit sends the prompts and answers once through `turn/steer` with the
+original thread and expected Turn, under a live answer permit. Only a matching
+acknowledgement resolves it. On rejection, timeout, Stop or Turn end there is
+no automatic retry or follow-up. The blocking RPC path below stays separate.
 
 ## Provisional Codex adapter subset
 

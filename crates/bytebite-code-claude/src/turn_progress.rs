@@ -222,6 +222,14 @@ impl Tasks {
         if !success {
             return None;
         }
+        // Claude also encodes a tool result as a list of content blocks.
+        // Only a single text acknowledgement identifies one change.
+        let acknowledgement = content
+            .as_str()
+            .or_else(|| match content.as_array()?.as_slice() {
+                [block] if block["type"] == "text" => block["text"].as_str(),
+                _ => None,
+            });
         let result = structured.unwrap_or(content);
         if result["success"] == false {
             return None;
@@ -250,8 +258,7 @@ impl Tasks {
             }
             "TaskCreate" => {
                 let task = &result["task"];
-                let confirmed = content
-                    .as_str()
+                let confirmed = acknowledgement
                     .and_then(|text| text.strip_prefix("Task #"))
                     .and_then(|text| text.split_once(" created successfully: "));
                 let id = task["id"]
@@ -275,8 +282,7 @@ impl Tasks {
                 let id = input["taskId"]
                     .as_str()
                     .or_else(|| result["taskId"].as_str())?;
-                let textual_ack = content
-                    .as_str()
+                let textual_ack = acknowledgement
                     .and_then(|text| text.strip_prefix("Updated task #"))
                     .and_then(|text| text.strip_prefix(id))
                     .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(' '));
@@ -328,6 +334,24 @@ mod tests {
     use super::*;
     use bytebite_code_provider::turn_usage::summed;
     use serde_json::json;
+
+    #[test]
+    fn text_blocks_confirm_task_creation_and_completion_only_on_success() {
+        let mut tasks = Tasks::default();
+        tasks.start("create", "TaskCreate", &json!({"subject":"Run checks"}));
+        let created = json!([{"type":"text","text":"Task #42 created successfully: Run checks"}]);
+        assert!(tasks.result("create", true, &created, None).is_some());
+        let update = json!({"taskId":"42","status":"completed"});
+        let ack = json!([{"type":"text","text":"Updated task #42 status"}]);
+        tasks.start("failed", "TaskUpdate", &update);
+        assert!(tasks.result("failed", false, &ack, None).is_none());
+        tasks.start("finish", "TaskUpdate", &update);
+        let Some(ProviderEvent::TasksUpdated { tasks }) = tasks.result("finish", true, &ack, None)
+        else {
+            panic!()
+        };
+        assert_eq!(tasks.steps[0].status, TaskStatus::Completed);
+    }
 
     fn reply(model: &str) -> Value {
         json!({"model": model, "usage": {"input_tokens": 100, "output_tokens": 20}})

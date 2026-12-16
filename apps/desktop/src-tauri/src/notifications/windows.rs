@@ -6,14 +6,14 @@
 //! Windows has no permission prompt: the person allows or blocks the app in Settings › System ›
 //! Notifications, which the notifier's setting reports. A toast is tagged by its Session in one
 //! group, so a newer one replaces it and removal finds it; its click handler lives as long as the
-//! toast is tracked and reports the Session while the app runs. Windows offers no taskbar badge
-//! count to an unpackaged app, so the badge is not shown.
+//! toast is tracked and reports the Session while the app runs. An unpackaged app uses an overlay
+//! on its taskbar button for the number of Sessions needing attention.
 
 use super::{Notification, NotificationSink, Permission};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, image::Image};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{
@@ -232,6 +232,83 @@ impl NotificationSink for Center {
         }
     }
 
-    /// Badge notifications need package identity, which the installed app does not have.
-    fn set_badge(&self, _: usize) {}
+    fn set_badge(&self, count: usize) {
+        taskbar_count(count);
+    }
+}
+
+/// Desktop Windows has no numeric badge API for an unpackaged app. Use
+/// the same overlay in acceptance builds, where toast delivery is recorded.
+pub(crate) fn taskbar_count(count: usize) {
+    if let Some(window) = APP
+        .get()
+        .and_then(|app| app.get_webview_window(super::MAIN_WINDOW))
+    {
+        let _ = window.set_overlay_icon(overlay(count));
+    }
+}
+
+fn overlay(count: usize) -> Option<Image<'static>> {
+    if count == 0 {
+        return None;
+    }
+    // The taskbar can display as few as 16 physical pixels. Use a high
+    // contrast, outlined counter with fixed strokes and no font dependency.
+    const GLYPHS: [[u8; 5]; 11] = [
+        [7, 5, 5, 5, 7],
+        [2, 6, 2, 2, 7],
+        [7, 1, 7, 4, 7],
+        [7, 1, 7, 1, 7],
+        [5, 5, 7, 1, 1],
+        [7, 4, 7, 1, 7],
+        [7, 4, 7, 5, 7],
+        [7, 1, 2, 2, 2],
+        [7, 5, 7, 5, 7],
+        [7, 5, 7, 1, 7],
+        [0, 2, 7, 2, 0],
+    ];
+    let mut pixels = vec![0; 32 * 32 * 4];
+    let label: &[usize] = match count {
+        1..=9 => &[count],
+        10..=99 => &[count / 10, count % 10],
+        _ => &[9, 9, 10],
+    };
+    let width = if label.len() == 3 { 2 } else { 4 };
+    let left = (32 - (4 * label.len() - 1) * width) / 2;
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let dx = 2 * x.min(31 - x) + 1;
+            let dy = 2 * y.min(31 - y) + 1;
+            let radius = 20usize.saturating_sub(dx).pow(2) + 20usize.saturating_sub(dy).pow(2);
+            if radius > 400 {
+                continue;
+            }
+            let ink = if x >= left && (6..26).contains(&y) {
+                let column = (x - left) / width;
+                label.get(column / 4).is_some_and(|digit| {
+                    column % 4 < 3 && GLYPHS[*digit][(y - 6) / 4] & (4 >> (column % 4)) != 0
+                })
+            } else {
+                false
+            };
+            let tone = if ink || dx < 4 || dy < 4 || radius > 256 {
+                22
+            } else {
+                250
+            };
+            let i = 4 * (32 * y + x);
+            pixels[i..i + 4].copy_from_slice(&[tone, tone, tone, 255]);
+        }
+    }
+    Some(Image::new_owned(pixels, 32, 32))
+}
+
+#[test]
+fn taskbar_count_clears_and_keeps_large_counts_readable() {
+    assert!(overlay(0).is_none());
+    let image = |n| overlay(n).unwrap().rgba().to_vec();
+    assert_ne!(image(1), image(2));
+    assert_ne!(image(9), image(10));
+    assert_ne!(image(99), image(100));
+    assert_eq!(image(100), image(usize::MAX));
 }

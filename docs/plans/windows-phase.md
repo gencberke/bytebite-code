@@ -617,7 +617,7 @@ Open questions from the review of the owned process tree:
   while any process from that install runs. Whether the update gate ends
   every runtime of that install first was not checked.
 
-The native acceptance runner on Windows:
+The earlier Windows acceptance runner, before GEN-336:
 
 - WebView2's embedded driver reads a stale element as an empty value
   without an error. The runner confirms each element read and click on
@@ -744,6 +744,25 @@ all hit the five-second Git subprocess deadline. Each batch released the
 root handle by the time it returned, verified by opening it with delete
 access. These are library timings, excluding rendering and IPC.
 
+### Windows 0.2.21 on December 17 (GEN-336)
+
+Integrated `4850d9e3`. See [platforms](../platforms.md#capability-by-platform)
+for archive, progress and scripted provider checks. C6 verified shutdown
+of both provider children and survival of an unrelated process. T5 verified
+the Windows job ended work on host loss before restart, a second store
+remained usable and the interrupted Session resumed on a new runtime.
+N4 covered two Sessions in a shared Project. N7 checked that WebView2 stops
+drawing while minimized and resumes after restoration. C8 ran with recorded
+delivery, including activating the waiting Session without answering it.
+
+A separate release-library run on a linked worktree with 100,000 empty
+ignored files under `target/` reported a clean preview in 144 ms. Removal
+finished in 22.8 s and left no worktree folder. No provider held it open.
+
+The native fixture collector records Windows junction names and never copies
+their targets. The app uses its normal system frame. Windows has no Dock or
+application-menu Quit, so those macOS interactions remain platform-specific.
+
 ## Next step
 
 In order:
@@ -754,16 +773,16 @@ In order:
    write time are restored. A file stamp alone cannot prove equality. Each
    capture still reads and hashes converted files within its byte and time
    limits. Measure before adding any reuse of verified content.
-2. Measure worktree removal with large build outputs and check an idle
-   live provider holding the worktree open when live runs are authorized.
-   Keep the folder on a sharing violation.
+2. When live runs are authorized, check removal with an idle provider
+   holding the worktree open. Keep the folder on a sharing violation.
 3. Trace Git starts and first visible row in the app. Investigate four
    simultaneous Changes reads on the 100,000-file fixture without relaxing
    the safety limits.
 4. Verify the [Windows installer](../workflows/release.md#build-by-target)
    and notifications on an authorized clean profile. Check the remaining
    W5 window and taskbar behavior and compare the frame in WebView2.
-5. Finish W7 coverage for scripted providers and platform-specific tests.
+5. Check the remaining native picker and physical-input cases and review the
+   platform-specific test inventory before closing W7.
 
 Not started and waiting on the owner: a real Turn with Claude Code or Codex
 needs the installed CLI signed in (also answers probe P2).

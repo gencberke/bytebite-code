@@ -160,6 +160,9 @@ export function alive(pid) {
   }
 }
 
+// Steer while a Turn is running with the platform's command modifier.
+export const steerKeys = [process.platform === 'darwin' ? 'Meta' : 'Control', 'Enter']
+
 export class CodexApp {
   constructor(service, binary, root, id, scenario, live = false) {
     Object.assign(this, { service, binary, id, scenario, live })
