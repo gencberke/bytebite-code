@@ -400,6 +400,19 @@ mod tests {
     }
 
     #[test]
+    fn a_writer_can_finish_after_the_supervisor_closes_the_job() {
+        let job = create_job(None).unwrap();
+        let (started, input) = start_sort(&job);
+        crate::allow_finish_on_close(&job).unwrap();
+        started.thread.resume().unwrap();
+        drop(job);
+        assert!(!wait(&started.process, Duration::from_millis(250)));
+        drop(input);
+        assert!(wait(&started.process, Duration::from_secs(10)));
+        assert_eq!(exit_code(&started.process).unwrap(), 0);
+    }
+
+    #[test]
     fn ending_the_job_ends_its_child_with_the_code_given() {
         let job = create_job(None).unwrap();
         let (started, _input) = start_sort(&job);

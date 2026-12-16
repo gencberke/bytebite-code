@@ -8,12 +8,24 @@ use bytebite_code_contracts::{
     WorkspaceChangeKind as Kind, WorkspaceChangeLayer as Layer, WorkspaceChangesData,
     WorkspaceFileChange, WorkspacePatchAvailability as Availability,
 };
-use std::{fs::File, path::Path, time::Instant};
+use std::{
+    fs::File,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+/// How long one Workspace Changes read may take, measured from its admission.
+pub const WORKSPACE_CHANGES_LIMIT: Duration = Duration::from_secs(15);
 
 pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
     #[cfg(any(unix, windows))]
     {
-        current::read(workspace, false, true)
+        current::read(
+            workspace,
+            false,
+            true,
+            Instant::now() + WORKSPACE_CHANGES_LIMIT,
+        )
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -26,26 +38,48 @@ pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> 
 
 /// Read a persisted Session workspace, whose path was saved in canonical form.
 pub fn read_saved_session_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
-    #[cfg(any(unix, windows))]
-    {
-        current::read(workspace, true, true)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        read_workspace_changes(workspace)
-    }
+    read_saved_session_workspace_changes_until(workspace, Instant::now() + WORKSPACE_CHANGES_LIMIT)
 }
 
 /// Read the same workspace counts and availability without retaining patch bodies.
 pub fn read_saved_session_workspace_change_counts(
     workspace: &Path,
 ) -> Result<WorkspaceChangesData> {
+    read_saved_session_workspace_change_counts_until(
+        workspace,
+        Instant::now() + WORKSPACE_CHANGES_LIMIT,
+    )
+}
+
+/// [`read_saved_session_workspace_changes`] under a deadline the caller fixed
+/// when it admitted the read, so time spent queued counts against the limit.
+pub fn read_saved_session_workspace_changes_until(
+    workspace: &Path,
+    deadline: Instant,
+) -> Result<WorkspaceChangesData> {
     #[cfg(any(unix, windows))]
     {
-        current::read(workspace, true, false)
+        current::read(workspace, true, true, deadline)
     }
     #[cfg(not(any(unix, windows)))]
     {
+        let _ = deadline;
+        read_workspace_changes(workspace)
+    }
+}
+
+/// [`read_saved_session_workspace_change_counts`] under an admission deadline.
+pub fn read_saved_session_workspace_change_counts_until(
+    workspace: &Path,
+    deadline: Instant,
+) -> Result<WorkspaceChangesData> {
+    #[cfg(any(unix, windows))]
+    {
+        current::read(workspace, true, false, deadline)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = deadline;
         read_workspace_changes(workspace)
     }
 }
@@ -352,7 +386,7 @@ mod current {
         collections::{BTreeSet, HashMap},
         fs::File,
         path::PathBuf,
-        time::{Duration, Instant},
+        time::Instant,
     };
     #[cfg(unix)]
     use unix::{Identity, folder_identity, open_directory, path_identity, pathspec, worktree_root};
@@ -738,7 +772,14 @@ mod current {
         workspace: &Path,
         saved_session: bool,
         include_patch: bool,
+        deadline: Instant,
     ) -> Result<WorkspaceChangesData> {
+        // A read admitted too late does no I/O at all.
+        if Instant::now() >= deadline {
+            return Err(CheckpointError::Incomplete(
+                "Git preview timed out. Refresh to try again.".into(),
+            ));
+        }
         let selected_workspace = workspace;
         let Ok(workspace) = bytebite_code_contracts::path_spelling::canonical(workspace) else {
             return Ok(WorkspaceChangesData::Unavailable {
@@ -758,7 +799,6 @@ mod current {
         let workspace_identity = folder_identity(&workspace_fd)
             .map_err(|_| invalid("Workspace is unavailable"))?
             .ok_or_else(|| invalid("Workspace is not a directory"))?;
-        let deadline = Instant::now() + Duration::from_secs(15);
         let discovered = git_read::discover(
             &workspace_fd,
             &["rev-parse", "--show-toplevel"],
@@ -997,6 +1037,10 @@ mod current {
             }
         }
 
+        fn limit() -> Instant {
+            Instant::now() + super::super::WORKSPACE_CHANGES_LIMIT
+        }
+
         fn git(root: &Path, args: &[&str]) {
             let output = std::process::Command::new("git")
                 .arg("-C")
@@ -1012,13 +1056,24 @@ mod current {
         }
 
         #[test]
+        fn a_read_admitted_past_its_deadline_does_no_io() {
+            let temp = tempfile::tempdir().unwrap();
+            // A missing folder would read as unavailable if the read opened it.
+            let result = read(&temp.path().join("missing"), false, true, Instant::now());
+            assert!(
+                matches!(&result, Err(CheckpointError::Incomplete(message)) if message.contains("timed out")),
+                "{result:?}"
+            );
+        }
+
+        #[test]
         fn clean_status_is_rechecked_before_returning() {
             let temp = tempfile::tempdir().unwrap();
             git(temp.path(), &["init", "-q"]);
             AFTER_STATUS.set(Some(|root| {
                 std::fs::write(root.join("late"), "new").unwrap()
             }));
-            let result = read(temp.path(), false, true);
+            let result = read(temp.path(), false, true, limit());
             assert!(
                 matches!(result, Err(CheckpointError::WorkspaceChanged(_))),
                 "{result:?}"
@@ -1041,7 +1096,7 @@ mod current {
             git(root, &["add", "."]);
             DIFF_READS.set(0);
             AFTER_DIFF.set(Some(|_| DIFF_READS.set(DIFF_READS.get() + 1)));
-            let result = read(root, false, true);
+            let result = read(root, false, true, limit());
             AFTER_DIFF.set(None);
             let WorkspaceChangesData::Ready {
                 files,
@@ -1075,7 +1130,7 @@ mod current {
             std::fs::write(root.join("tracked"), "after\n").unwrap();
             std::fs::write(root.join("second"), "second\n").unwrap();
             assert!(matches!(
-                read(&root, false, true),
+                read(&root, false, true, limit()),
                 Ok(WorkspaceChangesData::Ready { .. })
             ));
 
@@ -1085,7 +1140,7 @@ mod current {
                     std::fs::write(file, "later\n").unwrap();
                 }
             }));
-            let result = read(&root, false, true);
+            let result = read(&root, false, true, limit());
             AFTER_DIFF.set(None);
             assert!(
                 matches!(result, Err(CheckpointError::WorkspaceChanged(_))),

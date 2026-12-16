@@ -472,6 +472,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `history_read`, `history_live` | Bounded history pages, merged with unsaved live work | store, sessions, runtimes, sequence, epoch | nothing |
 | `session_preview`, `workspace_changes`, `editor` | Session preview text, workspace change reads, opening an editor | sessions, settings, store | nothing |
 | `workspace_files` | Bounded read-only workspace tree and file reads for the side panel, outside the lock, with each Session's first folder identity | sessions, epoch | nothing; its own read permits and identities |
+| `workspace_readers` | Registers blocking reads under the checkout claim lock and drains overlapping workers before a branch switch |
 | `local_errors` | The classified local error log | nothing | its own log file |
 | `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
 | `bin/bytebite-code-measure-store` | Builds generated stores for the measurement workloads | measurement store generator | generated store files |

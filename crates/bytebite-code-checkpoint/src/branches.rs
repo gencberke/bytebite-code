@@ -1,6 +1,12 @@
 //! Local branch list, switch and create for the composer's branch picker
 //! (D-65, `docs/specs/branch-switching.md`). This is the only place the app
 //! changes a branch; it never stashes, forces or touches remotes.
+//!
+//! The rules are the same on every platform. What differs is how the opened
+//! folder is identified and bound (descriptors on Unix, pinned folders on
+//! Windows, platform seam 8) and how the checkout's Git is supervised: a
+//! process group asked to stop with SIGTERM on Unix, a job that is never
+//! ended on Windows (`git_read/windows.rs`, platform seam 9).
 use bytebite_code_contracts::{BranchList, BranchSwitchOutcome};
 use std::{
     path::{Path, PathBuf},
@@ -10,53 +16,32 @@ use std::{
 /// Local branches of the workspace's repository, the current one first, then
 /// most recently committed. Problems are reported in `unavailable`.
 pub fn list_local_branches(workspace: &Path) -> BranchList {
-    #[cfg(unix)]
-    {
-        local::list(workspace)
-    }
-    #[cfg(not(unix))]
-    {
-        local::unavailable(workspace, "Branch switching requires Unix file APIs.")
-    }
+    local::list(workspace)
 }
 
 /// Switch the workspace's checkout to an existing local branch.
 pub fn switch_branch(workspace: &Path, name: &str) -> BranchSwitchOutcome {
-    #[cfg(unix)]
-    {
-        local::switch(workspace, name, false)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (workspace, name);
-        local::unsupported()
-    }
+    local::switch(workspace, name, false)
 }
 
 /// Create a local branch from HEAD and switch the workspace's checkout to it.
 pub fn create_branch(workspace: &Path, name: &str) -> BranchSwitchOutcome {
-    #[cfg(unix)]
-    {
-        local::switch(workspace, name, true)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (workspace, name);
-        local::unsupported()
-    }
+    local::switch(workspace, name, true)
 }
 
-/// How long a checkout may run before Git is asked to stop.
+/// How long a checkout may run before Git is asked to stop (Unix) or the
+/// switch reports it unfinished (Windows).
 pub const CHECKOUT_LIMIT: Duration = Duration::from_secs(120);
-/// How long Git has to exit once it was asked to stop.
+/// How long Unix Git has to exit after SIGTERM.
 pub const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// A workspace's Git worktree, opened once. Its root names the checkout a
 /// switch changes, and the switch runs Git in the folder opened here, so a
-/// folder replaced after opening cannot redirect it.
+/// folder replaced after opening cannot redirect it. On Windows the root
+/// stays pinned while this lives: nobody can rename or replace it or a
+/// folder above it, so hold it for one switch only.
 pub struct BranchCheckout {
     workspace: PathBuf,
-    #[cfg(unix)]
     repository: local::Repository,
     checkout_limit: Duration,
     stop_grace: Duration,
@@ -72,22 +57,20 @@ pub enum SwitchPreparation {
 
 /// A switch that passed every check that changes nothing.
 pub struct PreparedSwitch {
-    #[cfg_attr(not(unix), allow(dead_code))]
     name: String,
-    #[cfg_attr(not(unix), allow(dead_code))]
     create: bool,
 }
 
 /// What a checkout run reported, and the Git it left running, if any.
 pub struct CheckoutRun {
     pub outcome: BranchSwitchOutcome,
-    /// Git did not exit after it was asked to stop (`outcome` is
-    /// `interrupted`). It may still write the working tree, index and refs;
-    /// whoever fences the checkout keeps the fence until this returns.
+    /// Git did not exit in time (`outcome` is `interrupted`). It may still
+    /// write the working tree, index and refs; whoever fences the checkout
+    /// keeps the fence until this returns.
     pub still_running: Option<RunningCheckout>,
 }
 
-/// A checkout's Git that outlived its stop request.
+/// A checkout's Git that outlived the checkout limit and any Unix grace.
 pub struct RunningCheckout(std::sync::mpsc::Receiver<()>);
 
 impl RunningCheckout {
@@ -99,20 +82,12 @@ impl RunningCheckout {
 
 impl BranchCheckout {
     pub fn open(workspace: &Path) -> Result<Self, String> {
-        #[cfg(unix)]
-        {
-            Ok(Self {
-                workspace: workspace.to_owned(),
-                repository: local::open(workspace)?,
-                checkout_limit: CHECKOUT_LIMIT,
-                stop_grace: STOP_GRACE,
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = workspace;
-            Err("Branch switching requires Unix file APIs.".into())
-        }
+        Ok(Self {
+            workspace: workspace.to_owned(),
+            repository: local::open(workspace)?,
+            checkout_limit: CHECKOUT_LIMIT,
+            stop_grace: STOP_GRACE,
+        })
     }
 
     /// Other limits than [`CHECKOUT_LIMIT`] and [`STOP_GRACE`], so a test of
@@ -129,28 +104,13 @@ impl BranchCheckout {
 
     /// The canonical root of the worktree, as Git reports it.
     pub fn root(&self) -> &Path {
-        #[cfg(unix)]
-        {
-            &self.repository.root
-        }
-        #[cfg(not(unix))]
-        {
-            &self.workspace
-        }
+        &self.repository.root
     }
 
     /// The checks that change nothing: the name, the branch already being
     /// current, and whether the branch exists (or must not, to create it).
     pub fn prepare(&self, name: &str, create: bool) -> SwitchPreparation {
-        #[cfg(unix)]
-        {
-            local::prepare(&self.workspace, &self.repository, name, create)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (name, create);
-            SwitchPreparation::Settled(local::unsupported())
-        }
+        local::prepare(&self.workspace, &self.repository, name, create)
     }
 
     /// The last Git probe before a checkout, run once its switch is claimed:
@@ -159,46 +119,27 @@ impl BranchCheckout {
     /// [`run`](Self::run) runs no Git probe of its own, so a caller can
     /// make its last serialized decision between the two.
     pub fn recheck(&self, prepared: &PreparedSwitch) -> Option<BranchSwitchOutcome> {
-        #[cfg(unix)]
-        {
-            local::recheck(&self.repository, prepared)
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = prepared;
-            Some(local::unsupported())
-        }
+        local::recheck(&self.repository, prepared)
     }
 
     /// Runs the checkout that [`prepare`](Self::prepare) admitted. Returns
-    /// once Git has exited, or once Git outlived its stop request; it never
-    /// waits longer than the checkout limit and the stop grace together
-    /// (and a second to collect output).
+    /// once Git has exited, or once Git outlived the checkout limit and any
+    /// Unix grace; it never waits longer than the two together (and a second to
+    /// collect output).
     pub fn run(&self, prepared: PreparedSwitch) -> CheckoutRun {
-        #[cfg(unix)]
-        {
-            local::run(
-                &self.workspace,
-                &self.repository,
-                &prepared,
-                local::Limits {
-                    run: self.checkout_limit,
-                    grace: self.stop_grace,
-                },
-            )
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = prepared;
-            CheckoutRun {
-                outcome: local::unsupported(),
-                still_running: None,
-            }
-        }
+        local::run(
+            &self.workspace,
+            &self.repository,
+            &prepared,
+            local::Limits {
+                run: self.checkout_limit,
+                grace: self.stop_grace,
+            },
+        )
     }
 
     /// Switch to an existing local branch, or create it from HEAD first. A
-    /// Git that outlives its stop request is left to exit on its own.
+    /// Git that outlives the limits is left to exit on its own.
     pub fn switch(&self, name: &str, create: bool) -> BranchSwitchOutcome {
         let prepared = match self.prepare(name, create) {
             SwitchPreparation::Settled(outcome) => return outcome,
@@ -213,32 +154,25 @@ impl BranchCheckout {
 
 mod local {
     use super::*;
-    #[cfg(unix)]
-    use crate::{
-        CheckpointError,
-        git_process::{self, PipeCapture},
-        git_read,
-        tree_git_directories::TreeGitDirectories,
-    };
-    #[cfg(unix)]
+    use crate::{CheckpointError, git_process, git_read, tree_git_directories::TreeGitDirectories};
     use bytebite_code_contracts::{BranchEntry, WorkspaceCheckout};
+    use std::{fs::File, process::Command, time::Instant};
     #[cfg(unix)]
-    use std::{
-        fs::File,
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::{fs::MetadataExt, process::CommandExt},
+    use {
+        crate::git_process::PipeCapture,
+        std::{
+            os::{
+                fd::{AsRawFd, FromRawFd},
+                unix::{fs::MetadataExt, process::CommandExt},
+            },
+            process::{ExitStatus, Stdio},
+            sync::mpsc,
+            thread,
         },
-        process::{Command, ExitStatus, Stdio},
-        sync::mpsc,
-        thread,
-        time::Instant,
     };
 
     /// Read-only probes may be stopped at this limit.
-    #[cfg(unix)]
     const PROBE_LIMIT: Duration = Duration::from_secs(5);
-    #[cfg(unix)]
     const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
     #[cfg(unix)]
     const ERROR_BYTES: usize = 32 * 1024;
@@ -247,14 +181,17 @@ mod local {
     /// behind, still draining, so the descendant never blocks on a full pipe.
     #[cfg(unix)]
     const READER_JOIN: Duration = Duration::from_secs(1);
-    #[cfg(unix)]
     const UNAVAILABLE: &str = "Workspace folder is unavailable.";
-    #[cfg(unix)]
     const REPLACED: &str =
         "The workspace folder changed while its Git worktree was opened. Try again.";
-    #[cfg(unix)]
     const UNVERIFIED: &str = "This folder's Git metadata does not point back to it, \
         so its branch cannot be switched here.";
+    /// How a checkout that outlived its grace is described.
+    #[cfg(unix)]
+    const STILL_RUNNING: &str = "did not stop when asked";
+    /// Windows never ends a checkout's Git, so it was not necessarily asked.
+    #[cfg(windows)]
+    const STILL_RUNNING: &str = "is still running";
 
     pub(super) fn unavailable(workspace: &Path, reason: &str) -> BranchList {
         BranchList {
@@ -265,24 +202,15 @@ mod local {
         }
     }
 
-    #[cfg(not(unix))]
-    pub(super) fn unsupported() -> BranchSwitchOutcome {
-        BranchSwitchOutcome::Refused {
-            message: "Branch switching requires Unix file APIs.".into(),
-        }
-    }
-
     /// A worktree whose administrative directory names it back. Every Git
     /// command runs at `directory` with these directories pinned, so a `.git`
     /// file that points elsewhere cannot redirect a read or a checkout.
-    #[cfg(unix)]
     pub(super) struct Repository {
         directory: File,
         pub(super) root: PathBuf,
         git: TreeGitDirectories,
     }
 
-    #[cfg(unix)]
     fn refused(message: impl Into<String>) -> BranchSwitchOutcome {
         BranchSwitchOutcome::Refused {
             message: message.into(),
@@ -290,7 +218,6 @@ mod local {
     }
 
     /// Git's own words, or what stopped it from answering.
-    #[cfg(unix)]
     fn failure(error: CheckpointError) -> String {
         match error {
             CheckpointError::Incomplete(message) if message.contains("timed out") => {
@@ -300,9 +227,7 @@ mod local {
         }
     }
 
-    #[cfg(unix)]
     /// A read-only probe, stopped at [`PROBE_LIMIT`] or the output cap.
-    #[cfg(unix)]
     fn probe(command: Command, args: &[&str]) -> Result<git_read::ReadOutput, String> {
         let output = git_read::execute_within(
             command,
@@ -321,12 +246,12 @@ mod local {
     }
 
     /// Git at the worktree root with its validated directories, never
-    /// rediscovered from the folder's `.git` entry. Git starts in the root's
-    /// opened descriptor; an ordinary repository's `.git` is named relative
-    /// to it, so a root replaced after it was opened cannot lend Git its
-    /// index and refs. A linked worktree's or submodule's administrative
-    /// directory lies elsewhere and is named by its validated path.
-    #[cfg(unix)]
+    /// rediscovered from the folder's `.git` entry. Git starts in the root
+    /// opened first (its descriptor on Unix; on Windows its path, which the
+    /// pin keeps naming it); an ordinary repository's `.git` is named
+    /// relative to it, so a root replaced after it was opened cannot lend
+    /// Git its index and refs. A linked worktree's or submodule's
+    /// administrative directory lies elsewhere and is named by its validated path.
     fn bound_command(repository: &Repository) -> Command {
         let mut command = git_read::read_command(&repository.directory);
         if repository.git.embedded() {
@@ -340,8 +265,7 @@ mod local {
         command
     }
 
-    /// How long a checkout may run, and how long it has to exit once asked to stop.
-    #[cfg(unix)]
+    /// How long a checkout may run, and how long it has to exit after that.
     #[derive(Clone, Copy)]
     pub(super) struct Limits {
         pub(super) run: Duration,
@@ -349,14 +273,13 @@ mod local {
     }
 
     /// How a checkout ended.
-    #[cfg(unix)]
     pub(super) enum Exit {
         Exited {
             output: git_read::ReadOutput,
             /// Git was asked to stop at the checkout limit.
             stopped: bool,
         },
-        /// Git outlived its stop request; this waits for it.
+        /// Git outlived the limit and any Unix grace; this waits for it.
         StillRunning(RunningCheckout),
     }
 
@@ -428,8 +351,29 @@ mod local {
         })
     }
 
+    /// The checkout on Windows, where no signal makes Git remove its own lock
+    /// files and ending its job mid-write would leave a stale index lock and
+    /// a half-replaced tree. The job's supervisor never ends Git: after
+    /// `limits.run` a Git still alive is handed back as
+    /// running and the checkout stays fenced until it exits on its own.
+    #[cfg(windows)]
+    pub(super) fn run_to_exit(
+        mut command: Command,
+        args: &[&str],
+        limits: Limits,
+    ) -> Result<Exit, String> {
+        use git_read::windows::{CheckoutExit, run_checkout};
+        command.args(args);
+        Ok(match run_checkout(command, limits.run)? {
+            CheckoutExit::Exited(output) => Exit::Exited {
+                output,
+                stopped: false,
+            },
+            CheckoutExit::StillRunning(exited) => Exit::StillRunning(RunningCheckout(exited)),
+        })
+    }
+
     /// "2 minutes" or "1 second".
-    #[cfg(unix)]
     fn spoken(limit: Duration) -> String {
         let seconds = limit.as_secs();
         let (count, unit) = if seconds >= 60 && seconds.is_multiple_of(60) {
@@ -441,8 +385,8 @@ mod local {
     }
 
     /// Opens the saved workspace folder itself, component by component without
-    /// following links, so Git never runs where a replacing symlink points.
-    #[cfg(unix)]
+    /// following links, so Git never runs where a replacing link points. On
+    /// Windows the result pins the folder and every folder above it.
     fn open_directory(workspace: &Path) -> Result<File, String> {
         crate::workspace_tree::OpenWorkspace::open(workspace)
             .and_then(|root| root.entry(Path::new(""), true))
@@ -458,8 +402,12 @@ mod local {
             .map(|metadata| (metadata.dev(), metadata.ino()))
     }
 
+    #[cfg(windows)]
+    fn identity(directory: &File) -> Option<crate::pinned_folder::FileIdentity> {
+        crate::pinned_folder::identity(directory).ok()
+    }
+
     /// Whether `root` still names `directory`.
-    #[cfg(unix)]
     fn names(root: &Path, directory: &File) -> bool {
         open_directory(root)
             .ok()
@@ -508,8 +456,24 @@ mod local {
         Err(REPLACED.into())
     }
 
+    /// The worktree root as the folder opened first or one above it. The
+    /// opened folder's pin keeps it and every folder above it from being
+    /// renamed, moved or replaced, so the path it has now, which Git ran
+    /// at, and each folder on that path keep naming the same folders while
+    /// it lives. The root is bound only when it lies on that path, and is
+    /// pinned in turn, without following a link.
+    #[cfg(windows)]
+    fn root_of(opened: &File, _workspace: &Path, root: &Path) -> Result<File, String> {
+        let found = crate::pinned_folder::path_of(opened).map_err(|_| UNAVAILABLE.to_string())?;
+        // Git names another folder when the metadata points elsewhere (a copy's
+        // `.git` file whose module or worktree serves the original).
+        if !found.starts_with(root) {
+            return Err(UNVERIFIED.into());
+        }
+        open_directory(root).map_err(|_| REPLACED.to_string())
+    }
+
     /// Opens the workspace and finds its Git worktree, or says why not.
-    #[cfg(unix)]
     pub(super) fn open(workspace: &Path) -> Result<Repository, String> {
         let opened = open_directory(workspace)?;
         let output = probe(
@@ -545,7 +509,6 @@ mod local {
         })
     }
 
-    #[cfg(unix)]
     pub(super) fn list(workspace: &Path) -> BranchList {
         let repository = match open(workspace) {
             Ok(repository) => repository,
@@ -562,7 +525,18 @@ mod local {
         }
     }
 
-    #[cfg(unix)]
+    /// Where another worktree has a branch checked out: Git's path on Unix;
+    /// on Windows the path in its plain spelling when it resolves, since Git
+    /// for Windows writes it with forward slashes.
+    fn shown_worktree(path: &str, canonical: Option<&PathBuf>) -> String {
+        #[cfg(windows)]
+        if let Some(canonical) = canonical {
+            return canonical.to_string_lossy().into_owned();
+        }
+        let _ = canonical;
+        path.to_owned()
+    }
+
     fn read_branches(
         repository: &Repository,
     ) -> Result<(Option<String>, Vec<BranchEntry>), String> {
@@ -593,14 +567,12 @@ mod local {
             };
             let is_current = head == "*";
             let worktree = (!is_current && !path.is_empty())
-                .then(|| PathBuf::from(path))
-                .filter(|path| {
-                    bytebite_code_contracts::path_spelling::canonical(path)
-                        .as_ref()
-                        .unwrap_or(path)
-                        != &repository.root
+                .then(|| bytebite_code_contracts::path_spelling::canonical(Path::new(path)).ok())
+                .filter(|canonical| {
+                    canonical.as_ref().map_or(Path::new(path), PathBuf::as_path)
+                        != repository.root.as_path()
                 })
-                .map(|path| path.to_string_lossy().into_owned());
+                .map(|canonical| shown_worktree(path, canonical.as_ref()));
             let entry = BranchEntry {
                 name: name.to_owned(),
                 current: is_current,
@@ -616,7 +588,6 @@ mod local {
         Ok((current, branches))
     }
 
-    #[cfg(unix)]
     fn checkout_after(workspace: &Path, name: &str) -> WorkspaceCheckout {
         crate::read_workspace_checkout(workspace).unwrap_or_else(|| WorkspaceCheckout {
             label: name.into(),
@@ -625,7 +596,6 @@ mod local {
         })
     }
 
-    #[cfg(unix)]
     fn checked_name(name: &str) -> Result<(), String> {
         if name.is_empty() {
             return Err("Enter a branch name.".into());
@@ -638,7 +608,6 @@ mod local {
     }
 
     /// The unchanged checkout when switching to the branch already checked out.
-    #[cfg(unix)]
     fn already_current(workspace: &Path, name: &str, create: bool) -> Option<WorkspaceCheckout> {
         (!create)
             .then(|| crate::read_workspace_checkout(workspace))
@@ -646,7 +615,6 @@ mod local {
             .filter(|checkout| !checkout.detached && checkout.label == name)
     }
 
-    #[cfg(unix)]
     pub(super) fn switch(workspace: &Path, name: &str, create: bool) -> BranchSwitchOutcome {
         if let Err(message) = checked_name(name) {
             return refused(message);
@@ -664,7 +632,6 @@ mod local {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn prepare(
         workspace: &Path,
         repository: &Repository,
@@ -686,7 +653,6 @@ mod local {
         }
     }
 
-    #[cfg(unix)]
     fn branch_exists(repository: &Repository, name: &str) -> Result<bool, String> {
         let reference = format!("refs/heads/{name}");
         let exists = probe(
@@ -700,7 +666,6 @@ mod local {
         }
     }
 
-    #[cfg(unix)]
     fn admit(repository: &Repository, name: &str, create: bool) -> Result<(), String> {
         let format = probe(
             bound_command(repository),
@@ -720,7 +685,61 @@ mod local {
         Ok(())
     }
 
-    #[cfg(unix)]
+    /// Git for Windows follows a junction when populating a tracked folder.
+    /// Check both sides of each rename and every component, including the
+    /// final name. Never hold a file open across the checkout itself.
+    #[cfg(windows)]
+    fn check_checkout_paths(repository: &Repository, name: &str) -> Result<(), String> {
+        use crate::pinned_folder::{EntryKind, OpenError, open_entry};
+
+        let reference = format!("refs/heads/{name}");
+        let paths = probe(
+            bound_command(repository),
+            &[
+                "diff-index",
+                "--cached",
+                "--no-renames",
+                "--no-ext-diff",
+                "--name-only",
+                "-z",
+                &reference,
+                "--",
+            ],
+        )?;
+        if !paths.status.success() {
+            return Err(git_process::failure_message(&paths.stderr));
+        }
+        let until = Instant::now() + PROBE_LIMIT;
+        for path in paths
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|path| !path.is_empty())
+        {
+            let path =
+                std::str::from_utf8(path).map_err(|_| "Git returned a non-UTF-8 checkout path.")?;
+            let mut parent = None;
+            for part in path.split('/') {
+                if Instant::now() >= until {
+                    return Err("Checking checkout paths timed out. Try again.".into());
+                }
+                match open_entry(
+                    parent.as_ref().unwrap_or(&repository.directory),
+                    part.as_ref(),
+                ) {
+                    Ok((folder, EntryKind::Directory)) => parent = Some(folder),
+                    Ok((_, EntryKind::File)) | Err(OpenError::Missing) => break,
+                    Ok((_, EntryKind::Link | EntryKind::Other)) => {
+                        return Err(format!(
+                            "Cannot switch branches through a link or special file at {path}."
+                        ));
+                    }
+                    Err(_) => return Err(format!("Could not verify the checkout path {path}.")),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn recheck(
         repository: &Repository,
         prepared: &PreparedSwitch,
@@ -730,7 +749,13 @@ mod local {
             return None;
         }
         match branch_exists(repository, &prepared.name) {
-            Ok(true) => None,
+            Ok(true) => {
+                #[cfg(windows)]
+                if let Err(message) = check_checkout_paths(repository, &prepared.name) {
+                    return Some(refused(message));
+                }
+                None
+            }
             Ok(false) => Some(refused(format!(
                 "No local branch named “{}”.",
                 prepared.name
@@ -739,7 +764,6 @@ mod local {
         }
     }
 
-    #[cfg(unix)]
     pub(super) fn run(
         workspace: &Path,
         repository: &Repository,
@@ -776,9 +800,9 @@ mod local {
                 return CheckoutRun {
                     outcome: BranchSwitchOutcome::Interrupted {
                         message: format!(
-                            "Git did not finish switching branch in {} and did not stop \
-                             when asked. The checkout's state is unknown; no new work \
-                             starts in it until Git exits.",
+                            "Git did not finish switching branch in {} and {STILL_RUNNING}. \
+                             The checkout's state is unknown; no new work starts in it \
+                             until Git exits.",
                             spoken(limits.run)
                         ),
                     },
@@ -833,7 +857,7 @@ mod local {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{fs, process::Command};
@@ -879,15 +903,21 @@ mod tests {
             .into()
     }
 
-    #[test]
-    fn a_folder_replaced_after_git_names_its_root_is_never_switched() {
+    /// Two repositories, `saved` and `other`, each with `main` and `feature`.
+    fn saved_and_other() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = bytebite_code_contracts::path_spelling::canonical(dir.path()).unwrap();
         let saved = base.join("saved");
         let other = base.join("other");
         repository(&saved);
         repository(&other);
-        let moved = base.join("saved.moved");
+        (dir, saved, other, base.join("saved.moved"))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_replaced_after_git_names_its_root_is_never_switched() {
+        let (_dir, saved, other, moved) = saved_and_other();
         {
             let (saved, other, moved) = (saved.clone(), other.clone(), moved.clone());
             local::discovery::AFTER.with(|hook| {
@@ -908,15 +938,10 @@ mod tests {
         assert_eq!(head(&moved), "main");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_root_replaced_just_before_git_starts_lends_git_none_of_its_metadata() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
-        let saved = base.join("saved");
-        let other = base.join("other");
-        repository(&saved);
-        repository(&other);
-        let moved = base.join("saved.moved");
+        let (_dir, saved, other, moved) = saved_and_other();
         let checkout = BranchCheckout::open(&saved).unwrap();
         let SwitchPreparation::Ready(prepared) = checkout.prepare("feature", false) else {
             panic!("feature is not ready to switch");
@@ -944,7 +969,87 @@ mod tests {
         assert_eq!(head(&moved), "feature");
     }
 
+    #[cfg(windows)]
+    type RenameResult = std::rc::Rc<std::cell::Cell<Option<bool>>>;
+
+    /// Tries to move `saved` aside and put `other` in its place; records
+    /// whether the first rename succeeded.
+    #[cfg(windows)]
+    fn replace_attempt(
+        saved: &Path,
+        other: &Path,
+        moved: &Path,
+    ) -> (RenameResult, Box<dyn FnOnce()>) {
+        let renamed = std::rc::Rc::new(std::cell::Cell::new(None));
+        let (saved, other, moved, record) = (
+            saved.to_owned(),
+            other.to_owned(),
+            moved.to_owned(),
+            renamed.clone(),
+        );
+        let attempt = Box::new(move || {
+            let first = fs::rename(&saved, &moved).is_ok();
+            if first {
+                let _ = fs::rename(&other, &saved);
+            }
+            record.set(Some(first));
+        });
+        (renamed, attempt)
+    }
+
+    /// On Windows the opened folder is pinned from the start: once Git has
+    /// named its root, the folder cannot be moved aside or replaced, and
+    /// the switch changes the saved repository only.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_cannot_be_replaced_after_git_names_its_root() {
+        let (_dir, saved, other, moved) = saved_and_other();
+        let (renamed, attempt) = replace_attempt(&saved, &other, &moved);
+        local::discovery::AFTER.with(|hook| *hook.borrow_mut() = Some(attempt));
+
+        let checkout = BranchCheckout::open(&saved).unwrap();
+        assert_eq!(renamed.get(), Some(false), "the opened folder was moved");
+        let outcome = checkout.switch("feature", false);
+        assert!(
+            matches!(outcome, BranchSwitchOutcome::Switched { .. }),
+            "{outcome:?}"
+        );
+        drop(checkout);
+        assert_eq!(head(&saved), "feature");
+        assert_eq!(head(&other), "main");
+        assert!(!moved.exists());
+    }
+
+    /// The root stays pinned until the checkout: the last moment before Git
+    /// starts cannot swap another repository in under the saved path.
+    #[cfg(windows)]
+    #[test]
+    fn a_root_cannot_be_replaced_just_before_git_starts() {
+        let (_dir, saved, other, moved) = saved_and_other();
+        let checkout = BranchCheckout::open(&saved).unwrap();
+        let SwitchPreparation::Ready(prepared) = checkout.prepare("feature", false) else {
+            panic!("feature is not ready to switch");
+        };
+        assert!(checkout.recheck(&prepared).is_none());
+        let (renamed, attempt) = replace_attempt(&saved, &other, &moved);
+        local::before_spawn::HOOK.with(|hook| *hook.borrow_mut() = Some(attempt));
+
+        let run = checkout.run(prepared);
+        assert_eq!(renamed.get(), Some(false), "the pinned root was moved");
+        assert!(
+            matches!(run.outcome, BranchSwitchOutcome::Switched { .. }),
+            "{:?}",
+            run.outcome
+        );
+        assert!(run.still_running.is_none());
+        drop(checkout);
+        assert_eq!(head(&saved), "feature");
+        assert_eq!(git(&saved, &["status", "--porcelain"]), "");
+        assert_eq!(head(&other), "main");
+    }
+
     /// The process group of a test double that wrote its pid to `file`.
+    #[cfg(unix)]
     fn group_in(file: &Path) -> libc::pid_t {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
@@ -960,6 +1065,7 @@ mod tests {
 
     /// Runs `script` as the checkout's Git under `limits`, on a thread, and
     /// fails instead of hanging when the supervisor does not return in time.
+    #[cfg(unix)]
     fn supervise(script: &str, limits: local::Limits, within: Duration) -> local::Exit {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
@@ -973,6 +1079,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_git_that_survives_sigterm_is_handed_back_still_running() {
         let dir = tempfile::tempdir().unwrap();
@@ -1009,6 +1116,7 @@ mod tests {
             .expect("the wait returns once Git exits");
     }
 
+    #[cfg(unix)]
     #[test]
     fn busy_pipes_held_by_descendants_never_hold_the_supervisor() {
         let dir = tempfile::tempdir().unwrap();

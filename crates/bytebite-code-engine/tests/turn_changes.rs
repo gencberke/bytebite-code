@@ -1,7 +1,3 @@
-// Turn changes on every platform. A branch switch is Unix-only until Windows
-// has one, so its cases and their helpers are too; so is the case that needs a
-// mode bit.
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 use async_trait::async_trait;
 use bytebite_code_contracts::{
     BackgroundTaskKind, BranchSwitchOutcome, BranchTarget, Command, EngineUpdate, HistoryWindow,
@@ -725,8 +721,6 @@ async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repositor
     h.engine.shutdown().await;
 }
 
-/// Unix only: Windows has no branch switch yet.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_branch_switch_under_an_open_window_is_not_measured_as_the_turns_edits() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -812,8 +806,6 @@ fn session_switch(session_id: &str, branch: &str, create: bool) -> SwitchBranchR
     }
 }
 
-/// Unix only: Windows has no branch switch yet.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_switch_that_changes_nothing_keeps_the_open_window_measured() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
@@ -926,7 +918,7 @@ impl Drop for LoggedGit {
     }
 }
 
-/// Unix only: Windows has no branch switch yet.
+// The Git recorder uses a Unix shell wrapper.
 #[cfg(unix)]
 #[tokio::test]
 async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {

@@ -46,6 +46,7 @@ import { workspaceChanges } from './workspace-changes.mjs'
 import { workspaceFiles } from './workspace-files.mjs'
 import { turnChanges } from './turn-changes.mjs'
 import { backgroundTasksUi, pagedBackgroundTask } from './background-tasks-ui.mjs'
+import { branchSwitching } from './branch-switching.mjs'
 import { largeContent, retainedLargeOutput } from './large-content.mjs'
 import { historyReadRetry } from './history-read-retry.mjs'
 import { concurrentSessionControls, prepareConcurrentSessionControls } from './concurrent-session-controls.mjs'
@@ -1416,6 +1417,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       backgroundTasksUi(app, (name, options) => shot(app, name, options))
     )
   }
+  if (only === 'branch-switching') await scenario('branch-switching', 'ordinary', branchSwitching)
   if (only === 'editor-links') {
     await scenario('editor-links', 'editor-links', async (app) => {
       await editorLinks(app, (name) => shot(app, name))

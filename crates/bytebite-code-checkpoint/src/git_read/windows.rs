@@ -1,18 +1,18 @@
-//! Every process a read-only Git starts, held in one job (platform seam 9 on
+//! Every process a Git command starts, held in one job (platform seam 9 on
 //! Windows). `git` on the search path is often Git for Windows' launcher,
 //! which starts the real Git with the same pipes, and Git starts a shell or
 //! a helper the same way: ending the launcher alone leaves the pipes open.
 //!
 //! Git is created by the app's one process constructor
 //! (`bytebite-code-owned-process`, platform seam 6): suspended, already a member of
-//! a new job that ends every member when it is ended or closed, inheriting
+//! a new job, inheriting
 //! only its three standard handles, and then resumed through its own primary
 //! thread. The `Command` only carries the arguments, environment and folder;
 //! it is never spawned.
 //!
 //! One limit, fixed before Git is created, bounds the read: Git runs until
-//! it, then its job is ended, and the wait for Git's exit and for the end of
-//! its output takes at most `END_GRACE` more.
+//! it, then its job is ended. Late cleanup keeps the read guard. A checkout
+//! instead keeps writing until it exits, even if the supervisor closes.
 use super::{OutputLimit, ReadOutput, drain};
 use crate::{CheckpointError, Result};
 use bytebite_code_owned_process::{
@@ -57,7 +57,13 @@ pub(super) fn execute(
         let operation = operation.to_string();
         move |source| CheckpointError::Io { operation, source }
     };
-    let git = Git::start(command, input.is_some()).map_err(io_error("run read-only Git"))?;
+    let git = Git::start(
+        command,
+        Operation::Read {
+            piped_input: input.is_some(),
+        },
+    )
+    .map_err(io_error("run read-only Git"))?;
     let exceeded = Arc::new(AtomicBool::new(false));
     let (limit, stdout_exceeded) = match limit {
         OutputLimit::Strict(bytes) => (bytes, exceeded.clone()),
@@ -119,6 +125,54 @@ pub(super) fn execute(
     })
 }
 
+/// A checkout may be rewriting the index. Never kill it to meet a timeout:
+/// transfer the job to a waiter and keep the engine claim until all writers exit.
+pub(crate) enum CheckoutExit {
+    Exited(ReadOutput),
+    StillRunning(mpsc::Receiver<()>),
+}
+
+pub(crate) fn run_checkout(
+    command: Command,
+    limit: Duration,
+) -> std::result::Result<CheckoutExit, String> {
+    let until = Instant::now() + limit;
+    let Git {
+        tree,
+        stdout,
+        stderr,
+        ..
+    } = Git::start(&command, Operation::Checkout)
+        .map_err(|error| format!("Could not run Git: {error}"))?;
+    let exceeded = Arc::new(AtomicBool::new(false));
+    let output = Collector::start(stdout, 4 * 1024 * 1024, exceeded.clone());
+    let errors = Collector::start(stderr, 32 * 1024, exceeded.clone());
+    if !tree.exited_by(until) {
+        let (done, waited) = mpsc::channel();
+        thread::spawn(move || {
+            while !tree.exited_by(Instant::now() + Duration::from_secs(1)) {}
+            let _ = done.send(());
+        });
+        return Ok(CheckoutExit::StillRunning(waited));
+    }
+    let code = owned_process::exit_code(&tree.process)
+        .map_err(|error| format!("Could not wait for Git: {error}"))?;
+    let end_by = Instant::now() + END_GRACE;
+    let bytes = |reader: Collector<Vec<u8>>| {
+        reader
+            .collect(end_by)
+            .ok()
+            .and_then(io::Result::ok)
+            .unwrap_or_default()
+    };
+    Ok(CheckoutExit::Exited(ReadOutput {
+        status: ExitStatus::from_raw(code),
+        stdout: bytes(output),
+        stderr: bytes(errors),
+        limited: exceeded.load(Ordering::Acquire),
+    }))
+}
+
 /// A started Git: its job and our ends of its standard streams.
 struct Git {
     tree: ProcessTree,
@@ -127,8 +181,13 @@ struct Git {
     stderr: OwnedHandle,
 }
 
+enum Operation {
+    Read { piped_input: bool },
+    Checkout,
+}
+
 impl Git {
-    fn start(command: &Command, piped_input: bool) -> io::Result<Self> {
+    fn start(command: &Command, operation: Operation) -> io::Result<Self> {
         let mut environment = Environment::inherited();
         for (name, value) in command.get_envs() {
             match value {
@@ -142,7 +201,7 @@ impl Git {
         let directory = command.get_current_dir().ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "Git has no working folder")
         })?;
-        let (child_stdin, stdin) = if piped_input {
+        let (child_stdin, stdin) = if matches!(operation, Operation::Read { piped_input: true }) {
             let (read, write) = pipe()?;
             (read, Some(write))
         } else {
@@ -165,9 +224,14 @@ impl Git {
             job,
             process: started.process,
         };
-        // Should this fail, dropping `tree` closes the job, which ends the
-        // still suspended Git.
-        started.thread.resume()?;
+        if matches!(operation, Operation::Checkout) {
+            owned_process::allow_finish_on_close(&tree.job)?;
+        }
+        if let Err(error) = started.thread.resume() {
+            // No user code has run. Even a checkout must not stay suspended.
+            terminate_job(&tree.job, ENDED)?;
+            return Err(error);
+        }
         Ok(Self {
             tree,
             stdin,
@@ -177,29 +241,48 @@ impl Git {
     }
 }
 
-/// Git's job and its root process. Dropping it closes the job, which ends
-/// every member.
+/// Git's job and root process. Closing the job ends only read commands.
 struct ProcessTree {
     job: OwnedHandle,
     process: OwnedHandle,
 }
 
 impl ProcessTree {
-    /// End Git and every process in its job, and wait until `end_by` for
-    /// Git to have exited.
-    fn end(&self, end_by: Instant) -> io::Result<()> {
-        terminate_job(&self.job, ENDED)?;
-        if owned_process::wait(
+    // Git for Windows can be a launcher. Its exit does not prove that the
+    // real Git and its filters have released their files.
+    fn exited_by(&self, until: Instant) -> bool {
+        if !owned_process::wait(
             &self.process,
-            end_by.saturating_duration_since(Instant::now()),
+            until.saturating_duration_since(Instant::now()),
         ) {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Git did not exit after its job was ended",
-            ))
+            return false;
         }
+        loop {
+            if matches!(owned_process::active_processes(&self.job), Ok(0)) {
+                return true;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            thread::sleep(POLL.min(left));
+        }
+    }
+
+    fn end(&self, end_by: Instant) -> io::Result<()> {
+        let result = terminate_job(&self.job, ENDED);
+        if self.exited_by(end_by) {
+            return result;
+        }
+        // The caller's wait is bounded separately. Keep this worker (and
+        // its workspace guard) alive until even a slow teardown is complete.
+        while !self.exited_by(Instant::now() + END_GRACE) {
+            let _ = terminate_job(&self.job, ENDED);
+        }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "Git processes did not exit within the cleanup limit",
+        ))
     }
 }
 

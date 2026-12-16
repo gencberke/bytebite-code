@@ -74,6 +74,7 @@ mod usage_limits;
 mod usage_pricing;
 mod workspace_changes;
 mod workspace_files;
+mod workspace_readers;
 use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
 pub use agent_credentials::AcceptedCredential;
 use bytebite_code_contracts::*;
@@ -523,6 +524,7 @@ const COMMAND_FAILED: &str = "An internal error stopped this command; try it aga
 const FOLDER_READ_ATTEMPTS: usize = 3;
 struct Inner {
     workspace_reads: workspace_files::WorkspaceReads,
+    workspace_readers: Arc<workspace_readers::WorkspaceReaders>,
     /// Agent endpoint credentials, behind their own lock (GEN-300).
     agent_credentials: Arc<agent_credentials::CredentialIndex>,
     /// The store, or why a Turn has no checkpoints without it.
@@ -1081,6 +1083,7 @@ impl Engine {
         );
         let engine = Self(Arc::new(Inner {
             workspace_reads: workspace_files::WorkspaceReads::default(),
+            workspace_readers: Arc::default(),
             agent_credentials: Arc::default(),
             turn_checkpoint_store,
             state: measurement::EngineLock::new(state),

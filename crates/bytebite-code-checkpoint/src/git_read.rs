@@ -36,7 +36,7 @@ pub(crate) struct ReadOutput {
 }
 
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 #[cfg(unix)]
 struct ReadChild {

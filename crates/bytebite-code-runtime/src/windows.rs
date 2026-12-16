@@ -86,9 +86,8 @@ use windows_sys::Win32::{
     },
     System::{
         JobObjects::{
-            IsProcessInJob, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-            JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicAccountingInformation,
-            JobObjectBasicProcessIdList, OpenJobObjectW, QueryInformationJobObject,
+            IsProcessInJob, JOBOBJECT_BASIC_PROCESS_ID_LIST, JobObjectBasicProcessIdList,
+            OpenJobObjectW, QueryInformationJobObject,
         },
         Threading::{
             GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -1208,24 +1207,6 @@ fn members(job: &OwnedHandle, coalition: u64) -> io::Result<Vec<Identity>> {
     Ok(owned)
 }
 
-fn active_processes(job: &OwnedHandle) -> io::Result<u32> {
-    let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-    // SAFETY: `accounting` is a valid value of the class named, of the size given.
-    if unsafe {
-        QueryInformationJobObject(
-            job.as_raw_handle(),
-            JobObjectBasicAccountingInformation,
-            (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
-            size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
-            null_mut(),
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(accounting.ActiveProcesses)
-}
-
 /// The running processes of the job, opened while they are still members,
 /// so each can be waited for once the job is terminated. A PID that no
 /// longer names a process is gone; one that names an exited process or a
@@ -1269,7 +1250,7 @@ fn end_job(job: &OwnedHandle) -> Result<(), String> {
                 let all_exited = members
                     .iter()
                     .all(|member| wait(member, deadline.saturating_duration_since(Instant::now())));
-                match active_processes(job) {
+                match owned_process::active_processes(job) {
                     Ok(0) if all_exited => return Ok(()),
                     Ok(_) => "Owned Provider work did not exit before the cleanup deadline".into(),
                     Err(error) => format!("Could not inspect owned Provider work: {error}"),

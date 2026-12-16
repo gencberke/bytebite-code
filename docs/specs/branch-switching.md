@@ -56,7 +56,9 @@ stashing, and watching HEAD for changes made outside the app.
 | Branch is checked out in another worktree | Listed with that worktree and not selectable. |
 | Branch is already current | No checkout runs; `switched` with the unchanged checkout. |
 | Git refuses (uncommitted changes would be overwritten, locks, …) | `refused` with Git's message; nothing is stashed or forced. |
-| The checkout is still running after 2 minutes (a hung filter, say) | Git's process group gets SIGTERM, so Git removes its own lock files; it is never killed outright. When Git exits within 10 seconds: `interrupted` ("Git did not finish switching branch in 2 minutes and was stopped. The working tree may be partly switched; check `git status`."). |
+| On Windows, an existing branch would change a path through a junction or another reparse point | Refuse before checkout. No files or refs change. |
+| On Windows, Git or a descendant is still running after 2 minutes | Report `interrupted`. Keep the checkout claimed until the job is empty. The app never forces a writing Git to exit. |
+| On Unix, the checkout is still running after 2 minutes (a hung filter, say) | Git's process group gets SIGTERM, so Git removes its own lock files; it is never killed outright. When Git exits within 10 seconds: `interrupted` ("Git did not finish switching branch in 2 minutes and was stopped. The working tree may be partly switched; check `git status`."). |
 | Git is still running 10 seconds after SIGTERM | `interrupted` ("… did not stop when asked. The checkout's state is unknown; no new work starts in it until Git exits."). The switch reports at once; the checkout stays claimed until Git exits, so sends and first messages there are refused and queue heads wait meanwhile. |
 | After `interrupted` | Files and Changes of every Session in the worktree are refreshed (`checkoutSwitched`), and again once a still-running Git exits. Waiting queue heads in the worktree are paused ("A branch switch was interrupted, so this checkout may be partly switched. Check its files, then resume the queue.") and start only when the user resumes them. The picker or composer shows the message. |
 | The workspace's `.git` file points at an external Git directory | Classified by what that directory holds, never by the names of the folders it lies in: with a `commondir` file it is a linked worktree, whose `gitdir` backlink must name this folder's `.git`; without one it is its own repository (a submodule's), whose `core.worktree` (read with Git's config syntax: quotes, escapes, inline `#`/`;` comments, whitespace), or without one the `.git/modules/` layout, must name this folder. Such a folder is listed and switched like any worktree; a copy whose metadata serves the original is refused. |
@@ -80,15 +82,26 @@ off): list `git for-each-ref --sort=-committerdate
 --format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath) refs/heads`, so a branch
 that shares a tag's name keeps its literal name; switch
 `git checkout <name> --`; create `git checkout -b <name>`. Probes time out after
-5 seconds. The checkout runs in its own process group and is only ever asked
+5 seconds. On Unix the checkout runs in its own process group and is only ever asked
 to stop (SIGTERM, after 2 minutes), never killed while it rewrites files. The
 switch only ever waits for Git's exit, each wait bounded: up to the limit,
 then up to 10 seconds after SIGTERM, after which a Git still alive is left to
 a background waiter that holds the claim. Its stdout and stderr are drained on
 reader threads that keep at most their caps and discard the rest, so Git never
 blocks on a full pipe; once Git exits they are given one second, and a reader
-whose pipe a filter's descendant still holds is left behind. Every command,
-the checkout included, starts in the worktree root's opened descriptor and
+whose pipe a filter's descendant still holds is left behind.
+
+On Windows a Job Object covers Git for Windows, its launcher and descendants.
+Read jobs end on close. A checkout is allowed to finish on close, including
+when the app exits. A running app retains the claim until the whole job exits.
+Before switching to another branch, compare the index with the local ref
+without rename detection. Walk each changed path from the pinned root one
+component at a time without following links. Refuse on a reparse point, an
+unverifiable path, excess output or timeout. This checks the paths present
+at the last probe. An external actor can still change a path or ref after it.
+
+Every command, the checkout included, starts at the opened root (by descriptor
+on Unix, by its pinned path on Windows) and
 pins `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` to directories validated
 as pointing back to the workspace's worktree; a copied linked worktree or
 submodule whose metadata points elsewhere is refused. An ordinary
@@ -104,14 +117,18 @@ no label.
 All Git I/O runs outside the engine state lock; the engine resolves the
 target's workspace first and checks that it has not changed before it reports.
 It opens the workspace folder once, without following links, and asks Git for
-its worktree root. The root is reached from that opened folder's descriptor
-(walking `..`) and accepted only when the root's path still names that same
-directory, so a folder replaced in between binds nothing; the same identity is
+its worktree root. The root must be the opened folder or an ancestor,
+verified by walking `..` on Unix or by the pinned path on Windows. The
+root's path must still name that same directory, so a folder replaced in between binds nothing; the same identity is
 checked again just before Git starts. Before claiming, the engine runs the
 checks that change nothing and works out which saved Session folders lie in
 the worktree, without running Git per Session. It then claims the root under
-the lock (rechecking that the target's own Turn is idle); Git runs in the
-folder opened then. Every blocking probe, the last check that the branch
+the lock and rechecks that the target's own Turn is idle. Files, Changes,
+Turn snapshots and branch probes register under the same lock. The claim
+blocks new overlapping reads and waits up to 15 seconds for earlier workers
+outside the lock. A timeout refuses the switch. Files and Changes include
+queueing in their 5 and 15 second limits. A worker keeps its read guard even
+when its caller times out. Every blocking probe, the last check that the branch
 still exists included, runs before the final serialized step, which rechecks
 the draft revision, makes open change windows unavailable and admits the
 checkout. The claim is held until Git has exited and released when the switch

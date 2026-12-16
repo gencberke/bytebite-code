@@ -1,6 +1,6 @@
-//! Provisional Git snapshot mechanics. This crate is not connected to Turns.
+//! Git checkpoints, workspace reads and checkout operations.
 // On Windows pinned workspace access (docs/plans/windows-phase.md, seam 8)
-// serves the Files browser, workspace Changes and Turn checkpoints so far;
+// serves Files, workspace Changes, Turn checkpoints and local branches;
 // the other capabilities answer `Unsupported` or `Unavailable` and the Unix
 // helpers behind them go unused.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables))]
@@ -53,8 +53,9 @@ pub use branches::{
 pub use checkout::read_workspace_checkout;
 pub use working_changes::WorkspaceGitMarks;
 pub use working_changes::{
-    read_saved_session_workspace_change_counts, read_saved_session_workspace_changes,
-    read_workspace_changes,
+    WORKSPACE_CHANGES_LIMIT, read_saved_session_workspace_change_counts,
+    read_saved_session_workspace_change_counts_until, read_saved_session_workspace_changes,
+    read_saved_session_workspace_changes_until, read_workspace_changes,
 };
 
 use std::sync::Arc;

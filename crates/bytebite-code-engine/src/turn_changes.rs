@@ -420,6 +420,12 @@ impl Engine {
         let worker_scope = (weak.clone(), turn.to_owned(), attempt.clone());
         let mut worker = tokio::task::spawn_blocking(move || {
             let (weak, turn, attempt) = worker_scope;
+            let _read = weak
+                .upgrade()
+                .map(Self)
+                .ok_or(Reason::CaptureFailed)?
+                .begin_workspace_read(workspace.to_str().ok_or(Reason::CaptureFailed)?)
+                .map_err(|_| Reason::BranchSwitch)?;
             let repo = GitRepository::discover_for_turn(&workspace, &worker_budget)
                 .map_err(capture_reason)?
                 .ok_or(Reason::NonGit)?;
@@ -589,6 +595,12 @@ impl Engine {
             let worker_scope = (weak.clone(), session.clone(), turn.clone(), attempt.clone());
             let mut worker = tokio::task::spawn_blocking(move || {
                 let (weak, session, turn, attempt) = worker_scope;
+                let _read = weak
+                    .upgrade()
+                    .map(Self)
+                    .ok_or(Reason::CaptureFailed)?
+                    .begin_workspace_read(repo.workspace().to_str().ok_or(Reason::CaptureFailed)?)
+                    .map_err(|_| Reason::BranchSwitch)?;
                 let after = store.capture(&repo, &worker_budget).map_err(capture_reason);
                 {
                     let engine = weak.upgrade().map(Self).ok_or(Reason::CaptureFailed)?;

@@ -755,6 +755,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'turn-changes'],
         evidenceTier: 'native-scripted-provider',
         description: 'Per-turn durable file change totals and diff navigation'
+      },
+      {
+        id: 'branch-switching',
+        args: ['--ui-parity', '--case', 'branch-switching'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Idle Session details branch picker: switch, create and a refused switch in a real repository'
       }
     ],
     measureCases: [],

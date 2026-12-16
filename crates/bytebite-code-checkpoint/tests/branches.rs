@@ -1,9 +1,11 @@
-//! Real-Git branch list, switch and create (`docs/specs/branch-switching.md`).
-#![cfg(unix)]
+//! Real-Git branch list, switch and create (`docs/specs/branch-switching.md`),
+//! on every platform; what differs is how a hung checkout ends.
 use bytebite_code_checkpoint::{
     BranchCheckout, create_branch, list_local_branches, read_workspace_checkout, switch_branch,
 };
-use bytebite_code_contracts::{BranchEntry, BranchSwitchOutcome, WorkspaceCheckout};
+use bytebite_code_contracts::{
+    BranchEntry, BranchSwitchOutcome, WorkspaceCheckout, path_spelling::canonical,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,19 +14,26 @@ use std::{
 };
 use tempfile::TempDir;
 
+#[cfg(windows)]
+#[path = "junction/mod.rs"]
+mod junction;
+
 struct Repo {
     _dir: TempDir,
     /// Saved workspaces are canonical paths; the temporary folder may sit
-    /// behind a symlink (`/var` on macOS).
+    /// behind a symlink (`/var` on macOS) or a short name (Windows).
     path: PathBuf,
 }
 
 impl Repo {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().canonicalize().unwrap();
+        let path = canonical(dir.path()).unwrap();
         let repo = Self { _dir: dir, path };
         repo.git(&["init", "--quiet", "--initial-branch=main"]);
+        // The checkout runs with the user's system configuration, which on
+        // Git for Windows converts line endings; contents are compared as written.
+        repo.git(&["config", "core.autocrlf", "false"]);
         repo.write("file.txt", "base\n");
         repo.commit_at("base", 1_000_000_000);
         repo
@@ -77,6 +86,20 @@ fn git_at(path: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()
+}
+
+/// What `cp -R` does, on every platform.
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
 }
 
 fn commit_at(path: &Path, message: &str, seconds: u64) {
@@ -153,7 +176,7 @@ fn lists_current_first_then_most_recently_committed() {
 fn marks_a_branch_checked_out_in_another_worktree() {
     let repo = Repo::new();
     let linked = tempfile::tempdir().unwrap();
-    let linked_path = linked.path().canonicalize().unwrap().join("linked");
+    let linked_path = canonical(linked.path()).unwrap().join("linked");
     repo.git(&[
         "worktree",
         "add",
@@ -173,8 +196,8 @@ fn marks_a_branch_checked_out_in_another_worktree() {
         elsewhere
             .worktree
             .as_deref()
-            .map(|path| Path::new(path).canonicalize().unwrap()),
-        Some(linked_path.canonicalize().unwrap())
+            .map(|path| canonical(path).unwrap()),
+        Some(canonical(&linked_path).unwrap())
     );
     assert_eq!(list.branches[0].worktree, None);
 
@@ -281,7 +304,7 @@ fn returns_gits_message_when_uncommitted_changes_would_be_overwritten() {
 #[test]
 fn a_folder_outside_git_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
-    let dir = dir.path().canonicalize().unwrap();
+    let dir = canonical(dir.path()).unwrap();
     let list = list_local_branches(&dir);
     assert_eq!(list.unavailable.as_deref(), Some("Not a Git repository."));
     assert!(list.branches.is_empty());
@@ -298,6 +321,7 @@ fn a_folder_outside_git_is_unavailable() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_workspace_replaced_by_a_symlink_is_not_followed() {
     let saved = Repo::new();
@@ -327,12 +351,54 @@ fn a_workspace_replaced_by_a_symlink_is_not_followed() {
     );
 }
 
+/// A junction needs no privilege on Windows, so it is the link a user or
+/// tool would put in a saved workspace's place.
+#[cfg(windows)]
+#[test]
+fn a_workspace_replaced_by_a_junction_is_not_followed() {
+    let saved = Repo::new();
+    saved.git(&["branch", "feature"]);
+    let other = Repo::new();
+    other.git(&["branch", "feature"]);
+    let workspace = saved.path().to_path_buf();
+    let moved = workspace.with_extension("moved");
+    fs::rename(&workspace, &moved).unwrap();
+    junction::create(other.path(), &workspace);
+
+    let outcomes = (
+        switch_branch(&workspace, "feature"),
+        create_branch(&workspace, "feat/elsewhere"),
+        list_local_branches(&workspace).unavailable,
+        BranchCheckout::open(&workspace).is_err(),
+    );
+    fs::remove_dir(&workspace).unwrap();
+    let _ = fs::remove_dir_all(&moved);
+    assert_eq!(
+        refused_message(outcomes.0),
+        "Workspace folder is unavailable."
+    );
+    assert_eq!(
+        refused_message(outcomes.1),
+        "Workspace folder is unavailable."
+    );
+    assert_eq!(
+        outcomes.2.as_deref(),
+        Some("Workspace folder is unavailable.")
+    );
+    assert!(outcomes.3);
+    assert_eq!(other.head(), "main");
+    assert_eq!(
+        names(&list_local_branches(other.path()).branches),
+        ["main", "feature"]
+    );
+}
+
 #[test]
 fn a_copied_linked_worktree_cannot_switch_the_original() {
     let repo = Repo::new();
     repo.git(&["branch", "feature"]);
     let linked = tempfile::tempdir().unwrap();
-    let linked_path = linked.path().canonicalize().unwrap().join("linked");
+    let linked_path = canonical(linked.path()).unwrap().join("linked");
     repo.git(&[
         "worktree",
         "add",
@@ -343,12 +409,8 @@ fn a_copied_linked_worktree_cannot_switch_the_original() {
     ]);
     // A copy keeps the `.git` file, which still names the original's
     // administrative directory.
-    let copy = linked.path().canonicalize().unwrap().join("copy");
-    let status = Command::new("cp")
-        .args(["-R", linked_path.to_str().unwrap(), copy.to_str().unwrap()])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    let copy = canonical(linked.path()).unwrap().join("copy");
+    copy_folder(&linked_path, &copy);
     let admin = PathBuf::from(
         fs::read_to_string(linked_path.join(".git"))
             .unwrap()
@@ -434,6 +496,7 @@ fn filtered(smudge: &str) -> Repo {
     repo
 }
 
+#[cfg(unix)]
 #[test]
 fn a_filter_child_that_outlives_git_does_not_hold_the_switch() {
     let scratch = tempfile::tempdir().unwrap();
@@ -455,6 +518,7 @@ fn a_filter_child_that_outlives_git_does_not_hold_the_switch() {
     assert_eq!(repo.read("big.txt"), "feature contents\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hung_checkout_is_stopped_with_sigterm_and_reported() {
     let repo = filtered("sleep 30; cat");
@@ -475,6 +539,54 @@ fn a_hung_checkout_is_stopped_with_sigterm_and_reported() {
     assert!(elapsed < Duration::from_secs(10), "waited {elapsed:?}");
     // Git's own SIGTERM cleanup removed its lock; nothing was killed mid-write.
     assert!(!repo.path().join(".git/index.lock").exists());
+}
+
+/// Windows has no signal on which Git removes its own lock files, and ending
+/// it mid-write would leave them, so a hung checkout is never ended: the
+/// switch reports at once and hands back the running Git, which finishes
+/// the checkout on its own.
+#[cfg(windows)]
+#[test]
+fn a_hung_checkout_is_never_ended_and_stays_fenced_until_git_exits() {
+    let repo = filtered("sleep 4; cat");
+    let checkout = BranchCheckout::open(repo.path())
+        .unwrap()
+        .with_checkout_limit(Duration::from_secs(1))
+        .with_stop_grace(Duration::from_millis(500));
+    let bytebite_code_checkpoint::SwitchPreparation::Ready(prepared) =
+        checkout.prepare("feature", false)
+    else {
+        panic!("feature is not ready to switch");
+    };
+
+    let started = Instant::now();
+    let run = checkout.run(prepared);
+    let elapsed = started.elapsed();
+    assert_eq!(
+        run.outcome,
+        BranchSwitchOutcome::Interrupted {
+            message: "Git did not finish switching branch in 1 second and is still running. \
+                      The checkout's state is unknown; no new work starts in it until Git exits."
+                .into(),
+        }
+    );
+    assert!(elapsed < Duration::from_secs(4), "waited {elapsed:?}");
+    let running = run
+        .still_running
+        .expect("a Git still running is handed back to hold the fence");
+    let (sender, waited) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        running.wait();
+        let _ = sender.send(());
+    });
+    waited
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the wait returns once Git exits on its own");
+    drop(checkout);
+    // Git was never ended: it finished the checkout and removed its own lock.
+    assert_eq!(repo.head(), "feature");
+    assert_eq!(repo.read("big.txt"), "feature contents\n");
+    assert!(!repo.path().join(".git").join("index.lock").exists());
 }
 
 #[test]
@@ -514,11 +626,7 @@ fn a_submodule_switches_and_a_copy_of_it_is_refused() {
     // A copy beside it keeps the `.git` file, which still reaches the module,
     // but the module's worktree is the original folder.
     let copy = superproject.path().join("copy");
-    let status = Command::new("cp")
-        .args(["-R", sub.to_str().unwrap(), copy.to_str().unwrap()])
-        .status()
-        .unwrap();
-    assert!(status.success());
+    copy_folder(&sub, &copy);
     let message = refused_message(switch_branch(&copy, "main"));
     assert!(message.contains("Git metadata"), "{message}");
     assert!(list_local_branches(&copy).unavailable.is_some());
@@ -543,13 +651,21 @@ fn a_submodule_under_a_folder_named_worktrees_keeps_its_label_and_picker() {
         source.path().to_str().unwrap(),
         "vendor/worktrees/lib",
     ]);
-    let sub = superproject.path().join("vendor/worktrees/lib");
+    let sub = superproject
+        .path()
+        .join("vendor")
+        .join("worktrees")
+        .join("lib");
     git_at(&sub, &["branch", "feature"]);
     // The module's metadata sits in `.git/modules/vendor/worktrees/lib`, so its
     // parent folder is named `worktrees`; it is still a submodule, not a linked worktree.
     let module = superproject
         .path()
-        .join(".git/modules/vendor/worktrees/lib");
+        .join(".git")
+        .join("modules")
+        .join("vendor")
+        .join("worktrees")
+        .join("lib");
     assert!(module.join("config").is_file());
     assert!(!module.join("commondir").exists());
     // Git's config syntax allows quoting and an inline comment after the value.
@@ -566,8 +682,8 @@ fn a_submodule_under_a_folder_named_worktrees_keeps_its_label_and_picker() {
     )
     .unwrap();
     assert_eq!(
-        git_at(&sub, &["rev-parse", "--show-toplevel"]).trim(),
-        sub.to_str().unwrap(),
+        canonical(git_at(&sub, &["rev-parse", "--show-toplevel"]).trim()).unwrap(),
+        sub,
         "Git accepts the rewritten config"
     );
 
@@ -583,4 +699,26 @@ fn a_submodule_under_a_folder_named_worktrees_keeps_its_label_and_picker() {
         git_at(&sub, &["symbolic-ref", "--short", "HEAD"]).trim(),
         "feature"
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_checkout_cannot_write_a_new_file_through_a_junction() {
+    let repo = Repo::new();
+    repo.git(&["checkout", "-qb", "feature"]);
+    let folder = repo.path().join("nested");
+    fs::create_dir(&folder).unwrap();
+    repo.write("nested/marker.txt", "feature\n");
+    repo.commit_at("feature", 1_000_000_100);
+    repo.git(&["checkout", "-q", "main"]);
+    let outside = tempfile::tempdir().unwrap();
+    junction::create(&canonical(outside.path()).unwrap(), &folder);
+
+    let outcome = switch_branch(repo.path(), "feature");
+    assert!(!outside.path().join("marker.txt").exists(), "{outcome:?}");
+    assert!(
+        matches!(outcome, BranchSwitchOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(repo.head(), "main");
 }

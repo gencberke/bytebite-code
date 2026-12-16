@@ -216,19 +216,21 @@ export const TESTS_OF_ONE_PLATFORM = [
     files: ['crates/bytebite-code-codex/tests/discovery_lifecycle.rs']
   },
   {
-    reason:
-      'exercise worktrees, branch switching or a checkpoint published into the repository, which Windows does not have yet (W4)',
+    reason: 'exercise worktrees or a checkpoint published into the repository, which Windows does not have yet (W4)',
     files: [
-      'crates/bytebite-code-checkpoint/tests/branches.rs',
       'crates/bytebite-code-checkpoint/tests/real_git.rs',
       'crates/bytebite-code-checkpoint/tests/worktrees.rs',
-      'crates/bytebite-code-engine/src/branches.rs',
       'crates/bytebite-code-engine/tests/session_worktrees.rs'
     ]
   },
   {
     reason:
-      'a few Turn Changes cases Windows cannot make (an executable bit, a symbolic link to a file, a folder made unreadable by its mode bits) or does not have yet (a branch switch), a junction standing in for a folder link, and the Windows cases: line endings converted at checkout, junctions, paths over 260 characters, a file held without sharing; the rest runs on both',
+      'branch switching uses SIGTERM on Unix and waits for the Windows Git job to finish, with junction tests on Windows',
+    files: ['crates/bytebite-code-checkpoint/tests/branches.rs', 'crates/bytebite-code-engine/src/branches.rs']
+  },
+  {
+    reason:
+      'a few Turn Changes cases Windows cannot make (an executable bit, a symbolic link to a file, a folder made unreadable by its mode bits), a junction standing in for a folder link, and the Windows cases: line endings converted at checkout, junctions, paths over 260 characters, a file held without sharing; the rest runs on both',
     files: [
       'crates/bytebite-code-checkpoint/tests/turn_checkpoints.rs',
       'crates/bytebite-code-engine/tests/turn_changes.rs'

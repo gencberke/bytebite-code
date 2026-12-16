@@ -1,5 +1,5 @@
 //! The one way the app creates a process on Windows for its own work
-//! (platform seam 6): providers, their probes and sign-ins, and Git reads.
+//! (platform seam 6): providers, their probes and sign-ins, and Git commands.
 //! Callers keep their own policy (what may run, its environment, its
 //! transport, when it may start); this crate only creates the process, and
 //! every process it creates:
@@ -36,6 +36,6 @@ mod stdio;
 
 pub use command_line::{COMMAND_LINE_LIMIT, CommandLineError, command_line};
 pub use environment::{Environment, variable_key};
-pub use job::{create_job, terminate_job};
+pub use job::{active_processes, allow_finish_on_close, create_job, terminate_job};
 pub use start::{PrimaryThread, Start, Suspended, exit_code, start_suspended, wait};
 pub use stdio::{null_device, pipe};

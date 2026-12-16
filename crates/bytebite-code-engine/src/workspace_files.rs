@@ -16,6 +16,14 @@ use bytebite_code_checkpoint::workspace_tree::{
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+/// Why a Files read returned no result of its own.
+enum ReadFailure {
+    TimedOut,
+    Failed,
+    /// The workspace refused new reads, as while it is being changed.
+    Unavailable,
+}
+
 pub(super) struct WorkspaceReads {
     permits: Arc<tokio::sync::Semaphore>,
     /// The folder identity each Session first read its workspace with, so a
@@ -172,34 +180,45 @@ impl Engine {
         })
     }
 
+    /// `stop` is fixed when the request is admitted, so time spent waiting
+    /// for a permit or a worker thread counts against the limit.
     async fn workspace_read<T: Send + 'static>(
         &self,
         session: String,
+        root: String,
+        stop: tokio::time::Instant,
         work: impl FnOnce(Engine, Instant) -> T + Send + 'static,
-    ) -> Result<T, bool> {
-        let stop = tokio::time::Instant::now() + DEADLINE;
+    ) -> Result<T, ReadFailure> {
         let permit =
             tokio::time::timeout_at(stop, self.0.workspace_reads.permits.clone().acquire_owned())
                 .await
-                .map_err(|_| true)?
-                .map_err(|_| false)?;
+                .map_err(|_| ReadFailure::TimedOut)?
+                .map_err(|_| ReadFailure::Failed)?;
         let engine = self.clone();
-        // The worker owns the permit even if the caller's deadline expires
-        // inside an OS read or codec. A timeout never raises concurrency.
+        // The worker owns the permit and the workspace read guard even if the
+        // caller's deadline expires inside an OS read or codec. A timeout
+        // never raises concurrency or lets a workspace change under a read.
         tokio::time::timeout_at(
             stop,
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                let read = work(engine.clone(), stop.into_std());
+                let deadline = stop.into_std();
+                if Instant::now() >= deadline {
+                    return Err(ReadFailure::TimedOut);
+                }
+                let _read = engine
+                    .begin_workspace_read(&root)
+                    .map_err(|_| ReadFailure::Unavailable)?;
+                let read = work(engine.clone(), deadline);
                 // Checked when the worker actually finishes, which can be after the caller
                 // gave up waiting and after the Session was deleted.
                 engine.fence_deleted(&session);
-                read
+                Ok(read)
             }),
         )
         .await
-        .map_err(|_| true)?
-        .map_err(|_| false)
+        .map_err(|_| ReadFailure::TimedOut)?
+        .map_err(|_| ReadFailure::Failed)?
     }
 
     pub async fn read_workspace_directory(
@@ -207,6 +226,7 @@ impl Engine {
         request: ListWorkspaceDirectoryRequest,
     ) -> WorkspaceDirectoryPage {
         use WorkspaceDirectoryOutcome as Outcome;
+        let stop = tokio::time::Instant::now() + DEADLINE;
         let mut page = WorkspaceDirectoryPage {
             session_id: request.session_id.clone(),
             workspace_binding: None,
@@ -233,16 +253,22 @@ impl Engine {
                 binding: binding.token(),
                 path: page.path.clone(),
             };
+            let read_root = binding.root.clone();
             let result = self
-                .workspace_read(page.session_id.clone(), move |engine, deadline| {
-                    directory::read(
-                        &engine.0.workspace_reads,
-                        &root,
-                        &identity,
-                        request.cursor.as_deref(),
-                        deadline,
-                    )
-                })
+                .workspace_read(
+                    page.session_id.clone(),
+                    read_root,
+                    stop,
+                    move |engine, deadline| {
+                        directory::read(
+                            &engine.0.workspace_reads,
+                            &root,
+                            &identity,
+                            request.cursor.as_deref(),
+                            deadline,
+                        )
+                    },
+                )
                 .await;
             if self.workspace_read_binding(&page.session_id).as_ref() == Some(&binding) {
                 match result {
@@ -254,8 +280,9 @@ impl Engine {
                         page.outcome = Outcome::Ready;
                     }
                     Ok(Err(outcome)) => page.outcome = outcome,
-                    Err(true) => page.outcome = Outcome::TimedOut,
-                    Err(false) => page.outcome = Outcome::IoError,
+                    Err(ReadFailure::TimedOut) => page.outcome = Outcome::TimedOut,
+                    Err(ReadFailure::Failed) => page.outcome = Outcome::IoError,
+                    Err(ReadFailure::Unavailable) => page.outcome = Outcome::WorkspaceUnavailable,
                 }
                 return page;
             }
@@ -269,6 +296,7 @@ impl Engine {
         request: ReadWorkspaceFileRequest,
     ) -> WorkspaceFileRead {
         use WorkspaceFileContent as Content;
+        let stop = tokio::time::Instant::now() + DEADLINE;
         let mut result = WorkspaceFileRead {
             session_id: request.session_id.clone(),
             workspace_binding: None,
@@ -303,16 +331,22 @@ impl Engine {
                 binding: binding.token(),
                 path: result.path.clone(),
             };
+            let read_root = binding.root.clone();
             let read = self
-                .workspace_read(result.session_id.clone(), move |engine, deadline| {
-                    file::read(
-                        &engine.0.workspace_reads,
-                        &root,
-                        &identity,
-                        &request,
-                        deadline,
-                    )
-                })
+                .workspace_read(
+                    result.session_id.clone(),
+                    read_root,
+                    stop,
+                    move |engine, deadline| {
+                        file::read(
+                            &engine.0.workspace_reads,
+                            &root,
+                            &identity,
+                            &request,
+                            deadline,
+                        )
+                    },
+                )
                 .await;
             if self.workspace_read_binding(&result.session_id).as_ref() == Some(&binding) {
                 match read {
@@ -322,8 +356,11 @@ impl Engine {
                         result.content = content;
                     }
                     Ok(Err(content)) => result.content = content,
-                    Err(true) => result.content = Content::TimedOut,
-                    Err(false) => result.content = Content::IoError,
+                    Err(ReadFailure::TimedOut) => result.content = Content::TimedOut,
+                    Err(ReadFailure::Failed) => result.content = Content::IoError,
+                    Err(ReadFailure::Unavailable) => {
+                        result.content = Content::WorkspaceUnavailable;
+                    }
                 }
             }
         }

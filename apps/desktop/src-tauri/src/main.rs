@@ -150,16 +150,17 @@ async fn read_workspace_changes(
     session_id: String,
     counts_only: Option<bool>,
 ) -> Result<WorkspaceChangesSnapshot, String> {
+    // Admitted here, so waiting for a worker thread counts against the limit.
+    // A worker that outlives this wait keeps its own deadline and read guard.
+    let deadline = std::time::Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
     let engine = engine.inner().clone();
-    let result = background_worker::run("Workspace Changes reader failed", move || {
-        if counts_only.unwrap_or(false) {
-            engine.read_workspace_change_counts(&session_id)
-        } else {
-            engine.read_workspace_changes(&session_id)
-        }
-    })
-    .await
-    .and_then(|result| result);
+    let read = background_worker::run("Workspace Changes reader failed", move || {
+        engine.read_workspace_changes_until(&session_id, deadline, counts_only.unwrap_or(false))
+    });
+    let result = match tokio::time::timeout_at(deadline.into(), read).await {
+        Ok(result) => result.and_then(|result| result),
+        Err(_) => Err(Engine::WORKSPACE_CHANGES_TIMED_OUT.to_owned()),
+    };
     if result.is_err()
         && let Some(log) = errors.inner()
     {

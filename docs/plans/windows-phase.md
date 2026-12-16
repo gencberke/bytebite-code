@@ -685,6 +685,23 @@ Limits found while building:
   fails on an unnecessary cast in `repository_identity.rs`. It predates this
   branch and is untouched.
 
+### Windows branch switching on December 16 (GEN-331)
+
+The local Windows branch now has four of the five W4 capabilities. The
+assembled app passed `branch-switching`, `workspace-files`, `workspace-changes`
+and `turn-changes` with a scripted provider. The branch case used a real
+repository and verified HEAD, file contents, creation and refusal over a
+local edit. Session worktrees remain unavailable.
+
+Files and Changes count queue time in their deadlines. A switch claims
+the checkout, waits for blocking reads to close and refuses if they do
+not drain in 15 seconds. Windows Git can write through a junction. A real
+checkout reproduced this before the changed-path check and refused after it.
+The check does not prevent an external replacement after the final probe.
+Git writing past two minutes reports interruption and keeps its claim
+until the Windows job empties. Closing the job no longer kills a writer.
+The guard is in memory and does not carry over to a new app process.
+
 ## Next step
 
 In order:
@@ -695,10 +712,10 @@ In order:
    write time are restored. A file stamp alone cannot prove equality. Each
    capture still reads and hashes converted files within its byte and time
    limits. Measure before adding any reuse of verified content.
-2. Operation lifetime: one deadline from admission for a Changes or Files
-   read, and a barrier per worktree that drains readers and confirms owned
-   processes have exited before any destructive Git. Branch switching and
-   Session worktrees are built on it, in that order, and not before it.
+2. Apply the read barrier to Session worktrees before enabling them on
+   Windows. Verify creation, cleanup, deletion and recovery, including
+   folders held by an idle provider. Local branch switching is covered
+   above.
 3. A release build measured on Windows: clean and dirty repositories of about
    100,000 files, small and large `packed-refs`, one and four Sessions; Git
    starts, time to first row, time until handles are released.
@@ -733,7 +750,14 @@ The owner:
 - **State:** review required for the guard fixes and for everything outside
   the three reviewed parts; no blocking findings in the store lock and the
   single-instance guard.
-- **Last review:** 2026-12-14, an independent strict-review subagent of the
+- **Branch switching review, 2026-12-16:** Independent Opus 5.5 review
+  of the GEN-331 changes over `f369cf00`, read-only. The checkout job
+  originally killed a writer when the app quit. Fixed and covered by a
+  child surviving supervisor handle closure. Corrected the Windows grace
+  description and refusal mapping. If Windows cannot confirm job exit
+  the claim stays held. The fixes and the changed-path check still need
+  independent review. No macOS run.
+- **Earlier review:** 2026-12-14, an independent strict-review subagent of the
   Windows phase's lead session (Claude Code, Opus 5.5 at high effort),
   read-only, against the dirty tree of `windows-phase-w0` on `ff0c4064`.
   Scope: the agent guard on Windows, the store ownership lock, the
