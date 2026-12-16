@@ -30,10 +30,13 @@ and [domain specs](specs/README.md) for provider differences.
 ## Before resuming
 
 On December 16 the signed private macOS arm64 install in
-`/Applications/ByteBite Code.app` advanced from 0.2.18 (`41c2b915`) to
-0.2.19 (clean checkout of `547538ca`, 15/15 quick and 16/16 package
-checks). Schema 16, Session and Turn identities, archive states, Settings
-and attachment digests matched across the upgrade.
+`/Applications/ByteBite Code.app` advanced from 0.2.19 (`547538ca`) to
+0.2.20 (clean `ea242db9`, 15/15 quick and 16/16 package checks).
+Schema 16, 36 Sessions, 90 Turns, Settings and 20 attachment records
+matched across the upgrade. The four native checks covered paging,
+selection, scrolling and traversal. See [GEN-328](https://linear.app/gencberke/issue/GEN-328)
+and [GEN-329](https://linear.app/gencberke/issue/GEN-329) for the physical
+trackpad and tab drag review.
 
 The installed build guards against repeated agent messages and quota
 retries without progress, handles uncertain Steer receipts and withdraws

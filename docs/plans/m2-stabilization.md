@@ -36,8 +36,9 @@ and [limit recovery](../specs/limit-recovery.md).
 
 ## Implementation review
 
-- **State:** corrections installed on private macOS arm64 in 0.2.19
-  (`547538ca`). GEN-70 links the checks to the corresponding builds.
+- **State:** the private macOS arm64 install is 0.2.20 (`ea242db9`).
+  It includes the 0.2.19 corrections and the paging and tab changes in
+  GEN-328 and GEN-329. GEN-70 links the checks to each build.
 - **Last review:** December 16, independent QA and Product Design on
   `17b209d3` with patch `bcd4e127`. QA found false refusals after Claude
   tools, stale quota warnings cleared by partial reports, and misleading
