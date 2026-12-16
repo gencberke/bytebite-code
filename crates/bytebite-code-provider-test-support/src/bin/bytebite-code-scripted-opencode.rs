@@ -108,6 +108,16 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["--standalone", "debug", "agents"] => {
+            let changed = scenario == "policy-changed"
+                && env::var_os("BYTEBITE_CODE_OPENCODE_CONTROL_DIR")
+                    .is_some_and(|dir| PathBuf::from(dir).join("launches.jsonl").exists());
+            let effect = if changed { "deny" } else { "allow" };
+            println!(
+                "{}",
+                json!([{"id":"build","permissions":[{"action":"*","resource":"*","effect":effect}]}])
+            );
+        }
         ["--version"] => {
             let version = if scenario == "old-version" {
                 "2.3.0"
@@ -991,6 +1001,23 @@ impl Peer {
                 self.end(id, "end_turn");
                 self.working_child = true;
             }
+            "subagent-stop-question"
+                if self.loaded
+                    && env::var("OPENCODE_CONFIG_CONTENT")
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                        .is_some_and(|config| {
+                            config["agents"]["build"]["permissions"]
+                                .as_array()
+                                .is_some_and(|rules| {
+                                    rules.contains(
+                                        &json!({"action":"edit","resource":"*","effect":"ask"}),
+                                    )
+                                })
+                        }) =>
+            {
+                self.approval(id)
+            }
             "subagent-stop-question" if self.loaded => self.question(id),
             "subagent-stop" | "subagent-stop-question" if !self.loaded => {
                 self.launch_child(LAUNCH, "Run sleep 30.");
@@ -1406,6 +1433,11 @@ impl Peer {
                 notify(text("agent_message_chunk", "Wrote hello.txt."));
                 self.end(id, "end_turn");
             }
+            Answer::Selected(option) if option == "reject" => {
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed","content":text_content("Permission denied")}));
+                self.end(id, "cancelled");
+            }
             _ => self.violation("unexpected approval answer"),
         }
     }
@@ -1485,7 +1517,7 @@ impl Peer {
         }
     }
 
-    /// Ask the question form OpenCode 2.4.2 sent (observed).
+    /// Ask the question form OpenCode 2.5.1 sent (observed).
     fn ask_form(&mut self, request_id: Value) -> Answer {
         self.send_form(request_id.clone());
         match self.wait(&request_id) {
@@ -1499,7 +1531,7 @@ impl Peer {
             json!({"jsonrpc":"2.0","id":request_id,"method":"elicitation/create","params":{
             "sessionId":SESSION,"toolCallId":QUESTION_TOOL,"mode":"form","message":"Questions",
             "requestedSchema":{"type":"object","properties":{
-                "q0":{"type":"string","title":"Which color?","oneOf":[
+                "q0":{"type":"string","title":"Color","description":"Which color?","oneOf":[
                     {"const":"Red","title":"Red","description":"Warm"},
                     {"const":"Blue","title":"Blue","description":"Cool"}]},
                 "q0_custom":{"type":"string","title":"Type your own answer"}}}}}),

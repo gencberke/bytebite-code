@@ -1,4 +1,5 @@
 mod approval;
+mod async_question;
 mod attached_input;
 mod background_task;
 mod command_catalog;
@@ -869,6 +870,7 @@ struct RunState {
     requested_settings: Value,
     approvals: HashMap<String, approval::Approval>,
     questions: HashMap<String, question::Request>,
+    async_questions: async_question::AsyncQuestions,
     seen_question_ids: HashSet<String>,
     seen_approval_ids: HashSet<String>,
     items: HashMap<String, RetainedItem>,
@@ -1070,6 +1072,19 @@ impl RunState {
                 Ok(None)
             }
             None => {
+                let can_ask = !stopping
+                    && !self.compaction
+                    && self.confirmed_sandbox.is_some()
+                    && self.turn_live
+                    && self.interaction_mode == InteractionMode::Default
+                    && params["threadId"] == self.thread_id
+                    && params["turnId"] == self.turn_id;
+                if self
+                    .async_questions
+                    .observe(method, params, can_ask, events)
+                {
+                    return Ok(None);
+                }
                 let outcome = self.on_notification(events, method, params)?;
                 Ok(outcome.map(|outcome| match outcome {
                     // Codex's limit error has no reset; the runtime's usage snapshot may.
@@ -1690,6 +1705,9 @@ impl RunState {
                     continue;
                 }
                 let reference = str_field(item, "id")?.to_string();
+                if self.async_questions.contains(&reference) {
+                    continue;
+                }
                 if let Some((kind, text, work)) =
                     normalize_item(item, self.items.get(&reference), false, &self.workspace)?
                 {

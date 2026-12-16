@@ -6,11 +6,12 @@
 //! efforts and labels learned from Sessions with slice 5; OpenCode's own
 //! subagents with slice 4b; the slash menu's list with slice 6; the app's
 //! agent endpoint with slice 7. OpenCode
-//! offers one permission mode, Full access, and no Plan (D-76).
+//! offers Manual and Full access, without Plan.
 
 mod catalog;
 mod command_catalog;
 mod compatibility;
+mod launch_rules;
 mod model_options;
 mod permission_mode;
 mod request;
@@ -192,15 +193,14 @@ impl Provider for OpenCodeProvider {
         240
     }
 
-    /// Model and effort change on a live runtime, and every Turn runs in Full
-    /// access, so one launch serves every Turn.
+    /// Manual and Full access require different launch policies.
     fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
-        permission_mode::check(launch.work_modes.as_ref()).ok()?;
+        let manual = permission_mode::manual(launch.work_modes.as_ref()).ok()?;
         Some(RuntimeReuseKey {
             executable: self.selected.lock().unwrap().path.clone(),
             workspace: Some(launch.workspace.clone()),
             config_home: None,
-            tool_restrictions: None,
+            tool_restrictions: manual.then_some("opencode-manual"),
         })
     }
 
@@ -301,22 +301,29 @@ impl Provider for OpenCodeProvider {
         }
     }
 
-    /// OpenCode's one mode, Full access, and no Plan (owner, 2026-12-07,
-    /// D-76; spec, Runtime modes).
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         Some(WorkModeCatalog {
             default_modes: WorkModes {
                 runtime_mode: permission_mode::FULL_ACCESS.into(),
                 interaction_mode: InteractionMode::Default,
             },
-            runtime_modes: vec![WorkModeInfo {
-                id: permission_mode::FULL_ACCESS.into(),
-                label: "Full access".into(),
-                description: "Allow each action without asking; questions still wait for you."
-                    .into(),
-                warning: true,
-                level: PermissionLevel::FullAccess,
-            }],
+            runtime_modes: vec![
+                WorkModeInfo {
+                    id: permission_mode::MANUAL.into(),
+                    label: "Manual".into(),
+                    description: "Ask before edits and commands.".into(),
+                    warning: false,
+                    level: PermissionLevel::ApprovalRequired,
+                },
+                WorkModeInfo {
+                    id: permission_mode::FULL_ACCESS.into(),
+                    label: "Full access".into(),
+                    description: "Allow each action without asking; questions still wait for you."
+                        .into(),
+                    warning: true,
+                    level: PermissionLevel::FullAccess,
+                },
+            ],
             supports_plan: false,
             plan_runtime_label: None,
         })
@@ -418,7 +425,7 @@ impl Provider for OpenCodeProvider {
         launch: RuntimeLaunch,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
-        permission_mode::check(launch.work_modes.as_ref())?;
+        let manual = permission_mode::manual(launch.work_modes.as_ref())?;
         let prepared = self.prepared.lock().unwrap().clone();
         let path = self.resolve_executable().await?;
         let version = match prepared {
@@ -433,15 +440,26 @@ impl Provider for OpenCodeProvider {
         if let Some(message) = compatibility::classify(&version).refusal() {
             return Err(message.into());
         }
-        // Full access: OpenCode's own policy and the user's rules apply; the
-        // app passes no rules of its own.
-        let connection = Connection::spawn(
+        let rules = if manual {
+            Some(
+                launch_rules::read(&path, &launch.workspace, launch.runtime_registry.clone())
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let environment = rules
+            .as_deref()
+            .map(|value| [(launch_rules::VARIABLE, value)]);
+        let connection = Connection::spawn_with_environment(
             AGENT,
             &path,
             &launch.workspace,
             &["acp"],
             launch.runtime_registry.clone(),
-            None,
+            environment
+                .as_ref()
+                .map_or(&[][..], |values| values.as_slice()),
         )
         .await?;
         // The credential is accepted only from this process and the
@@ -451,6 +469,7 @@ impl Provider for OpenCodeProvider {
         }
         Ok(Box::new(AttachedRuntime {
             connection,
+            manual_policy: rules.map(|rules| (path, rules)),
             launch,
             version,
             session: None,
@@ -467,7 +486,7 @@ impl Provider for OpenCodeProvider {
     }
 }
 
-/// The model and effort a Turn runs with, always in Full access.
+/// The model and effort a Turn runs with.
 #[derive(Clone, Debug, PartialEq)]
 struct Settings {
     model: String,
@@ -478,6 +497,7 @@ struct AttachedRuntime {
     connection: Connection,
     launch: RuntimeLaunch,
     version: String,
+    manual_policy: Option<(PathBuf, String)>,
     /// The conversation this runtime serves, once opened.
     session: Option<String>,
     /// Whether the conversation is new and no prompt has been accepted yet.
@@ -511,7 +531,11 @@ impl AttachedRuntime {
         selection: &ModelSelection,
         modes: Option<&WorkModes>,
     ) -> Result<Settings, String> {
-        permission_mode::check(modes)?;
+        if permission_mode::manual(modes)?
+            != permission_mode::manual(self.launch.work_modes.as_ref())?
+        {
+            return Err("OpenCode permission changes require a new runtime".into());
+        }
         Ok(Settings {
             model: selection.model.clone(),
             effort: selection.effort.clone(),
@@ -613,6 +637,21 @@ impl AttachedRuntime {
                 self.options = session.config_options;
                 self.session = Some(session.id);
                 self.fresh = true;
+            }
+        }
+        // ACP has now loaded the workspace. Refuse a policy derived from
+        // stale rules if an edit raced launch. No prompt has been sent.
+        if let Some((path, expected)) = self.manual_policy.take() {
+            let actual = launch_rules::read(
+                &path,
+                &self.launch.workspace,
+                self.launch.runtime_registry.clone(),
+            )
+            .await?;
+            if expected != actual {
+                return Err(
+                    "OpenCode permissions changed during launch. Retry in Manual mode.".into(),
+                );
             }
         }
         let settings = self.settings_for(

@@ -11,6 +11,7 @@ import { turnStoppingLabel } from '@/components/session-timeline/turn-wording'
 import type { HistoryItem } from '@/generated/contracts'
 import { turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
+import { ObservedProgress } from './history-work'
 import { HistoryTurn } from './history-turn'
 import { limitNoticeChangesAtMs, limitNoticeView } from './limit-notice-mapping'
 import type { ModelLabel } from './model-labels'
@@ -122,9 +123,18 @@ export function OpenSessionTimeline({
                 const pendingQuestions = view.workEndedUnsaved
                   ? []
                   : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
-                const tasks = turnTaskList(
-                  active ? (view.conversation?.progress[row.id] ?? row.progress)?.tasks : row.progress?.tasks
-                )
+                const report = active
+                  ? (view.conversation?.progress[row.id] ?? row.progress)?.tasks
+                  : row.progress?.tasks
+                const tasks = turnTaskList(report)
+                const observed =
+                  !report && !row.compaction && !view.workEndedUnsaved ? (
+                    <ObservedProgress
+                      history={timeline}
+                      turn={row}
+                      waiting={pending.length + pendingQuestions.length > 0}
+                    />
+                  ) : null
                 const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                 return (
                   <Fragment key={row.id}>
@@ -157,8 +167,8 @@ export function OpenSessionTimeline({
                           ) : null}
                         </>
                       }
-                      liveTasks={active && tasks ? <LiveTaskList list={tasks} /> : null}
-                      savedTasks={!active && tasks ? <TaskList list={tasks} /> : null}
+                      liveTasks={active ? tasks ? <LiveTaskList list={tasks} /> : observed : null}
+                      savedTasks={!active ? tasks ? <TaskList list={tasks} /> : observed : null}
                       limit={
                         row.status === 'failed' && row.limit
                           ? {

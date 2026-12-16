@@ -111,6 +111,7 @@ pub(crate) async fn run_turn(
         });
     }
     let mut turn = Turn {
+        manual: crate::permission_mode::manual(request.work_modes.as_ref())?,
         session: &session,
         workspace: &attached.launch.workspace,
         children: &mut attached.children,
@@ -165,6 +166,7 @@ pub(crate) fn stop_children(
 
 /// The state of one running prompt.
 struct Turn<'a> {
+    manual: bool,
     session: &'a str,
     workspace: &'a Path,
     /// The runtime's subagents, which outlive this Turn.
@@ -746,7 +748,7 @@ impl Turn<'_> {
                 }
             }
         }
-        match request::normalize(id, &request)? {
+        match request::normalize(id, &request, self.manual)? {
             Normalized::Allow(option) => connection.respond(id, permission_selected(&option)).await,
             Normalized::Ask(pending, event) => {
                 // The approval points at its tool call, so that item comes first.

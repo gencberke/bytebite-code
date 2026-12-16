@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 //! An OpenCode Session through the engine: the runtime it keeps between
 //! Turns, the conversation it reopens after a restart or a Stop that closed
-//! its process, its one permission mode, and Requests that end with a Stop.
+//! its process, its permission modes, and Requests that end with a Stop.
 
 use bytebite_code_contracts::{
     Command, InteractionMode, ItemKind, RequestStatus, TurnStatus, TurnUsageCoverage,
@@ -363,9 +363,8 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
     engine.shutdown().await;
 }
 
-/// OpenCode offers only Full access, without Plan (D-76): the default
-/// permission setting cannot move a draft elsewhere, and a Session saved in
-/// another mode, as earlier builds offered, continues in Full access.
+/// New drafts respect the global approval level. An obsolete Plan
+/// combination still falls back to the provider default.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_saved_in_another_mode_continues_in_full_access() {
     let full_access = WorkModes {
@@ -384,8 +383,8 @@ async fn a_session_saved_in_another_mode_continues_in_full_access() {
     assert!(saved.accepted, "{saved:?}");
     configured(&engine, &fixture.workspace).await;
     let draft = engine.subscribe().snapshot.draft.unwrap();
-    assert_eq!(draft.work_modes.as_ref(), Some(&full_access));
-    assert_eq!(draft.runtime_mode, "Full access");
+    assert_eq!(draft.work_modes.unwrap().runtime_mode, "manual");
+    assert_eq!(draft.runtime_mode, "Manual");
     let session = start(&engine);
     wait_turn(&engine, &session, 1).await;
     engine.shutdown().await;

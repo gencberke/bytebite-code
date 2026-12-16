@@ -102,7 +102,7 @@ async function stop(app) {
 const cases = {
   async 'AG5-steps'(app) {
     await app.send('Track the work in a checklist.')
-    const live = app.browser.$('[data-slot="live-task-list"]')
+    const live = app.browser.$('[data-slot="live-task-list"][aria-label="Tasks 1/3"]')
     await live.waitForDisplayed({ timeout: 15000 })
     assert.equal(await live.getAttribute('aria-label'), 'Tasks 1/3')
     assert.match(await live.getText(), /Write the file/)
@@ -118,7 +118,7 @@ const cases = {
       assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 2/3')
       assert.equal((await tasks.$$('li')).length, 3)
       assert.match(await tasks.getText(), /Check the output/)
-      assert.equal(await tasks.$('li:last-child [aria-label="In progress"]').isExisting(), true)
+      assert.equal(await tasks.$('li:last-child [aria-label="Completion not reported"]').isExisting(), true)
       assert.doesNotMatch(await app.browser.$('body').getText(), /update_steps/)
       assert.equal(await app.browser.$('[data-slot="tool-line"]').isExisting(), false)
     }

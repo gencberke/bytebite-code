@@ -318,7 +318,7 @@ stored headers without this optional field remain readable.
 | Tool use of `Bash`, `Read`, `WebFetch`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `LS`, `Grep`, `Glob`, `WebSearch` or an `mcp__server__tool` | The tool Item carries an action (GEN-212): command, read, edit, list, search, web or MCP, with its file (relative to the workspace), pattern, URL, query or `server.tool` as target. Run summaries count HTTP(S) reads as web pages, separately from files and searches. `Bash` keeps its full command as the title and its `description` as the action's intent, which the timeline shows in place of verb and target. Other tools keep their name and no action. |
 | Successful `Write` result with a matching structured `tool_use_result` of type `create` | The tool Item's action becomes create and the row reads "Created" with its existing file target. `Write` uses the edit action whenever the result leaves creation unconfirmed. |
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
-| `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
+| `can_use_tool` for `AskUserQuestion` (`requires_user_interaction` true or omitted, valid questions required) | `Question` |
 | Supported `elicitation` for the verified Turn | `Approval` |
 | Unsupported `elicitation` | Decline the request and add a notice with the reason |
 | Response written to stdin | `ResponseSubmitted` |

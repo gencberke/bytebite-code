@@ -882,3 +882,69 @@ async fn stop_refuses_a_childs_open_approval() {
         "{interrupts:?}"
     );
 }
+
+#[tokio::test]
+async fn async_questions_answer_the_live_turn_once_and_do_not_duplicate_the_message() {
+    for refusal in [false, true] {
+        let h = Harness::new("question-async");
+        if refusal {
+            h.gate("steer-refuse");
+        }
+        h.start().await;
+        let pending = h.wait(|s| request_count(s, 1) || ended(s)).await;
+        let questions = &pending.sessions[0].requests[0]
+            .question
+            .as_ref()
+            .unwrap()
+            .questions;
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0].options[1].label, "Blue");
+        assert!(questions[1].allow_free_text && questions[1].options.is_empty());
+        let answers = vec![
+            QuestionAnswer {
+                question_id: questions[0].id.clone(),
+                option_ids: vec![questions[0].options[1].id.clone()],
+                text: String::new(),
+            },
+            QuestionAnswer {
+                question_id: questions[1].id.clone(),
+                option_ids: vec![],
+                text: "custom shape".into(),
+            },
+        ];
+        let receipt = h.answer("answer", 0, answers.clone());
+        assert!(receipt.accepted);
+        assert_eq!(receipt, h.answer("answer", 0, answers));
+        let settled = h
+            .wait(|s| s.sessions[0].requests[0].status != RequestStatus::Pending)
+            .await;
+        let r = &settled.sessions[0].requests[0];
+        assert!(r.response_submitted);
+        assert_eq!(
+            r.status,
+            if refusal {
+                RequestStatus::Expired
+            } else {
+                RequestStatus::Resolved
+            }
+        );
+        let sent = h.journal("async-answer");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["expectedTurnId"], "native-turn");
+        assert_eq!(
+            sent[0]["input"][0]["text"],
+            "Which color?\nBlue\n\nWhich shape?\ncustom shape"
+        );
+        h.gate("continue");
+        let terminal = h.wait(ended).await;
+        let session = &terminal.sessions[0];
+        assert_eq!(session.turns[0].status, TurnStatus::Completed);
+        assert_eq!(session.requests.len(), 1);
+        assert!(
+            !session
+                .items
+                .iter()
+                .any(|i| i.text.contains("Duplicate markdown"))
+        );
+    }
+}

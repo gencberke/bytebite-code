@@ -13,6 +13,7 @@ pub(crate) use bytebite_code_acp::request::{Pending, reference};
 const WORDING: RequestWording = RequestWording {
     agent: "OpenCode",
     own_words_suffix: "_custom",
+    description_is_prompt: true,
 };
 
 /// What a permission request becomes.
@@ -29,11 +30,12 @@ pub(crate) fn form(native_id: &Value, form: &FormElicitation) -> Option<(Pending
 
 /// OpenCode offers `once` (allow once), `always` and `reject` (observed).
 /// Only the single-use answers are shown or chosen, so no rule is saved. In
-/// Full access, OpenCode's one mode, every request is allowed once; one
+/// Full access every request is allowed once; one
 /// without that answer is shown.
 pub(crate) fn normalize(
     native_id: &Value,
     request: &PermissionRequest,
+    manual: bool,
 ) -> Result<Normalized, String> {
     let tool = &request.tool_call;
     let option = |kind: &str| {
@@ -45,7 +47,7 @@ pub(crate) fn normalize(
     };
     let (allow, deny) = (option("allow_once"), option("reject_once"));
     let kind = tool["kind"].as_str().unwrap_or("");
-    if let Some(allow) = &allow {
+    if !manual && let Some(allow) = &allow {
         return Ok(Normalized::Allow(allow.clone()));
     }
     let options = approval_options(allow.as_deref(), deny.as_deref());

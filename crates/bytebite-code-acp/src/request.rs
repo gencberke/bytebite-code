@@ -23,6 +23,8 @@ pub struct RequestWording {
     /// words to a choice field: `q1_other` for Antigravity, `q0_custom` for
     /// OpenCode (observed).
     pub own_words_suffix: &'static str,
+    /// OpenCode 2.5 places the question in description and a short header in title.
+    pub description_is_prompt: bool,
 }
 
 /// A request from the agent waiting for the user. `native_id` is the JSON-RPC
@@ -139,12 +141,21 @@ pub fn form(
             Some(format!("{}{suffix}", field.key))
                 .filter(|key| kind_of(key) == Some(&FormFieldKind::Text))
         };
-        let prompt = [&field.title, &field.description, &field.key]
-            .into_iter()
-            .find(|text| !text.is_empty())?;
+        let (header, prompt) = if wording.description_is_prompt && !field.description.is_empty() {
+            let header = (!field.title.is_empty() && field.title != field.description)
+                .then(|| choice_label(&field.title));
+            (header, &field.description)
+        } else {
+            (
+                None,
+                [&field.title, &field.description, &field.key]
+                    .into_iter()
+                    .find(|text| !text.is_empty())?,
+            )
+        };
         shown.push(Question {
             id: field.key.clone(),
-            header: None,
+            header,
             prompt: choice_label(prompt),
             options: choices
                 .iter()
@@ -156,7 +167,7 @@ pub fn form(
                     } else {
                         choice.title.trim()
                     }),
-                    description: None,
+                    description: choice.description.as_deref().map(choice_label),
                 })
                 .collect(),
             multi_select,
@@ -363,6 +374,7 @@ mod tests {
         let opencode = RequestWording {
             agent: "OpenCode",
             own_words_suffix: "_custom",
+            description_is_prompt: true,
         };
         let asked = form_elicitation(&json!({
             "sessionId": "ses_1", "toolCallId": "call_q", "mode": "form", "message": "Questions",
@@ -393,6 +405,8 @@ mod tests {
             "the own-words field is no question of its own"
         );
         assert!(questions[0].allow_free_text);
+        assert_eq!(questions[0].prompt, "Which color?");
+        assert_eq!(questions[0].options[1].description.as_deref(), Some("Cool"));
         let answer = |option_ids: &[&str], text: &str| QuestionAnswer {
             question_id: "q0".into(),
             option_ids: option_ids.iter().map(|id| id.to_string()).collect(),
@@ -410,6 +424,7 @@ mod tests {
         let antigravity = RequestWording {
             agent: "Antigravity",
             own_words_suffix: "_other",
+            description_is_prompt: false,
         };
         let (_, event) = form(&json!(3), &asked, &antigravity).unwrap();
         let ProviderEvent::Question { questions, .. } = event else {
