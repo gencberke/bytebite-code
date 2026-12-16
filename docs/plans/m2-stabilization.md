@@ -36,7 +36,8 @@ and [limit recovery](../specs/limit-recovery.md).
 
 ## Implementation review
 
-- **State:** corrections in source, with release verification separate.
+- **State:** corrections installed on private macOS arm64 in 0.2.19
+  (`547538ca`). GEN-70 links the checks to the corresponding builds.
 - **Last review:** December 16, independent QA and Product Design on
   `17b209d3` with patch `bcd4e127`. QA found false refusals after Claude
   tools, stale quota warnings cleared by partial reports, and misleading
@@ -66,10 +67,14 @@ and [limit recovery](../specs/limit-recovery.md).
   `authentication_failed` and `no_credential` even though the isolated
   profile passed its passive check. The error now withdraws the account's
   active catalog. Independent QA caught an earlier background task losing
-  its process on this path. Test both the task's final output and retirement
-  after completion. For OpenCode delegation, wait for the exact model and
-  effort in the picker before the first paid request. The original live
-  test could seed its options after the initial catalog read.
+  its process on this path. The regression check now verifies final output,
+  retirement and a fresh process for the next message. The original live
+  delegation test could seed OpenCode options after the first catalog read.
+  With the exact model and effort verified before sending, the release build
+  completed one live Codex parent Turn and one OpenCode child Turn with an
+  acknowledged result and no extra delivery. Live Claude permissions, FIFO
+  and task continuation passed on the same isolated profile. The cause of
+  the earlier credential failure remains unknown.
 - **Open findings:** memory retention (GEN-35) and Settings dismissal
   latency (GEN-225) remain independent of the history scan measurements.
   Owner acceptance and the decision to start M3 are separate.

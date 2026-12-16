@@ -29,19 +29,18 @@ and [domain specs](specs/README.md) for provider differences.
 
 ## Before resuming
 
-The December 16 candidate targets duplicate agent delivery, quota recovery,
-Steer, provider readiness, local Antigravity and OpenCode token counts and
-archive confirmation. GEN-70 records the verification scope for 0.2.19.
+On December 16 the signed private macOS arm64 install in
+`/Applications/ByteBite Code.app` advanced from 0.2.18 (`41c2b915`) to
+0.2.19 (clean checkout of `547538ca`, 15/15 quick and 16/16 package
+checks). Schema 16, Session and Turn identities, archive states, Settings
+and attachment digests matched across the upgrade.
 
-The December 13 candidate builds on the December 12 conversation and delivery
-changes. It integrates the [selected designs](design/ui-implementation-checkpoint.md),
-sender navigation, and checks for duplicate or unintended provider work.
-The signed macOS install in `/Applications/ByteBite Code.app` was updated
-on December 15 to 0.2.18 from clean `main` at `41c2b915` (15/15 quick checks,
-16/16 package checks; schema remains 16). It brings ByteBite Code naming,
-grouped Settings and provider setup/update controls, paged Turn navigation,
-steering and audit fixes, and subagent progress. M3 readiness
-remains open, including large-output memory and Settings dismissal latency.
+The installed build guards against repeated agent messages and quota
+retries without progress, handles uncertain Steer receipts and withdraws
+stale provider readiness. Usage includes complete local Antigravity and
+OpenCode prompt reports. Enabling automatic archive now requires confirming
+the threshold. See the [review and limits](plans/m2-stabilization.md#implementation-review).
+M3 readiness remains open, including large-output memory and Settings dismissal latency.
 Use the [development app with its own store](README.md#development-commands)
 for isolated testing.
 See [GEN-70](https://linear.app/gencberke/issue/GEN-70) for the candidate
