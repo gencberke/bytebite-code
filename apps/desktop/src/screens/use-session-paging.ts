@@ -50,13 +50,14 @@ export function useSessionPaging(
     setDestination(undefined)
   }, [])
   const jump = useCallback(
-    (position: number, turnId?: string) => {
+    (position: number, turnId?: string, progress?: number) => {
       if (!history || inspector) return
       setNavigationFailed(false)
       setDestination({
         owner: history,
         position,
         turnId,
+        progress,
         finish(row) {
           setNavigationFailed(!row)
           setDestination(undefined)

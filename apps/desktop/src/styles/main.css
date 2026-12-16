@@ -1420,3 +1420,11 @@
 [data-slot='app-shell'][data-covered] * {
   animation-play-state: paused !important;
 }
+
+/* The mounted history window has its own Turn-based position indicator. */
+@utility history-paged {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

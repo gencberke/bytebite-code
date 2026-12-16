@@ -8,7 +8,7 @@ export type TurnNavigatorView = {
   last: number
   entries: TurnPreview[]
   read?(position: number, signal: AbortSignal): Promise<TurnPreview | undefined>
-  jump(position: number, id?: string): void
+  jump(position: number, id?: string, progress?: number): void
 }
 
 const widths = ['scale-x-100', 'scale-x-75', 'scale-x-50', 'scale-x-35']

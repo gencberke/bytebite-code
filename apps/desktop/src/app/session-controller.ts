@@ -787,7 +787,11 @@ export class SessionController {
   /** Publishes the narrow views of the current state; each notifies only when its data changed. */
   private publish() {
     if (this.closed) return
-    const { snapshot, selected, selectionPending, control, timeline, workControl, conversation } = this.state
+    const { snapshot, selected, selectionPending, workControl, conversation } = this.state
+    // Selection can be accepted before the connection has switched. Never mount the
+    // previous Session's history or controls under the new Session's identity.
+    const control = this.state.control?.sessionId === selected ? this.state.control : undefined
+    const timeline = this.state.timeline?.scope.sessionId === selected ? this.state.timeline : undefined
     const sessions = snapshot?.sessions ?? []
     this.sidebar.publish({ sessions, projects: snapshot?.projects ?? [], readAtMs: this.readTimes(sessions) })
     this.frame.publish({
@@ -821,7 +825,7 @@ export class SessionController {
       timeline,
       timelineRevision: this.timelineRevision,
       latestRequest: this.latestRequest,
-      historyRead: this.state.historyRead,
+      historyRead: this.state.timeline && !timeline ? undefined : this.state.historyRead,
       conversation,
       work,
       questionDrafts: this.state.questionDrafts,

@@ -70,17 +70,24 @@ export async function historyMetrics(app, label) {
   return value
 }
 
-async function position(app, top) {
-  return app.browser.execute((top) => {
-    const el = document.querySelector('[data-slot="history-scroll"]')
-    if (top !== null) {
-      el.scrollTop = top
-      el.dispatchEvent(new Event('scroll'))
-    }
-    const edge = el.getBoundingClientRect().top
-    const item = [...el.querySelectorAll('[data-item-id]')].find((r) => r.getBoundingClientRect().bottom > edge)
-    return { id: item?.dataset.itemId, offset: item ? item.getBoundingClientRect().top - edge : null }
-  }, top ?? null)
+async function position(app, top, selector = '[data-item-id]') {
+  return app.browser.execute(
+    (top, selector) => {
+      const el = document.querySelector('[data-slot="history-scroll"]')
+      if (top !== null) {
+        el.scrollTop = top
+        el.dispatchEvent(new Event('scroll'))
+      }
+      const edge = el.getBoundingClientRect().top
+      const item = [...el.querySelectorAll(selector)].find((r) => {
+        const box = r.getBoundingClientRect()
+        return box.height > 0 && box.bottom > edge && box.top < el.getBoundingClientRect().bottom
+      })
+      return { id: item?.dataset.itemId, offset: item ? item.getBoundingClientRect().top - edge : null }
+    },
+    top ?? null,
+    selector
+  )
 }
 
 /** The reading anchor settles back at its offset; a frame before ResizeObserver can still show it moving. */
@@ -480,7 +487,13 @@ export async function historyTraversal(app) {
               'unmodified nested page held'
             )
             await settledScroll(app)
-            anchor = await position(app)
+            // GEN-107 holds the visible work entry below a nested prepend. The
+            // Turn's opening message can also be visible, above the insertion.
+            anchor =
+              direction === 'before'
+                ? await position(app, undefined, '[data-turn-id="turn-4"] [data-slot="turn-line"] + div [data-item-id]')
+                : await position(app)
+            assert.ok(anchor.id && expected.includes(anchor.id), 'the held page has a visible stored Item')
             await release(app)
           }
           await until(

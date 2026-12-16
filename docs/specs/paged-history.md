@@ -86,8 +86,17 @@ Jump to latest resumes following. No navigation action sends provider input.
 ## Confirmed conversation interaction
 
 1. Opening a long Session shows its latest 2–3 Turns; start with three.
+   Keep another Session's controls and history out of the new selection.
+   Give the first saved bodies up to 100 ms to appear together. Show a slow
+   read, surface errors immediately and leave live work and controls accessible.
 2. Scrolling to the top of the loaded conversation requests the preceding Turn.
+   A moving reader can start one adjacent read within 40% of a viewport
+   (at most 240 CSS px) of either edge. Passive layout keeps the top-edge rule.
    A short loading message with a still clock appears at that top edge only.
+   For more than three Turns the scrollbar represents the ordered conversation.
+   Its size stays independent of page residency. Dragging previews a position
+   and releasing seeks through the Turn navigator, with one destination per drag.
+   The position is approximate because unmounted Turns have no measured height.
 3. The older Turn is prepended in ordinary conversation order. Preserve the
    current visible message and its viewport offset; do not reset the conversation
    or jump to the bottom. Continuing upward repeats the same interaction.
