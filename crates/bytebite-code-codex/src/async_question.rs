@@ -1,7 +1,7 @@
 //! Codex sends async questions as completed agent messages. There is no
 //! server RPC to answer. A reply is user input to this exact live Turn.
 use crate::{shared_host::WritePermit, steering, turn_connection::TurnConnection};
-use bytebite_code_contracts::{Question, QuestionAnswer, QuestionOption};
+use bytebite_code_contracts::{ItemKind, Question, QuestionAnswer, QuestionOption};
 use bytebite_code_provider::{ResponsePermit, protocol::ProviderEvent};
 use serde_json::{Value, json};
 use std::{
@@ -16,7 +16,7 @@ const PREFIX: &str = "bytebite-code:question:";
 pub(crate) struct AsyncQuestions {
     // Keep item identities through terminal replay, even after resolution.
     items: HashSet<String>,
-    started: HashSet<String>,
+    started: HashMap<String, String>,
     pending: HashMap<String, Pending>,
 }
 
@@ -76,9 +76,16 @@ impl AsyncQuestions {
         events: &UnboundedSender<ProviderEvent>,
     ) -> bool {
         if method == "item/agentMessage/delta" {
-            return params["itemId"]
-                .as_str()
-                .is_some_and(|id| self.started.contains(id) || self.contains(id));
+            let Some(id) = params["itemId"].as_str() else {
+                return false;
+            };
+            if let Some(text) = self.started.get_mut(id) {
+                if let Some(delta) = params["delta"].as_str() {
+                    text.push_str(delta);
+                }
+                return true;
+            }
+            return self.contains(id);
         }
         if !matches!(method, "item/started" | "item/completed") {
             return false;
@@ -90,9 +97,6 @@ impl AsyncQuestions {
         if self.contains(id) {
             return true;
         }
-        if method == "item/completed" {
-            self.started.remove(id);
-        }
         if !can_ask || item["type"] != "agentMessage" || item["delivery"] != "async" {
             return false;
         }
@@ -100,7 +104,7 @@ impl AsyncQuestions {
         // Hold off rendering deltas so we can display either the card or the
         // ordinary message if it turns out not to be a supported question.
         if method == "item/started" {
-            self.started.insert(id.into());
+            self.started.entry(id.into()).or_default();
             return true;
         }
         let Some(questions) = parse(item) else {
@@ -114,6 +118,7 @@ impl AsyncQuestions {
             params["turnId"].as_str().unwrap(),
             self.items.len()
         );
+        self.started.remove(id);
         self.items.insert(id.into());
         self.pending.insert(
             reference.clone(),
@@ -129,6 +134,29 @@ impl AsyncQuestions {
             questions,
         });
         true
+    }
+
+    // A full provider snapshot supersedes the stream. An empty one must not erase it.
+    pub fn take_prose(&mut self, id: &str, text: &mut String) -> bool {
+        let Some(stream) = self.started.remove(id) else {
+            return false;
+        };
+        if text.is_empty() {
+            *text = stream;
+        }
+        true
+    }
+
+    pub fn flush_unfinished(&mut self, events: &UnboundedSender<ProviderEvent>) {
+        for (reference, text) in self.started.drain() {
+            if !text.is_empty() {
+                let _ = events.send(ProviderEvent::ItemDelta {
+                    reference,
+                    item_kind: ItemKind::AssistantMessage,
+                    text,
+                });
+            }
+        }
     }
 
     pub fn deadline(&self) -> Option<Instant> {
@@ -221,6 +249,13 @@ impl AsyncQuestions {
         if serde_json::to_vec(&request).map_or(true, |bytes| {
             bytes.len() + reserve > bytebite_code_runtime::FRAME_LIMIT
         }) {
+            let _ = events.send(ProviderEvent::ItemUpdated {
+                reference: format!("{}:oversized", p.rpc),
+                item_kind: ItemKind::Notice,
+                text: "Answer not sent. The questions and answers together exceed the Codex 8 MiB request limit.".into(),
+                completed: true,
+                work: None,
+            });
             self.pending.remove(&reference);
             let _ = events.send(ProviderEvent::RequestExpired { reference });
             return Ok(());

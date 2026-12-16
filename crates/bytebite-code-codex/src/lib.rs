@@ -1661,12 +1661,15 @@ impl RunState {
             }
             return Ok(());
         }
-        if let Some((kind, text, work)) = normalize_item(
+        if let Some((kind, mut text, work)) = normalize_item(
             native,
             self.items.get(&reference),
             method == "item/completed",
             &self.workspace,
         )? {
+            if kind == ItemKind::AssistantMessage && method == "item/completed" {
+                self.async_questions.take_prose(&reference, &mut text);
+            }
             self.items.insert(
                 reference.clone(),
                 RetainedItem::from_update(kind, &text, work.as_ref()),
@@ -1708,14 +1711,16 @@ impl RunState {
                 if self.async_questions.contains(&reference) {
                     continue;
                 }
-                if let Some((kind, text, work)) =
+                if let Some((kind, mut text, work)) =
                     normalize_item(item, self.items.get(&reference), false, &self.workspace)?
                 {
+                    let unfinished = kind == ItemKind::AssistantMessage
+                        && self.async_questions.take_prose(&reference, &mut text);
                     let _ = events.send(ProviderEvent::ItemUpdated {
                         completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
                             activity_completed(work.as_ref())
                         } else {
-                            terminal_item_completed(item)
+                            !unfinished && terminal_item_completed(item)
                         },
                         reference,
                         item_kind: kind,

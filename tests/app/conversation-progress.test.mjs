@@ -103,3 +103,14 @@ test('a provider asking first advances progress even without any tool or message
     ['done', 'done', 'done']
   )
 })
+
+test('observed progress groups MCP calls without action metadata as connected tools', () => {
+  const list = observedTurnProgress('working', [
+    { kind: 'mcpToolCall', work: { status: 'running' } },
+    { kind: 'tool', work: { status: 'succeeded' } }
+  ])
+  assert.deepEqual(
+    list?.tasks.slice(1, 3).map((task) => task.text),
+    ['Use connected tools', 'Use tools']
+  )
+})

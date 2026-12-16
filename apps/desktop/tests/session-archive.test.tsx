@@ -63,6 +63,7 @@ async function mountScreen(setup: (engine: Engine) => void) {
   window.document.documentElement.dataset.motion = 'reduced'
   const globals = new Map<string, unknown>([
     ['window', window],
+    ['AbortController', window.AbortController],
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
@@ -678,6 +679,64 @@ test('archiving keeps a Session side panel openable while reading and intact aft
       engine.emit({ kind: 'sessionRemoved', sessionId: 'doomed' })
     })
     assert.equal(panels().doomed, undefined, 'deleting a Session prunes its saved side panel')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('failed clipboard writes show the targeted ID without changing selection', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('current')
+    engine.addSession('other', { summary: { providerConversationReference: 'thread-to-copy' } })
+  })
+  Object.defineProperty(screen.window.navigator, 'clipboard', {
+    value: {
+      writeText: async () => {
+        throw new Error('Clipboard unavailable')
+      }
+    }
+  })
+  try {
+    const { controller } = screen.app
+    await screen.act(() => void controller.select('current'))
+    await screen.openMenu('other')
+    await screen.choose('Copy thread ID')
+    assert.match(screen.document.body.textContent ?? '', /Could not copy the ID to the clipboard\. ID: thread-to-copy/)
+    assert.equal(controller.frame.read().selected, 'current')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Escape cancels a tab drag before other keyboard handlers can act', async () => {
+  const screen = await mountScreen((engine) => engine.addSession('current'))
+  const { window, document } = screen
+  try {
+    await screen.act(() => void screen.app.controller.select('current'))
+    const tab = document.querySelector('[data-tab-handle="current"]')!
+    const pointer = (type: string, clientX: number) =>
+      tab.dispatchEvent(
+        Object.assign(new window.MouseEvent(type, { bubbles: true, buttons: 1, clientX }), {
+          isPrimary: true,
+          pointerId: 1
+        })
+      )
+    pointer('pointerdown', 0)
+    pointer('pointermove', 20)
+    assert.ok(tab.hasAttribute('data-tab-dragging'))
+    let leaked = false
+    window.addEventListener('keydown', () => {
+      leaked = true
+    })
+    document.addEventListener('keydown', () => {
+      leaked = true
+    })
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    tab.dispatchEvent(escape)
+    pointer('pointerup', 20)
+    assert.equal(tab.hasAttribute('data-tab-dragging'), false)
+    assert.equal(leaked, false)
+    assert.equal(escape.defaultPrevented, true)
   } finally {
     await screen.close()
   }

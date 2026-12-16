@@ -948,3 +948,42 @@ async fn async_questions_answer_the_live_turn_once_and_do_not_duplicate_the_mess
         );
     }
 }
+
+#[tokio::test]
+async fn async_oversized_answer_explains_expiry_without_sending_or_ending_the_turn() {
+    let h = Harness::new("question-async");
+    h.start().await;
+    let snapshot = h.wait(|s| request_count(s, 1)).await;
+    let questions = &snapshot.sessions[0].requests[0]
+        .question
+        .as_ref()
+        .unwrap()
+        .questions;
+    let answers = questions
+        .iter()
+        .map(|q| QuestionAnswer {
+            question_id: q.id.clone(),
+            option_ids: vec![],
+            text: "x".repeat(bytebite_code_runtime::FRAME_LIMIT / 2),
+        })
+        .collect();
+    assert!(h.answer("answer", 0, answers).accepted);
+    let expired = h
+        .wait(|s| s.sessions[0].requests[0].status == RequestStatus::Expired)
+        .await;
+    let session = &expired.sessions[0];
+    assert!(!session.requests[0].response_submitted);
+    assert_eq!(session.turns[0].status, TurnStatus::Working);
+    assert!(
+        session
+            .items
+            .iter()
+            .any(|i| i.text.contains("not sent") && i.text.contains("8 MiB"))
+    );
+    h.gate("continue");
+    assert_eq!(
+        h.wait(ended).await.sessions[0].turns[0].status,
+        TurnStatus::Completed
+    );
+    assert!(h.journal("async-answer").is_empty());
+}

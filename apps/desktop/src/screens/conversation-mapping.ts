@@ -83,7 +83,9 @@ export function observedTurnProgress(
           ? 'edit'
           : item.kind === 'webSearch'
             ? 'web'
-            : 'tool')
+            : item.kind === 'mcpToolCall'
+              ? 'mcp'
+              : 'tool')
     const group = groups.get(kind) ?? { text: turnProgressSteps[kind], count: 0, running: false }
     group.count++
     group.running ||= running

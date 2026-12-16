@@ -143,6 +143,8 @@ pub(crate) async fn drive(
         granted_for_turn: false,
     };
     let end = run.run().await;
+    // Also cover transport failure and Stop timeout, which have no terminal frame.
+    run.state.async_questions.flush_unfinished(events);
     thread.sent = true;
     if matches!(&end, Ok(Some(end)) if end.retain_runtime) {
         thread.confirmed_turn_settings =

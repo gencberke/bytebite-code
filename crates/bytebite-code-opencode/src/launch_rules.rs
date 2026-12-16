@@ -37,7 +37,8 @@ fn manual_config(listing: &[u8], inherited: Option<&str>) -> Result<String, Stri
     let unknown = || "Cannot safely apply OpenCode Manual permissions".to_owned();
     let agents: Value = serde_json::from_slice(listing).map_err(|_| unknown())?;
     let mut config: Value =
-        serde_json::from_str(inherited.unwrap_or("{}")).map_err(|_| unknown())?;
+        serde_json::from_str(inherited.filter(|s| !s.trim().is_empty()).unwrap_or("{}"))
+            .map_err(|_| unknown())?;
     let overrides = config
         .as_object_mut()
         .ok_or_else(unknown)?
@@ -125,6 +126,17 @@ pub(crate) async fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn blank_inline_config_is_absent_but_invalid_json_is_refused() {
+        let listing =
+            br#"[{"id":"build","permissions":[{"action":"*","resource":"*","effect":"allow"}]}]"#;
+        let baseline = manual_config(listing, None).unwrap();
+        for blank in ["", "  \n\t"] {
+            assert_eq!(manual_config(listing, Some(blank)).unwrap(), baseline);
+        }
+        assert!(manual_config(listing, Some(" {")).is_err());
+    }
+
     #[test]
     fn manual_preserves_denials_and_agent_specific_rules_without_replaying_unrelated_permissions() {
         let listing = json!([{"id":"build","permissions":[

@@ -108,6 +108,8 @@ export function useSessionTabDrag(place?: PlaceTab) {
         'keydown',
         (e) => {
           if (e.key !== 'Escape' || !active) return
+          e.preventDefault()
+          e.stopPropagation()
           // Keep listening until release so a click generated after Escape cannot select the source.
           cancelled = true
           clear()

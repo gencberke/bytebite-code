@@ -12,7 +12,7 @@ import type { HistoryReader } from '../src/app-source/history-reader'
  * replace the resident Turns nor move the view. jsdom has no layout, so the scroller declares a
  * fixed overflow and its scroll top moves only by the reader or by scrollTo.
  */
-test('scrolling while a Turn Navigator jump reads keeps the reader where they went', async () => {
+test('reader control of the Turn Navigator and paged scrollbar', async (t) => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   class ResizeObserverStub {
@@ -165,6 +165,70 @@ test('scrolling while a Turn Navigator jump reads keeps the reader where they we
     assert.deepEqual(turnIds(), ['turn-7', 'turn-8', 'turn-9'], 'the resident page stays')
     assert.equal(scroller.scrollTop, 900, 'the view stays where the reader scrolled')
     assert.equal(paging!.task, undefined, 'the jump has ended')
+
+    const track = container.querySelector<HTMLElement>('[role="scrollbar"]')!
+    await t.test('progress uses only indexed visible rows and survives a gap', async () => {
+      scroller.getBoundingClientRect = () => new window.DOMRect(0, 0, 300, 400)
+      const rows = container.querySelectorAll<HTMLElement>('[data-turn-id]')
+      rows[1]!.getBoundingClientRect = () => new window.DOMRect(0, 20, 300, 100)
+      rows[2]!.getBoundingClientRect = () => new window.DOMRect(0, 120, 300, 100)
+      rows[2]!.dataset.turnId = 'unindexed'
+      const move = () =>
+        React.act(async () => {
+          scroller.scrollTop -= 10
+          scroller.dispatchEvent(new window.Event('scroll'))
+        })
+      await move()
+      assert.equal(track.getAttribute('aria-valuenow'), '89')
+      rows[1]!.dataset.turnId = 'also-unindexed'
+      await move()
+      assert.equal(track.getAttribute('aria-valuenow'), '89')
+    })
+    const calls: string[] = []
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <SessionView
+            composer={null}
+            timeline={null}
+            history={{
+              ...paging!,
+              hasOlder: true,
+              hasNewer: true,
+              onLoad: () => calls.push('older'),
+              onLoadNewer: () => calls.push('newer'),
+              task: { position: 2, finish() {} },
+              navigator: { ...paging!.navigator!, cancel: () => calls.push('cancel') }
+            }}
+          />
+        </TooltipProvider>
+      )
+    )
+    const bar = container.querySelector<HTMLElement>('[role="scrollbar"]')!
+    const scroll = container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+    const wheel = (deltaY: number, deltaMode: number) =>
+      new window.WheelEvent('wheel', { bubbles: true, deltaY, deltaMode })
+    const key = (key: string) => new window.KeyboardEvent('keydown', { bubbles: true, key })
+    await t.test('wheel and keys at stationary edges cancel navigation and page', async () => {
+      await React.act(async () => {
+        scroll.scrollTop = 0
+        bar.dispatchEvent(wheel(-1, 0))
+        bar.dispatchEvent(key('ArrowUp'))
+        scroll.scrollTop = maximum
+        bar.dispatchEvent(key('PageDown'))
+        scroll.dispatchEvent(key('ArrowDown'))
+      })
+      assert.deepEqual(calls, ['cancel', 'older', 'cancel', 'older', 'cancel', 'newer', 'cancel', 'newer'])
+    })
+    await t.test('the scrollbar respects line and page wheel units', async () => {
+      scroll.style.lineHeight = '20px'
+      scroll.scrollTop = 500
+      await React.act(async () => {
+        bar.dispatchEvent(wheel(2, 1))
+        bar.dispatchEvent(wheel(1, 2))
+      })
+      assert.equal(scroll.scrollTop, 940)
+    })
   } finally {
     await React.act(async () => root.unmount())
     history.close()
