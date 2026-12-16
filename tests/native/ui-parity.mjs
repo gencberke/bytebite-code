@@ -1379,9 +1379,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'usage-limits')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
-  if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'usage-providers')
     await scenario('usage-providers', 'ordinary', (app) => usageProviders(app, { shot }), undefined, UsageProvidersApp)
+  if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'covered-replacement')
     await scenario('covered-replacement', 'large-content', async (app) => {
       await coveredReplacement(app, { shot })
