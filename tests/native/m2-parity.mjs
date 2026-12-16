@@ -34,6 +34,7 @@ const pairStates = [
   ['m2-archive-refused', 'center', sessionArchive, 'archiveRefused', 'root', false],
   ['m2-restore-before-sending', 'composer', sessionArchive, 'restoreBeforeSending', 'composer', false],
   ['m2-archive-off', 'settingsPage', archiveSettings, 'archiveOff', 'root', false],
+  ['m2-archive-confirm', 'settingsPage', archiveSettings, 'archiveConfirm', 'root', false],
   ['m2-archive-on', 'settingsPage', archiveSettings, 'archiveOn', 'root', false],
   ['m2-archive-days-invalid', 'settingsPage', archiveSettings, 'archiveDaysInvalid', 'root', false],
   ['m2-archive-save-failed', 'settingsPage', archiveSettings, 'archiveSaveFailed', 'root', false],
@@ -773,7 +774,18 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   )
   await capture('m2-archive-off')
   await archiveSwitch().click()
-  await observe('turning automatic archive on saves seven days', async () => (await archiveDays()) === 7)
+  await daysField().waitForDisplayed()
+  expect((await archiveDays()) === null, 'the suggested period has not started a sweep', await archiveDays())
+  await capture('m2-archive-confirm')
+  await daysField().setValue('14')
+  await browser().$('button=Cancel').click()
+  await observe(
+    'cancelling leaves automatic archive off',
+    async () => !(await daysField().isExisting()) && (await archiveDays()) === null
+  )
+  await archiveSwitch().click()
+  await browser().$('button=Turn on').click()
+  await observe('confirming the suggested period saves seven days', async () => (await archiveDays()) === 7)
   await observe('the period field shows 7', async () => (await daysField().getValue()) === '7')
   await capture('m2-archive-on')
   observed.archive.invalidDays = {}

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
-import { CodexApp, jsonLines, until } from './codex-app.mjs'
+import { CodexApp, jsonLines, modelPickerSelector, until } from './codex-app.mjs'
 
 const modelLabel = 'Title model'
 const effortLabel = 'Title reasoning effort'
@@ -240,8 +240,8 @@ export async function runInstalledTitles({ service, binary, run, only }) {
     await app.run(async () => {
       await app.setup()
       assert.equal(
-        await app.browser.$('button[aria-label="Provider"] [data-slot="provider-mark"]').getAttribute('title'),
-        codex ? 'Claude' : 'Codex',
+        await app.browser.$(modelPickerSelector).getAttribute('aria-label'),
+        codex ? 'Model and options, Claude' : 'Model and options, Codex',
         'the coding provider is scripted'
       )
       await recheck(app)

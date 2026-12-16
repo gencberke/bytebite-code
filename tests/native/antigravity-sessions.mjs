@@ -313,6 +313,54 @@ const cases = {
       3,
       'the history replayed by the load is not written again'
     )
+    const reports = wire
+      .filter((r) => r.direction === 'in' && r.message.result?.usage)
+      .map((r) => r.message.result.usage)
+    assert.equal(reports.length, 3, 'one real prompt usage report per reply')
+    const expected = reports.reduce(
+      (sum, usage) =>
+        sum + usage.inputTokens + (usage.cachedReadTokens ?? 0) + usage.outputTokens + (usage.thoughtTokens ?? 0),
+      0
+    )
+    assert.ok(expected > 0)
+    const [history] = await app.browser.execute(async () => [
+      await window.__TAURI_INTERNALS__.invoke('read_usage_history', { query: { period: 'past30Days' } })
+    ])
+    assert.equal(history.totals.tokens.totalTokens, expected, 'Usage counts each real prompt exactly once')
+    assert.equal(history.totals.unpricedTokens, expected)
+    assert.equal(history.totals.costUsd, 0)
+    app.result.promptTokens = expected
+    await app.browser.$('button[aria-label="Settings"]').click()
+    await app.browser.$('aside[aria-label="Settings pages"]').$('button=Usage').click()
+    const tabs = app.browser.$('[aria-label="Usage view"]')
+    await tabs.$('button=Tokens').click()
+    const page = app.browser.$('[data-slot="usage-page"]')
+    await until(async () => (await page.getText()).includes(LIVE_MODEL.model), 'the live model in Tokens')
+    // A model row is present before Settings fades in or its tab indicator
+    // stops moving. Keep the captures aligned with the totals we verified.
+    const captureUsage = async (name) => {
+      await until(
+        () =>
+          app.browser.execute(() => {
+            const running = document
+              .getAnimations()
+              .filter(
+                (animation) =>
+                  animation.effect?.getTiming().iterations !== Infinity && animation.playState === 'running'
+              )
+            if (document.hidden) for (const animation of running) animation.finish()
+            return running.length === 0
+          }),
+        'Settings and the Usage tab settled',
+        5000
+      )
+      await app.capture(name)
+    }
+    await captureUsage('reported-tokens')
+    await tabs.$('button=Cost').click()
+    await until(async () => (await page.$('[data-slot="usage-total"]').getText()) === 'Unpriced', 'unpriced cost')
+    await captureUsage('unpriced-cost')
+    assert.equal(sent(await app.records(), 'session/prompt').length, 3, 'Usage did not send a prompt')
     return `Live ${LIVE_MODEL.label} ${LIVE_MODEL.effort} answered a first message and a follow-up on one process and recalled the chat tag after Quit and relaunch on the same conversation`
   },
   async AL2(app) {
@@ -432,6 +480,8 @@ export async function runAntigravityAcceptance({ service, binary, run, only, liv
   for (const id of selected) {
     if (only && only !== id) continue
     const app = new AntigravityApp(service, binary, run, id, scripted[id] ?? 'text', liveRun)
+    // Keep unrelated CLI transcripts out of the live usage comparison.
+    if (id === 'AL1') app.environment.CODEX_HOME = join(app.output, 'empty-codex-home')
     try {
       await app.run(async () => {
         await app.setup()
