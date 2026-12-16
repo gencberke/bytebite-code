@@ -30,19 +30,23 @@ and [domain specs](specs/README.md) for provider differences.
 ## Before resuming
 
 On December 16 the signed private macOS arm64 install in
-`/Applications/ByteBite Code.app` advanced from 0.2.19 (`547538ca`) to
-0.2.20 (clean `ea242db9`, 15/15 quick and 16/16 package checks).
-Schema 16, 36 Sessions, 90 Turns, Settings and 20 attachment records
-matched across the upgrade. The four native checks covered paging,
-selection, scrolling and traversal. See [GEN-328](https://linear.app/gencberke/issue/GEN-328)
-and [GEN-329](https://linear.app/gencberke/issue/GEN-329) for the physical
-trackpad and tab drag review.
+`/Applications/ByteBite Code.app` advanced from 0.2.20 (`ea242db9`) to
+0.2.21 (clean `c8515aa3`, 16/16 package checks; 15/15 quick checks on
+`6bd7a923`, schema 16 unchanged). It adds the archive tray, Activity
+quick archive and ID copy actions ([GEN-334](https://linear.app/gencberke/issue/GEN-334)),
+independent archive and deletion timers ([GEN-335](https://linear.app/gencberke/issue/GEN-335)),
+observed turn progress, OpenCode Manual mode and provider question/approval
+fixes ([GEN-306](https://linear.app/gencberke/issue/GEN-306)), plus the
+December 16 review fixes (`6bd7a923`). Visual/physical acceptance and
+live provider checks remain open on GEN-306, GEN-328, GEN-329, GEN-334
+and GEN-335.
 
 The installed build guards against repeated agent messages and quota
 retries without progress, handles uncertain Steer receipts and withdraws
 stale provider readiness. Usage includes complete local Antigravity and
-OpenCode prompt reports. Enabling automatic archive now requires confirming
-the threshold. See the [review and limits](plans/m2-stabilization.md#implementation-review).
+OpenCode prompt reports. Settings → Archive offers independent archive
+and deletion presets (both Off by default). See the
+[review and limits](plans/m2-stabilization.md#implementation-review).
 M3 readiness remains open, including large-output memory and Settings dismissal latency.
 Use the [development app with its own store](README.md#development-commands)
 for isolated testing.
