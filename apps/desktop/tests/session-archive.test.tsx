@@ -473,6 +473,21 @@ test('automatic archive is Off by default, proposes seven days, keeps to 1 to 90
     assert.deepEqual(saves().at(-1), null, 'Off clears the period')
     assert.equal(stored, undefined)
     assert.equal(field(), null)
+
+    // Another window enables the suggested period while this one is still choosing a different one.
+    await screen.act(() => toggle().click())
+    await screen.type(field()!, '18')
+    await screen.act(() => engine.emit({ kind: 'settingChanged', setting: { key: inactivityKey, value: 7 } }))
+    assert.equal(toggle().getAttribute('aria-checked'), 'true')
+    assert.equal(field()?.value, '7', 'the saved interval supersedes the unconfirmed draft')
+    await screen.type(field()!, '20')
+    await screen.keydown(field()!, 'Escape')
+    assert.equal(field()?.value, '7', 'Escape reverts the edit and leaves Settings open')
+    await screen.type(field()!, '22')
+    await screen.act(() => field()!.dispatchEvent(new screen.window.FocusEvent('focusout', { bubbles: true })))
+    assert.equal(stored, 22, 'the enabled field saves on blur')
+    await screen.act(() => engine.emit({ kind: 'settingRemoved', key: inactivityKey }))
+    assert.equal(field(), null, 'turning it off elsewhere must not reopen a stale confirmation')
   } finally {
     await screen.close()
   }

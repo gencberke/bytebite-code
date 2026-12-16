@@ -78,7 +78,7 @@ function SetupDetails({ instance }: { instance: ProviderEntryView }) {
       </summary>
       {command ? (
         <div className="mt-2 flex flex-col gap-1">
-          <span>If you use npm, run this in Terminal.</span>
+          <span>If you use npm, run this in a terminal.</span>
           <CommandToCopy command={command} label={`Copy the ${agentName[instance.provider]} install command`} />
         </div>
       ) : null}
@@ -165,8 +165,8 @@ export function ProviderManagement({
         showTitle={false}
         description={
           instances.some((instance) => instance.status === 'missing' && !instance.profile?.executablePath)
-            ? 'Install missing command-line tools in Terminal, then check again.'
-            : 'ByteBite Code uses the command-line tools on this Mac.'
+            ? 'Install missing command-line tools in a terminal, then check again.'
+            : 'ByteBite Code uses the command-line tools on this computer.'
         }
         action={
           <div className="flex items-center gap-1">

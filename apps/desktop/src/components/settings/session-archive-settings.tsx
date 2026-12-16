@@ -42,10 +42,11 @@ export function AutomaticArchiveGroup({
   const switchRef = useRef<HTMLButtonElement>(null)
   const saved = String(view.days ?? automaticArchiveDays.prefill)
   const [text, setText] = useState(defaultText ?? saved)
-  const [shownSaved, setShownSaved] = useState(saved)
-  // A saved value that changed elsewhere, or a refused save, replaces what the field shows.
-  if (shownSaved !== saved) {
-    setShownSaved(saved)
+  const [shownDays, setShownDays] = useState(view.days)
+  // Off and seven days display the same suggestion, but only Off can have a pending confirmation.
+  if (shownDays !== view.days) {
+    setShownDays(view.days)
+    setChoosing(false)
     setText(saved)
   }
   const invalid = parsedDays(text) === undefined

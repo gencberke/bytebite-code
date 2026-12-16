@@ -829,7 +829,7 @@ export const DOMAINS = [
     description: 'Plan usage windows, reset timers, and token/cost history aggregation across providers.',
     tags: ['usage', 'providers'],
     appTests: ['tests/app/usage-mapping.test.mjs', 'tests/app/usage-history-mapping.test.mjs'],
-    componentTests: ['apps/desktop/tests/provider-usage-clock.test.tsx'],
+    componentTests: ['apps/desktop/tests/provider-usage-clock.test.tsx', 'apps/desktop/tests/usage-chart.test.tsx'],
     toolingTests: [],
     engineSuites: [
       'bytebite-code-codex::usage_limits',

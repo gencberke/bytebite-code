@@ -272,6 +272,7 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
     )
     try {
       const row = () => document.querySelector('[data-provider-instance="work"]')!
+      assert.match(document.body.textContent!, /command-line tools on this computer/)
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
       assert.equal(row().querySelector('[role="alert"]')?.textContent, refusal)
