@@ -79,6 +79,7 @@ export interface SessionSource {
   readonly sidebarPreferences?: SidebarPreferencesSource
   readonly sessionArchive?: SessionArchiveSource
   readonly inactivityArchive?: InactivityArchiveSource
+  readonly archiveRetention?: InactivityArchiveSource
   readonly notifications?: NotificationSettingsSource
   readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource

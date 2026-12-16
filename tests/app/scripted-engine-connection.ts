@@ -602,6 +602,7 @@ export class ScriptedEngine implements EngineTransport {
         return {
           sessions: rows.slice(start, end).map((session) => ({
             sessionId: session.id,
+            providerConversationReference: session.providerConversationReference,
             title: session.title,
             projectId: session.projectId ?? null,
             projectName: this.snapshot.projects.find((project) => project.id === session.projectId)?.name ?? null,

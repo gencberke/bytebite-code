@@ -7,6 +7,7 @@ import type { SessionSummary } from '@/generated/contracts'
 import { ArchiveTray } from '@/components/session-list/archive-tray'
 import { useArchivedSessions } from './use-archived-sessions'
 import type { SessionArchiveSource } from '@/app-source/session-archive-source'
+import { sessionIdActions } from './session-commands'
 import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { listedSessions, sessionTabs } from './session-list-mapping'
@@ -45,6 +46,7 @@ export function SidebarPane({
       archive={
         controller.source.sessionArchive && (
           <SidebarArchive
+            controller={controller}
             source={controller.source.sessionArchive}
             selected={props.selected}
             onOpen={controller.openArchived}
@@ -76,10 +78,12 @@ export function SidebarPane({
 }
 
 function SidebarArchive({
+  controller,
   source,
   selected,
   onOpen
 }: {
+  controller: SessionController
   source: SessionArchiveSource
   selected?: string
   onOpen: (id: string) => void
@@ -87,6 +91,7 @@ function SidebarArchive({
   const { view, watch } = useArchivedSessions(source)
   return (
     <ArchiveTray
+      idActions={(row) => sessionIdActions(controller, row.id, row.threadId)}
       watch={watch}
       view={view}
       selected={selected}

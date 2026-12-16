@@ -30,13 +30,14 @@ const pairStates = [
   ['m2-activity-empty', 'sidebar', activityView, 'empty', 'root', false],
   ['m2-settings-sidebar', 'settingsPage', sidebarSettings, 'sidebarRows', 'root', false],
   ['m2-settings-sidebar-failed', 'settingsPage', sidebarSettings, 'sidebarSaveFailed', 'root', false],
-  ['m2-menu-archive', 'sidebar', sessionArchive, 'menuWithArchive', 'root', false],
+  ['m2-menu-archive', 'sidebar', sessionArchive, 'menuWithIds', 'root', false],
+  ['m2-archive-tray', 'sidebar', 'session-list/archive-tray', 'expanded', 'root', false],
+  ['m2-quick-archive', 'card', sessionArchive, 'quickArchive', 'root', false],
   ['m2-archive-refused', 'center', sessionArchive, 'archiveRefused', 'root', false],
   ['m2-restore-before-sending', 'composer', sessionArchive, 'restoreBeforeSending', 'composer', false],
   ['m2-archive-off', 'settingsPage', archiveSettings, 'archiveOff', 'root', false],
-  ['m2-archive-confirm', 'settingsPage', archiveSettings, 'archiveConfirm', 'root', false],
+  ['m2-deletion-only', 'settingsPage', archiveSettings, 'deletionOnly', 'root', false],
   ['m2-archive-on', 'settingsPage', archiveSettings, 'archiveOn', 'root', false],
-  ['m2-archive-days-invalid', 'settingsPage', archiveSettings, 'archiveDaysInvalid', 'root', false],
   ['m2-archive-save-failed', 'settingsPage', archiveSettings, 'archiveSaveFailed', 'root', false],
   ['m2-archive-list-empty', 'settingsPage', archiveSettings, 'listEmpty', 'root', false]
 ]
@@ -346,14 +347,10 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       })
     }, settingsPageSelector)
 
-  const archiveSwitch = () => browser().$('button[aria-label="Archive inactive sessions automatically"]')
-  const daysField = () => browser().$('input[aria-label="Archive after, days"]')
+  const archiveLabel = 'Archive inactive sessions after'
+  const retentionLabel = 'Delete archived sessions after'
   const archiveDays = async () => (await savedSettings())['general.archiveAfterInactiveDays'] ?? null
-  /** Types a period and presses Enter; a field that does not commit on Enter commits when it loses focus. */
-  const enterDays = async (text) => {
-    await daysField().setValue(text)
-    await browser().keys('Enter')
-  }
+  const retentionDays = async () => (await savedSettings())['general.deleteAfterArchivedDays'] ?? null
   const archivedListButtons = () =>
     browser().execute(() =>
       [...document.querySelectorAll('[data-slot="archived-sessions"] [data-archived-restore]')].map((button) =>
@@ -573,12 +570,8 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   await capture('m2-settings-sidebar')
   await openSettingsPage('Archive')
   await scrollToGroup('Archive')
-  observed.archive.defaultSwitch = await archiveSwitch().getAttribute('aria-checked')
-  expect(
-    observed.archive.defaultSwitch === 'false',
-    'automatic archive is Off by default',
-    observed.archive.defaultSwitch
-  )
+  expect(await chosen(archiveLabel, 'Off'), 'automatic archive starts off', await archiveDays())
+  expect(await chosen(retentionLabel, 'Off'), 'automatic deletion starts off', await retentionDays())
   await observe('the archived list says it is empty', async () =>
     (await settingsText()).includes('No archived sessions.')
   )
@@ -651,6 +644,9 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     null
   )
   await openMenu(app, menuOf(ids.working))
+  for (const label of ['Copy session ID', 'Copy thread ID']) {
+    await browser().$(`//*[@role="menuitem" and normalize-space(.)="${label}"]`).waitForDisplayed()
+  }
   await capture('m2-menu-archive', { keepFocus: true })
   await browser().$('//*[@role="menuitem" and normalize-space(.)="Archive"]').click()
   await observe('the working Turn refusal shows where the user is', async () =>
@@ -679,6 +675,13 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     activityAfterArchive.rows
   )
   observed.archive.afterIdleArchive = { activityRows: activityAfterArchive.rows, archived: await archivedSessions() }
+  const tray = 'section[aria-label="Archived sessions"]'
+  await browser().$('button[aria-label="Archived"]').click()
+  await browser()
+    .$(`${tray} [role="button"][aria-label="${await archivedTitle(ids.idle)}"]`)
+    .waitForDisplayed()
+  await capture('m2-archive-tray')
+  await browser().$('button[aria-label="Archived"]').click()
   // An Activity card has its own "···" menu with the same actions as a Projects row.
   await openMenu(app, menuOf(ids.working))
   expect(
@@ -732,15 +735,23 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'the archived Session stays archived after relaunch',
     relaunched.rows
   )
-  await shortcut('1', false)
-
   await app.selectSession(ids.open, { expand: false })
-  await archiveFromMenu(ids.open)
+  const card = `[data-session-row-id="${ids.open}"]`
+  // The embedded driver cannot synthesize CSS hover. An open menu keeps
+  // both card actions visible even when the relaunched window lacks OS focus.
+  const quickArchive = `${card} button[aria-label^="Archive "]`
+  await openMenu(app, menuOf(ids.open))
+  await browser().$(quickArchive).waitForDisplayed()
+  await capture('m2-quick-archive', { keepFocus: true, extraRegions: { card } })
+  await browser().keys('Escape')
+  await browser().$('[role="menu"][data-state="open"]').waitForExist({ reverse: true })
+  await browser().$(quickArchive).click()
   await observe('the open archived Session leaves the sidebar', async () => !(await rowExists(ids.open)))
   await observe(
     'the window leaves the archived Session',
     async () => !(await browser().$(`[data-session-id="${ids.open}"]`).isExisting())
   )
+  await shortcut('1', false)
   observed.archive.landing = {
     open: (await sidebar()).open,
     turnShown: await browser().$('[data-turn-status]').isExisting(),
@@ -773,58 +784,21 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     await archivedListButtons()
   )
   await capture('m2-archive-off')
-  await archiveSwitch().click()
-  await daysField().waitForDisplayed()
-  expect((await archiveDays()) === null, 'the suggested period has not started a sweep', await archiveDays())
-  await capture('m2-archive-confirm')
-  await daysField().setValue('14')
-  await browser().$('button=Cancel').click()
+  await chooseSetting(browser(), archiveLabel, '3 days')
+  await chooseSetting(browser(), retentionLabel, '7 days')
   await observe(
-    'cancelling leaves automatic archive off',
-    async () => !(await daysField().isExisting()) && (await archiveDays()) === null
+    'the two independent periods save',
+    async () => (await archiveDays()) === 3 && (await retentionDays()) === 7
   )
-  await archiveSwitch().click()
-  await browser().$('button=Turn on').click()
-  await observe('confirming the suggested period saves seven days', async () => (await archiveDays()) === 7)
-  await observe('the period field shows 7', async () => (await daysField().getValue()) === '7')
   await capture('m2-archive-on')
-  observed.archive.invalidDays = {}
-  for (const text of ['0', '91']) {
-    await enterDays(text)
-    await observe(
-      `${text} days is marked invalid`,
-      async () => (await daysField().getAttribute('aria-invalid')) === 'true'
-    )
-    observed.archive.invalidDays[text] = {
-      reason: await browser()
-        .$('#automatic-archive-days-error')
-        .getText()
-        .catch(() => null),
-      saved: await archiveDays()
-    }
-    expect(
-      observed.archive.invalidDays[text].saved === 7,
-      `${text} days is not saved`,
-      observed.archive.invalidDays[text]
-    )
-    expect(
-      /whole number of days from 1 to 90/.test(observed.archive.invalidDays[text].reason ?? ''),
-      `${text} days says why`,
-      observed.archive.invalidDays[text].reason
-    )
-    if (text === '0') await capture('m2-archive-days-invalid')
-  }
-  await enterDays('30')
-  if (!(await until(async () => (await archiveDays()) === 30, '30 days saved on Enter', 3000).catch(() => false))) {
-    observed.archive.daysCommittedBy = 'blur'
-    await browser().execute(() => document.activeElement?.blur?.())
-  }
-  await observe('30 days is saved', async () => (await archiveDays()) === 30)
-  expect(
-    (await daysField().getAttribute('aria-invalid')) === null,
-    '30 days is valid',
-    await daysField().getAttribute('aria-invalid')
+  await chooseSetting(browser(), archiveLabel, 'Off')
+  await observe(
+    'deletion stays enabled without automatic archive',
+    async () => (await archiveDays()) === null && (await retentionDays()) === 7
   )
+  await capture('m2-deletion-only')
+  await chooseSetting(browser(), archiveLabel, '30 days')
+  await observe('30 days is saved', async () => (await archiveDays()) === 30)
 
   // Open an archived Session to read, restore it from its composer, then restore another from the list.
   await scrollToGroup('Archived sessions')
@@ -885,14 +859,11 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     const fault = refuseSetting('general.archiveAfterInactiveDays')
     try {
       const before = fault.stored()
-      await enterDays('45')
+      await chooseSetting(browser(), archiveLabel, '14 days')
       await observe('a refused period save says so in Settings', async () =>
         (await settingsText()).includes('Automatic archive could not be saved')
       )
-      await observe(
-        'a refused period save shows the saved 30 days again',
-        async () => (await daysField().getValue()) === '30'
-      )
+      await observe('a refused period save shows the saved 30 days again', () => chosen(archiveLabel, '30 days'))
       expect(fault.stored() === before, 'the refused period was not written', fault.stored())
       observed.archive.saveFailed = { notices: await noticeTexts(), stored: fault.stored() }
       expect(await noticeInSettingsView(), 'the refused period save notice is in view in Settings', null)
@@ -904,6 +875,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
 
   // Launch 4, ordinary: archive membership and the period survived.
   await relaunch('ordinary')
+  expect((await retentionDays()) === 7, 'the independent deletion period survives relaunch', await retentionDays())
   const survived = await sidebar()
   observed.archive.afterRelaunch = {
     rows: survived.rows,

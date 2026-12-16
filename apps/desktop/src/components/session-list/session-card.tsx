@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import { FolderGit2Icon } from '@/components/ui/icons'
+import { IconButton } from '@/components/ui/icon-button'
+import { ArchiveIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
@@ -23,6 +24,7 @@ type SessionCardProps = {
   onToggleChildren?: () => void
   /** The card's "···" menu; with a pointer it shows on hover or focus, in the state mark's place. */
   actions?: ReactNode
+  onArchive?: () => void
 }
 
 /**
@@ -39,12 +41,14 @@ export function SessionCard({
   onRenameCommit,
   onRenameCancel,
   onToggleChildren,
-  actions
+  actions,
+  onArchive
 }: SessionCardProps) {
   const state = useShownState(session)
   // As on the Session row, the actions take the end of the line instead of narrowing it.
+  const showActions = actions || onArchive
   const hiddenUnderActions =
-    actions &&
+    showActions &&
     'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
 
   return (
@@ -59,25 +63,37 @@ export function SessionCard({
         .join(', ')}
       current={current}
       onSelect={onSelect}
-      className={cn('gap-1 px-2 py-2', actions && 'group/session')}
+      className={cn('gap-1 px-2 py-2', showActions && 'group/session')}
     >
       <div className="relative flex min-w-0 items-center gap-2">
         <ProjectAndWorktree project={session.project} branch={session.branch} />
         <span
           className={cn(
             'flex shrink-0 items-center gap-1.5 text-xs text-sidebar-secondary-foreground',
+            onArchive && 'can-hover:min-w-12 can-hover:justify-end',
             hiddenUnderActions
           )}
         >
           <SessionStateIcon state={state} />
           <SessionAge session={session} />
         </span>
-        {actions ? (
+        {showActions ? (
           <div
             className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >
+            {onArchive && (
+              <IconButton
+                size="xs"
+                label={`Archive ${session.title}`}
+                tooltip="Archive"
+                className="text-sidebar-secondary-foreground"
+                onClick={onArchive}
+              >
+                <ArchiveIcon />
+              </IconButton>
+            )}
             {actions}
           </div>
         ) : null}

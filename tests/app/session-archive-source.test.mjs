@@ -290,3 +290,55 @@ test('a restore or delete during a reread drops the stale page, and a burst of a
     disconnectTransport()
   }
 })
+
+test('Show more cannot bring back a Session deleted while the archive page was in flight', async () => {
+  const engine = new ScriptedEngine()
+  let release
+  engine.handlers.set('read_archived_sessions', ({ query }) =>
+    /** @type {import('../../apps/desktop/src/generated/contracts.ts').ArchivedSessionQuery} */ (query).cursor
+      ? new Promise((resolve) => {
+          release = resolve
+        })
+      : { sessions: [archivedRow('first', 3)], nextCursor: '3:first' }
+  )
+  connectTransport(engine)
+  try {
+    const archive = createRealSessionArchive()
+    archive.openArchived()
+    await settle()
+    archive.loadMoreArchived()
+    await settle()
+    archive.event({ sequence: 1, update: { kind: 'sessionRemoved', sessionId: 'expired' } })
+    release({ sessions: [archivedRow('second', 2), archivedRow('expired', 1)], nextCursor: null })
+    await settle()
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['first', 'second']
+    )
+    assert.equal(archive.readArchived().loadingMore, false)
+  } finally {
+    disconnectTransport()
+  }
+})
+
+test('the deletion period stays committed while turning it off is pending or refused', async () => {
+  const key = 'general.deleteAfterArchivedDays'
+  let finish
+  const setting = new RealInactivityArchive(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    () => 'disable-deletion',
+    key
+  )
+  setting.snapshot({ sequence: 1, settings: [{ key, value: 7 }] })
+  const save = setting.choose(null)
+  await settle()
+  assert.equal(setting.read(), 7)
+  finish({ commandId: 'disable-deletion', accepted: false, error: 'read only' })
+  await save
+  assert.equal(setting.read(), 7)
+  setting.setting(2, undefined)
+  assert.equal(setting.read(), null)
+})

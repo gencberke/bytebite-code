@@ -1,6 +1,7 @@
 import {
   ArchiveIcon,
   BranchAltIcon,
+  CopyIcon,
   DotsHorizontalIcon,
   FolderPlusIcon,
   type IconComponent,
@@ -32,7 +33,13 @@ export type SessionMenuView = {
   unread: boolean
 }
 
+export type SessionIdActions = {
+  onCopySessionId: () => void
+  onCopyThreadId?: () => void
+}
+
 export type SessionMenuActions = {
+  ids?: SessionIdActions
   onRename: () => void
   onTogglePin: () => void
   onToggleUnread: () => void
@@ -45,6 +52,13 @@ export type SessionMenuActions = {
 }
 
 type Entry = { label: string; icon: IconComponent; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
+
+function idEntries(ids: SessionIdActions): Entry[] {
+  return [
+    { label: 'Copy session ID', icon: CopyIcon, onSelect: ids.onCopySessionId },
+    ...(ids.onCopyThreadId ? [{ label: 'Copy thread ID', icon: CopyIcon, onSelect: ids.onCopyThreadId }] : [])
+  ]
+}
 
 /** One list for every menu, so the sidebar row's menus and the tab's "···" never drift apart. */
 function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
@@ -61,6 +75,7 @@ function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
       ? [{ label: 'Make this folder a project', icon: FolderPlusIcon, onSelect: actions.onPromote }]
       : []),
     ...(actions.onMove ? [{ label: 'Move to project…', icon: FolderPlusIcon, onSelect: actions.onMove }] : []),
+    ...(actions.ids ? idEntries(actions.ids).map((entry, index) => ({ ...entry, groupStart: index === 0 })) : []),
     ...(actions.onArchive
       ? [{ label: 'Archive', icon: ArchiveIcon, onSelect: actions.onArchive, groupStart: true }]
       : []),
@@ -114,14 +129,13 @@ export function SessionMenuButton({
 
 type SessionContextMenuProps = {
   title: string
-  view: SessionMenuView
-  actions: SessionMenuActions
   /** The session row or card. */
   children: ReactNode
-}
+} & ({ view: SessionMenuView; actions: SessionMenuActions } | { view?: never; actions: SessionIdActions })
 
 /** Right-click on a session row or card. The same actions as its "···" menu. */
 export function SessionContextMenu({ title, view, actions, children }: SessionContextMenuProps) {
+  const items = view ? entries(view, actions) : idEntries(actions)
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -131,7 +145,7 @@ export function SessionContextMenu({ title, view, actions, children }: SessionCo
       <ContextMenuContent className="min-w-52">
         <p className="menu-label truncate">{title}</p>
         <ContextMenuSeparator />
-        {entries(view, actions).map((entry) => (
+        {items.map((entry) => (
           <MenuEntry key={entry.label} entry={entry} separator={<ContextMenuSeparator />}>
             <ContextMenuItem variant={entry.destructive ? 'destructive' : 'default'} onSelect={entry.onSelect}>
               <entry.icon />

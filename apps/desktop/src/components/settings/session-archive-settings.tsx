@@ -1,143 +1,60 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { archivePeriods } from '@/lib/archive-periods'
 import { Button } from '@/components/ui/button'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
-import { Input } from '@/components/ui/input'
 import { PendingIcon } from '@/components/ui/pending-icon'
-import { Switch } from '@/components/ui/switch'
-import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { ChoiceRow, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import type { ArchivedSessionsView, AutomaticArchiveView } from './session-archive-view'
-import { automaticArchiveDays, sessionArchiveLabels as labels } from './session-archive-wording'
+import { sessionArchiveLabels as labels } from './session-archive-wording'
 
-/** The period typed into the field, or undefined unless it is a whole number of days in range. */
-function parsedDays(text: string): number | undefined {
-  const trimmed = text.trim()
-  if (!/^\d+$/.test(trimmed)) return undefined
-  const days = Number(trimmed)
-  return days >= automaticArchiveDays.min && days <= automaticArchiveDays.max ? days : undefined
+function periodChoice(days: number | null) {
+  return days === null ? 'off' : `days-${days}`
 }
 
-/**
- * Automatic archive (GEN-45): Off, or a whole number of days from 1 to 90. Turning it on proposes
- * seven days. Only an already enabled period saves on blur.
- */
+function periodOptions(saved: number | null) {
+  // Preserve a custom interval saved before presets until the owner changes it.
+  const days = saved !== null && !archivePeriods.includes(saved) ? [...archivePeriods, saved] : archivePeriods
+  return {
+    off: 'Off',
+    ...Object.fromEntries(days.map((day) => [periodChoice(day), day === 1 ? '1 day' : `${day} days`]))
+  }
+}
+
+function chosenDays(choice: string) {
+  return choice === 'off' ? null : Number(choice.slice('days-'.length))
+}
+
 export function AutomaticArchiveGroup({
   view,
   onDaysChange,
-  defaultText
+  onDeleteDaysChange
 }: {
   view: AutomaticArchiveView
   onDaysChange: (days: number | null) => void
-  /** Fixtures only: what the field holds before the user edits it. */
-  defaultText?: string
+  onDeleteDaysChange: (days: number | null) => void
 }) {
-  const [choosing, setChoosing] = useState(view.days === null && defaultText !== undefined)
-  const switchRef = useRef<HTMLButtonElement>(null)
-  const saved = String(view.days ?? automaticArchiveDays.prefill)
-  const [text, setText] = useState(defaultText ?? saved)
-  const [shownDays, setShownDays] = useState(view.days)
-  // Off and seven days display the same suggestion, but only Off can have a pending confirmation.
-  if (shownDays !== view.days) {
-    setShownDays(view.days)
-    setChoosing(false)
-    setText(saved)
-  }
-  const invalid = parsedDays(text) === undefined
-  const commit = () => {
-    const days = parsedDays(text)
-    if (days === undefined) return
-    setChoosing(false)
-    if (days !== view.days) onDaysChange(days)
-  }
-  const period = (
-    <SettingsRow
-      label={labels.after}
-      description={
-        invalid ? (
-          <span id="automatic-archive-days-error" className="text-destructive">
-            {labels.invalidDays}
-          </span>
-        ) : (
-          labels.afterDescription
-        )
-      }
-    >
-      <div className="flex shrink-0 items-center gap-2 text-row text-muted-foreground">
-        <Input
-          aria-label={`${labels.after}, ${labels.days}`}
-          data-revert-on-escape={text !== saved ? '' : undefined}
-          aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? 'automatic-archive-days-error' : undefined}
-          className="w-20 text-right tabular-nums"
-          inputMode="numeric"
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          onBlur={(event) => {
-            if (!choosing && event.relatedTarget !== switchRef.current) commit()
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commit()
-            else if (event.key === 'Escape' && text !== saved) {
-              // Escape reverts the field first; a second Escape reaches Settings and closes it.
-              event.stopPropagation()
-              setText(saved)
-            }
-          }}
-        />
-        {labels.days}
-      </div>
-    </SettingsRow>
-  )
   return (
     <SettingsGroup title={labels.group} showTitle={false}>
-      <SettingsRow label={labels.automatic} description={labels.automaticDescription}>
-        <Switch
-          aria-label={labels.automatic}
-          checked={view.days !== null}
-          ref={switchRef}
-          onCheckedChange={(on) => {
-            if (on) {
-              setText(saved)
-              setChoosing(true)
-            } else onDaysChange(null)
-          }}
-        />
-      </SettingsRow>
-      {view.days !== null ? (
-        period
-      ) : choosing ? (
-        <Dialog open onOpenChange={setChoosing}>
-          <DialogContent
-            onCloseAutoFocus={(event) => {
-              event.preventDefault()
-              switchRef.current?.focus()
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>Turn on automatic archiving?</DialogTitle>
-              <DialogDescription>
-                Matching sessions move to Archived immediately. You can restore them at any time.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="surface-inset">{period}</div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setChoosing(false)}>
-                Cancel
-              </Button>
-              <Button disabled={invalid} onClick={commit}>
-                Turn on
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+      <ChoiceRow
+        label={labels.automatic}
+        description={labels.automaticDescription}
+        options={periodOptions(view.days)}
+        value={periodChoice(view.days)}
+        onChange={(choice) => onDaysChange(chosenDays(choice))}
+      />
+      <ChoiceRow
+        label={labels.deleteAfter}
+        description={labels.deleteDescription}
+        options={periodOptions(view.deleteDays)}
+        value={periodChoice(view.deleteDays)}
+        onChange={(choice) => onDeleteDaysChange(chosenDays(choice))}
+      />
+      {view.days !== null && view.deleteDays !== null && (
+        <SettingsNote>
+          After {view.days} {view.days === 1 ? 'day' : 'days'} of inactivity, a session moves to Archived. Unless
+          restored, it is deleted {view.deleteDays} days later ({view.days + view.deleteDays} days total).
+        </SettingsNote>
+      )}
     </SettingsGroup>
   )
 }

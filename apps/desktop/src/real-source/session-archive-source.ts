@@ -57,6 +57,8 @@ export class RealSessionArchive implements SessionArchiveSource {
   private readonly commandId: () => string
   private list = closedList
   private cursor: string | null = null
+  /** Rows removed after Show more took its snapshot but before the page arrived. */
+  private removedDuringPage?: Set<string>
   /** Each read of the list; an older read's answer is dropped. */
   private generation = 0
   /** Active reread loop token, so bursts coalesce into one trailing read and close/reopen stays clean. */
@@ -151,6 +153,7 @@ export class RealSessionArchive implements SessionArchiveSource {
     this.activeReader = null
     this.rereadAgain = false
     this.cursor = null
+    this.removedDuringPage = undefined
     this.failedRead = undefined
     if (this.list.status !== 'closed') this.publish(closedList)
   }
@@ -170,11 +173,14 @@ export class RealSessionArchive implements SessionArchiveSource {
     const generation = this.generation
     const cursor = this.cursor
     this.failedRead = undefined
+    this.removedDuringPage = new Set()
     this.publish({ loadingMore: true, error: undefined })
     this.transport.readArchived({ cursor, limit: pageSize }).then(
       (page) => {
         if (generation !== this.generation) return
         const known = new Set(this.list.sessions.map((session) => session.sessionId))
+        for (const id of this.removedDuringPage ?? []) known.add(id)
+        this.removedDuringPage = undefined
         this.cursor = page.nextCursor ?? null
         this.publish({
           loadingMore: false,
@@ -184,6 +190,7 @@ export class RealSessionArchive implements SessionArchiveSource {
       },
       (error: unknown) => {
         if (generation !== this.generation) return
+        this.removedDuringPage = undefined
         this.failedRead = 'loadMore'
         this.publish({ loadingMore: false, error: errorText(error, 'More archived Sessions could not be read.') })
       }
@@ -198,6 +205,7 @@ export class RealSessionArchive implements SessionArchiveSource {
       if (!this.list.sessions.some((session) => session.sessionId === update.sessionId)) this.scheduleReread()
     } else if (update.kind === 'sessionChanged' || update.kind === 'sessionRemoved') {
       const id = update.kind === 'sessionChanged' ? update.session.id : update.sessionId
+      this.removedDuringPage?.add(id)
       if (this.list.sessions.some((session) => session.sessionId === id))
         this.publish({ sessions: this.without(id), restoreErrors: this.withoutError(id) })
       else if (id in this.list.restoreErrors) this.publish({ restoreErrors: this.withoutError(id) })
@@ -228,6 +236,7 @@ export class RealSessionArchive implements SessionArchiveSource {
 
   /** Reads from the start, covering as many rows as are shown, so a change keeps the reader's place. */
   private async runReread() {
+    this.removedDuringPage = undefined
     const reader = ++this.readerId
     this.activeReader = reader
     try {
@@ -258,7 +267,7 @@ export class RealSessionArchive implements SessionArchiveSource {
           this.failedRead = 'reread'
           // A failed reread after the first keeps what was shown; the first read offers Retry.
           if (this.list.status === 'ready')
-            this.publish({ error: errorText(error, 'Archived Sessions could not be read.') })
+            this.publish({ loadingMore: false, error: errorText(error, 'Archived Sessions could not be read.') })
           else this.publish({ status: 'error', error: errorText(error, 'Archived Sessions could not be read.') })
         }
       } while (this.rereadAgain && this.activeReader === reader && this.list.status !== 'closed')

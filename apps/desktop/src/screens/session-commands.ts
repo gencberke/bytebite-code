@@ -1,6 +1,6 @@
 import type { SessionController } from '@/app/session-controller'
-import type { SessionMenuActions } from '@/components/session-list/session-menu'
-import { archiveFailed } from '@/components/session-list/session-list-wording'
+import type { SessionIdActions, SessionMenuActions } from '@/components/session-list/session-menu'
+import { archiveFailed, copyIdFailed } from '@/components/session-list/session-list-wording'
 import { rememberMenuOpener, rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -80,6 +80,24 @@ export function useSessionShortcuts(
   )
 }
 
+export function sessionIdActions(
+  controller: SessionController,
+  id: string,
+  threadId?: string | null
+): SessionIdActions {
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+    } catch {
+      controller.setError(copyIdFailed(value))
+    }
+  }
+  return {
+    onCopySessionId: () => void copy(id),
+    onCopyThreadId: threadId ? () => void copy(threadId) : undefined
+  }
+}
+
 /**
  * A Session row's menu commands; renaming and deleting go through the frame, which owns their state.
  * Archive is offered where the source can archive (GEN-45). A refusal, such as a working Turn, shows
@@ -91,6 +109,7 @@ export function sessionMenuActions(
   frame: { onRename: (row: SessionSummary) => void; onDelete: (row: SessionSummary) => void }
 ) {
   return (row: SessionSummary): SessionMenuActions => ({
+    ids: sessionIdActions(controller, row.id, row.providerConversationReference),
     onRename: () => frame.onRename(row),
     onTogglePin: () => {
       void controller.action({

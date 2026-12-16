@@ -55,17 +55,22 @@ function SettingsAutomaticArchive({
   controller: SessionController
   source: InactivityArchiveSource
 }) {
+  const retention = controller.source.archiveRetention
   const days = useSettingsPart(source)
-  if (days === undefined) return null
+  const deleteDays = useSettingsPart(retention)
+  if (days === undefined || deleteDays === undefined || !retention) return null
+  const save = (period: InactivityArchiveSource, next: number | null) =>
+    void controller.workAction(async () => {
+      const receipt = await period.choose(next)
+      return receipt.accepted
+        ? receipt
+        : { ...receipt, error: automaticArchiveFailed(receipt.error, period === retention) }
+    })
   return (
     <AutomaticArchiveGroup
-      view={{ days }}
-      onDaysChange={(next) =>
-        void controller.workAction(async () => {
-          const receipt = await source.choose(next)
-          return receipt.accepted ? receipt : { ...receipt, error: automaticArchiveFailed(receipt.error) }
-        })
-      }
+      view={{ days, deleteDays }}
+      onDaysChange={(next) => save(source, next)}
+      onDeleteDaysChange={(next) => save(retention, next)}
     />
   )
 }

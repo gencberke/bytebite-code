@@ -72,3 +72,7 @@ export function activityTimeLabel(timestamp: number, now: number): string {
   if (hours < 24) return `${hours}h`
   return `${Math.floor(hours / 24)}d`
 }
+
+export function copyIdFailed(id: string) {
+  return `Could not copy the ID to the clipboard. ID: ${id}`
+}

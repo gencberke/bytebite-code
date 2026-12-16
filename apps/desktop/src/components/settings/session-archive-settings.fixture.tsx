@@ -10,13 +10,11 @@ import type { ArchivedSessionsView, AutomaticArchiveView } from './session-archi
 import { automaticArchiveFailed } from './session-archive-wording'
 
 function Sample({
-  automatic = { days: null },
+  automatic = { days: null, deleteDays: null },
   list = { status: 'ready', rows: archivedRows, hasMore: false, loadingMore: false },
-  notice,
-  defaultText
+  notice
 }: {
   automatic?: AutomaticArchiveView
-  defaultText?: string
   list?: ArchivedSessionsView
   notice?: ReactNode
 }) {
@@ -30,7 +28,7 @@ function Sample({
         onClose={() => {}}
         notice={notice}
       >
-        <AutomaticArchiveGroup view={automatic} onDaysChange={() => {}} defaultText={defaultText} />
+        <AutomaticArchiveGroup view={automatic} onDaysChange={() => {}} onDeleteDaysChange={() => {}} />
         <ArchivedSessionsGroup
           view={list}
           onOpen={() => {}}
@@ -45,18 +43,16 @@ function Sample({
 
 /** Off, the default, with three archived Sessions, newest archived first; one has no Project. */
 export const archiveOff = defineFixture({ render: () => <Sample /> })
-/** The user can choose a period before any Session is archived. */
-export const archiveConfirm = defineFixture({ render: () => <Sample defaultText="7" /> })
-/** On: the period field, seven days as proposed when it is turned on. */
-export const archiveOn = defineFixture({ render: () => <Sample automatic={{ days: 7 }} /> })
-/** The period the user typed is not 1 to 90 whole days: it is not saved, and the row says why. */
-export const archiveDaysInvalid = defineFixture({
-  render: () => <Sample automatic={{ days: 7 }} defaultText="120" />
-})
-/** The engine refused the period: the switch is back on the saved choice and the notice says why. */
+/** GEN-335, pending. Each period starts from its own event. */
+export const archiveOn = defineFixture({ render: () => <Sample automatic={{ days: 3, deleteDays: 7 }} /> })
+export const deletionOnly = defineFixture({ render: () => <Sample automatic={{ days: null, deleteDays: 7 }} /> })
+/** The engine refused a period change. */
 export const archiveSaveFailed = defineFixture({
   render: () => (
-    <Sample notice={<ActionErrorNotice error={automaticArchiveFailed('Settings storage is read-only.')} />} />
+    <Sample
+      automatic={{ days: 30, deleteDays: 7 }}
+      notice={<ActionErrorNotice error={automaticArchiveFailed('Settings storage is read-only.')} />}
+    />
   )
 })
 export const listLoading = defineFixture({ render: () => <Sample list={{ status: 'loading' }} /> })

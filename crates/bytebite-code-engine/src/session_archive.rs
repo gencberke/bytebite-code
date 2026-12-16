@@ -8,10 +8,11 @@ use super::delegated_tasks::{self, DelegatedTask, DeliveryState};
 use super::history_store::AgentRecords;
 use super::{Engine, State, now};
 use bytebite_code_contracts::{
-    ArchiveBlocker, ArchiveDelegatedTasks, ArchiveReason, ArchiveWait, ArchiveWaitState,
-    ArchivedSession, ArchivedSessionPage, ArchivedSessionQuery, Command, CommandReceipt,
-    EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS, INACTIVITY_ARCHIVE_MIN_DAYS,
-    INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary, Setting,
+    ARCHIVE_RETENTION_SETTING_KEY, ArchiveBlocker, ArchiveDelegatedTasks, ArchiveReason,
+    ArchiveWait, ArchiveWaitState, ArchivedSession, ArchivedSessionPage, ArchivedSessionQuery,
+    Command, CommandReceipt, EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS,
+    INACTIVITY_ARCHIVE_MIN_DAYS, INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary,
+    Setting,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -98,7 +99,16 @@ pub(super) fn inactivity_days(value: &serde_json::Value) -> Option<u32> {
         .filter(|days| (INACTIVITY_ARCHIVE_MIN_DAYS..=INACTIVITY_ARCHIVE_MAX_DAYS).contains(days))
 }
 
-pub(super) fn validate_inactivity_setting(setting: &Setting) -> Result<(), String> {
+fn retention_days(value: &serde_json::Value) -> Option<u32> {
+    inactivity_days(value).filter(|days| matches!(days, 3 | 7 | 14 | 20 | 30))
+}
+
+pub(super) fn validate_archive_setting(setting: &Setting) -> Result<(), String> {
+    if setting.key == ARCHIVE_RETENTION_SETTING_KEY {
+        return retention_days(&setting.value)
+            .map(|_| ())
+            .ok_or_else(|| "Choose 3, 7, 14, 20 or 30 days in Archived".into());
+    }
     inactivity_days(&setting.value).map(|_| ()).ok_or_else(|| {
         format!(
             "Choose a whole number of days from {INACTIVITY_ARCHIVE_MIN_DAYS} to {INACTIVITY_ARCHIVE_MAX_DAYS}"
@@ -129,6 +139,12 @@ impl State {
         self.settings
             .get(INACTIVITY_ARCHIVE_SETTING_KEY)
             .and_then(|setting| inactivity_days(&setting.value))
+    }
+
+    pub(super) fn archive_retention_days(&self) -> Option<u32> {
+        self.settings
+            .get(ARCHIVE_RETENTION_SETTING_KEY)
+            .and_then(|setting| retention_days(&setting.value))
     }
 
     /// The clock the archive time and the inactivity sweep read.
@@ -328,6 +344,9 @@ impl State {
                 let archive = summary.archive?;
                 Some(ArchivedSession {
                     session_id: summary.id.clone(),
+                    provider_conversation_reference: summary
+                        .provider_conversation_reference
+                        .clone(),
                     title: summary.title.clone(),
                     project_id: summary.project_id.clone(),
                     project_name: summary
@@ -689,7 +708,7 @@ impl Engine {
                     key: INACTIVITY_ARCHIVE_SETTING_KEY.into(),
                     value: days.into(),
                 };
-                if let Err(error) = validate_inactivity_setting(&setting) {
+                if let Err(error) = validate_archive_setting(&setting) {
                     receipt.error = Some(error);
                     return;
                 }
@@ -718,18 +737,18 @@ impl Engine {
         }
     }
 
-    /// Archive every unpinned Session inactive for longer than the configured
-    /// period, then wait for the next one to come due. Runs once startup
-    /// recovery has settled, when the period changes and at each due time.
+    /// Independent clocks share one wake-up. Decide from committed state under
+    /// the engine lock, never from an earlier timer's list of candidates.
     pub(super) fn sweep_inactive(&self, state: &mut State) {
         state.archive_sweep = None;
         if state.closing || !state.restart_ready || Self::storage_failed(state) {
             return;
         }
-        let Some(days) = state.inactivity_archive_days() else {
+        let inactivity = state.inactivity_archive_days();
+        let retention = state.archive_retention_days();
+        if inactivity.is_none() && retention.is_none() {
             return;
-        };
-        let period = f64::from(days) * DAY_MS;
+        }
         let timestamp = state.archive_now();
         let mut due = Vec::new();
         let mut wait_ms = RECHECK.as_millis() as f64;
@@ -737,19 +756,24 @@ impl Engine {
             let Some(session) = state.sessions.get(id) else {
                 continue;
             };
-            if session.summary.archive.is_some() || session.summary.pinned {
-                continue;
-            }
-            let anchor = inactivity_anchor(&session.summary);
-            if timestamp - anchor > period {
-                if state.archive_blocker(id).is_none() {
-                    due.push(id.clone());
+            let summary = &session.summary;
+            let deadline = match (summary.archive, retention, inactivity) {
+                (Some(archive), Some(days), _) => archive.archived_at_ms + f64::from(days) * DAY_MS,
+                (None, _, Some(days)) if !summary.pinned => {
+                    inactivity_anchor(summary) + f64::from(days) * DAY_MS + 1.0
                 }
+                _ => continue,
+            };
+            if deadline <= timestamp {
+                due.push(id.clone());
             } else {
-                wait_ms = wait_ms.min(anchor + period - timestamp + 1.0);
+                wait_ms = wait_ms.min(deadline - timestamp);
             }
         }
         for id in due {
+            if state.archive_blocker(&id).is_some() {
+                continue;
+            }
             let mut receipt = CommandReceipt {
                 provider_profile_id: None,
                 project_id: None,
@@ -761,20 +785,29 @@ impl Engine {
                 archive_blocker: None,
             };
             let mut changes = Vec::new();
-            self.archive_session(
-                state,
-                &mut receipt,
-                &mut changes,
-                &id,
-                ArchiveReason::Inactivity,
-            );
+            let deleting = state.archived(&id);
+            if deleting {
+                // The ordinary durable deletion path removes history and owned
+                // attachments. Worktree removal requires a separate user action.
+                self.delete_session(state, &mut receipt, &mut changes, id.clone());
+            } else {
+                self.archive_session(
+                    state,
+                    &mut receipt,
+                    &mut changes,
+                    &id,
+                    ArchiveReason::Inactivity,
+                );
+            }
             if changes.is_empty() {
                 continue;
             }
             if !self.transition(state, changes, None, true) {
                 return;
             }
-            self.after_archive(state, &id);
+            if !deleting {
+                self.after_archive(state, &id);
+            }
         }
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;

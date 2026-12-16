@@ -1,11 +1,14 @@
-import type { InactivityArchiveSource } from '../app-source/session-archive-source.ts'
+import type { InactivityArchiveSource } from '../app-source/session-archive-source'
+import { archivePeriods } from '../lib/archive-periods.ts'
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 import { inactivityArchiveKey, inactivityPeriodFromSetting } from './session-archive-source.ts'
 
+export const archiveRetentionKey = 'general.deleteAfterArchivedDays'
+
 /**
- * The automatic archive period in the engine's settings store, fed by the settings store's reads and
- * events (GEN-45). Saves go out in the order they were chosen; while one is pending the window shows
- * the newest choice, and a failed last save shows the last saved period again.
+ * One of the two independent periods in the engine's settings store, fed by the settings store's reads and
+ * events (GEN-45). Saves go out in the order they were chosen; deletion only displays a committed
+ * period so a pending or rejected change never promises protection prematurely.
  */
 export class RealInactivityArchive implements InactivityArchiveSource {
   private shown: number | null | undefined = undefined
@@ -16,9 +19,15 @@ export class RealInactivityArchive implements InactivityArchiveSource {
   private saveQueue: Promise<unknown> = Promise.resolve()
   private readonly listeners = new Set<() => void>()
   private readonly submit: (command: Command) => Promise<CommandReceipt>
+  private readonly key: typeof inactivityArchiveKey | typeof archiveRetentionKey
   private readonly commandId: () => string
 
-  constructor(submit: (command: Command) => Promise<CommandReceipt>, commandId: () => string) {
+  constructor(
+    submit: (command: Command) => Promise<CommandReceipt>,
+    commandId: () => string,
+    key: typeof inactivityArchiveKey | typeof archiveRetentionKey = inactivityArchiveKey
+  ) {
+    this.key = key
     this.submit = submit
     this.commandId = commandId
   }
@@ -26,7 +35,7 @@ export class RealInactivityArchive implements InactivityArchiveSource {
   /** Adopts a settings read unless an event already carried a newer value. */
   snapshot(snapshot: SettingsSnapshot) {
     if (snapshot.sequence < this.sequence) return
-    this.adopt(snapshot.sequence, snapshot.settings.find((setting) => setting.key === inactivityArchiveKey)?.value)
+    this.adopt(snapshot.sequence, snapshot.settings.find((setting) => setting.key === this.key)?.value)
   }
 
   /** A change of the period; `undefined` is its removal, which is Off. */
@@ -46,10 +55,10 @@ export class RealInactivityArchive implements InactivityArchiveSource {
 
   choose = (days: number | null): Promise<CommandReceipt> => {
     const commandId = this.commandId()
-    if (days === this.shown) return Promise.resolve(receipt(commandId, true, null))
+    if (!this.pending && days === this.shown) return Promise.resolve(receipt(commandId, true, null))
     const attempt = ++this.lastAttempt
     this.pending = attempt
-    this.show(days)
+    if (this.key === inactivityArchiveKey) this.show(days)
     const save = this.saveQueue.then(() => this.persist(attempt, commandId, days))
     this.saveQueue = save
     return save
@@ -60,11 +69,19 @@ export class RealInactivityArchive implements InactivityArchiveSource {
     const sequence = this.sequence
     let result: CommandReceipt
     try {
-      result = await this.submit({ kind: 'setInactivityArchive', commandId, days })
+      const key = this.key
+      result = await this.submit(
+        key === inactivityArchiveKey
+          ? { kind: 'setInactivityArchive', commandId, days }
+          : days === null
+            ? { kind: 'clearSetting', commandId, key }
+            : { kind: 'saveSetting', commandId, setting: { key, value: days } }
+      )
     } catch (cause) {
       result = receipt(commandId, false, (cause instanceof Error ? cause.message : String(cause)) || null)
     }
     if (result.accepted && this.sequence === sequence) this.committed = days
+    if (this.key === archiveRetentionKey && this.shown !== this.committed) this.show(this.committed)
     if (attempt === this.pending) {
       this.pending = 0
       // A failed save returns to the last saved period, which stays in use.
@@ -75,8 +92,9 @@ export class RealInactivityArchive implements InactivityArchiveSource {
 
   private adopt(sequence: number, value: unknown) {
     this.sequence = sequence
-    this.committed = inactivityPeriodFromSetting(value)
-    if (!this.pending && this.shown !== this.committed) this.show(this.committed)
+    const days = inactivityPeriodFromSetting(value)
+    this.committed = this.key === archiveRetentionKey && days !== null && !archivePeriods.includes(days) ? null : days
+    if ((!this.pending || this.key === archiveRetentionKey) && this.shown !== this.committed) this.show(this.committed)
   }
 
   private show(value: number | null) {

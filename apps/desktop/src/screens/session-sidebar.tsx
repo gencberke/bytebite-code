@@ -117,6 +117,7 @@ const SidebarSessionItem = memo(
               renaming={renaming}
               onRenameCancel={onRenameDone}
               onRenameCommit={rename}
+              onArchive={renaming ? undefined : actions.onArchive}
               actions={menu}
             />
           ) : (

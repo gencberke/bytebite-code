@@ -2254,6 +2254,7 @@ impl Engine {
             .and_then(Option::as_ref)
             .and_then(attachments::LoadAttachments::summaries);
         let was_inactivity_archive = state.inactivity_archive_days();
+        let was_retention = state.archive_retention_days();
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
             // Checked again after any provider check, so a Send that raced an
@@ -2410,8 +2411,11 @@ impl Engine {
                         && let Err(error) = default_runtime_mode::validate(&setting)
                     {
                         receipt.error = Some(error);
-                    } else if setting.key == INACTIVITY_ARCHIVE_SETTING_KEY
-                        && let Err(error) = session_archive::validate_inactivity_setting(&setting)
+                    } else if matches!(
+                        setting.key.as_str(),
+                        INACTIVITY_ARCHIVE_SETTING_KEY | ARCHIVE_RETENTION_SETTING_KEY
+                    ) && let Err(error) =
+                        session_archive::validate_archive_setting(&setting)
                     {
                         receipt.error = Some(error);
                     } else if setting.key == TITLE_MODEL_SETTING_KEY
@@ -3616,6 +3620,7 @@ impl Engine {
             self.queue_owed_deliveries(&mut state, session_id);
         }
         if state.inactivity_archive_days() != was_inactivity_archive
+            || state.archive_retention_days() != was_retention
             || (receipt.accepted && matches!(operation.as_ref(), Command::RestoreSession { .. }))
         {
             self.sweep_inactive(&mut state);

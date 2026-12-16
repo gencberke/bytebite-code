@@ -40,7 +40,7 @@ export interface SessionArchiveSource {
 }
 
 /**
- * The automatic archive period: whole days from 1 to 90, null for Off, undefined until read. A
+ * The automatic archive or deletion period: whole days from 1 to 90, null for Off, undefined until read. A
  * refused or failed save shows the last saved period again, and the returned receipt says why.
  */
 export interface InactivityArchiveSource {

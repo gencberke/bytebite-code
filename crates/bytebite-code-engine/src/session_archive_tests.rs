@@ -17,6 +17,18 @@ impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
+    fn descriptor(&self) -> bytebite_code_provider::ProviderDescriptor {
+        bytebite_code_provider::ProviderDescriptor {
+            name: "Archive test provider".into(),
+            requires_setup: false,
+            runtime_mode: "scripted".into(),
+            capabilities: ProviderCapabilities {
+                attachments: true,
+                ..Default::default()
+            },
+        }
+    }
+
     async fn open_runtime(
         &self,
         launch: bytebite_code_provider::RuntimeLaunch,
@@ -564,6 +576,10 @@ async fn archived_list_pages_newest_archived_first_with_its_project() {
         .collect();
     assert_eq!(ids, vec![sessions[0].clone(), sessions[2].clone()]);
     assert_eq!(first.sessions[0].title, "one");
+    assert_eq!(
+        first.sessions[0].provider_conversation_reference.as_deref(),
+        Some("conversation-one")
+    );
     assert_eq!(first.sessions[0].project_name.as_deref(), Some("workspace"));
     assert_eq!(first.sessions[0].project_id, project.project_id);
     assert!(first.sessions[0].archived_at_ms > first.sessions[1].archived_at_ms);
@@ -929,5 +945,152 @@ async fn an_armed_usage_limit_resume_refuses_archive_and_the_sweep_skips_it() {
         archived(&engine),
         vec![(session, ArchiveReason::Inactivity)]
     );
+    engine.shutdown().await;
+}
+
+fn retention(command_id: &str, days: u32) -> Command {
+    Command::SaveSetting {
+        command_id: command_id.into(),
+        setting: Setting {
+            key: ARCHIVE_RETENTION_SETTING_KEY.into(),
+            value: days.into(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn retention_counts_from_archive_not_activity_and_restore_cancels_expiry() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    ready(&engine).await;
+    let (idle, _) = start(&engine, "idle", "idle").await;
+    let (manual, _) = start(&engine, "manual", "manual").await;
+    let (restored, _) = start(&engine, "restored", "restored").await;
+    assert!(engine.dispatch(archive("manual-now", &manual)).accepted);
+    assert!(
+        engine
+            .dispatch(archive("restore-later", &restored))
+            .accepted
+    );
+    assert!(engine.dispatch(retention("seven", 7)).accepted);
+    age(&engine, 3.0 * DAY + 1000.0);
+    assert!(engine.dispatch(inactivity("three", Some(3))).accepted);
+    assert_eq!(archived(&engine).len(), 3);
+    assert!(engine.dispatch(inactivity("off", None)).accepted);
+    age(&engine, 6.0 * DAY);
+    assert!(engine.dispatch(restore("restore", &restored)).accepted);
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open();
+    age(&engine, 10.0 * DAY - 60_000.0);
+    ready(&engine).await;
+    assert!(engine.detail(&manual).is_err());
+    assert_eq!(active(&engine), vec![restored.clone()]);
+    assert_eq!(
+        archived(&engine),
+        vec![(idle.clone(), ArchiveReason::Inactivity)]
+    );
+    let mut events = engine.subscribe().events;
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let at = state.sessions[&idle]
+            .summary
+            .archive
+            .unwrap()
+            .archived_at_ms;
+        state.archive_clock_offset_ms = at + 7.0 * DAY - now() - 300.0;
+    }
+    assert!(engine.dispatch(retention("longer", 14)).accepted);
+    assert!(engine.dispatch(retention("seven-again", 7)).accepted);
+    wait_for(|| archived(&engine).is_empty()).await;
+    assert!(drain(&mut events).contains(&EngineUpdate::SessionRemoved {
+        session_id: idle.clone()
+    }));
+    engine.shutdown().await;
+    drop(engine);
+    let engine = fixture.open();
+    assert!(engine.detail(&idle).is_err() && engine.detail(&manual).is_err());
+    assert!(engine.detail(&restored).is_ok());
+    assert!(fixture.workspace.is_dir());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn expired_archives_survive_off_and_invalid_retention_until_a_valid_save() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    ready(&engine).await;
+    let (id, _) = start(&engine, "start", "history").await;
+    assert!(engine.dispatch(archive("archive", &id)).accepted);
+    assert!(engine.dispatch(retention("thirty", 30)).accepted);
+    assert!(
+        engine
+            .dispatch(Command::ClearSetting {
+                command_id: "off".into(),
+                key: ARCHIVE_RETENTION_SETTING_KEY.into(),
+            })
+            .accepted
+    );
+    age(&engine, 40.0 * DAY);
+    assert!(engine.dispatch(inactivity("three", Some(3))).accepted);
+    assert!(!engine.dispatch(retention("invalid", 1)).accepted);
+    assert!(engine.detail(&id).is_ok());
+    assert!(engine.dispatch(retention("twenty", 20)).accepted);
+    assert!(engine.detail(&id).is_err());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_expiry_keeps_history_and_attachment_until_a_committed_retry() {
+    let fixture = Fixture::new();
+    let original = fixture.workspace.join("notes.txt");
+    std::fs::write(&original, "keep me").unwrap();
+    let engine = fixture.open();
+    ready(&engine).await;
+    let attachment = engine
+        .prepare_message_attachment_file(None, "notes.txt", std::fs::File::open(&original).unwrap())
+        .unwrap();
+    let file = attachments::disk_path(
+        &fixture.store.join("attachments"),
+        &attachment.id,
+        &attachment.name,
+    );
+    let started = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "with-file".into(),
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        text: "keep my attachment".into(),
+        attachment_ids: vec![attachment.id],
+        skills: None,
+    });
+    assert!(started.accepted, "{started:?}");
+    let id = started.session_id.unwrap();
+    settled(&engine, &id).await;
+    assert!(engine.dispatch(archive("manual", &id)).accepted);
+    let db = rusqlite::Connection::open(fixture.store.join("history.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_expiry BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT,'expiry failed'); END;").unwrap();
+    age(&engine, 4.0 * DAY);
+    let mut events = engine.subscribe().events;
+    assert!(engine.dispatch(retention("three", 3)).accepted);
+    assert!(
+        !drain(&mut events)
+            .iter()
+            .any(|e| matches!(e, EngineUpdate::SessionRemoved { .. }))
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep me");
+    assert_eq!(saved_reason(&engine, &id).as_deref(), Some("manual"));
+    engine.shutdown().await;
+    drop(engine);
+    db.execute_batch("DROP TRIGGER reject_expiry").unwrap();
+    drop(db);
+    let engine = fixture.open();
+    assert!(engine.detail(&id).is_ok());
+    age(&engine, 4.0 * DAY);
+    ready(&engine).await;
+    assert!(engine.detail(&id).is_err());
+    assert!(!file.exists());
+    assert_eq!(std::fs::read_to_string(original).unwrap(), "keep me");
     engine.shutdown().await;
 }

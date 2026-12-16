@@ -1456,7 +1456,7 @@ waiting-for-approval and working Sessions, the read failure in Recent and,
 marked unread, in Needs you before the approval (GEN-290), ⌘1/⌘2, both Activity orders from
 the view button's right-click, a card's worktree from a worktree Project, the saved
 view across relaunch, Archive from the Session menu and its working-Turn
-refusal, automatic archive (cancel before enabling, confirm, 7, 0, 91, 30 days), Open, Restore from the
+refusal, the Activity archive shortcut, independent archive and deletion presets (Off, 3, 7, 30 days), Open, Restore from the
 composer and the list, and archive state across relaunch. Refused saves come
 from a SQLite trigger on the private store, last in a launch because the fault
 latches; the triggers are added and dropped in one transaction that waits out
