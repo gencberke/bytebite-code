@@ -131,6 +131,16 @@ async fn a_rejected_window_stops_the_turn_with_its_reset_and_resume_continues_th
     let limited = settled(&engine, &session, 1).await;
     let turn = limited.latest_turn.unwrap();
     assert_eq!(turn.status, TurnStatus::Failed);
+    let items = engine.detail(&session).unwrap().session.items;
+    assert!(items.iter().any(
+        |item| item.kind == bytebite_code_contracts::ItemKind::Notice
+            && item.text == "Allowance exhausted"
+    ));
+    assert!(
+        !items
+            .iter()
+            .any(|item| item.kind == bytebite_code_contracts::ItemKind::AssistantMessage)
+    );
     let reset = turn
         .limit
         .and_then(|limit| limit.resets_at_ms)

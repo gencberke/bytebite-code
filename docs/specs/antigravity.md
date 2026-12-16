@@ -69,8 +69,15 @@ workspace. Every launch:
 
 The user's normal Antigravity setup (skills, MCP servers, settings) is loaded.
 A permission request for one of the endpoint's own tools
-(`mcp_bytebite-code_<tool>`) is allowed once without a Request in every mode,
-and the adapter scrubs the credential from everything the agent prints.
+is allowed once without a Request in every mode. The adapter recognizes
+the exact `mcp_bytebite-code_<tool>` name or the `call_mcp_tool` wrapper
+seen in 1.5.31. For the wrapper, `args` and `rawInput` must agree on the
+exact server, known tool and argument object. An incomplete or ambiguous
+wrapper follows the ordinary permission rules. With the endpoint attached,
+the transcript keeps the MCP identity and arguments through a status-only
+update. This avoids treating an agent message as a shell command. A display
+title alone cannot identify a tool. The adapter scrubs the credential from
+everything the agent prints.
 Antigravity ends a tool call after 3 minutes, so the endpoint holds a
 waiting call (`wait`, `task_wait`, a waiting `delegate`) at most 170 s.
 The adapter passes no `--dangerously-skip-permissions` flag.

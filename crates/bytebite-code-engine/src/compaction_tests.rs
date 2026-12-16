@@ -60,6 +60,9 @@ impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
+    fn lists_commands(&self) -> bool {
+        true
+    }
     fn is_compaction(&self, text: &str, only_text: bool) -> bool {
         only_text && text.trim().starts_with("/compact")
     }
@@ -579,6 +582,79 @@ async fn nothing_compacts_first_below_the_floor_when_fresh_off_or_held() {
     let refused = f.send("behind", "Behind the held queue.");
     assert!(!refused.accepted);
     assert_eq!(f.latest().position, 0, "no compaction Turn started");
+}
+
+#[tokio::test]
+async fn a_confirmed_empty_command_list_skips_automatic_compaction() {
+    let f = Fixture::new(CONTEXT).await;
+    let summary = f.summary();
+    f.engine.apply_provider_commands(
+        &mut f.engine.0.state.lock().unwrap(),
+        &summary.provider_instance,
+        &summary.workspace,
+        Some(vec![]),
+    );
+    f.engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .provider_checks
+        .get_mut(&summary.provider_instance)
+        .unwrap()
+        .availability = Some(bytebite_code_contracts::ProviderAvailability {
+        executable: "peer".into(),
+        version: "1.0.0".into(),
+        compatibility: Default::default(),
+        title_unavailable_reason: None,
+        models: vec![],
+    });
+    // A later failed refresh must not turn a known empty list back into support.
+    f.engine
+        .read_command_catalog(
+            summary.provider_instance.clone(),
+            summary.workspace.clone(),
+            true,
+        )
+        .unwrap();
+    wait_for(|| {
+        f.engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .command_catalogs
+            .get(&summary.provider_instance, &summary.workspace)
+            .is_some_and(|catalog| {
+                matches!(
+                    catalog.state,
+                    bytebite_code_contracts::CommandCatalogState::Failed { .. }
+                )
+            })
+    })
+    .await;
+    f.idle_for(STALE);
+    assert!(f.send("return", "Continue.").accepted);
+    f.turn_settled(1).await;
+    assert_eq!(f.peer.texts(), ["Remember the word ALPHA.", "Continue."]);
+}
+
+#[tokio::test]
+async fn automatic_compaction_cannot_strand_a_direct_send_in_an_empty_paused_queue() {
+    let f = Fixture::new(CONTEXT).await;
+    assert!(
+        f.engine
+            .dispatch(Command::PauseQueue {
+                command_id: "hold".into(),
+                session_id: f.session.clone(),
+            })
+            .accepted
+    );
+    f.idle_for(STALE);
+    assert!(f.send("return", "Continue.").accepted);
+    f.turn_settled(1).await;
+    assert_eq!(f.peer.texts(), ["Remember the word ALPHA.", "Continue."]);
+    assert!(f.summary().queue.entries.is_empty());
 }
 
 // CP3: a delegated task's child is never compacted automatically.

@@ -5,12 +5,15 @@
 use bytebite_code_contracts::{ItemKind, SubagentState, WorkItem, WorkStatus};
 use bytebite_code_provider::protocol::{ProviderEvent, SubagentEvent};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 struct Child {
     /// The child's own Turn, once one of its messages named it, for Stop.
     turn: Option<String>,
+    /// Previous Turns of this child in the current parent Turn. Even a
+    /// replayed start must not redirect Stop to one of them.
+    retired: HashSet<String>,
     terminal: bool,
     // Creation activity can precede the spawn's completion. Its resolved settings take
     // precedence over any requested values on the spawn.
@@ -65,6 +68,14 @@ impl Subagents {
         self.children.contains_key(thread)
     }
 
+    pub fn accepts_turn(&self, thread: &str, turn: Option<&str>, started: bool) -> bool {
+        let (Some(child), Some(turn)) = (self.children.get(thread), turn) else {
+            return true;
+        };
+        !child.retired.contains(turn)
+            && (started || child.turn.as_deref().is_none_or(|current| current == turn))
+    }
+
     /// Remembers the child's own Turn; returns it when it is new while the parent is stopping,
     /// so a child Turn that starts after Stop is interrupted too.
     pub fn note_turn(&mut self, thread: &str, turn: Option<&str>) -> Option<String> {
@@ -73,7 +84,9 @@ impl Subagents {
         if child.turn.as_deref() == Some(turn) {
             return None;
         }
-        child.turn = Some(turn.into());
+        if let Some(previous) = child.turn.replace(turn.into()) {
+            child.retired.insert(previous);
+        }
         (!child.terminal).then(|| turn.into())
     }
 
@@ -100,6 +113,10 @@ impl Subagents {
         if let Some(state) = event.state {
             if child.terminal && !state.is_terminal() {
                 event.reopen = true;
+                // Parent activity can announce the next job before we know its Turn id.
+                if let Some(previous) = child.turn.take() {
+                    child.retired.insert(previous);
+                }
             }
             child.terminal = state.is_terminal();
         }

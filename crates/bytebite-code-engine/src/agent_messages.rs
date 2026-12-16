@@ -21,6 +21,7 @@ use super::continuation::FollowUp;
 use super::delegated_tasks::{self, DelegatedTask};
 use super::delivery_push::from_child;
 use super::history_store::{AgentRecords, AgentRequestRecord};
+use super::session_state::SessionState;
 use super::steering::{SteerInput, SteerTarget, notice_status};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, PreparedVersion, State, StoreRuntimeRegistry,
@@ -32,10 +33,10 @@ use bytebite_code_contracts::agent_calls::{
     AgentStart, SendMessageCall,
 };
 use bytebite_code_contracts::{
-    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, InteractionMode, SteerStatus,
-    TurnStatus, WorkModes,
+    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, InteractionMode, ModelSelection,
+    SteerStatus, TurnStatus, WorkModes,
 };
-use bytebite_code_provider::Provider;
+use bytebite_code_provider::{AGENT_SERVER, Provider};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,10 +64,187 @@ enum Disposition {
 /// What a started Turn's entry captured, carried across the version check.
 struct Admission {
     caller_turn: String,
+    message_hash: [u8; 32],
     fences: AdmissionFences,
     provider: Arc<dyn Provider>,
     provider_instance: String,
     workspace: PathBuf,
+}
+
+/// The source and destination Turns of a direct agent start, without retaining its text.
+pub(super) struct AgentMessageStart {
+    turn_id: String,
+    caller_session_id: String,
+    caller_turn_id: String,
+    message_hash: [u8; 32],
+    settings_hash: [u8; 32],
+}
+
+fn settings_hash(selection: &ModelSelection, modes: Option<&WorkModes>) -> Option<[u8; 32]> {
+    let encoded = serde_json::to_vec(&(selection, modes)).ok()?;
+    Some(Sha256::digest(encoded).into())
+}
+
+/// A reciprocal cycle is evidence only when each direct start replies from
+/// the Turn opened by the preceding message. Queue and steer history cannot
+/// prove that provenance, including when the user edited a queued message.
+fn repeats_reciprocal_cycle(
+    state: &State,
+    caller: &str,
+    target: &str,
+    message_hash: [u8; 32],
+    disposition: Disposition,
+) -> bool {
+    if caller == target || disposition == Disposition::Steer {
+        return false;
+    }
+    let (Some(source), Some(destination)) =
+        (state.sessions.get(caller), state.sessions.get(target))
+    else {
+        return false;
+    };
+    let queue = &destination.summary.queue;
+    if destination.summary.latest_turn_status != TurnStatus::Completed
+        || !queue.entries.is_empty()
+        || bytebite_code_queue::without_stale_pause(queue).paused
+        || !source.summary.queue.entries.is_empty()
+    {
+        return false;
+    }
+    let (Some(source_live), Some(target_live)) = (state.live(caller), state.live(target)) else {
+        return false;
+    };
+    let ([Some(a2), Some(a1)], [Some(b2), Some(b1)]) = (
+        &source_live.agent_message_starts,
+        &target_live.agent_message_starts,
+    ) else {
+        return false;
+    };
+    if a2.caller_turn_id != b2.turn_id
+        || b2.caller_turn_id != a1.turn_id
+        || a1.caller_turn_id != b1.turn_id
+        || b1.caller_session_id != caller
+        || a2.message_hash != a1.message_hash
+        || b2.message_hash != b1.message_hash
+        || b2.message_hash != message_hash
+        || a2.settings_hash != a1.settings_hash
+        || b2.settings_hash != b1.settings_hash
+        || next_settings_hash(state, source) != Some(a2.settings_hash)
+        || next_settings_hash(state, destination) != Some(b2.settings_hash)
+    {
+        return false;
+    }
+    state.store.as_ref().is_some_and(|store| {
+        recent_exchange_turns(
+            &store.connection,
+            caller,
+            &[&a2.turn_id, &a1.turn_id, &b1.caller_turn_id],
+            true,
+        ) && recent_exchange_turns(
+            &store.connection,
+            target,
+            &[&b2.turn_id, &b1.turn_id],
+            false,
+        )
+    })
+}
+
+fn next_settings_hash(state: &State, session: &SessionState) -> Option<[u8; 32]> {
+    let summary = &session.summary;
+    let latest = session.detail.turns.last()?;
+    let selection = summary
+        .next_model_selection
+        .as_ref()
+        .unwrap_or(&latest.model_selection);
+    let default_modes = state
+        .providers
+        .adapter(&summary.provider_instance)
+        .and_then(|provider| provider.work_mode_catalog())
+        .map(|catalog| catalog.default_modes);
+    settings_hash(
+        selection,
+        summary.next_work_modes.as_ref().or(default_modes.as_ref()),
+    )
+}
+
+fn check_reciprocal_cycle(
+    state: &State,
+    caller: &str,
+    target: &str,
+    message_hash: [u8; 32],
+    disposition: Disposition,
+) -> Result<(), AgentCallFailure> {
+    if repeats_reciprocal_cycle(state, caller, target, message_hash, disposition) {
+        return Err(invalid(
+            "This repeats the same exchange with that Session. End your Turn, or send new information that advances the task.",
+        ));
+    }
+    Ok(())
+}
+
+/// At most three indexed Turn headers per Session. A user's steer is a Notice,
+/// and any Request, notice or visible independent work breaks the proof. The
+/// optional third Turn seeded the exchange and can contain the original work.
+fn recent_exchange_turns(
+    connection: &rusqlite::Connection,
+    session: &str,
+    expected: &[&str],
+    working: bool,
+) -> bool {
+    // Only a single identifiable send fits the exchange. Two tool Items
+    // suffice to rule out that proof without walking the rest of the Turn.
+    let Ok(mut statement) = connection.prepare_cached(
+        r#"SELECT recent.id, recent.status, recent.notice_count=0 AND recent.request_count=0,
+                  EXISTS(SELECT 1 FROM paging_items
+                         WHERE session_id=?1 AND turn_id=recent.id
+                         AND kind IN ('"commandExecution"','"fileChange"','"webSearch"','"plan"','"subagent"')),
+                  (SELECT COUNT(*)=0 OR (COUNT(*)=1 AND MAX(is_send)=1)
+                   FROM (
+                       SELECT CASE item.kind
+                           WHEN '"mcpToolCall"' THEN title.preview=?3 AND title.byte_length=length(?3)
+                           WHEN '"tool"' THEN title.preview=?4 AND title.byte_length=length(?4)
+                               AND json_extract(item.header, '$.work.action.kind')='mcp'
+                               AND json_extract(item.header, '$.work.action.target')=?3
+                           END AS is_send
+                       FROM paging_items AS item
+                       LEFT JOIN paging_texts AS title
+                         ON title.session_id=item.session_id AND title.owner_id=item.id AND title.field='title'
+                       WHERE item.session_id=?1 AND item.turn_id=recent.id AND item.kind IN ('"tool"','"mcpToolCall"')
+                       LIMIT 2
+                   ))
+           FROM (SELECT id, status, notice_count, request_count, position FROM paging_turns
+                 WHERE session_id=?1 ORDER BY position DESC LIMIT ?2) AS recent
+           ORDER BY recent.position DESC"#,
+    ) else {
+        return false;
+    };
+    // Codex joins the MCP server and tool names. Claude keeps the raw tool name
+    // and a normalized MCP action. Other generic tool titles alone are ambiguous.
+    let Ok(mut rows) = statement.query(rusqlite::params![
+        session,
+        expected.len() as i64,
+        format!("{AGENT_SERVER}.send_message"),
+        format!("mcp__{AGENT_SERVER}__send_message"),
+    ]) else {
+        return false;
+    };
+    expected.iter().enumerate().all(|(position, expected_id)| {
+        let Some(row) = rows.next().ok().flatten() else {
+            return false;
+        };
+        let status = if position == 0 && working {
+            "\"working\""
+        } else {
+            "\"completed\""
+        };
+        row.get::<_, String>(0)
+            .is_ok_and(|id| id.as_str() == *expected_id)
+            && row.get::<_, String>(1).is_ok_and(|value| value == status)
+            && row.get::<_, bool>(2).unwrap_or(false)
+            && (position == 2
+                || (row.get::<_, bool>(3).is_ok_and(|independent| !independent)
+                    && row.get::<_, bool>(4).unwrap_or(false)))
+    })
 }
 
 /// The parts of a message's commit that differ by disposition.
@@ -97,7 +275,7 @@ impl Engine {
         let (reply, report) = tokio::task::spawn_blocking(move || {
             let reply = engine.send_now(&scope, &hash, send)?;
             let report = engine.0.lock_state().is_ok_and(|state| {
-                from_child(&state, &reply.session_id, &scope.session_id, "", true).is_some()
+                parent_of(&state, &scope).is_ok_and(|parent| parent == reply.session_id)
             });
             Ok::<_, AgentCallFailure>((reply, report))
         })
@@ -133,6 +311,7 @@ impl Engine {
         let mode = send.mode.unwrap_or_default();
         // Hashed before the lock: a message can be up to the endpoint's 1 MiB.
         let digest = send.request_id.as_ref().map(|_| digest(&send, mode));
+        let message_hash = Sha256::digest(send.message.as_bytes()).into();
         let (admission, guard, worker) =
             {
                 let mut state = self.0.lock_state().map_err(|_| endpoint_error())?;
@@ -155,6 +334,13 @@ impl Engine {
                 }) {
                     return Err(invalid("Only the user can request compaction."));
                 }
+                check_reciprocal_cycle(
+                    &state,
+                    &scope.session_id,
+                    &send.session_id,
+                    message_hash,
+                    disposition,
+                )?;
                 if disposition != Disposition::Start {
                     return self.commit_message(&mut state, scope, &send, digest, disposition);
                 }
@@ -195,6 +381,7 @@ impl Engine {
                 (
                     Admission {
                         caller_turn,
+                        message_hash,
                         fences,
                         provider,
                         provider_instance,
@@ -237,7 +424,15 @@ impl Engine {
         if let Some(replay) = self.replay_message(&mut state, scope, send, digest.as_deref())? {
             return Ok(replay);
         }
-        match self.disposition(&mut state, scope, &send.session_id, mode)? {
+        let disposition = self.disposition(&mut state, scope, &send.session_id, mode)?;
+        check_reciprocal_cycle(
+            &state,
+            &scope.session_id,
+            &send.session_id,
+            admission.message_hash,
+            disposition,
+        )?;
+        match disposition {
             Disposition::Start => {
                 self.commit_started(&mut state, scope, send, digest, admission, result)
             }
@@ -403,7 +598,10 @@ impl Engine {
                 turn_id: turn.id.clone(),
                 provider_instance: session.summary.provider_instance.clone(),
             },
-            child_message(state, scope, send),
+            SteerInput::AgentMessage {
+                text: send.message.clone(),
+                sender: scope.session_id.clone(),
+            },
         );
         if !receipt.accepted {
             // Chosen as steerable under this hold of the lock, so only a
@@ -611,20 +809,6 @@ impl Engine {
             };
             return Err(self.refusal(obstacle, &provider));
         };
-        // A child's message to its parent opens the Turn as written and
-        // reaches the provider as the app's text naming its task (D-79).
-        if let Effect::Start { request, .. } = &mut effect
-            && !request.compaction
-            && let Some(text) = from_child(
-                state,
-                &send.session_id,
-                &scope.session_id,
-                &send.message,
-                false,
-            )
-        {
-            request.text = text;
-        }
         let Effect::Start {
             launch, request, ..
         } = &effect
@@ -677,7 +861,30 @@ impl Engine {
             Effect::Start { turn_id, .. } => turn_id.clone(),
             _ => return Err(endpoint_error()),
         };
+        let message_start = settings_hash(&request.model_selection, request.work_modes.as_ref())
+            .map(|settings_hash| AgentMessageStart {
+                turn_id: turn_id.clone(),
+                caller_session_id: scope.session_id.clone(),
+                caller_turn_id: admission.caller_turn.clone(),
+                message_hash: admission.message_hash,
+                settings_hash,
+            });
         let message_id = attribute_item(&mut changes, &scope.session_id)?;
+        // A child's message to its parent opens the Turn as written and
+        // reaches the provider as the app's text naming its task (D-79).
+        if let Effect::Start { request, .. } = &mut effect
+            && !request.compaction
+            && let Some(text) = from_child(
+                state,
+                &send.session_id,
+                &scope.session_id,
+                &send.message,
+                &message_id,
+                false,
+            )
+        {
+            request.text = text;
+        }
         let task = if settled_child_of(state, scope, &send.session_id) {
             self.check_delegation_limits(state, scope)?;
             Some(self.follow_up_task(state, scope, send, &admission.caller_turn, &mut changes)?)
@@ -700,7 +907,12 @@ impl Engine {
             },
             task,
         };
-        self.commit(state, scope, send, digest, started, Some(prepared))
+        let reply = self.commit(state, scope, send, digest, started, Some(prepared))?;
+        state.update_live(&send.session_id, |live| {
+            live.agent_message_starts[1] = live.agent_message_starts[0].take();
+            live.agent_message_starts[0] = message_start;
+        });
+        Ok(reply)
     }
 
     /// The delegated task of the Turn `changes` starts on the caller's own
@@ -907,20 +1119,6 @@ fn parent_of(state: &State, scope: &CallerScope) -> Result<String, AgentCallFail
         .ok_or_else(|| {
             invalid("Only a delegated task's Session has a parent. Give the Session's id.")
         })
-}
-
-/// The steer a message goes in as. One a child sends the parent that
-/// delegated it is the app's text for the provider, naming the task it
-/// comes from (D-79); any other is the literal text, as the user's steer is.
-fn child_message(state: &State, scope: &CallerScope, send: &SendMessageCall) -> SteerInput {
-    let text = send.message.clone();
-    match from_child(state, &send.session_id, &scope.session_id, &text, true) {
-        Some(provider_text) => SteerInput::ChildMessage {
-            text,
-            provider_text,
-        },
-        None => SteerInput::Draft(text, vec![]),
-    }
 }
 
 /// Whether `target` is the caller's own delegated child with no task

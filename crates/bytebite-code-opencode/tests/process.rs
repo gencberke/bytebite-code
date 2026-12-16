@@ -1684,6 +1684,101 @@ async fn a_refused_or_revoked_steer_is_rejected() {
     assert_eq!(fixture.violation(), None);
 }
 
+#[tokio::test]
+async fn an_opencode_steer_can_be_refused_after_its_prompt_ends() {
+    let fixture = Fixture::new("steer");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    controls.send(steer("s1", "refuse after prompt").0).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let steer_index = events.iter().position(|event| {
+        matches!(
+            steer_result(event, "s1"),
+            Some(SteerResult::Rejected { reason }) if reason.contains("promptRequired")
+        )
+    });
+    let terminal_index = events
+        .iter()
+        .position(|event| matches!(event, ProviderEvent::Terminal { .. }));
+    let steer_index = steer_index.expect("the refusal must survive the earlier prompt result");
+    assert!(steer_index < terminal_index.unwrap());
+    assert_eq!(steers(&fixture).len(), 1);
+    assert_eq!(fixture.prompted().len(), 1);
+    assert_eq!(fixture.violation(), None);
+}
+
+#[tokio::test]
+async fn a_finished_prompt_rejects_new_steers_and_bounds_a_missing_receipt() {
+    let fixture = Fixture::new("steer");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    let started = tokio::time::Instant::now();
+    controls.send(steer("s1", "end without receipt").0).unwrap();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated {
+            completed: true,
+            item_kind: ItemKind::AssistantMessage,
+            text,
+            ..
+        } if text == "Original prompt finished.")
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    controls.send(steer("s2", "must not be sent").0).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!((Duration::from_secs(4)..Duration::from_secs(9)).contains(&started.elapsed()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(events.iter().any(|event| {
+        matches!(
+            steer_result(event, "s1"),
+            Some(SteerResult::Uncertain { .. })
+        )
+    }));
+    assert!(events.iter().any(|event| {
+        matches!(
+            steer_result(event, "s2"),
+            Some(SteerResult::Rejected { .. })
+        )
+    }));
+    assert_eq!(steers(&fixture).len(), 1);
+    assert!(
+        !fixture
+            .received()
+            .iter()
+            .any(|frame| frame["method"] == "session/cancel")
+    );
+}
+
+#[tokio::test]
+async fn a_finished_prompt_keeps_its_outcome_if_the_steer_connection_closes() {
+    let fixture = Fixture::new("steer");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::SteeringReady)
+    })
+    .await;
+    controls
+        .send(steer("s1", "disconnect after prompt").0)
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(events.iter().any(|event| {
+        matches!(event, ProviderEvent::UsageFinalized { usage } if usage.counts.input_tokens == Some(550))
+    }));
+    assert_eq!(steers(&fixture).len(), 1);
+    assert_eq!(fixture.prompted().len(), 1);
+}
+
 /// A steer OpenCode never answers is Uncertain after the receipt deadline,
 /// and the Turn is unaffected.
 #[tokio::test]

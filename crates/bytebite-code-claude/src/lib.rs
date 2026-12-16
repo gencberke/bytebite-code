@@ -1956,7 +1956,13 @@ async fn read_turn_frames(
                                         let _ = events.send(ProviderEvent::ItemUpdated {
                                             completed: true,
                                             reference,
-                                            item_kind: ItemKind::AssistantMessage,
+                                            // An SDK error frame is a provider notice. Treating it
+                                            // as a reply would confirm an undelivered prompt.
+                                            item_kind: if frame["error"].as_str().is_some_and(|kind| !kind.is_empty()) {
+                                                ItemKind::Notice
+                                            } else {
+                                                ItemKind::AssistantMessage
+                                            },
                                             text: text.into(),
                                             work: None,
                                         });

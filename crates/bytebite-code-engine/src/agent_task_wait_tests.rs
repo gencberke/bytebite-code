@@ -40,7 +40,7 @@ impl Fixture {
         }
     }
 
-    async fn task_wait(
+    pub(super) async fn task_wait(
         &self,
         token: &str,
         task_ids: Option<Vec<String>>,

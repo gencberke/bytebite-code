@@ -101,6 +101,12 @@ OpenCode's shared background service during a Turn.
 | Activity, archive, window close and Quit | yes, provider-neutral | Nothing in them depends on the provider ([activity view](activity-view.md), [archive](session-archive.md), [window close](window-close-and-quit.md)) |
 | The app's agent endpoint and delegation | yes (slice 7) | See [Agent endpoint](#agent-endpoint) |
 
+If a prompt result arrives before its pending steer's receipt, the adapter
+keeps the prompt's outcome and usage and waits only until the steer's original
+five-second deadline. It refuses new guidance after the prompt has ended. A
+late steer refusal releases a reserved queue entry in place. If the receipt
+never arrives, delivery remains uncertain.
+
 ## Runtime modes
 
 OpenCode has no permission modes of its own. Whether it asks is decided by
@@ -333,7 +339,10 @@ model with no listed efforts takes the learned ones, and a model labelled
 with its bare id takes the reported name. A check that no longer lists a
 model forgets what was learned about it. Learned values survive a restart.
 The effort control is absent for a model until then, with no notice
-(plan, Design). A report that takes away the effort the open New Session
+(plan, Design). When the Session first reports efforts, its own picker
+shows the reported default if the next message has no explicit effort.
+Displaying the default leaves the stored selection unchanged until the user
+chooses an effort. A report that takes away the effort the open New Session
 draft holds keeps the draft's model, at the model's default effort or with
 none, rather than clearing its choice (GEN-302, outside review 4). A report
 that changes nothing writes nothing.

@@ -163,6 +163,13 @@ impl Engine {
                 ProviderEvent::Text { text }
                 | ProviderEvent::TextCompleted { text }
                 | ProviderEvent::ItemDelta { text, .. } => !text.is_empty(),
+                // A complete snapshot may be the only output, with no earlier deltas.
+                ProviderEvent::ItemUpdated {
+                    item_kind: ItemKind::AssistantMessage | ItemKind::Reasoning | ItemKind::Plan,
+                    text,
+                    work: None,
+                    ..
+                } => !text.trim().is_empty(),
                 ProviderEvent::Approval { .. }
                 | ProviderEvent::Question { .. }
                 | ProviderEvent::ItemUpdated { work: Some(_), .. }
@@ -868,9 +875,8 @@ impl Engine {
                     .map(|limit| {
                     Box::new(state.settled_limit(
                         session_id,
-                        &turn.id,
+                        &turn,
                         limit,
-                        turn.settled_at_ms.unwrap_or_else(now),
                         stopped_by_user,
                     ))
                 });

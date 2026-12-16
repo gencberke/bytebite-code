@@ -64,7 +64,7 @@ impl Fixture {
         }
     }
 
-    async fn ready(&self, model: &str) {
+    async fn ready(&self, model: &str, effort: &str) {
         self.engine.start_provider_checks();
         self.draft_ready().await;
         let workspace = self.engine.snapshot().draft.unwrap().workspace;
@@ -72,7 +72,7 @@ impl Fixture {
             command_id: "select-model".into(),
             workspace,
             model: Some(model.into()),
-            effort: Some("medium".into()),
+            effort: Some(effort.into()),
             project_id: None,
         });
         assert!(receipt.accepted, "{receipt:?}");
@@ -287,7 +287,7 @@ const SCRIPTED: Duration = Duration::from_secs(25);
 async fn each_session_calls_as_itself_in_every_mode_without_a_request() {
     let scripted = Scripted::new("agent-endpoint");
     let fixture = scripted.open();
-    fixture.ready("scripted-model").await;
+    fixture.ready("scripted-model", "medium").await;
     let mut sessions = vec![];
     for (runtime_mode, interaction) in [
         ("manual", InteractionMode::Default),
@@ -344,7 +344,7 @@ async fn each_session_calls_as_itself_in_every_mode_without_a_request() {
 async fn a_cold_resume_gets_a_new_credential_and_a_reused_runtime_none() {
     let scripted = Scripted::new("agent-endpoint");
     let fixture = scripted.open();
-    fixture.ready("scripted-model").await;
+    fixture.ready("scripted-model", "medium").await;
     let session = fixture.start("first").await;
     assert_eq!(
         fixture.settled(&session, 0, SCRIPTED).await,
@@ -390,7 +390,7 @@ async fn a_cold_resume_gets_a_new_credential_and_a_reused_runtime_none() {
 async fn a_credential_antigravity_echoes_never_reaches_history_or_failure_detail() {
     let scripted = Scripted::new("agent-endpoint-leak");
     let fixture = scripted.open();
-    fixture.ready("scripted-model").await;
+    fixture.ready("scripted-model", "medium").await;
     let session = fixture.start("first").await;
     assert_eq!(
         fixture.settled(&session, 0, SCRIPTED).await,
@@ -421,7 +421,7 @@ async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
     let scripted = Scripted::new("agent-endpoint");
     std::fs::write(scripted.control.join("refuse-agent-server"), "").unwrap();
     let fixture = scripted.open();
-    fixture.ready("scripted-model").await;
+    fixture.ready("scripted-model", "medium").await;
     let session = fixture.start("first").await;
     assert_eq!(
         fixture.settled(&session, 0, SCRIPTED).await,
@@ -439,7 +439,7 @@ async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
 }
 
 /// Live evidence (GEN-300 slice 2), run explicitly with the installed
-/// Antigravity from staged binaries: Gemini 4 Hydrogen at medium (D-73), one
+/// Antigravity from staged binaries: Gemini 4 Hydrogen at low, one
 /// short Turn in Manual asked to call `capabilities` once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "live: runs a real Antigravity Turn"]
@@ -454,10 +454,10 @@ async fn live_antigravity_calls_capabilities_as_its_own_session_without_a_reques
         Arc::new(provider),
         root.path().join("store"),
     ));
-    fixture.ready("gemini-4-hydrogen").await;
+    fixture.ready("gemini-4-hydrogen", "low").await;
     fixture.draft_ready().await;
     let selection = fixture.engine.snapshot().draft.unwrap().selection.unwrap();
-    assert_eq!(selection.effort.as_deref(), Some("medium"));
+    assert_eq!(selection.effort.as_deref(), Some("low"));
     fixture.select_modes("manual", InteractionMode::Default);
     let session = fixture
         .start("Call the bytebite-code capabilities tool exactly once, then reply with only the caller session_id it returned.")
@@ -515,6 +515,17 @@ async fn live_antigravity_calls_capabilities_as_its_own_session_without_a_reques
     );
     assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
     assert!(saved.requests.is_empty(), "{:?}", saved.requests);
-    assert!(answered.contains(&session), "{answered:?}");
+    assert_eq!(answered, [session], "the endpoint answered exactly once");
+    assert!(
+        saved
+            .items
+            .iter()
+            .any(|item| item.kind == ItemKind::McpToolCall
+                && item
+                    .work
+                    .as_ref()
+                    .is_some_and(|work| work.title == "bytebite-code.capabilities")),
+        "the transcript identifies the endpoint call: {tools:?}"
+    );
     fixture.finish().await;
 }

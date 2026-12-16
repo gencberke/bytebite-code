@@ -23,13 +23,10 @@ pub(super) enum SteerInput {
         entry_id: String,
         text: String,
     },
-    /// A running child's message to its parent's agent (GEN-69, D-79):
-    /// recorded and shown as an agent's steer is, with its `text`, and
-    /// given to the provider as the app's own `provider_text`, which names
-    /// the child.
-    ChildMessage {
+    /// An agent's message. Child reports include a pointer to the saved Item.
+    AgentMessage {
         text: String,
-        provider_text: String,
+        sender: String,
     },
 }
 
@@ -134,16 +131,9 @@ impl Engine {
         // what it shows.
         let mut pushed: Option<(String, Option<Box<[String]>>)> = None;
         let mut child_request = None;
-        let mut child_message = None;
         let (text, skills, queue_message_id, sender_session_id) = match input {
             SteerInput::Draft(text, skills) => (text, skills, None, None),
-            SteerInput::ChildMessage {
-                text,
-                provider_text,
-            } => {
-                child_message = Some(provider_text);
-                (text, vec![], None, None)
-            }
+            SteerInput::AgentMessage { text, sender } => (text, vec![], None, Some(sender)),
             SteerInput::ChildRequest { entry_id, text } => {
                 let Some((entry, notice)) = session
                     .summary
@@ -272,6 +262,19 @@ impl Engine {
         // A push's notice stays as it is shown; a steer's records its outcome.
         let shown_as_is = pushed.is_some();
         // A push and a child's message are the app's own text (D-79).
+        let child_message = sender_session_id
+            .as_deref()
+            .filter(|_| !shown_as_is)
+            .and_then(|sender| {
+                super::delivery_push::from_child(
+                    state,
+                    &session_id,
+                    sender,
+                    &steer.text,
+                    &item_id,
+                    true,
+                )
+            });
         let app_composed = shown_as_is || child_message.is_some();
         let (provider_text, delegated_task_ids) = match pushed {
             Some((text, task_ids)) => (text, task_ids),

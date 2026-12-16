@@ -5,7 +5,7 @@ use super::*;
 use bytebite_code_contracts::agent_calls::{
     AgentAdmissionReason, AgentDelivery, AgentSend, AgentSendMode, SendMessageCall,
 };
-use bytebite_code_contracts::{MessageQueue, SteerStatus};
+use bytebite_code_contracts::{MessageQueue, SteerStatus, ToolAction, ToolActionKind};
 
 pub(super) fn send_call(
     session: &str,
@@ -137,6 +137,256 @@ async fn a_message_to_an_idle_session_starts_a_turn_with_its_sender_recorded() {
         AgentErrorCode::NotSteerable
     );
     fixture.script.release("hold:caller");
+}
+
+const RECIPROCAL_ASK: &str = "hold:ask again";
+const RECIPROCAL_REPLY: &str = "hold:steerable answer again";
+
+fn reciprocal_send(session: &str, text: &str, receipt: &str) -> SendMessageCall {
+    SendMessageCall {
+        request_id: Some(receipt.into()),
+        ..send_call(session, text, None)
+    }
+}
+
+/// Use the same Item shape as the adapters and persist it through normal ingestion.
+fn record_tool(
+    fixture: &Fixture,
+    session: &str,
+    kind: ItemKind,
+    title: &str,
+    action: Option<ToolAction>,
+) {
+    let turn = fixture
+        .engine
+        .read_session_control(session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    fixture.engine.ingest(
+        session,
+        &turn.id,
+        ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: id(),
+            item_kind: kind,
+            text: "{}".into(),
+            work: Some(WorkItem {
+                title: title.into(),
+                status: WorkStatus::Succeeded,
+                output: String::new(),
+                output_dropped_bytes: 0,
+                changes: Vec::new(),
+                action,
+            }),
+        },
+    );
+    assert!(fixture.saved_items(session).iter().any(|item| {
+        item.turn_id == turn.id
+            && item.kind == kind
+            && item.work.as_ref().is_some_and(|work| work.title == title)
+    }));
+}
+
+async fn reciprocal_rounds(
+    activity: Option<(ItemKind, &str, Option<ToolAction>)>,
+) -> (Fixture, tempfile::TempDir, String, String, String) {
+    let (fixture, store) = checked_fixture().await;
+    let (caller, mut caller_token) = fixture.session("hold:caller").await;
+    let target = fixture.start("target");
+    fixture.settled(&target, 0).await;
+
+    for round in 1..=2 {
+        record_tool(
+            &fixture,
+            &caller,
+            ItemKind::McpToolCall,
+            "bytebite-code.send_message",
+            None,
+        );
+        let sent = fixture
+            .send(
+                &caller_token,
+                reciprocal_send(&target, RECIPROCAL_ASK, &format!("outbound-{round}")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent.delivery, AgentDelivery::Started);
+        until(|| reciprocal_count(&fixture, RECIPROCAL_ASK) == round).await;
+        fixture.script.release(if round == 1 {
+            "hold:caller"
+        } else {
+            RECIPROCAL_REPLY
+        });
+        fixture.settled(&caller, round as u32 - 1).await;
+        if round == 2
+            && let Some((kind, title, action)) = &activity
+        {
+            record_tool(&fixture, &target, *kind, title, action.clone());
+        } else {
+            record_tool(
+                &fixture,
+                &target,
+                ItemKind::Tool,
+                "mcp__bytebite-code__send_message",
+                Some(ToolAction::new(
+                    ToolActionKind::Mcp,
+                    "bytebite-code.send_message",
+                    None,
+                )),
+            );
+        }
+        let target_token = fixture.script.token(RECIPROCAL_ASK);
+        let replied = fixture
+            .send(
+                &target_token,
+                reciprocal_send(&caller, RECIPROCAL_REPLY, &format!("inbound-{round}")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(replied.delivery, AgentDelivery::Started);
+        until(|| reciprocal_count(&fixture, RECIPROCAL_REPLY) == round).await;
+        caller_token = fixture.script.token(RECIPROCAL_REPLY);
+        fixture.script.release(RECIPROCAL_ASK);
+        fixture.settled(&target, round as u32).await;
+    }
+    (fixture, store, caller, target, caller_token)
+}
+
+fn reciprocal_count(fixture: &Fixture, text: &str) -> usize {
+    fixture
+        .script
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, prompt)| prompt == text)
+        .count()
+}
+
+#[tokio::test]
+async fn reciprocal_messages_continue_after_independent_tool_activity() {
+    let edit = ToolAction::new(ToolActionKind::Edit, "src/lib.rs", None);
+    let command = ToolAction::new(
+        ToolActionKind::Command,
+        "mcp__bytebite-code__send_message",
+        None,
+    );
+    for activity in [
+        (ItemKind::Tool, "Edit", Some(edit)),
+        (ItemKind::McpToolCall, "other-server.send_message", None),
+        (
+            ItemKind::Tool,
+            "mcp__bytebite-code__send_message",
+            Some(command),
+        ),
+        (ItemKind::Tool, "mcp__bytebite-code__send_message", None),
+    ] {
+        let (fixture, _store, _caller, target, caller_token) =
+            reciprocal_rounds(Some(activity)).await;
+        let result = fixture
+            .send(
+                &caller_token,
+                reciprocal_send(&target, RECIPROCAL_ASK, "after-work"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.delivery, AgentDelivery::Started);
+        until(|| reciprocal_count(&fixture, RECIPROCAL_ASK) == 3).await;
+        fixture.script.release(RECIPROCAL_ASK);
+        fixture.script.release(RECIPROCAL_REPLY);
+    }
+}
+
+#[tokio::test]
+async fn identical_reciprocal_messages_stop_until_new_work_or_user_input() {
+    let (fixture, _store, caller, target, caller_token) = reciprocal_rounds(None).await;
+    record_tool(
+        &fixture,
+        &caller,
+        ItemKind::McpToolCall,
+        "bytebite-code.send_message",
+        None,
+    );
+    let outbound = RECIPROCAL_ASK;
+    let inbound = RECIPROCAL_REPLY;
+    let count = |text| reciprocal_count(&fixture, text);
+    let send = reciprocal_send;
+    let replay = fixture
+        .send(&caller_token, send(&target, outbound, "outbound-2"))
+        .await
+        .unwrap();
+    assert!(replay.replayed);
+    let refused = fixture
+        .send(&caller_token, send(&target, outbound, "a-new-id"))
+        .await;
+    let Err(AgentCallFailure::Refused(error)) = refused else {
+        panic!("identical reciprocal work should be refused: {refused:?}");
+    };
+    assert_eq!(error.code, AgentErrorCode::InvalidRequest);
+    assert!(!error.retryable);
+    assert_eq!(count(outbound), 2);
+    assert!(fixture.queue(&target).entries.is_empty());
+
+    let unrelated = fixture.start("unrelated");
+    fixture.settled(&unrelated, 0).await;
+    assert_eq!(
+        fixture
+            .send(
+                &caller_token,
+                send(&unrelated, outbound, "different-session")
+            )
+            .await
+            .unwrap()
+            .delivery,
+        AgentDelivery::Started
+    );
+    until(|| count(outbound) == 3).await;
+    fixture.script.release(outbound);
+    fixture.settled(&unrelated, 1).await;
+
+    until(|| {
+        fixture
+            .engine
+            .read_session_control(&caller)
+            .unwrap()
+            .summary
+            .steerable_turn_id
+            .is_some()
+    })
+    .await;
+    let control = fixture.engine.read_session_control(&caller).unwrap();
+    let steer = fixture.engine.dispatch(Command::SteerTurn {
+        command_id: id(),
+        session_id: caller.clone(),
+        expected_turn_id: control.latest_turn.unwrap().id,
+        expected_provider_instance: control.summary.provider_instance,
+        text: "User asks to repeat the work now".into(),
+        skills: None,
+    });
+    assert!(steer.accepted, "{steer:?}");
+    assert_eq!(
+        fixture
+            .send(&caller_token, send(&target, outbound, "after-user-steer"))
+            .await
+            .unwrap()
+            .delivery,
+        AgentDelivery::Started
+    );
+    until(|| count(outbound) == 4).await;
+    fixture.script.release(outbound);
+    fixture.settled(&target, 3).await;
+
+    assert_eq!(
+        fixture
+            .send(&caller_token, send(&target, "distinct work", "new-work"))
+            .await
+            .unwrap()
+            .delivery,
+        AgentDelivery::Started
+    );
+    fixture.received("distinct work").await;
+    fixture.script.release(inbound);
 }
 
 #[tokio::test]

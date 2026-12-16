@@ -11,10 +11,10 @@ use bytebite_code_acp::{
 };
 use bytebite_code_contracts::{
     ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
-    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkStatus,
+    TurnUsageCoverage, TurnUsageScope, TurnUsageSource, WorkItem, WorkStatus,
 };
 use bytebite_code_provider::{
-    ProviderControl, TurnEnd, TurnRequest,
+    AGENT_SERVER, ProviderControl, TurnEnd, TurnRequest,
     execution::PromptReadiness,
     protocol::{Outcome, ProviderEvent},
     turn_usage,
@@ -29,6 +29,27 @@ use tokio::{
     sync::mpsc,
     time::{self, Instant},
 };
+
+/// Antigravity names endpoint tools independently of their display title.
+/// Preserve that identity through partial updates so the engine can tell
+/// a reciprocal send from independent work and the UI can group delegates.
+fn transcript_tool(
+    fields: &Value,
+    workspace: &Path,
+    denied: bool,
+    agent_tools: bool,
+) -> (ItemKind, String, WorkItem) {
+    if agent_tools && let Some((operation, input)) = request::endpoint_call(fields) {
+        return tool_item::mcp_item(
+            fields,
+            &format!("{AGENT_SERVER}.{operation}"),
+            input,
+            workspace,
+            denied,
+        );
+    }
+    tool_item::item(fields, workspace, denied)
+}
 
 /// How long a stopped prompt may take to report `cancelled`. The probes saw
 /// up to 3 seconds.
@@ -666,8 +687,12 @@ impl Turn<'_> {
             self.streams.finish(self.events);
         }
         let call = self.tools.merge(id, fields);
-        let (item_kind, text, mut work) =
-            tool_item::item(call.fields(), self.workspace, self.denied.contains(id));
+        let (item_kind, text, mut work) = transcript_tool(
+            call.fields(),
+            self.workspace,
+            self.denied.contains(id),
+            self.agent_tools,
+        );
         // A call Antigravity fails after Stop was interrupted, as T3 Code
         // shows it.
         if self.stopping && work.status == WorkStatus::Failed {
@@ -714,7 +739,7 @@ impl Turn<'_> {
             let child = self.call_owner(&id);
             let denied = self.denied.contains(&id);
             let (item_kind, text, mut work) =
-                tool_item::item(call.fields(), self.workspace, denied);
+                transcript_tool(call.fields(), self.workspace, denied, self.agent_tools);
             work.status = if denied { WorkStatus::Declined } else { status };
             let event = ProviderEvent::ItemUpdated {
                 completed: true,
@@ -983,6 +1008,69 @@ fn tasks_from_steps_tool(fields: &Value) -> Option<TurnTasks> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_wrapped_send_is_recorded_as_the_endpoint_tool_not_a_shell_command() {
+        let arguments = json!({"session_id":"parent","text":"ready"});
+        let input =
+            json!({"ServerName":"bytebite-code","ToolName":"send_message","Arguments":arguments});
+        let tool = json!({"name":"call_mcp_tool","kind":"execute","title":"MCP Tool send_message",
+            "args":input,"rawInput":input,"rawOutput":{"status":"sent"},"status":"completed"});
+        let (kind, text, work) = transcript_tool(&tool, Path::new("/tmp"), false, true);
+        assert_eq!(kind, ItemKind::McpToolCall);
+        assert_eq!(work.title, "bytebite-code.send_message");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), arguments);
+        assert_eq!(
+            serde_json::from_str::<Value>(&work.output).unwrap(),
+            json!({"status":"sent"})
+        );
+        assert_ne!(
+            transcript_tool(&tool, Path::new("/tmp"), false, false).0,
+            ItemKind::McpToolCall
+        );
+    }
+
+    #[test]
+    fn endpoint_sends_keep_their_identity_even_when_the_final_update_omits_it() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut turn = test_turn(&events);
+        turn.agent_tools = true;
+        for (id, name, expected) in [
+            (
+                "ours",
+                "mcp_bytebite-code_send_message",
+                ItemKind::McpToolCall,
+            ),
+            ("other", "mcp_elsewhere_send_message", ItemKind::Tool),
+            (
+                "extra",
+                "mcp_bytebite-code_send_message_extra",
+                ItemKind::Tool,
+            ),
+        ] {
+            turn.tool_call(
+                id,
+                &json!({"name":name, "title":"send_message", "kind":"other","status":"pending"}),
+            );
+            turn.tool_call(id, &json!({"status":"completed"}));
+            for completed in [false, true] {
+                let ProviderEvent::ItemUpdated {
+                    item_kind,
+                    work: Some(work),
+                    completed: ended,
+                    ..
+                } = received.try_recv().unwrap()
+                else {
+                    panic!("expected a tool update");
+                };
+                assert_eq!(ended, completed);
+                assert_eq!(item_kind, expected);
+                if expected == ItemKind::McpToolCall {
+                    assert_eq!(work.title, "bytebite-code.send_message");
+                }
+            }
+        }
+    }
 
     #[test]
     fn prompt_usage_counts_cached_and_thinking_tokens_inside_their_totals() {

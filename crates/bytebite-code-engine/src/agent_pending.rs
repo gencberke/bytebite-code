@@ -9,6 +9,7 @@
 //! or told by naming it here.
 use super::agent_calls::endpoint_error;
 use super::agent_credentials::AcceptedCredential;
+use super::agent_task_wait::active_delivery_entry_id;
 use super::child_request_notices::still_open;
 use super::steering::pending_queue_message;
 use super::{Engine, State};
@@ -22,9 +23,10 @@ const NEXT: &str = "Call task_wait: it returns these at once.";
 fn pending(state: &State, session_id: &str) -> Option<AgentPending> {
     let summary = &state.sessions.get(session_id)?.summary;
     let turn = state.runtime_turn(session_id);
+    let active_delivery = active_delivery_entry_id(state, session_id);
     let (mut ended, mut asking) = (vec![], vec![]);
     for entry in &summary.queue.entries {
-        if pending_queue_message(summary, &entry.id) {
+        if pending_queue_message(summary, &entry.id) || active_delivery == Some(entry.id.as_str()) {
             continue;
         }
         if let Some(task_ids) = &entry.delegated_task_ids {

@@ -23,6 +23,9 @@ pub(super) struct SessionLive {
     /// The working Turn that refused a pushed delivery (GEN-69): no other
     /// push is offered to it.
     pub(super) refused_push_turn: Option<String>,
+    /// The newest two Turns opened directly by another Session's agent.
+    /// These markers do not keep the Session's live resources open.
+    pub(super) agent_message_starts: [Option<super::agent_messages::AgentMessageStart>; 2],
 }
 
 impl SessionLive {

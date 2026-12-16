@@ -189,6 +189,7 @@ impl Engine {
             controls,
             offered_results: Default::default(),
             final_usage: None,
+            confirmed_work: false,
             started: false,
         };
         let admitted = AdmittedTurn {

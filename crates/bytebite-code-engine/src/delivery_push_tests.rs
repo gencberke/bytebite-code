@@ -980,7 +980,7 @@ async fn a_long_result_is_pushed_as_its_head_and_tail() {
     let head_end = result[..3_000].rfind('\n').unwrap();
     let tail_start = result.len() - 1_000 + result[result.len() - 1_000..].find('\n').unwrap() + 1;
     let marker = format!(
-        "[... {} bytes left out. task_status with task_id {} returns the whole result.]",
+        "[... {} bytes left out. Use task_status with task_id {} and follow next if truncated.]",
         tail_start - head_end,
         task.task_id
     );
@@ -1042,6 +1042,7 @@ fn fixture_task() -> DelegatedTask {
         isolation: Default::default(),
         state: crate::delegated_tasks::TaskState::Completed,
         result: None,
+        result_item_id: None,
         result_truncated: false,
         failure: None,
         started_at_ms: 0.0,
@@ -1276,7 +1277,12 @@ async fn a_long_message_from_a_child_is_pushed_shortened() {
     fixture.received_all(&["hold:child"]).await;
     let child = fixture.script.token("hold:child");
     // The head's search for a line break starts inside `é` at byte 2,800.
-    let long = format!("start {}é{} end", "x".repeat(2_793), "x".repeat(3_200));
+    let long = format!(
+        "start {}é{} 🐟 omitted {} end",
+        "x".repeat(2_793),
+        "x".repeat(850),
+        "x".repeat(70_000)
+    );
 
     fixture
         .send(&child, send_call(&parent, &long, None))
@@ -1287,11 +1293,30 @@ async fn a_long_message_from_a_child_is_pushed_shortened() {
     assert!(pushed.len() < 4_700, "{}", pushed.len());
     assert!(pushed.contains("says:\nstart xxx"));
     assert!(pushed.contains("xxxéxxx"));
-    assert!(pushed.contains(&format!(
-        "bytes left out. read_session with session_id {} shows all of it.]",
-        task.session_id
-    )));
+    assert!(!pushed.contains("omitted"));
     assert!(pushed.contains("xxx end\nTo reply, call send_message"));
+    assert!(pushed.contains(&format!("read_session with session_id `{parent}`")));
+    let cursor = lookup_cursor(pushed);
+    assert!(
+        fixture
+            .call(
+                &child,
+                AgentCall::ReadSession(read_call(&parent, Some(cursor.clone()), None))
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        fixture
+            .call(
+                &token,
+                AgentCall::ReadSession(read_call(&task.session_id, Some(cursor.clone()), None))
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(fixture.read_report(&token, &parent, cursor).await, long);
+    assert_eq!(fixture.pushes().len(), 1);
 }
 
 /// A child's message that cannot be read in a working Turn is marked the

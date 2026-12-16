@@ -41,7 +41,7 @@ const LINE_BREAK_REACH: usize = 200;
 /// What the provider receives for a pushed delivery entry: the lead line,
 /// the repeat line when an earlier push of it may have arrived, then the
 /// results as the delivery Turn gives them, each long one shortened.
-fn push_text(tasks: &[DelegatedTask], possible_repeat: bool) -> String {
+fn push_text(state: &State, tasks: &[DelegatedTask], possible_repeat: bool) -> String {
     let lead = if tasks.len() == 1 { LEAD } else { LEAD_SEVERAL };
     let repeat = if possible_repeat {
         format!("{POSSIBLE_REPEAT}\n")
@@ -49,7 +49,10 @@ fn push_text(tasks: &[DelegatedTask], possible_repeat: bool) -> String {
         String::new()
     };
     let shortened: Vec<DelegatedTask> = tasks.iter().map(shortened).collect();
-    format!("{lead}\n{repeat}{}", delivery_prompt(&shortened))
+    format!(
+        "{lead}\n{repeat}{}",
+        delivery_prompt(&shortened, |id| state.sessions.contains_key(id))
+    )
 }
 
 /// `task` with a result longer than [`PUSHED_RESULT_BYTES`] cut to its
@@ -62,7 +65,7 @@ pub(super) fn shortened(task: &DelegatedTask) -> DelegatedTask {
         return task;
     }
     let whole = format!(
-        "task_status with task_id {} returns the whole result.",
+        "Use task_status with task_id {} and follow next if truncated.",
         task.id
     );
     if let Some(cut) = task
@@ -102,6 +105,7 @@ pub(super) fn from_child(
     parent: &str,
     sender: &str,
     message: &str,
+    item_id: &str,
     working: bool,
 ) -> Option<String> {
     let child = state.sessions.get(sender)?;
@@ -110,7 +114,7 @@ pub(super) fn from_child(
         .delegated_by
         .as_ref()
         .filter(|lineage| lineage.parent_session_id == parent)?;
-    let whole = format!("read_session with session_id {sender} shows all of it.");
+    let whole = super::agent_calls::message_lookup(parent, item_id);
     let message = cut(message, &whole).unwrap_or_else(|| message.to_string());
     let go_on = if working {
         " Go on with your work."
@@ -284,7 +288,7 @@ impl Engine {
                 tasks,
             } => SteerInput::Delivery {
                 entry_id,
-                text: push_text(&tasks, possible_repeat),
+                text: push_text(state, &tasks, possible_repeat),
             },
             Pushable::Request { entry_id, text, .. } => SteerInput::ChildRequest { entry_id, text },
         };

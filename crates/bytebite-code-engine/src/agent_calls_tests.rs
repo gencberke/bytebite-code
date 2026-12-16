@@ -71,6 +71,8 @@ struct Script {
     hold_probe: std::sync::atomic::AtomicBool,
     // Stop or fail after the queue committed but before the peer takes input.
     block_delivery: std::sync::atomic::AtomicBool,
+    /// The next delivery holds after the peer takes input, before reporting work.
+    hold_delivery_after_write: std::sync::atomic::AtomicBool,
     delivery_race: Mutex<Option<DeliveryRace>>,
     delivery_entered: Notify,
     fail_delivery: Notify,
@@ -552,6 +554,11 @@ impl ProviderRuntime for Connection {
             self.script.release(&format!("{}#sent", request.text));
         }
         if request.text.starts_with(HOLD)
+            || (request.text.starts_with("Delegated task ")
+                && self
+                    .script
+                    .hold_delivery_after_write
+                    .swap(false, std::sync::atomic::Ordering::SeqCst))
             || (request.text.starts_with(NOTICE)
                 && self
                     .script
@@ -906,6 +913,35 @@ fn until(mut done: impl FnMut() -> bool) -> impl std::future::Future<Output = ()
             );
             tokio::time::sleep(Duration::from_millis(2)).await;
         }
+    }
+}
+
+fn lookup_cursor(hint: &str) -> String {
+    hint.split_once("after `")
+        .expect("exact message cursor")
+        .1
+        .split('`')
+        .next()
+        .unwrap()
+        .into()
+}
+
+impl Fixture {
+    async fn read_report(&self, token: &str, session: &str, first: String) -> String {
+        let mut after = first;
+        let mut whole = String::new();
+        for _ in 0..32 {
+            let page = self
+                .read(token, read_call(session, Some(after), None))
+                .await;
+            assert!(result_bytes(&page) <= AGENT_RESULT_BYTES);
+            assert_eq!(page.messages.len(), 1);
+            assert!(!page.messages[0].text.is_empty());
+            whole.push_str(&page.messages[0].text);
+            let Some(next) = page.next else { return whole };
+            after = next;
+        }
+        panic!("message cursor did not finish")
     }
 }
 
@@ -2159,6 +2195,116 @@ mod agent_task_wait_tests;
 
 #[path = "delivery_push_tests.rs"]
 mod delivery_push_tests;
+
+#[tokio::test]
+async fn a_delivery_turn_advertises_other_results_without_advertising_its_own() {
+    use crate::delegated_tasks::DeliveryState;
+    use bytebite_code_contracts::agent_calls::{DelegateCall, TaskWaitCall};
+
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let first = fixture
+        .delegate(
+            &token,
+            DelegateCall {
+                title: Some("First".into()),
+                ..agent_delegate_tests::delegate_call("hold:first")
+            },
+        )
+        .await
+        .unwrap();
+    let second = fixture
+        .delegate(&token, agent_delegate_tests::delegate_call("hold:second"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:first", "hold:second"]).await;
+    let delivered_as = |task_id: &str, delivery| {
+        fixture
+            .tasks(&parent)
+            .iter()
+            .any(|task| task.id == task_id && task.delivery == delivery)
+    };
+    fixture.script.release("hold:first");
+    until(|| delivered_as(&first.task_id, DeliveryState::Queued)).await;
+    fixture
+        .script
+        .hold_delivery_after_write
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    fixture.script.release("hold:parent");
+    let prompt = format!(
+        "Delegated task {} (First) [completed]:\nreply to hold:first",
+        first.task_id
+    );
+    fixture.received_all(&[&prompt]).await;
+    let turn = fixture.working_turn(&parent);
+    fixture.script.release("hold:second");
+    until(|| delivered_as(&second.task_id, DeliveryState::Queued)).await;
+
+    // The provider has received the first result, and can use its credential,
+    // while the engine is still waiting for the first evidence of work.
+    let token = fixture.script.token(&prompt);
+    assert!(matches!(
+        fixture.call(&token, AgentCall::Capabilities).await,
+        Ok(Some(AgentReply::Capabilities(_)))
+    ));
+    let credential = fixture
+        .engine
+        .accept_agent_credential(&token, fixture.endpoint.connect())
+        .await
+        .unwrap();
+    let pending = fixture
+        .engine
+        .agent_pending(&credential)
+        .await
+        .expect("the other result still waits");
+    assert_eq!(
+        pending.ended_task_ids,
+        std::slice::from_ref(&second.task_id)
+    );
+
+    let wait_for = |task_ids| {
+        fixture.call(
+            &token,
+            AgentCall::TaskWait(TaskWaitCall {
+                acknowledge: None,
+                task_ids,
+                timeout_seconds: Some(1),
+                all: false,
+            }),
+        )
+    };
+    let Ok(Some(AgentReply::TaskWait(default))) = wait_for(None).await else {
+        panic!("expected the default wait to return the sibling result");
+    };
+    assert_eq!(
+        default
+            .tasks
+            .iter()
+            .map(|task| task.task_id.as_str())
+            .collect::<Vec<_>>(),
+        [second.task_id.as_str()],
+    );
+    let Ok(Some(AgentReply::TaskWait(named))) = wait_for(Some(vec![first.task_id.clone()])).await
+    else {
+        panic!("expected the named wait to return the requested result");
+    };
+    assert_eq!(named.tasks.len(), 1);
+    assert_eq!(named.tasks[0].task_id, first.task_id);
+
+    let control = fixture.engine.read_session_control(&parent).unwrap();
+    assert_eq!(
+        control.summary.queue.entries[0].delivery_turn_id.as_deref(),
+        Some(turn.as_str())
+    );
+    assert!(
+        delivered_as(&first.task_id, DeliveryState::Queued),
+        "a hint does not confirm delivery"
+    );
+    fixture.script.release(&prompt);
+    fixture.settled(&parent, 2).await;
+    assert!(delivered_as(&first.task_id, DeliveryState::Delivered));
+    assert!(delivered_as(&second.task_id, DeliveryState::Delivered));
+}
 
 /// Force contention on the single Tokio worker. The controller can issue
 /// Stop and timers can still advance while the engine lock is unavailable.

@@ -229,6 +229,8 @@ impl Turn<'_> {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     ) -> Result<Option<TurnEnd>, String> {
         let mut stop_deadline = None;
+        // The prompt and steer are separate RPCs. Either response can arrive first.
+        let mut prompt_end: Option<TurnEnd> = None;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
         let mut monitor = time::interval(Duration::from_millis(200));
@@ -240,7 +242,7 @@ impl Turn<'_> {
                 // Controls stay read while stopping, so Quit is not held up
                 // by the Stop limit.
                 control = controls.recv() => Event::Control(control),
-                _ = at(stop_deadline), if self.stopping => Event::StopDeadline,
+                _ = at(stop_deadline), if self.stopping && prompt_end.is_none() => Event::StopDeadline,
                 _ = at(steer_deadline), if steer_deadline.is_some() => Event::SteerDeadline,
                 frame = connection.read() => Event::Frame(frame),
                 _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
@@ -252,6 +254,12 @@ impl Turn<'_> {
                         exit_deadline = Some(Instant::now() + EXIT_DRAIN);
                     }
                 }
+                Event::ExitDeadline | Event::Frame(Err(_)) if prompt_end.is_some() => {
+                    return Ok(prompt_end.map(|mut end| {
+                        end.retain_runtime = false;
+                        end
+                    }));
+                }
                 Event::ExitDeadline if self.stopping => {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
@@ -261,6 +269,9 @@ impl Turn<'_> {
                 Event::SteerDeadline => {
                     if let Some(steer) = self.pending_steer.take() {
                         steer.expire(self.events);
+                    }
+                    if prompt_end.is_some() {
+                        return Ok(prompt_end);
                     }
                 }
                 Event::Control(control) => match control {
@@ -275,11 +286,15 @@ impl Turn<'_> {
                     // so with a child working Stop closes the process
                     // instead; the next Turn reopens the conversation.
                     Some(ProviderControl::Interrupt) if self.children.any_open() => {
-                        return Ok(Some(stop_children(
-                            self.children,
-                            self.workspace,
-                            self.events,
-                        )));
+                        let stopped = stop_children(self.children, self.workspace, self.events);
+                        return Ok(Some(prompt_end.map_or(stopped, |end| TurnEnd {
+                            retain_runtime: false,
+                            ..end
+                        })));
+                    }
+                    Some(ProviderControl::Interrupt) if prompt_end.is_some() => {
+                        // The prompt already ended. Stop a late child if one shows up.
+                        self.stopping = true;
                     }
                     // OpenCode withdraws its open requests itself after the
                     // cancel (`$/cancel_request`), so none is answered here;
@@ -362,7 +377,9 @@ impl Turn<'_> {
                     return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 Event::Frame(Err(error)) => return Err(error),
-                Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
+                Event::Frame(Ok(Incoming::Response { id, result }))
+                    if id == prompt && prompt_end.is_none() =>
+                {
                     // A request still open when the prompt ends, neither answered
                     // nor withdrawn, has no one left to answer it: it is
                     // cancelled, never allowed.
@@ -385,7 +402,11 @@ impl Turn<'_> {
                             ..closing
                         }));
                     }
-                    return Ok(Some(end));
+                    if self.pending_steer.is_none() {
+                        return Ok(Some(end));
+                    }
+                    self.steering_ready = false;
+                    prompt_end = Some(end);
                 }
                 Event::Frame(Ok(Incoming::Response { id, result }))
                     if self
@@ -396,17 +417,45 @@ impl Turn<'_> {
                     if let Some(steer) = self.pending_steer.take() {
                         steer.settle(result, self.events);
                     }
+                    if prompt_end.is_some() {
+                        return Ok(prompt_end);
+                    }
                 }
                 // A reply to an earlier exchange, or to a steer past its
                 // deadline; nothing waits for it.
                 Event::Frame(Ok(Incoming::Response { .. })) => {}
                 Event::Frame(Ok(Incoming::Notification { method, params })) => {
                     match method.as_str() {
-                        "$/cancel_request" => self.withdrawn(&params)?,
+                        "$/cancel_request" if prompt_end.is_none() => self.withdrawn(&params)?,
                         // Updates after a Stop still settle the calls it ended.
-                        "session/update" => self.update(&params)?,
+                        "session/update" if prompt_end.is_none() => self.update(&params)?,
+                        "session/update" => {
+                            crate::command_catalog::report(&params, self.session, self.events)
+                        }
                         subagent::CHILD_UPDATE => self.child_update(&params),
                         _ => {}
+                    }
+                    if self.stopping
+                        && let Some(end) = prompt_end.take_if(|_| self.children.any_open())
+                    {
+                        stop_children(self.children, self.workspace, self.events);
+                        return Ok(Some(TurnEnd {
+                            retain_runtime: false,
+                            ..end
+                        }));
+                    }
+                }
+                Event::Frame(Ok(Incoming::Request { id, .. })) if prompt_end.is_some() => {
+                    let deadline =
+                        steer_deadline.expect("a finished prompt only waits for its steer");
+                    if !matches!(
+                        time::timeout_at(deadline, connection.refuse(&id)).await,
+                        Ok(Ok(()))
+                    ) {
+                        return Ok(prompt_end.map(|end| TurnEnd {
+                            retain_runtime: false,
+                            ..end
+                        }));
                     }
                 }
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {

@@ -706,8 +706,24 @@ impl Peer {
                         self.violation(&format!("a steer for another session: {frame}"));
                     }
                     let steer = params["prompt"][0]["text"].as_str().unwrap_or_default();
+                    if steer == "end without receipt" {
+                        notify(text("agent_message_chunk", "Original prompt finished."));
+                        return self.end(id, "end_turn");
+                    }
+                    if steer == "disconnect after prompt" {
+                        self.end(id, "end_turn");
+                        exit(0);
+                    }
                     if steer.starts_with("ignore") {
                         continue;
+                    }
+                    if steer == "refuse after prompt" {
+                        self.end(id, "end_turn");
+                        reply(
+                            &frame["id"],
+                            json!({"outcome": "promptRequired", "reason": "noRunningTurn"}),
+                        );
+                        return;
                     }
                     if steer.starts_with("refuse") {
                         reply(

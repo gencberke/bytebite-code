@@ -1023,6 +1023,17 @@ impl RunState {
             .as_str()
             .filter(|thread| *thread != self.thread_id)
             .map(str::to_owned);
+        // Nested collaboration is routed before ordinary child Items. A
+        // retired carrier cannot settle or reopen its current descendants.
+        if let Some(child) = carrier.as_deref()
+            && message.get("id").is_none()
+            && matches!(method, "item/started" | "item/completed")
+            && !self
+                .subagents
+                .accepts_turn(child, params["turnId"].as_str(), false)
+        {
+            return Ok(None);
+        }
         if message.get("id").is_none()
             && matches!(method, "item/started" | "item/completed")
             && let Some(reported) = self.subagents.observe(
@@ -1202,10 +1213,16 @@ impl RunState {
         let turn = params["turnId"]
             .as_str()
             .or_else(|| params["turn"]["id"].as_str());
-        if message.get("id").is_none()
-            && method == "turn/started"
-            && let Some(event) = self.subagents.child_turn_started(child, turn)
-        {
+        let started = message.get("id").is_none() && method == "turn/started";
+        if !self.subagents.accepts_turn(child, turn, started) {
+            if let Some(id) = message.get("id") {
+                runtime
+                    .write(&json!({"id":id,"error":{"code":-32600,"message":"The request belongs to another Codex child Turn"}}))
+                    .await?;
+            }
+            return Ok(());
+        }
+        if started && let Some(event) = self.subagents.child_turn_started(child, turn) {
             let _ = events.send(event);
         }
         if let Some(turn) = self.subagents.note_turn(child, turn)

@@ -3395,6 +3395,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
                         started: true,
                         offered_results: Default::default(),
                         final_usage: None,
+                        confirmed_work: false,
                     }),
                 },
             );
@@ -3504,6 +3505,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
                     started: true,
                     offered_results: Default::default(),
                     final_usage: None,
+                    confirmed_work: false,
                 }),
             },
         );
@@ -6545,6 +6547,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
                         started: true,
                         offered_results: Default::default(),
                         final_usage: None,
+                        confirmed_work: false,
                     }),
                 },
             );
@@ -6650,6 +6653,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
                 started: true,
                 offered_results: Default::default(),
                 final_usage: None,
+                confirmed_work: false,
             }),
         },
     );
@@ -6709,6 +6713,7 @@ fn late_events_and_end_from_an_old_runtime_leave_its_replacement_live() {
                 started: false,
                 offered_results: Default::default(),
                 final_usage: None,
+                confirmed_work: false,
             }),
         },
     );

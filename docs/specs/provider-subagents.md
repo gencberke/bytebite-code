@@ -87,7 +87,7 @@ offers no Stop of its own (owner decisions below).
 **Codex.** The shared reader routes a notification or server request whose
 thread id is a linked child to that child; a thread id that belongs to no
 Session and no child is still ignored or refused as today
-([Codex](codex.md)). The child's `turn/started` (whose `rootTurnId` names the
+([Codex](codex.md)). When the same thread starts another Turn, notifications bearing a retired Turn ID cannot replace the running child, add its old Items or start nested children under it. Stop still targets the current Turn. The child's `turn/started` (whose `rootTurnId` names the
 parent Turn), its Items and its `turn/completed` become child activity. Status
 comes from `subAgentActivity` (`completed`, `interrupted`) and from
 `agentsStates` in any `collabAgentToolCall`: `pendingInit` and `running` are

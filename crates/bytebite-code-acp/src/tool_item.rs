@@ -60,8 +60,31 @@ pub fn item_titled(
     workspace: &Path,
     denied: bool,
 ) -> (ItemKind, String, WorkItem) {
+    project(tool, title, workspace, denied, None)
+}
+
+/// An identified MCP call can arrive as ACP `execute`. Keep its actual
+/// arguments and output without inferring a shell command from the title.
+pub fn mcp_item(
+    tool: &Value,
+    title: &str,
+    arguments: &Value,
+    workspace: &Path,
+    denied: bool,
+) -> (ItemKind, String, WorkItem) {
+    project(tool, title, workspace, denied, Some(arguments))
+}
+
+fn project(
+    tool: &Value,
+    title: &str,
+    workspace: &Path,
+    denied: bool,
+    mcp_input: Option<&Value>,
+) -> (ItemKind, String, WorkItem) {
     let command = command(tool);
     let kind = match tool["kind"].as_str() {
+        _ if mcp_input.is_some() => "other",
         Some(kind) if !kind.is_empty() => kind,
         _ if command.is_some() => "execute",
         _ => "other",
@@ -163,7 +186,7 @@ pub fn item_titled(
                     other => other.to_string(),
                 },
             };
-            let input = match &tool["rawInput"] {
+            let input = match mcp_input.unwrap_or(&tool["rawInput"]) {
                 Value::Null => String::new(),
                 input => tool_input(input),
             };
@@ -173,7 +196,11 @@ pub fn item_titled(
                 head(title)
             };
             (
-                ItemKind::Tool,
+                if mcp_input.is_some() {
+                    ItemKind::McpToolCall
+                } else {
+                    ItemKind::Tool
+                },
                 input,
                 work(title.to_owned(), &output, action, vec![]),
             )

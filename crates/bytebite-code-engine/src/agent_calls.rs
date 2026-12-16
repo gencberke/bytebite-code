@@ -221,7 +221,7 @@ impl Engine {
                     .map(|reply| Some(AgentReply::Capabilities(reply)))
             }
             Some(AgentCall::ReadSession(read)) => self
-                .read_session(state, read)
+                .read_session(state, scope, read)
                 .map(|reply| Some(AgentReply::ReadSession(Box::new(reply)))),
             Some(AgentCall::StopSession(stop)) => self
                 .stop_session(state, scope, stop)
@@ -249,13 +249,19 @@ impl Engine {
     fn read_session(
         &self,
         state: &mut State,
+        scope: &CallerScope,
         read: ReadSessionCall,
     ) -> Result<AgentSessionRead, AgentCallFailure> {
         let limit = read.limit.unwrap_or(AGENT_READ_LIMIT);
         if !(1..=AGENT_READ_MAX_LIMIT).contains(&limit) {
             return Err(invalid(format!("`limit` is 1 to {AGENT_READ_MAX_LIMIT}.")));
         }
+        let message = read
+            .after
+            .as_deref()
+            .and_then(|cursor| cursor.strip_prefix("message:"));
         let after = match read.after.as_deref() {
+            _ if message.is_some() => None,
             None => None,
             Some(cursor) => Some(cursor.parse::<u32>().map_err(|_| {
                 invalid("Pass the `next` of an earlier page as `after`, or leave it out.")
@@ -322,7 +328,11 @@ impl Engine {
                 Some(turn) if !turn.status.is_active() => latest.clone(),
                 _ => latest_turn(connection, &session_id, true)?,
             };
-            let rows = message_rows(connection, &session_id, after, limit + 1)?;
+            let rows = if message.is_some() {
+                vec![]
+            } else {
+                message_rows(connection, &session_id, after, limit + 1)?
+            };
             Ok((latest.filter(|turn| turn.status.is_active()), settled, rows))
         };
         let (active, settled, rows) = match state.store.as_ref().map(read_history) {
@@ -338,6 +348,11 @@ impl Engine {
         let mut room = AGENT_RESULT_BYTES
             .saturating_sub(encoded_size(&reply))
             .saturating_sub(RESULT_SLACK);
+        if let Some(cursor) = message {
+            let connection = &state.store.as_ref().ok_or_else(endpoint_error)?.connection;
+            read_report(connection, scope, cursor, room, &mut reply)?;
+            return Ok(reply);
+        }
         let fetched = rows.len();
         let mut last = None;
         for row in rows.into_iter().take(limit as usize) {
@@ -869,6 +884,91 @@ fn final_reply(
 fn head(text: String, byte_length: i64) -> (String, bool) {
     let longer = usize::try_from(byte_length).is_ok_and(|length| length > text.len());
     (text, longer)
+}
+
+/// A pointer to one immutable message, independent of history paging and later Turns.
+pub(super) fn message_lookup(session: &str, item: &str) -> String {
+    format!(
+        "read_session with session_id `{session}` and after `message:{item}:0`. Follow next until absent."
+    )
+}
+
+/// Read one bounded piece of a final reply or a report sent to this caller.
+/// A steer can settle between pages. Its status prefix is not message content,
+/// so offsets always count from the first byte of the sender's literal text.
+fn read_report(
+    db: &Connection,
+    scope: &CallerScope,
+    cursor: &str,
+    room: usize,
+    reply: &mut AgentSessionRead,
+) -> Result<(), AgentCallFailure> {
+    let bad_cursor =
+        || invalid("Use the message cursor and Session from the original report or its next page.");
+    let (item, offset) = cursor.split_once(':').ok_or_else(bad_cursor)?;
+    let offset = offset
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0)
+        .ok_or_else(bad_cursor)?;
+    let (turn_id, kind, text_id, length, preview): (String, String, String, i64, String) = db.query_row(
+        r#"SELECT item.turn_id,item.kind,text.id,text.byte_length,text.preview
+         FROM paging_items item
+         JOIN paging_turns turn ON turn.id=item.turn_id AND turn.session_id=item.session_id
+         JOIN paging_texts text ON text.owner_id=item.id AND text.session_id=item.session_id AND text.field='text'
+         WHERE item.session_id=?1 AND item.id=?2 AND item.completed AND (
+            (turn.final_item_id=item.id AND item.kind='"assistantMessage"' AND item.child_item_id IS NULL)
+            OR (?1=?3 AND item.kind IN ('"userMessage"','"notice"')
+                AND json_type(item.header,'$.senderSessionId')='text'))"#,
+        params![reply.session_id,item,scope.session_id],
+        |row| Ok((row.get(0)?, row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+    ).optional().map_err(|_| endpoint_error())?.ok_or_else(bad_cursor)?;
+    let prefix = if kind == r#""notice""# {
+        super::steering::notice_status(&preview).ok_or_else(bad_cursor)?;
+        preview.find("\n\n").ok_or_else(bad_cursor)? + 2
+    } else {
+        0
+    };
+    let start = offset
+        .checked_add(prefix as i64)
+        .filter(|start| *start < length)
+        .ok_or_else(bad_cursor)?;
+    // The (text_id, start_byte) index seeks directly to one 64 KiB part.
+    let (base, part): (i64, String) = db
+        .query_row(
+            "SELECT start_byte,content FROM paging_text_parts
+         WHERE text_id=?1 AND start_byte<=?2 ORDER BY start_byte DESC LIMIT 1",
+            params![text_id, start],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|_| endpoint_error())?;
+    let tail = part
+        .get(usize::try_from(start - base).map_err(|_| bad_cursor())?..)
+        .ok_or_else(bad_cursor)?;
+    let mut message = AgentMessage {
+        turn_id,
+        role: if kind == r#""assistantMessage""# {
+            AgentMessageRole::Assistant
+        } else {
+            AgentMessageRole::Agent
+        },
+        text: String::new(),
+        truncated: true,
+    };
+    let available = room.saturating_sub(encoded_size(&message));
+    message.text = cut(tail, AGENT_TEXT_CHARACTERS, available).0;
+    if message.text.is_empty() {
+        return Err(endpoint_error());
+    }
+    message.truncated = start + (message.text.len() as i64) < length;
+    if message.truncated {
+        reply.next = Some(format!(
+            "message:{item}:{}",
+            offset + message.text.len() as i64
+        ));
+    }
+    reply.messages.push(message);
+    Ok(())
 }
 
 struct MessageRow {

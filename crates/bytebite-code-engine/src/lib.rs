@@ -141,6 +141,8 @@ struct RuntimeTurn {
     controls: mpsc::UnboundedSender<ProviderControl>,
     id: String,
     final_usage: Option<TurnUsage>,
+    /// Work after prompt acceptance, excluding setup and independent provider wakes.
+    confirmed_work: bool,
     started: bool,
 }
 

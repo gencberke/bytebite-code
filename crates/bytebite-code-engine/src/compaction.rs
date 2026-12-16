@@ -65,6 +65,7 @@ impl State {
             && summary.delegated_by.is_none()
             && summary.archive.is_none()
             && summary.queue.entries.is_empty()
+            && !bytebite_code_queue::without_stale_pause(&summary.queue).paused
             && summary.pending_requests == 0
             && summary.child_requests.is_none()
             && summary.running_delegated_tasks.unwrap_or(0) == 0
@@ -83,7 +84,8 @@ impl State {
             && self
                 .command_catalogs
                 .get(instance, workspace)
-                .filter(|catalog| !catalog.entries.is_empty())
+                // A failed refresh does not undo a confirmed empty list.
+                .filter(|catalog| catalog.checked_at_ms.is_some())
                 .is_none_or(|catalog| catalog.entries.iter().any(|entry| entry.name == "compact"))
     }
 }

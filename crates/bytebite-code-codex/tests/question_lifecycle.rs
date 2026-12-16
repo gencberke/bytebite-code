@@ -836,6 +836,7 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
 #[tokio::test]
 async fn stop_refuses_a_childs_open_approval() {
     let h = Harness::new("subagents");
+    h.gate("reopen-child");
     h.start().await;
     let waiting = h.wait(|snapshot| request_count(snapshot, 1)).await;
     assert!(waiting.sessions[0].requests[0].child_item_id.is_some());
@@ -854,6 +855,26 @@ async fn stop_refuses_a_childs_open_approval() {
     );
     // Stop reaches the running child's own Turn, which it followed from `turn/started`.
     let interrupts = h.journal("interrupt");
+    assert_eq!(
+        interrupts
+            .iter()
+            .filter(|entry| entry["threadId"] == "child-b")
+            .map(|entry| entry["turnId"].as_str())
+            .collect::<Vec<_>>(),
+        [Some("follow-up")],
+        "late traffic from the first child Turn must not redirect Stop"
+    );
+    assert!(
+        interrupts
+            .iter()
+            .any(|entry| entry["threadId"] == "grandchild" && entry["turnId"] == "nested-work"),
+        "an old collaboration report cannot settle new nested work: {interrupts:?}"
+    );
+    assert!(waiting.sessions[0].items.iter().any(|item| {
+        item.subagent
+            .as_ref()
+            .is_some_and(|child| child.progress.as_deref() == Some("Checking the follow-up."))
+    }));
     assert!(
         interrupts
             .iter()

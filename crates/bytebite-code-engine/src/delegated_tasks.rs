@@ -89,6 +89,9 @@ pub(super) struct DelegatedTask {
     pub state: TaskState,
     /// The final reply of the child's last Turn, at most `DELIVERY_BYTES`.
     pub result: Option<String>,
+    /// Pin lookup to the actual final reply, including after queued child work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_item_id: Option<String>,
     /// Whether the reply was longer than `result` keeps.
     #[serde(default)]
     pub result_truncated: bool,
@@ -98,6 +101,21 @@ pub(super) struct DelegatedTask {
     pub settled_at_ms: Option<f64>,
     pub delivery: DeliveryState,
     pub delivery_entry_id: Option<String>,
+}
+
+impl DelegatedTask {
+    pub(super) fn result_lookup(&self) -> String {
+        match &self.result_item_id {
+            Some(item) => format!(
+                "Use {}",
+                super::agent_calls::message_lookup(&self.child_session_id, item)
+            ),
+            None => format!(
+                "Use read_session with session_id `{}` to read the result.",
+                self.child_session_id
+            ),
+        }
+    }
 }
 
 impl TaskState {
@@ -545,20 +563,20 @@ fn final_reply(
     connection: &Connection,
     session: &str,
     turn: &str,
-) -> Result<(Option<String>, bool), String> {
-    let text: Option<String> = connection
+) -> Result<(Option<String>, bool, Option<String>), String> {
+    let text: Option<(String, String)> = connection
         .query_row(
-            "SELECT text.id FROM paging_turns turn
+            "SELECT text.id,turn.final_item_id FROM paging_turns turn
              JOIN paging_texts text ON text.session_id=turn.session_id
                AND text.owner_id=turn.final_item_id AND text.field='text'
              WHERE turn.session_id=?1 AND turn.id=?2",
             params![session, turn],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?;
-    let Some(text) = text else {
-        return Ok((None, false));
+    let Some((text, item_id)) = text else {
+        return Ok((None, false, None));
     };
     let mut statement = connection
         .prepare("SELECT content FROM paging_text_parts WHERE text_id=?1 ORDER BY position")
@@ -578,7 +596,11 @@ fn final_reply(
         }
         reply.truncate(end);
     }
-    Ok(((!reply.is_empty()).then_some(reply), truncated))
+    Ok((
+        (!reply.is_empty()).then_some(reply),
+        truncated,
+        Some(item_id),
+    ))
 }
 
 /// The visible line of a delivery entry and the Turn it starts: the
@@ -594,45 +616,65 @@ fn notice(titles: &[String]) -> String {
 /// the results together within `DELIVERY_BYTES` (T3
 /// `delegatedCompletionWakeDetail`). A failure leads its task's text; a
 /// result that does not fit points to the child Session instead.
-pub(super) fn delivery_prompt(tasks: &[DelegatedTask]) -> String {
-    let mut remaining = DELIVERY_BYTES;
-    tasks
-        .iter()
-        .map(|task| {
-            let label = format!(
-                "Delegated task {} ({}) [{}]",
-                task.id,
-                task.title,
-                task.state.name()
-            );
-            let body: Vec<&str> = [task.failure.as_deref(), task.result.as_deref()]
+pub(super) fn delivery_prompt(
+    tasks: &[DelegatedTask],
+    session_exists: impl Fn(&str) -> bool,
+) -> String {
+    // Reserve every task's status and a usable lookup, including separators,
+    // before any early result can consume the rest of this batch.
+    let compact = |task: &DelegatedTask| {
+        format!(
+            "Delegated task {} [{}]. Use task_status with this task_id.",
+            task.id,
+            task.state.name()
+        )
+    };
+    let reserved = tasks.iter().map(|task| compact(task).len()).sum::<usize>()
+        + tasks.len().saturating_sub(1) * 2;
+    let mut remaining = DELIVERY_BYTES.saturating_sub(reserved);
+    let mut parts = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        let fallback = compact(task);
+        let room = remaining + fallback.len();
+        let label = format!(
+            "Delegated task {} ({}) [{}]",
+            task.id,
+            task.title,
+            task.state.name()
+        );
+        let failure = task.failure.as_deref().filter(|text| !text.is_empty());
+        let result = task.result.as_deref().filter(|text| !text.is_empty());
+        let mut detail = if !task.result_truncated {
+            let body = [failure, result]
                 .into_iter()
                 .flatten()
-                .filter(|text| !text.is_empty())
-                .collect();
-            if !body.is_empty() && !task.result_truncated {
-                let detail = format!("{label}:\n{}", body.join("\n\n"));
-                if detail.len() <= remaining {
-                    remaining -= detail.len();
-                    return detail;
-                }
-            }
-            let pointer = format!(
-                "Use read_session with session_id `{}` to read the result.",
-                task.child_session_id
-            );
-            // A failure still leads when its result does not fit.
-            if let Some(failure) = task.failure.as_deref().filter(|text| !text.is_empty()) {
-                let detail = format!("{label}:\n{failure}\n\n{pointer}");
-                if detail.len() <= remaining {
-                    remaining -= detail.len();
-                    return detail;
-                }
-            }
-            format!("{label}. {pointer}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            Some(if body.is_empty() {
+                format!("{label}. No reply was recorded.")
+            } else {
+                format!("{label}:\n{body}")
+            })
+        } else {
+            None
+        }
+        .filter(|line| line.len() <= room);
+        if detail.is_none() && result.is_some() {
+            let pointer = if session_exists(&task.child_session_id) {
+                task.result_lookup()
+            } else {
+                "The child Session was deleted. Use task_status with this task_id for the retained result.".to_owned()
+            };
+            detail = failure
+                .map(|error| format!("{label}:\n{error}\n\n{pointer}"))
+                .filter(|line| line.len() <= room)
+                .or_else(|| Some(format!("{label}. {pointer}")).filter(|line| line.len() <= room));
+        }
+        let line = detail.unwrap_or(fallback);
+        remaining = room - line.len();
+        parts.push(line);
+    }
+    parts.join("\n\n")
 }
 
 /// The line that leads the results of a delivery entry whose push may
@@ -675,7 +717,7 @@ pub(super) fn start_delivery(
     if tasks.is_empty() {
         return Err("The delegated task results could not be found".into());
     }
-    let mut prompt = delivery_prompt(&tasks);
+    let mut prompt = delivery_prompt(&tasks, |id| state.sessions.contains_key(id));
     if possible_repeat {
         prompt = format!("{POSSIBLE_REPEAT}\n{prompt}");
     }
@@ -880,7 +922,8 @@ impl Engine {
             .as_ref()
             .ok_or("History is unavailable")?
             .connection;
-        (task.result, task.result_truncated) = final_reply(connection, child, &turn.id)?;
+        (task.result, task.result_truncated, task.result_item_id) =
+            final_reply(connection, child, &turn.id)?;
         task.failure = (task.state != TaskState::Completed)
             .then_some(turn.error)
             .flatten();

@@ -1341,7 +1341,7 @@ async fn main() {
                         // A linked child's own thread is no conversation of this peer.
                         if let Some(thread_state) = threads.get_mut(thread) { thread_state.interrupted=true; }
                         send(json!({"id":id,"result":{}})).await;
-                        journal(&dir,"interrupt",json!({"threadId":thread}));
+                        journal(&dir,"interrupt",json!({"threadId":thread,"turnId":p["turnId"]}));
                     },
                     None if message.get("error").is_some()=>{
                         let (thread, _) = &requests.owners[&id.to_string()];
@@ -1521,6 +1521,17 @@ async fn main() {
                                 notify("item/started",json!({"threadId":child,"turnId":child_turn,"item":{"id":"child-message","type":"agentMessage","text":""}})).await;
                                 notify("item/agentMessage/delta",json!({"threadId":child,"turnId":child_turn,"itemId":"child-message","delta":words})).await;
                                 notify("item/completed",json!({"threadId":child,"turnId":child_turn,"item":{"id":"child-message","type":"agentMessage","text":words}})).await;
+                            }
+                            if dir.join("reopen-child").exists() {
+                                let old_end = json!({"threadId":"child-b","turn":{"id":"turn-child-b","status":"completed","items":[]}});
+                                notify("turn/completed",old_end.clone()).await;
+                                notify("turn/started",json!({"threadId":"child-b","turn":{"id":"follow-up","status":"inProgress","items":[]}})).await;
+                                notify("turn/completed",old_end).await;
+                                notify("item/started",json!({"threadId":"child-b","turnId":"follow-up","item":{"id":"nested","type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["grandchild"]}})).await;
+                                notify("turn/started",json!({"threadId":"grandchild","turn":{"id":"nested-work","status":"inProgress","items":[]}})).await;
+                                notify("item/completed",json!({"threadId":"child-b","turnId":"turn-child-b","item":{"id":"old-wait","type":"collabAgentToolCall","tool":"wait","agentsStates":{"grandchild":{"status":"completed"}}}})).await;
+                                notify("item/completed",json!({"threadId":"child-b","turnId":"follow-up","item":{"id":"fresh","type":"agentMessage","text":"Checking the follow-up."}})).await;
+                                notify("turn/started",json!({"threadId":"child-b","turn":{"id":"turn-child-b","status":"inProgress","items":[]}})).await;
                             }
                             notify("item/started",json!({"threadId":"child-a","turnId":"turn-child-a","item":item("child-command","commandExecution",&thread_state.workspace,"inProgress")})).await;
                             // A request kind the app cannot answer is refused; the parent's Turn goes on.

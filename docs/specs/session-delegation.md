@@ -472,7 +472,8 @@ where the rules above leave a detail open:
   result.`, then `Delegated task <id> (<title>) says:`, the message, and
   `To reply, call send_message with session_id <child>.`; the task is the
   child's latest. A message over 4,000 bytes is cut as a pushed result is,
-  its line naming `read_session` for the whole. This holds on each way in:
+  its line naming `read_session` with the receiving Session and a cursor to
+  the saved message. This holds on each way in:
   - **Steered** into the parent's working Turn, it goes by the route a
     pushed result takes on that provider (Codex `thread/inject_items`,
     Claude Code a synthetic `next` frame), so it cuts nothing the parent's
@@ -576,7 +577,11 @@ asks.
   `asking_task_ids`, the running tasks whose child has
   an open Request the caller's agent was not yet told of, each list at most
   eight and absent when empty; and `next`: "Call task_wait: it returns
-  these at once." An entry being pushed now is left out.
+  these at once." An entry being pushed now is left out. The active
+  delivery Turn's own result also stays out of this hint. It is already
+  in the prompt but remains recoverable until work confirms delivery.
+  A default `task_wait` skips the same result. Other pending results,
+  named waits and explicit lookups are unaffected.
 - **It tells and acknowledges nothing.** Naming a task here neither
   delivers its result nor counts its Request as told. `task_wait` returns
   the result or Request at once. The caller confirms receipt of a result
@@ -869,8 +874,12 @@ The delivery Turn's provider input names each task and its outcome, in this
 form (T3 `delegatedCompletionWakeDetail`):
 `Delegated task <task id> (<title>) [<state>]:` and the result on the next
 line, the tasks together within 16,000 bytes; a result that does not fit is
-replaced by "Use read_session with session_id `<child>` to read the result.",
-which follows a failure's error when that still fits (fifth outside review).
+replaced by a `read_session` pointer to the child's final reply, following
+a failure's error when that still fits. If neither a reply nor a failure
+was recorded, the delivery says so without suggesting another lookup.
+The batch reserves space for later task IDs, statuses and lookups before
+filling it with replies. After deletion a retained long result points at
+`task_status`, which clearly identifies a retained excerpt.
 The visible line that opens the delivery Turn names the child, as the line for
 a Turn a provider child's end woke does (GEN-308).
 
@@ -999,8 +1008,11 @@ where the rules above leave a detail open:
     it there (Codex cuts its own subagent's notice at about 1,000 tokens):
     a result over 4,000 bytes goes as its first 3,000 and last 1,000
     bytes, cut at a line break near each cut or else on a character
-    boundary, around the line "[... `<n>` bytes left out. task_status with
-    task_id `<id>` returns the whole result.]". The delivery Turn's prompt
+    boundary, around the line "[... `<n>` bytes left out. Use task_status with
+    task_id `<id>` and follow next if truncated.]". Even a stored result can
+    exceed a JSON reply once escaped. A shorter batch excerpt of a deleted
+    child points to the larger retained excerpt in `task_status`.
+    The delivery Turn's prompt
     and every tool reply carry the result whole within their room.
   - **While it is submitting** `task_status` answers the task's state with
     no result, acknowledges nothing and says "Its result is being delivered
@@ -1226,8 +1238,8 @@ GEN-301's rules are those of `send_message` above. In addition:
   `session_not_found` from then on.
 - **Receipts.** With a `request_id`, a repeat with the same input returns the
   first receipt with `replayed: true`, across runtime replacement and restart;
-  changed input is `request_conflict`. Without one, every call is a new
-  message. A message's receipt commits with the message.
+  changed input is `request_conflict`. Without one, a call that passes admission
+  creates a new message. A message's receipt commits with the message.
 - **What the sender learns later.** `read_session` on the target shows the
   message once it is in the target's history, with its Turn; a queued message
   appears there when its Turn starts. A held queue, a rejected or uncertain
@@ -1236,8 +1248,21 @@ GEN-301's rules are those of `send_message` above. In addition:
   the target's history and in its queue; the user can go to that Session. An
   independent recipient gains no parent task and no lineage from a message.
 - **Replies.** A reply is the recipient's agent calling `send_message` back;
-  nothing links it to the message it answers. A per-request receipt does
-  not limit a chain of fresh replies. Check [subscription usage](../testing.md#subscription-usage)
+  it is a separate message. After two alternating rounds of direct starts
+  with the same text each way, the app refuses a fresh call that would repeat
+  the exchange and start another Turn on the idle recipient. It checks the
+  exact sequence of originating Turns, so sending the same message to a
+  different Session or sending different content remains available. A user
+  starting a Turn or steering, a Request, recorded independent work, or
+  changed model or work mode breaks the match. When a Turn has tool records,
+  the match holds only if it has a single record identifying the ByteBite
+  `send_message` call. Unknown tool activity and tools from other servers break
+  the match. Existing `request_id` receipts still replay. The refusal sends
+  nothing and asks the agent to end its Turn or send the new information needed
+  to advance the task.
+  The guard remembers only direct starts from this app run. Turns opened from
+  the queue and steers do not establish the pattern. Calls to a busy or held
+  recipient still follow ordinary delivery rules. Check [subscription usage](../testing.md#subscription-usage)
   separately from [delegation limits](#limits).
 
 ## Permissions and ceilings
@@ -1622,6 +1647,15 @@ each provider offers them.
 | `read_session` | `session_id`; optional `after` (cursor), `limit` (default 20, at most 50) | Title, provider instance, model, permission level, `status` (`idle`, `running`, `waiting` for a Request, `stopping`), the active Turn and the latest settled Turn with its outcome, open Requests (ID and kind only, at most 20), creator attribution, and user and assistant messages after the cursor, oldest first, with `next` when more remain. A page holds fewer than `limit` messages when the next one would pass 16 KiB; the first is always shown, cut to fit. The title and a Turn's error are cut at 500 characters. |
 | `wait` | `session_id`; optional `turn_id`, `timeout_seconds` (minimum 1, default and cap from `capabilities.wait_max_seconds`) | `turn_id`, its status and outcome, `settled`, `timed_out`, the final reply when settled (cut as above) and the count of open Requests. |
 | `stop_session` | `session_id`; optional `turn_id` | `turn_id` and `stopping`, `interrupted` or `already_settled`. |
+
+An `after` cursor supplied with a shortened report or result retrieves that
+one message, even after later Turns. Use its indicated Session and follow
+`next` while present. Each page is bounded as above and carries the next
+piece of the original text without the steer's status prefix. Only final
+assistant replies and the receiving Session's own agent messages are
+eligible. This mode adds no access to tool output, reasoning or other
+notices. Earlier saved results without an Item reference retain normal
+history paging.
 
 Rules:
 

@@ -41,6 +41,11 @@ impl Engine {
                 DeliveryWindow::Open => {}
             }
         }
+        if let Some(turn) = state.runtime_turn_mut(session_id)
+            && turn.id == turn_id
+        {
+            turn.confirmed_work = true;
+        }
         let Some(session) = state.sessions.get(session_id) else {
             return true;
         };
@@ -747,13 +752,6 @@ impl Engine {
         // A message a delegated child sent its parent reaches the provider
         // as the app's text naming its task (D-79); the Turn opens with
         // the message as written.
-        let from_child = entry
-            .sender_session_id
-            .as_deref()
-            .filter(|_| !notice && continuation.is_none())
-            .and_then(|sender| {
-                super::delivery_push::from_child(&state, &session_id, sender, &entry.text, false)
-            });
         let StartedTurn {
             turn,
             item,
@@ -787,8 +785,19 @@ impl Engine {
                 child_request: entry.child_request,
             },
         );
-        if let (Some(text), Effect::Start { request, .. }) = (from_child, &mut start)
+        if let Effect::Start { request, .. } = &mut start
             && !request.compaction
+            && !notice
+            && item.kind == bytebite_code_contracts::ItemKind::UserMessage
+            && let Some(sender) = &item.sender_session_id
+            && let Some(text) = super::delivery_push::from_child(
+                &state,
+                &session_id,
+                sender,
+                &item.text,
+                &item.id,
+                false,
+            )
         {
             request.text = text;
         }

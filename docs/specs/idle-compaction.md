@@ -101,7 +101,8 @@ T3 Code:
 - The latest reported context is at least 200,000 tokens.
 - The provider offers compaction: Codex, Claude Code and Antigravity; on
   Claude Code and Antigravity, a command list read for the folder must
-  include `compact` (no list read yet counts as offered). Not OpenCode.
+  include `compact` (no list read yet counts as offered). A successful
+  empty list excludes it even after a failed refresh. OpenCode is excluded.
 
 **When you return** also needs: the user's message is not itself `/compact`,
 the queue is empty and not held, and the Session is stale. Stale means its

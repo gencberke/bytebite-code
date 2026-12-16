@@ -1119,6 +1119,11 @@ impl Peer {
                     json!({"type":"rate_limit_event","session_id":self.session,"rate_limit_info":info}),
                 )?;
                 send(
+                    json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,
+                    "parent_tool_use_id":null,"error":"rate_limit","message":{"id":MESSAGE,"role":"assistant",
+                    "model":"<synthetic>","content":[{"type":"text","text":"Allowance exhausted"}]}}),
+                )?;
+                send(
                     json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
                     "is_error":true,"terminal_reason":"api_error","api_error_status":429,
                     "num_turns":1,"result":"API Error: 429 You've hit your limit"}),

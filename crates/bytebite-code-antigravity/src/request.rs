@@ -3,7 +3,7 @@ use bytebite_code_acp::{
     request::{self as shared, RequestWording, approval_options, choice_label},
 };
 use bytebite_code_contracts::{Question, QuestionOption};
-use bytebite_code_provider::{is_agent_tool, protocol::ProviderEvent};
+use bytebite_code_provider::{AGENT_SERVER, AGENT_TOOLS, protocol::ProviderEvent};
 use serde_json::Value;
 
 pub(crate) use bytebite_code_acp::request::{Pending, reference};
@@ -36,6 +36,34 @@ pub(crate) enum Normalized {
 /// show; the caller declines it and the agent asks in the chat instead.
 pub(crate) fn form(native_id: &Value, form: &FormElicitation) -> Option<(Pending, ProviderEvent)> {
     shared::form(native_id, form, &WORDING)
+}
+
+/// Known endpoint calls only. Antigravity 1.5.31 wraps the server,
+/// tool and arguments in two copies. Never trust a title, a partial
+/// request or conflicting copies for a permission decision.
+pub(crate) fn endpoint_call(tool: &Value) -> Option<(&str, &Value)> {
+    let name = tool["name"].as_str()?;
+    let (operation, arguments) = if name == "call_mcp_tool" {
+        let input = &tool["args"];
+        if tool["kind"] != "execute"
+            || input != &tool["rawInput"]
+            || input.as_object()?.len() != 3
+            || input["ServerName"] != AGENT_SERVER
+            || !input["Arguments"].is_object()
+        {
+            return None;
+        }
+        (input["ToolName"].as_str()?, &input["Arguments"])
+    } else {
+        let operation = name
+            .strip_prefix("mcp_")?
+            .strip_prefix(AGENT_SERVER)?
+            .strip_prefix('_')?;
+        (operation, &tool["rawInput"])
+    };
+    AGENT_TOOLS
+        .contains(&operation)
+        .then_some((operation, arguments))
 }
 
 /// `agent_tools` says the conversation has the app's agent endpoint, whose
@@ -102,10 +130,7 @@ pub(crate) fn normalize(
             .map(|option| option.id.clone())
     };
     let (allow, deny) = (option("allow_once"), option("reject_once"));
-    let own_tool = agent_tools
-        && tool["name"]
-            .as_str()
-            .is_some_and(|name| is_agent_tool(name, "mcp_", "_"));
+    let own_tool = agent_tools && endpoint_call(tool).is_some();
     if (full_access || own_tool)
         && let Some(allow) = allow
     {
@@ -199,6 +224,43 @@ mod tests {
         assert_eq!(pending.approval("allow"), Ok("allow"));
         assert_eq!(pending.approval("deny"), Ok("deny"));
         assert!(pending.approval("always").is_err());
+    }
+
+    #[test]
+    fn wrapped_mcp_permissions_need_matching_endpoint_identity_and_single_use_consent() {
+        let input = json!({"ServerName":"bytebite-code","ToolName":"capabilities","Arguments":{}});
+        let call = json!({"toolCallId":"c1","name":"call_mcp_tool","kind":"execute",
+            "title":"MCP Tool capabilities","args":input,"rawInput":input});
+        let verdict = |call, attached| {
+            let mut req = write_request();
+            req.tool_call = call;
+            normalize(&json!(4), &req, false, attached).unwrap()
+        };
+        for (field, value) in [
+            ("ServerName", "elsewhere"),
+            ("ToolName", "capabilities_extra"),
+        ] {
+            for part in ["args", "rawInput", "both"] {
+                let mut other = call.clone();
+                for key in ["args", "rawInput"] {
+                    if part == "both" || part == key {
+                        other[key][field] = json!(value);
+                    }
+                }
+                assert!(matches!(verdict(other, true), Normalized::Ask(..)));
+            }
+        }
+        assert!(matches!(verdict(call.clone(), false), Normalized::Ask(..)));
+        let mut imitation = call.clone();
+        imitation["name"] = json!("run_command");
+        assert!(matches!(verdict(imitation, true), Normalized::Ask(..)));
+        let mut missing = call.clone();
+        missing["args"] = Value::Null;
+        assert!(matches!(verdict(missing, true), Normalized::Ask(..)));
+        let mut conflicting = call.clone();
+        conflicting["args"]["Arguments"]["text"] = json!("something else");
+        assert!(matches!(verdict(conflicting, true), Normalized::Ask(..)));
+        assert!(matches!(verdict(call, true), Normalized::Allow(option) if option == "allow"));
     }
 
     #[test]

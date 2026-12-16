@@ -48,6 +48,18 @@ const DELEGATE_ASKS: &str =
 /// would get less waits, unread, for the next call.
 const RESULT_ROOM: usize = 4 * 1024;
 
+/// Results carried by the active Turn's own prompt are kept at the queue head
+/// until the provider confirms work. Automatic discovery need not offer them again.
+pub(super) fn active_delivery_entry_id<'a>(state: &'a State, session_id: &str) -> Option<&'a str> {
+    let summary = &state.sessions.get(session_id)?.summary;
+    let turn = state.runtime_turn(session_id)?;
+    let entry = summary.queue.entries.first()?;
+    (summary.latest_turn_status.is_active()
+        && entry.delegated_task_ids.is_some()
+        && entry.delivery_turn_id.as_deref() == Some(&turn.id))
+    .then_some(entry.id.as_str())
+}
+
 /// The open Requests of delegated children each parent's agent was told
 /// of, by `task_wait` or by its notice starting a Turn, by parent Session.
 /// A notice pushed into a working Turn tells nothing here: the agent may
@@ -415,7 +427,13 @@ impl Engine {
                     None => return Err(endpoint_error()),
                 };
                 match found {
-                    Ok(tasks) => tasks,
+                    Ok(mut tasks) => {
+                        if let Some(entry_id) = active_delivery_entry_id(state, &scope.session_id) {
+                            tasks
+                                .retain(|task| task.delivery_entry_id.as_deref() != Some(entry_id));
+                        }
+                        tasks
+                    }
                     Err(error) => {
                         self.fail_storage_read(state, &error);
                         return Err(endpoint_error());

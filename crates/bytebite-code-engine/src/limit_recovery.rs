@@ -58,21 +58,32 @@ impl State {
     pub(super) fn settled_limit(
         &self,
         session_id: &str,
-        turn_id: &str,
+        turn: &bytebite_code_contracts::Turn,
         limit: TurnLimit,
-        settled_at_ms: f64,
         stopped_by_user: bool,
     ) -> SessionLimit {
+        let settled_at_ms = turn.settled_at_ms.unwrap_or_else(now);
+        // The provider can keep moving its reset even when it never
+        // processes a retry. A later reset alone is not fresh work.
+        let stalled = turn
+            .limit_continuation
+            .as_ref()
+            .is_some_and(|previous| previous.automatic)
+            && !self
+                .runtime_turn(session_id)
+                .is_some_and(|runtime| runtime.id == turn.id && runtime.confirmed_work);
         let auto_resume_at_ms = (self.auto_resume_limited()
+            && !stalled
             && !stopped_by_user
             && !self.running_tasks.of_child(session_id))
         .then(|| armable(settled_at_ms, limit.resets_at_ms, settled_at_ms))
         .flatten();
         SessionLimit {
-            turn_id: turn_id.into(),
+            turn_id: turn.id.clone(),
             resets_at_ms: limit.resets_at_ms,
             auto_resume_at_ms,
-            obstacle: None,
+            obstacle: (stalled && !stopped_by_user)
+                .then(|| "The provider reported another limit before confirming work.".into()),
         }
     }
 

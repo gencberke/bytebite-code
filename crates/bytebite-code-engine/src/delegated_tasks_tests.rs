@@ -440,10 +440,15 @@ async fn a_failed_childs_error_leads_and_a_long_result_points_to_its_session() {
         "{prompts:?}"
     );
     assert!(prompts[0].contains(&format!(
-        "Delegated task {} (Long) [completed]. Use read_session with session_id `{}` to read the result.",
+        "Delegated task {} (Long) [completed]. Use read_session with session_id `{}`",
         long.task_id, long.session_id
     )));
     assert!(prompts[0].len() < 1_000);
+    let cursor = lookup_cursor(&prompts[0]);
+    assert_eq!(
+        fixture.read_report(&token, &long.session_id, cursor).await,
+        format!("reply to {}", "x".repeat(17_000))
+    );
 }
 
 /// A delivery Turn runs with the parent's latest model selection and work
@@ -1397,6 +1402,7 @@ fn a_failure_leads_its_delivery_also_when_the_result_is_cut() {
         isolation: Default::default(),
         state: TaskState::Failed,
         result: Some("x".repeat(crate::delegated_tasks::DELIVERY_BYTES)),
+        result_item_id: None,
         result_truncated: true,
         failure: Some("The provider stopped".into()),
         started_at_ms: 0.0,
@@ -1404,8 +1410,36 @@ fn a_failure_leads_its_delivery_also_when_the_result_is_cut() {
         delivery: DeliveryState::Queued,
         delivery_entry_id: Some("entry".into()),
     };
+    let mut first = task.clone();
+    first.id = id();
+    first.failure = None;
+    first.state = TaskState::Completed;
+    first.result = Some("y".repeat(15_900));
+    first.result_truncated = false;
+    let mut second = task.clone();
+    second.id = id();
+    second.result_item_id = Some(id());
+    let mut failure = task.clone();
+    failure.id = id();
+    failure.result_truncated = false;
+    failure.result = None;
+    let combined = crate::delegated_tasks::delivery_prompt(
+        &[first.clone(), second.clone(), failure.clone()],
+        |_| true,
+    );
+    assert!(
+        combined.len() <= crate::delegated_tasks::DELIVERY_BYTES,
+        "batch size {}",
+        combined.len()
+    );
+    assert!(
+        [first, second, failure]
+            .iter()
+            .all(|record| combined.contains(&record.id))
+    );
+    assert!(combined.contains("The provider stopped"));
     assert_eq!(
-        crate::delegated_tasks::delivery_prompt(&[task]),
+        crate::delegated_tasks::delivery_prompt(&[task], |_| true),
         "Delegated task task (Failing) [failed]:\nThe provider stopped\n\n\
          Use read_session with session_id `child` to read the result."
     );
@@ -1485,6 +1519,13 @@ async fn a_deleted_settled_child_still_delivers_its_result_once() {
     let fixture = fixture_in(workspace.path(), Some(store.path()));
     fixture.checked().await;
     let (parent, token) = fixture.session("hold:parent").await;
+    let large = fixture
+        .delegate(&token, titled(&"x".repeat(17_000), "Large"))
+        .await
+        .unwrap();
+    fixture
+        .until_delivery(&parent, &large.task_id, DeliveryState::Queued)
+        .await;
     let task = fixture
         .delegate(&token, titled("quick", "Quick"))
         .await
@@ -1493,6 +1534,11 @@ async fn a_deleted_settled_child_still_delivers_its_result_once() {
         .until_delivery(&parent, &task.task_id, DeliveryState::Queued)
         .await;
     let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+    fixture.accept(Command::DeleteSession {
+        command_id: id(),
+        session_id: large.session_id.clone(),
+        remove_worktree: false,
+    });
     fixture.accept(Command::DeleteSession {
         command_id: id(),
         session_id: task.session_id.clone(),
@@ -1524,7 +1570,33 @@ async fn a_deleted_settled_child_still_delivers_its_result_once() {
     fixture.settled(&parent, 1).await;
     let delivered = fixture.delivery_prompts();
     assert_eq!(delivered.len(), 1, "{delivered:?}");
+    assert!(
+        !delivered[0].contains("read_session"),
+        "no pointer to a deleted Session"
+    );
+    assert!(delivered[0].contains("task_status"));
     assert!(delivered[0].contains("reply to quick"), "{delivered:?}");
+    fixture.follow(&parent, "hold:inspect deleted");
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, text)| text == "hold:inspect deleted")
+    })
+    .await;
+    let token = fixture.script.token("hold:inspect deleted");
+    let batch = fixture
+        .task_wait(&token, Some(vec![large.task_id.clone()]), 1)
+        .await
+        .unwrap();
+    let excerpt = &batch.tasks[0];
+    let full = fixture.task_status(&token, &large.task_id).await.unwrap();
+    assert!(full.result.as_ref().unwrap().len() > excerpt.result.as_ref().unwrap().len());
+    assert!(excerpt.next.as_deref().unwrap().contains("task_status"));
+    assert!(full.next.as_deref().unwrap().contains("deleted"));
 }
 
 #[tokio::test]

@@ -256,6 +256,7 @@ impl Engine {
             id: turn_id.clone(),
             offered_results: Default::default(),
             final_usage: None,
+            confirmed_work: false,
             started: true,
         });
         self.publish_control(&mut state, session_id.into(), true);

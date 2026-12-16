@@ -351,6 +351,7 @@ pub struct AgentRequest {
 #[serde(rename_all = "snake_case")]
 pub enum AgentMessageRole {
     User,
+    Agent,
     Assistant,
 }
 

@@ -128,7 +128,7 @@ lies beyond the representable range counts as none.
 | Armed | Archive, manual or by inactivity | Refused with "This Session will resume when its usage limit resets. Cancel the resume, then archive."; the inactivity sweep skips it ([archive](session-archive.md)). An archived Session never wakes, so archiving would drop the resume. |
 | Limited, not armed | The Session is archived | Nothing can be armed or claimed while archived (Resume and Resume at reset are refused until restore). Restoring it rechecks eligibility. An arm saved on a Session archived before this rule (GEN-309) also waits for the restore, then claims once if due. |
 | Limited or armed | The Session is deleted | The limit, arm and timer go with it. |
-| Continuation working | It fails with a limit failure again | A new identity. It arms only for a reset later than its own settlement. |
+| Continuation working | It fails with a limit failure again | A new identity. A later reset can arm again when the automatic continuation produced work. A retry that hits another limit before any work stays disarmed, explains why, and keeps manual Resume and Resume at reset available. |
 | Saved arm | The application starts | After startup has ended the previous run's owned runtimes, the timer is created again and eligibility rechecked. A due arm claims once. |
 | Turn stopping | Its limit failure arrives after the user's Stop | The Turn is limited but not armed automatically. The user may still choose Resume at reset. |
 
@@ -136,6 +136,11 @@ When both a limit and a paused nonempty queue offer actions, the notice
 says Resume turn (Resume turn now when armed) and the tray says Resume queue.
 The latter starts at the queue head. A saved delivery awaiting confirmation
 can itself be that first entry. The two commands retain the rules above.
+
+Work here is the same evidence that confirms a queued delivery after its
+prompt, including agent output, tool work, a child launch or a Request.
+Setup, connection and failure alone do not qualify. Distinct productive
+continuations have no fixed count limit.
 
 Eligibility for a claim: the limited Turn is still the latest Turn and the
 Session limit names it; no Turn is active; the Session is not archived or

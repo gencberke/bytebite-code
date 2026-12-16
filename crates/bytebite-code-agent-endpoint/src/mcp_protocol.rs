@@ -198,7 +198,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "session_id": session,
-                    "after": { "type": "string", "description": "The `next` of the previous page." },
+                    "after": { "type": "string", "description": "The previous page’s next cursor or the message cursor supplied with a shortened report." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": AGENT_READ_MAX_LIMIT },
                 },
                 "required": ["session_id"],

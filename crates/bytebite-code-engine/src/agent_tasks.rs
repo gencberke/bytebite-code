@@ -63,19 +63,14 @@ impl Engine {
         self.confirm_tasks(state, scope, std::slice::from_mut(&mut task))?;
         let next =
             (task.state == TaskState::Running).then(|| super::agent_delegate::NEXT.to_string());
-        let mut reply = self.task_reply(
+        self.task_reply(
             state,
             scope,
             task,
             AGENT_RESULT_BYTES,
             &HashSet::new(),
             next,
-        )?;
-        if reply.result_truncated {
-            reply.next =
-                Some("Use read_session with session_id for the child's full reply.".into());
-        }
-        Ok(reply)
+        )
     }
 
     pub(super) fn confirm_tasks(
@@ -152,25 +147,33 @@ impl Engine {
             );
         }
         if let Some(result) = task.result.as_ref().filter(|_| !pushing) {
-            let room = room
-                .saturating_sub(encoded_size(&reply))
-                .saturating_sub(RESULT_SLACK);
+            let direct = task.result_truncated || room == AGENT_RESULT_BYTES;
+            let capacity = room.saturating_sub(encoded_size(&reply));
             // A result its parent asks for comes whole, as a provider's own
             // subagent's does: the reply's room bounds it, not the 4,000
             // characters of a read message (D-79).
-            let (text, truncated) = cut(result, usize::MAX, room);
-            reply.result = Some(text);
+            let (mut text, truncated) =
+                cut(result, usize::MAX, capacity.saturating_sub(RESULT_SLACK));
             reply.result_truncated = truncated || task.result_truncated;
             if reply.result_truncated {
-                reply.next = Some(
-                    if task.result_truncated {
-                        "Use read_session with session_id for the child's full reply."
-                    } else {
-                        "Use task_status with task_id for this result alone."
-                    }
-                    .into(),
-                );
+                let deleted = !state.sessions.contains_key(&task.child_session_id);
+                let pointer = if deleted && truncated && room < AGENT_RESULT_BYTES {
+                    "Use task_status with task_id for the retained excerpt of the deleted child Session.".into()
+                } else if direct && deleted {
+                    "The child Session was deleted. Only this retained excerpt is available.".into()
+                } else if direct {
+                    task.result_lookup()
+                } else {
+                    "Use task_status with task_id for this result alone.".into()
+                };
+                // A message pointer includes both IDs. Reserve its actual JSON size.
+                let reserved = encoded_size(&pointer) + 16;
+                if reserved > RESULT_SLACK {
+                    text = cut(result, usize::MAX, capacity.saturating_sub(reserved)).0;
+                }
+                reply.next = Some(pointer);
             }
+            reply.result = Some(text);
         }
         Ok(reply)
     }

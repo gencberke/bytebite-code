@@ -40,6 +40,7 @@ struct Controls {
     /// The outcome of the next Turn whose text is not a script.
     next: Mutex<Vec<Outcome>>,
     refuse_prepare: AtomicBool,
+    retry_without_work: AtomicBool,
     release: Notify,
     /// Holds the next version check until `proceed`, after signalling `checking`.
     hold_prepare: AtomicBool,
@@ -120,11 +121,24 @@ impl ProviderRuntime for Runtime {
                 })
                 .unwrap();
         }
-        events
-            .send(ProviderEvent::Text {
-                text: "provider started work".into(),
-            })
-            .unwrap();
+        if request.text == PROMPT && !self.peer.0.retry_without_work.load(Ordering::SeqCst) {
+            // Codex can send the full reply with no earlier delta.
+            events
+                .send(ProviderEvent::ItemUpdated {
+                    completed: true,
+                    reference: "message".into(),
+                    item_kind: bytebite_code_contracts::ItemKind::AssistantMessage,
+                    text: "provider resumed work".into(),
+                    work: None,
+                })
+                .unwrap();
+        } else if request.text != PROMPT {
+            events
+                .send(ProviderEvent::Text {
+                    text: "provider started work".into(),
+                })
+                .unwrap();
+        }
         let (wait, outcome) = scripted(&request.text).unwrap_or_else(|| {
             let mut next = self.peer.0.next.lock().unwrap();
             (
@@ -623,6 +637,11 @@ async fn consecutive_future_limits_can_be_cancelled_without_replaying_a_reset() 
         });
     }
     let (session, original) = f.session(&engine, "limit:350").await;
+    wait(|| turns(&engine, &session).len() >= 2 && limit(&engine, &session).is_some()).await;
+    assert_eq!(
+        limit(&engine, &session).unwrap().auto_resume_at_ms,
+        Some(base + 900.)
+    );
     wait(|| turns(&engine, &session).len() >= 3 && limit(&engine, &session).is_some()).await;
     let last = limit(&engine, &session).unwrap();
     assert_ne!(last.turn_id, original);
@@ -632,4 +651,35 @@ async fn consecutive_future_limits_can_be_cancelled_without_replaying_a_reset() 
     assert_eq!(f.peer.prompts(), 2);
     assert_eq!(f.peer.inputs().len(), 3);
     assert_eq!(limit(&engine, &session).unwrap().auto_resume_at_ms, None);
+}
+
+/// Admission and a different future reset alone do not prove any work.
+#[tokio::test]
+async fn a_new_reset_without_work_requires_an_explicit_choice_even_after_relaunch() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    f.peer.0.retry_without_work.store(true, Ordering::SeqCst);
+    let reset = now_ms() + 1200.;
+    f.peer.0.next.lock().unwrap().push(Outcome::Failed {
+        message: "Allowance still exhausted.".into(),
+        detail: None,
+        limit: Some(TurnLimit {
+            resets_at_ms: Some(reset),
+        }),
+    });
+    let (session, _) = f.session(&engine, "limit:300").await;
+    wait(|| turns(&engine, &session).len() == 2 && limit(&engine, &session).is_some()).await;
+    let last = limit(&engine, &session).unwrap();
+    assert_eq!(last.resets_at_ms, Some(reset));
+    assert_eq!(last.auto_resume_at_ms, None);
+    assert!(last.obstacle.is_some());
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = f.open();
+    wait(|| now_ms() > reset + 200.).await;
+    assert_eq!(f.peer.prompts(), 1);
+    assert!(resume(&reopened, "explicit resume", &session, &last.turn_id).accepted);
+    wait(|| f.peer.prompts() == 2).await;
+    reopened.shutdown().await;
 }
