@@ -231,6 +231,8 @@ impl Turn<'_> {
         let mut stop_deadline = None;
         // The prompt and steer are separate RPCs. Either response can arrive first.
         let mut prompt_end: Option<TurnEnd> = None;
+        // An unresolved steer might have started a prompt the app cannot track.
+        let mut steers_resolved = true;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
         let mut monitor = time::interval(Duration::from_millis(200));
@@ -270,8 +272,12 @@ impl Turn<'_> {
                     if let Some(steer) = self.pending_steer.take() {
                         steer.expire(self.events);
                     }
-                    if prompt_end.is_some() {
-                        return Ok(prompt_end);
+                    steers_resolved = false;
+                    if let Some(end) = prompt_end {
+                        return Ok(Some(TurnEnd {
+                            retain_runtime: false,
+                            ..end
+                        }));
                     }
                 }
                 Event::Control(control) => match control {
@@ -391,7 +397,8 @@ impl Turn<'_> {
                     for (_, (id, response)) in self.withheld.drain() {
                         let _ = connection.respond(&id, response).await;
                     }
-                    let end = self.finish(result)?;
+                    let mut end = self.finish(result)?;
+                    end.retain_runtime &= steers_resolved;
                     // A child created after the cancel was sent outlives it
                     // as any child does, so this Stop closes the process
                     // too (D-76; GEN-302, sixth outside review).
@@ -415,10 +422,11 @@ impl Turn<'_> {
                         .is_some_and(|steer| steer.answers(id)) =>
                 {
                     if let Some(steer) = self.pending_steer.take() {
-                        steer.settle(result, self.events);
+                        steers_resolved &= steer.settle(result, self.events);
                     }
-                    if prompt_end.is_some() {
-                        return Ok(prompt_end);
+                    if let Some(mut end) = prompt_end {
+                        end.retain_runtime &= steers_resolved;
+                        return Ok(Some(end));
                     }
                 }
                 // A reply to an earlier exchange, or to a steer past its

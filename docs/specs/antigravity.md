@@ -76,7 +76,9 @@ exact server, known tool and argument object. An incomplete or ambiguous
 wrapper follows the ordinary permission rules. With the endpoint attached,
 the transcript keeps the MCP identity and arguments through a status-only
 update. This avoids treating an agent message as a shell command. A display
-title alone cannot identify a tool. The adapter scrubs the credential from
+title alone cannot identify a tool. When a refused server entry is removed
+on fallback, both its credential and its single-use exemption are withdrawn
+for the rest of the runtime. The adapter scrubs the credential from
 everything the agent prints.
 Antigravity ends a tool call after 3 minutes, so the endpoint holds a
 waiting call (`wait`, `task_wait`, a waiting `delegate`) at most 170 s.

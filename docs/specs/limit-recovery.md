@@ -138,9 +138,10 @@ The latter starts at the queue head. A saved delivery awaiting confirmation
 can itself be that first entry. The two commands retain the rules above.
 
 Work here is the same evidence that confirms a queued delivery after its
-prompt, including agent output, tool work, a child launch or a Request.
-Setup, connection and failure alone do not qualify. Distinct productive
-continuations have no fixed count limit.
+prompt, including agent output, tool work, a new provider-native root child
+launch or a Request. Reports about existing children and terminal cleanup
+alone do not qualify. Setup, connection and failure alone do not qualify.
+Distinct productive continuations have no fixed count limit.
 
 Eligibility for a claim: the limited Turn is still the latest Turn and the
 Session limit names it; no Turn is active; the Session is not archived or

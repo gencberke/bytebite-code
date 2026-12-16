@@ -104,8 +104,11 @@ OpenCode's shared background service during a Turn.
 If a prompt result arrives before its pending steer's receipt, the adapter
 keeps the prompt's outcome and usage and waits only until the steer's original
 five-second deadline. It refuses new guidance after the prompt has ended. A
-late steer refusal releases a reserved queue entry in place. If the receipt
-never arrives, delivery remains uncertain.
+late steer refusal releases a reserved queue entry in place. An uncertain
+receipt, including a timeout or a report that the steer started a new
+prompt, closes the runtime when the original prompt settles. The next Turn
+opens a new runtime with the saved conversation. The original outcome and
+usage stay in history.
 
 ## Runtime modes
 

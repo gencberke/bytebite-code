@@ -422,7 +422,32 @@ async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
     std::fs::write(scripted.control.join("refuse-agent-server"), "").unwrap();
     let fixture = scripted.open();
     fixture.ready("scripted-model", "medium").await;
+    fixture.select_modes("manual", InteractionMode::Default);
     let session = fixture.start("first").await;
+    let pending = || {
+        fixture
+            .engine
+            .read_session_control(&session)
+            .unwrap()
+            .pending_requests
+    };
+    wait(SCRIPTED, || {
+        !pending().is_empty() || !scripted.journal("fallback-decision.jsonl").is_empty()
+    })
+    .await;
+    let requests = pending();
+    assert_eq!(
+        requests.len(),
+        1,
+        "no automatic approval after server refusal"
+    );
+    let denied = fixture.engine.dispatch(Command::AnswerRequest {
+        command_id: "deny-fallback".into(),
+        session_id: session.clone(),
+        request_id: requests[0].id.clone(),
+        option_id: "deny".into(),
+    });
+    assert!(denied.accepted, "{denied:?}");
     assert_eq!(
         fixture.settled(&session, 0, SCRIPTED).await,
         TurnStatus::Completed
@@ -435,6 +460,10 @@ async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
     let refused = scripted.journal("refused-server-calls.jsonl");
     assert_eq!(refused.len(), 1);
     assert_eq!(refused[0]["reply"]["status"], 401, "{refused:?}");
+    assert_eq!(
+        scripted.journal("fallback-decision.jsonl"),
+        [json!({"answer":"deny"})]
+    );
     fixture.finish().await;
 }
 

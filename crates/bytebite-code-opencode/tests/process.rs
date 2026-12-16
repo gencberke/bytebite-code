@@ -10,7 +10,7 @@ use bytebite_code_provider::{
     Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
     TurnRequest,
     catalog_cancel::CatalogCancel,
-    execution::run_single_turn,
+    execution::{RuntimeTurnInput, drive_runtime_turn, run_single_turn},
     protocol::{Outcome, ProviderEvent, SteerResult, SubagentEvent},
 };
 use serde_json::{Value, json};
@@ -173,6 +173,28 @@ impl Fixture {
     ) -> (Controls, Events, Task) {
         let (controls, control_receiver) = mpsc::unbounded_channel();
         let (event_sender, events) = mpsc::unbounded_channel();
+        let (launch, request) = self.turn_input(work_modes, conversation_reference, selection);
+        let provider = self.provider.clone();
+        let task = tokio::spawn(async move {
+            run_single_turn(
+                provider.as_ref(),
+                launch,
+                request,
+                control_receiver,
+                event_sender,
+            )
+            .await
+            .1
+        });
+        (controls, events, task)
+    }
+
+    fn turn_input(
+        &self,
+        work_modes: Option<WorkModes>,
+        conversation_reference: Option<String>,
+        selection: Option<ModelSelection>,
+    ) -> (RuntimeLaunch, TurnRequest) {
         let model_selection = selection.unwrap_or(ModelSelection {
             provider: "opencode".into(),
             model: FREE_MODEL.into(),
@@ -196,19 +218,7 @@ impl Fixture {
             text: "Hello".into(),
             compaction: false,
         };
-        let provider = self.provider.clone();
-        let task = tokio::spawn(async move {
-            run_single_turn(
-                provider.as_ref(),
-                launch,
-                request,
-                control_receiver,
-                event_sender,
-            )
-            .await
-            .1
-        });
-        (controls, events, task)
+        (launch, request)
     }
 }
 
@@ -1777,6 +1787,66 @@ async fn a_finished_prompt_keeps_its_outcome_if_the_steer_connection_closes() {
     }));
     assert_eq!(steers(&fixture).len(), 1);
     assert_eq!(fixture.prompted().len(), 1);
+}
+
+#[tokio::test]
+async fn a_late_steer_retires_the_attachment_only_when_its_outcome_is_uncertain() {
+    let mut reuse_mismatch = Vec::new();
+    for (text, expected_reusable) in [
+        ("refuse after prompt", true),
+        ("start turn after prompt", false),
+        ("end without receipt", false),
+    ] {
+        let fixture = Fixture::new("steer");
+        let (launch, request) = fixture.turn_input(None, None, None);
+        let (controls, receiver) = mpsc::unbounded_channel();
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let mut runtime = fixture
+            .provider
+            .open_runtime(launch, &sender)
+            .await
+            .unwrap();
+        // The single-Turn helper always closes. Exercise the real
+        // attachment driver's reuse decision for subsequent Turns.
+        let ((), (end, reusable)) = tokio::join!(
+            async {
+                until(&mut events, |event| {
+                    matches!(event, ProviderEvent::SteeringReady)
+                })
+                .await;
+                controls.send(steer("s1", text).0).unwrap();
+                let (_, receipt) =
+                    until(&mut events, |event| steer_result(event, "s1").is_some()).await;
+                assert!(match steer_result(&receipt, "s1") {
+                    Some(SteerResult::Rejected { .. }) => expected_reusable,
+                    Some(SteerResult::Uncertain { .. }) => !expected_reusable,
+                    _ => false,
+                });
+            },
+            drive_runtime_turn(
+                runtime.as_mut(),
+                true,
+                RuntimeTurnInput::Prompt(request),
+                receiver,
+                std::future::pending(),
+                &sender,
+            ),
+        );
+        runtime.close().await.unwrap();
+        let end = end.unwrap().unwrap();
+        assert!(matches!(end.outcome, Outcome::Completed), "{text}");
+        assert_eq!(end.usage.unwrap().counts.input_tokens, Some(550));
+        if reusable != expected_reusable {
+            reuse_mismatch.push(text);
+        }
+        assert_eq!(fixture.prompted().len(), 1, "{text}");
+        assert_eq!(steers(&fixture).len(), 1, "{text}");
+        assert_eq!(fixture.violation(), None, "{text}");
+    }
+    assert!(
+        reuse_mismatch.is_empty(),
+        "Incorrect runtime reuse: {reuse_mismatch:?}"
+    );
 }
 
 /// A steer OpenCode never answers is Uncertain after the receipt deadline,

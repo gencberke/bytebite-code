@@ -1,8 +1,54 @@
-use super::{Effect, Engine, State, StoreRuntimeRegistry};
+use super::{Effect, Engine, SETUP_JOB_GRACE, State, StoreRuntimeRegistry};
 use bytebite_code_contracts::{CommandReceipt, EntityUpdate, ProviderSignIn};
 use bytebite_code_provider::{RuntimeRegistry, sign_in::SignInRequest};
 use std::sync::Arc;
 use tokio::sync::oneshot;
+
+// A cancelled CLI can finish cleanup on a blocking thread. Wait for the last
+// holder of its registry before deciding whether the profile is safe to edit.
+struct SignInRegistry {
+    store: Arc<StoreRuntimeRegistry>,
+    _released: oneshot::Sender<()>,
+}
+
+impl RuntimeRegistry for SignInRegistry {
+    fn store(&self, id: &str, token: &str) -> Result<(), String> {
+        self.store.store(id, token)
+    }
+
+    fn remove(&self, id: &str) -> Result<(), String> {
+        self.store.remove(id)
+    }
+
+    fn authorize_start(&self, start: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        self.store.authorize_start(start)
+    }
+}
+
+async fn supervise_sign_in(
+    sign_in: impl Future<Output = Result<(), String>>,
+    cancelled: oneshot::Receiver<()>,
+    cancel_provider: oneshot::Sender<()>,
+) -> Result<(), String> {
+    tokio::pin!(sign_in);
+    // Keep the CLI in this task so aborting it at Quit also drops its owned job.
+    let guarded = std::future::poll_fn(|cx| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sign_in.as_mut().poll(cx)))
+            .unwrap_or_else(|_| {
+                std::task::Poll::Ready(Err("Sign-in stopped unexpectedly. Try again.".into()))
+            })
+    });
+    tokio::pin!(guarded);
+    tokio::select! {
+        result = &mut guarded => result,
+        _ = cancelled => {
+            let _ = cancel_provider.send(());
+            tokio::time::timeout(SETUP_JOB_GRACE, guarded)
+                .await
+                .unwrap_or_else(|_| Err("Sign-in cancelled.".into()))
+        }
+    }
+}
 
 /// Keep the instance occupied until its CLI has finished cleanup, even after Cancel.
 pub(super) struct SignInRun {
@@ -96,8 +142,12 @@ impl Engine {
         };
         let (cancel, cancelled) = oneshot::channel();
         let weak = Arc::downgrade(&self.0);
-        let registry: Arc<dyn RuntimeRegistry> =
-            Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.clone()));
+        let store = Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.clone()));
+        let (release, released) = oneshot::channel();
+        let registry = Arc::new(SignInRegistry {
+            store: store.clone(),
+            _released: release,
+        });
         let url_engine = weak.clone();
         let url_instance = instance.clone();
         let on_url = Box::new(move |url: String| {
@@ -125,14 +175,26 @@ impl Engine {
         });
         let key = instance.clone();
         let job = tokio::spawn(async move {
-            let result = provider
-                .sign_in(SignInRequest {
-                    email,
-                    registry: Some(registry),
-                    on_url,
-                    cancel: cancelled,
-                })
-                .await;
+            let (cancel_provider, provider_cancelled) = oneshot::channel();
+            let sign_in = async move {
+                provider
+                    .sign_in(SignInRequest {
+                        email,
+                        registry: Some(registry),
+                        on_url,
+                        cancel: provider_cancelled,
+                    })
+                    .await
+            };
+            let result = supervise_sign_in(sign_in, cancelled, cancel_provider).await;
+            let _ = released.await;
+            let cleaned = store
+                .pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty();
+            // A failed cleanup publishes its recovery error outside the state lock.
+            drop(store);
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -140,7 +202,22 @@ impl Engine {
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
             };
-            engine.finish_sign_in(&mut state, &instance, result);
+            if cleaned {
+                engine.finish_sign_in(&mut state, &instance, result);
+            } else if !state.closing
+                && !Self::storage_failed(&state)
+                && let Some(mut check) = state.provider_checks.get(&instance).cloned()
+            {
+                // Keep the profile occupied until startup recovers the recorded job.
+                check.sign_in = Some(ProviderSignIn {
+                    running: false,
+                    url: None,
+                    error: Some(
+                        "Sign-in cleanup failed. Restart the application to retry cleanup.".into(),
+                    ),
+                });
+                engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
+            }
         });
         state.sign_ins.insert(
             key,

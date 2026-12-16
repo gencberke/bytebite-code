@@ -4,14 +4,14 @@
 //! clock, as the engine's wake does.
 use async_trait::async_trait;
 use bytebite_code_contracts::{
-    Command, CommandReceipt, ProviderCapabilities, SessionLimit, Setting, Turn, TurnLimit,
-    TurnStatus,
+    Command, CommandReceipt, ProviderCapabilities, SessionLimit, Setting, SubagentState, Turn,
+    TurnLimit, TurnStatus,
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, SubagentEvent},
 };
 use std::{
     sync::{
@@ -41,6 +41,7 @@ struct Controls {
     next: Mutex<Vec<Outcome>>,
     refuse_prepare: AtomicBool,
     retry_without_work: AtomicBool,
+    retry_subagents: Mutex<Vec<SubagentEvent>>,
     release: Notify,
     /// Holds the next version check until `proceed`, after signalling `checking`.
     hold_prepare: AtomicBool,
@@ -138,6 +139,12 @@ impl ProviderRuntime for Runtime {
                     text: "provider started work".into(),
                 })
                 .unwrap();
+        }
+        if request.text == PROMPT {
+            let subagents = std::mem::take(&mut *self.peer.0.retry_subagents.lock().unwrap());
+            for event in subagents {
+                events.send(ProviderEvent::Subagent { event }).unwrap();
+            }
         }
         let (wait, outcome) = scripted(&request.text).unwrap_or_else(|| {
             let mut next = self.peer.0.next.lock().unwrap();
@@ -682,4 +689,52 @@ async fn a_new_reset_without_work_requires_an_explicit_choice_even_after_relaunc
     assert!(resume(&reopened, "explicit resume", &session, &last.turn_id).accepted);
     wait(|| f.peer.prompts() == 2).await;
     reopened.shutdown().await;
+}
+
+/// Only the normalized launch of new root work is enough to rearm a limited
+/// automatic continuation. Late child reports can arrive without a prompt.
+#[tokio::test]
+async fn native_subagent_launch_rearms_a_limit_but_cleanup_and_replay_do_not() {
+    let launch = SubagentEvent {
+        reference: "native-child".into(),
+        state: Some(SubagentState::Running),
+        ..SubagentEvent::default()
+    };
+    let cleanup = SubagentEvent {
+        state: Some(SubagentState::Unknown),
+        ..launch.clone()
+    };
+    let replay = SubagentEvent {
+        reopen: true,
+        ..launch.clone()
+    };
+    for (events, productive) in [
+        (vec![launch], true),
+        (vec![cleanup.clone()], false),
+        (vec![cleanup, replay], false),
+    ] {
+        let f = Fixture::new();
+        let engine = f.open();
+        set_auto_resume(&engine, true);
+        f.peer.0.retry_without_work.store(true, Ordering::SeqCst);
+        *f.peer.0.retry_subagents.lock().unwrap() = events;
+        let reset = now_ms() + 1800.;
+        f.peer.0.next.lock().unwrap().push(Outcome::Failed {
+            message: "Allowance still exhausted.".into(),
+            detail: None,
+            limit: Some(TurnLimit {
+                resets_at_ms: Some(reset),
+            }),
+        });
+        let (session, original) = f.session(&engine, "limit:300").await;
+        wait(|| limit(&engine, &session).is_some_and(|limit| limit.turn_id != original)).await;
+        let last = limit(&engine, &session).unwrap();
+        assert_eq!(f.peer.prompts(), 1);
+        assert_eq!(last.auto_resume_at_ms, productive.then_some(reset));
+        assert_eq!(last.obstacle.is_none(), productive);
+        if productive {
+            assert!(arm(&engine, "cancel test retry", &session, &last.turn_id, false).accepted);
+        }
+        engine.shutdown().await;
+    }
 }

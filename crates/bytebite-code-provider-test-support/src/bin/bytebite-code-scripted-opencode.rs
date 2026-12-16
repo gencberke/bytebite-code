@@ -717,6 +717,11 @@ impl Peer {
                     if steer.starts_with("ignore") {
                         continue;
                     }
+                    if steer == "start turn after prompt" {
+                        self.end(id, "end_turn");
+                        reply(&frame["id"], json!({"outcome": "startedNewTurn"}));
+                        return;
+                    }
                     if steer == "refuse after prompt" {
                         self.end(id, "end_turn");
                         reply(

@@ -146,9 +146,13 @@ configuration edit triggers a check for that instance. A successful
 and refreshes the New Session draft if it still uses that instance. The check
 validates the draft folder and keeps the selected model and effort as on Retry.
 Until the sign-in finishes, including cleanup after Cancel, the same account
-cannot start another sign-in or be edited or removed. Quit cancels sign-ins
-and waits for cleanup within the same two-second grace as slash menu reads,
-then aborts and awaits any remaining jobs.
+cannot start another sign-in or be edited or removed. Cancel gives the
+provider two seconds to finish before stopping its sign-in task. The account
+stays locked until its owned jobs have finished cleanup. An unexpected stop
+allows retry after cleanup. If a job remains recorded after cleanup fails,
+the app asks for a restart and keeps the profile protected for recovery.
+Quit cancels sign-ins and waits for cleanup within the same two-second grace
+as slash menu reads, then aborts and awaits any remaining jobs.
 
 Removing a profile retires its binding, fences outstanding checks and clears
 the old check row. A running
@@ -313,7 +317,8 @@ to that result and never replaces it: a failure keeps its output, and a
 successful installer is still verified as Updated or Outdated. Failed and
 outdated notices can be retried or dismissed. If a later readiness check
 loses the installer path, the notice keeps its installation identity for
-comparison and hides the old fallback command. Try again rediscovers the
+comparison and hides the old fallback command until ownership is verified
+again, including while an automatic release check is pending. Try again rediscovers the
 installer for every profile even when automatic release checks are off.
 If the identities no longer match, no installer runs and the notice directs
 the user to Refresh provider updates. A new probe that identifies a replacement drops the earlier installation’s result even when both versions are equal.

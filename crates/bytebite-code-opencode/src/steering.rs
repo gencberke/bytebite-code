@@ -49,13 +49,13 @@ impl PendingSteer {
         );
     }
 
-    /// OpenCode's answer: `injected` reached the running Turn; any other
-    /// outcome or an error did not.
+    /// Report the receipt and return whether OpenCode resolved where the
+    /// steer went. An uncertain steer can belong to an untracked prompt.
     pub fn settle(
         self,
         result: Result<Value, RpcError>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
-    ) {
+    ) -> bool {
         let result = match result {
             Ok(result) => match result["outcome"].as_str() {
                 Some("injected") => SteerResult::Applied,
@@ -81,7 +81,9 @@ impl PendingSteer {
                 },
             },
         };
+        let certain = !matches!(result, SteerResult::Uncertain { .. });
         report(events, self.command_id, result);
+        certain
     }
 }
 

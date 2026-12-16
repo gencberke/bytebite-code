@@ -514,8 +514,10 @@ impl AttachedRuntime {
     /// carries their server, the conversation opens once more without it,
     /// and the credential it carried is never accepted. Whether there was a
     /// server to withdraw.
-    fn withdraw_agent_server(&self) -> bool {
-        let Some(grant) = &self.launch.agent_endpoint else {
+    fn withdraw_agent_server(&mut self) -> bool {
+        // The fallback never attached our tools. Drop their identity as well
+        // as the credential before deriving permissions for this runtime.
+        let Some(grant) = self.launch.agent_endpoint.take() else {
             return false;
         };
         grant.origin.withdraw();

@@ -479,9 +479,7 @@ impl Engine {
         let executable_changed = availability
             .zip(state.maintenance.probes.get(instance))
             .is_some_and(|(availability, probe)| availability.executable != probe.checked.path);
-        if (availability.is_none() && !state.maintenance.notices.contains_key(instance))
-            || (manually_checked && (availability.is_none() || executable_changed))
-        {
+        if availability.is_none() || (manually_checked && executable_changed) {
             self.cancel_installation_probe(state, instance);
             state.maintenance.probes.remove(instance);
             state.maintenance.installations.remove(instance);

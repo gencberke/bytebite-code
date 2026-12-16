@@ -24,6 +24,9 @@ use tokio::{
 struct Account {
     signed_in: AtomicBool,
     fail: AtomicBool,
+    panic: AtomicBool,
+    hold_runtime: AtomicBool,
+    runtime: Mutex<Option<Arc<dyn RuntimeRegistry>>>,
     finish: Notify,
     cancelling: AtomicBool,
     cleanup: Notify,
@@ -86,6 +89,14 @@ impl Provider for Peer {
             return Err("The browser sign-in was declined.".into());
         }
         (request.on_url)("https://example.test/sign-in".into());
+        if self.0.panic.load(Ordering::SeqCst) {
+            panic!("the scripted sign-in panicked");
+        }
+        if self.0.hold_runtime.load(Ordering::SeqCst) {
+            let registry = request.registry.unwrap();
+            registry.store("login", "scripted")?;
+            *self.0.runtime.lock().unwrap() = Some(registry);
+        }
         tokio::select! {
             _ = self.0.finish.notified() => {
                 self.0.signed_in.store(true, Ordering::SeqCst);
@@ -331,6 +342,99 @@ async fn a_profile_keeps_its_sign_in_controls_until_cleanup_finishes() {
     account.cleanup.notify_one();
     wait(|| check(&engine, &instance).sign_in.is_none()).await;
     assert!(remove().accepted);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_panicking_sign_in_reports_failure_and_allows_retry() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    account.panic.store(true, Ordering::SeqCst);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    wait(|| account.ended.load(Ordering::SeqCst)).await;
+    let failed = check(&engine, &instance).sign_in.unwrap();
+    assert!(!failed.running);
+    assert!(failed.error.is_some());
+    assert!(failed.url.is_none());
+    account.panic.store(false, Ordering::SeqCst);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    account.finish.notify_one();
+    wait(|| check(&engine, &instance).availability.is_some()).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_ends_a_stalled_sign_in_but_guards_the_profile_until_its_job_exits() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    account.hold_runtime.store(true, Ordering::SeqCst);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    wait(|| account.runtime.lock().unwrap().is_some()).await;
+    assert!(
+        engine
+            .dispatch(Command::CancelProviderSignIn {
+                command_id: uuid(),
+                provider_instance: instance.clone(),
+            })
+            .accepted
+    );
+    wait(|| account.cancelling.load(Ordering::SeqCst)).await;
+    tokio::time::pause();
+    wait(|| account.ended.load(Ordering::SeqCst)).await;
+    let remove = || {
+        engine.dispatch(Command::RemoveProviderProfile {
+            command_id: uuid(),
+            profile_id: profile.id.clone(),
+            expected_revision: profile.revision.clone(),
+        })
+    };
+    assert!(!remove().accepted);
+    assert!(!sign_in(&engine, &instance, None).accepted);
+    account
+        .runtime
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .remove("login")
+        .unwrap();
+    wait(|| check(&engine, &instance).sign_in.is_none()).await;
+    tokio::time::resume();
+    assert!(remove().accepted);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_sign_in_that_leaves_an_owned_job_requires_recovery_before_profile_changes() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    account.hold_runtime.store(true, Ordering::SeqCst);
+    assert!(sign_in(&engine, &instance, None).accepted);
+    wait(|| account.runtime.lock().unwrap().is_some()).await;
+    account.runtime.lock().unwrap().take();
+    account.finish.notify_one();
+    wait(|| {
+        account.ended.load(Ordering::SeqCst)
+            && engine.subscribe().snapshot.runtime_recovery_error.is_some()
+    })
+    .await;
+    assert!(
+        !engine
+            .dispatch(Command::RemoveProviderProfile {
+                command_id: uuid(),
+                profile_id: profile.id,
+                expected_revision: profile.revision,
+            })
+            .accepted
+    );
+    let failed = check(&engine, &instance).sign_in.unwrap();
+    assert!(!failed.running);
+    assert!(failed.error.unwrap().contains("Restart"));
     engine.shutdown().await;
 }
 

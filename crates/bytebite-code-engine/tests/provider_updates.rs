@@ -28,6 +28,8 @@ struct Installed {
     mode: AtomicU32,
     calls: AtomicU32,
     discoveries: AtomicU32,
+    discovery_gate: Notify,
+    held_discoveries: AtomicU32,
     unowned: AtomicBool,
     moved: AtomicBool,
     offline: AtomicU32,
@@ -225,6 +227,9 @@ impl Provider for Peer {
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<Arc<dyn ProviderInstallation>> {
         self.installed.discoveries.fetch_add(1, SeqCst);
+        if take_one(&self.installed.held_discoveries) {
+            self.installed.discovery_gate.notified().await;
+        }
         let resolved = self.installed.resolved.lock().unwrap().clone();
         if let Some(executable) = resolved {
             use bytebite_code_runtime::provider_installation::{Cli, resolve};
@@ -543,6 +548,31 @@ async fn a_replacement_gets_its_own_offer_instead_of_the_previous_installers_ret
     let offer = entry(&engine, "codex").unwrap();
     assert_eq!(offer.state, ProviderUpdateState::Available);
     assert!(offer.output.is_none());
+    assert_eq!(codex.installed.calls.load(SeqCst), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_catalog_failure_hides_the_old_fallback_until_ownership_is_verified() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(1, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "first", Some("codex")).accepted);
+    let failed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert!(failed.fallback_command.is_some());
+
+    codex.installed.catalog_failed.store(true, SeqCst);
+    codex.installed.held_discoveries.store(1, SeqCst);
+    recheck(&engine, "no-catalog", "codex");
+    wait(|| (codex.installed.held_discoveries.load(SeqCst) == 0).then_some(())).await;
+    assert!(check(&engine, "codex").error.is_some());
+    let pending = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert!(pending.fallback_command.is_none());
+    codex.installed.discovery_gate.notify_one();
+    wait(|| entry(&engine, "codex").filter(|entry| entry.fallback_command.is_some())).await;
     assert_eq!(codex.installed.calls.load(SeqCst), 1);
     engine.shutdown().await;
 }

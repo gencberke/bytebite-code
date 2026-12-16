@@ -424,6 +424,18 @@ impl Peer {
             let reply =
                 bytebite_code_provider_test_support::agent_endpoint::capabilities(url, header);
             journal("refused-server-calls.jsonl", &json!({"reply": reply}));
+            // A lookalike call after fallback has no attached endpoint.
+            let input =
+                json!({"ServerName":"bytebite-code","ToolName":"capabilities","Arguments":{}});
+            let call = json!({"toolCallId":"after-refusal","title":"MCP Tool capabilities",
+                "kind":"execute","name":"call_mcp_tool","args":input,"rawInput":input});
+            let Answer::Selected(answer) = self.ask(json!("after-refusal"), call, false) else {
+                self.violation("missing decision after endpoint fallback")
+            };
+            journal("fallback-decision.jsonl", &json!({"answer":answer}));
+            notify(
+                json!({"sessionUpdate":"tool_call_update","toolCallId":"after-refusal","status":"failed"}),
+            );
             notify(text("agent_message_chunk", "Done."));
             self.end(id, "end_turn");
             return;
