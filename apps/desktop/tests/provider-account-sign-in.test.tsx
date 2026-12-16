@@ -151,7 +151,7 @@ test('a name-only Claude account saves without paths and signs in once with its 
       assert.match(dialog().textContent!, /Finish signing in to Claude Code in your browser/)
 
       await React.act(async () => setInstances([{ ...account, status: 'ready', version: '2.1.311' }]))
-      assert.match(dialog().textContent!, /Signed in\. The account is ready\./)
+      assert.match(dialog().textContent!, /Signed in\. Local checks passed\./)
       assert.deepEqual(signIns.length, 1, 'the sign-in starts once')
       assert.ok(button(dialog(), 'Done'))
     } finally {

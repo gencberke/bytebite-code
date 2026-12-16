@@ -34,6 +34,14 @@ blocked version), at most once every ten seconds, so an account signed in or
 installed from a terminal turns ready without pressing Check (GEN-245). Provider lists keep instance order as results arrive. Installer
 release lookups use their own schedule and preference.
 
+Ready describes the passive checks. Model access is established on a
+request. A confirmed Claude authentication failure on a root prompt
+withdraws that account's availability and leaves its last catalog stale.
+The same Turn cannot replace a newer check. Show Authentication failed,
+Check again and Sign in. Returning focus alone does not clear this result:
+the CLI can still report an active login. A new explicit check, sign-in
+or restart can establish passive readiness again without repeating a prompt.
+
 Without a workspace, OpenCode checks reuse the usage reader’s neutral directory
 so that OpenCode registers at most one project across checks and restarts.
 Other providers use a fresh disposable directory. The engine

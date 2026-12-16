@@ -22,6 +22,7 @@ export type ProviderEntryView = ProviderEntryInput & {
   reason?: string
   catalog: string[]
   catalogStale: boolean
+  authenticationRejected?: boolean
   identityLocked: boolean
   /** A newer version and where its update stands (GEN-80). Owner approved (GEN-137). */
   update?: ProviderEntryUpdateView

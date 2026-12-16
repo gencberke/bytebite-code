@@ -286,6 +286,27 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
         />
       )
       assert.equal(row().querySelector('[role="alert"]'), null, 'a Ready row shows no refusal')
+      const rejected = {
+        ...account,
+        status: 'failed' as const,
+        authenticationRejected: true,
+        reason:
+          'Claude Code rejected authentication for this request. Check the account in Settings → Providers or sign in again.'
+      }
+      await ui.rerender(
+        <ProviderManagement
+          namedProfiles
+          instances={[rejected]}
+          onCheck={() => undefined}
+          onRetryCheck={() => undefined}
+          onSignIn={async () => answer}
+        />
+      )
+      assert.match(row().textContent!, /Authentication failed/)
+      assert.equal(row().querySelector('[role="alert"]'), null, 'an older refusal cannot return after a good check')
+      assert.ok(button(row(), 'Check again'))
+      assert.ok(button(row(), 'Sign in'))
+      assert.doesNotMatch(row().textContent!, /Not signed in/)
       // A refusal after a failed sign-in replaces its error instead of stacking under it.
       const failed = { ...account, signIn: { running: false, error: 'The sign-in page closed.' } } as ProviderEntryView
       await ui.rerender(

@@ -144,6 +144,13 @@ export function ProviderManagement({
   const [removing, setRemoving] = useState<ProviderEntryView>()
   // A row's Sign in the engine refused, by instance: the reason stays on that row (GEN-245).
   const [signInRefusals, setSignInRefusals] = useState<Record<string, string>>({})
+  // Do not bring back an old refusal if an account becomes unavailable again.
+  const currentRefusals = Object.entries(signInRefusals).filter(([id]) =>
+    instances.some((item) => item.id === id && !item.signIn?.running && !['ready', 'missing'].includes(item.status))
+  )
+  if (currentRefusals.length !== Object.keys(signInRefusals).length) {
+    setSignInRefusals(Object.fromEntries(currentRefusals))
+  }
   const signInFrom = async (id: string) => {
     if (!onSignIn) return
     setSignInRefusals((current) => {
@@ -166,7 +173,7 @@ export function ProviderManagement({
         description={
           instances.some((instance) => instance.status === 'missing' && !instance.profile?.executablePath)
             ? 'Install missing command-line tools in a terminal, then check again.'
-            : 'ByteBite Code uses the command-line tools on this computer.'
+            : 'ByteBite Code uses the command-line tools on this computer. Ready means local checks passed. The provider confirms model access when you send a message.'
         }
         action={
           <div className="flex items-center gap-1">
@@ -209,6 +216,7 @@ export function ProviderManagement({
           instances.map((instance) => {
             const status = statuses[instance.status]
             const modelsListed = instance.provider === 'OpenCode' && instance.status === 'ready'
+            const rejected = instance.status === 'failed' && instance.authenticationRejected
             const StatusIcon = status.icon
             const label = instanceLabel(instance, instances)
             const retryCheck =
@@ -223,7 +231,10 @@ export function ProviderManagement({
             const signIn = instance.signIn
             // Any instance can sign in, including the default one in the provider's own directory.
             const canSignIn =
-              !!onSignIn && !missing && !signIn?.running && (instance.status === 'signed-out' || !!signIn?.error)
+              !!onSignIn &&
+              !missing &&
+              !signIn?.running &&
+              (instance.status === 'signed-out' || rejected || !!signIn?.error)
             // A refusal is the latest word until the row signs in, a new sign-in runs or the account is ready.
             const signInRefusal =
               signIn?.running || instance.status === 'ready' || missing ? undefined : signInRefusals[instance.id]
@@ -344,7 +355,13 @@ export function ProviderManagement({
                       ) : (
                         <StatusIcon className={cn('size-3.5', status.className)} />
                       )}
-                      {signIn?.running ? 'Signing in…' : modelsListed ? openCodeCatalog.label : status.label}
+                      {signIn?.running
+                        ? 'Signing in…'
+                        : modelsListed
+                          ? openCodeCatalog.label
+                          : rejected
+                            ? 'Authentication failed'
+                            : status.label}
                       {instance.version && !instance.catalogStale ? (
                         <span className="text-muted-foreground tabular-nums">{instance.version}</span>
                       ) : null}
@@ -837,7 +854,7 @@ export function AccountSignInDialog({
           {ready ? (
             <p className="flex items-center gap-2 text-foreground">
               <CheckCircleIcon className="size-4 text-status-success" />
-              Signed in. The account is ready.
+              Signed in. Local checks passed.
             </p>
           ) : failure ? (
             <p role="alert" className="flex items-start gap-2 text-foreground">
