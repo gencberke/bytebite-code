@@ -131,6 +131,10 @@ export const sourcesLabel = 'History sources'
 
 /** A source that was not read completely, said plainly: what happened and what it means for the totals. */
 export function sourceNotice({ provider, directory, state }: UsageSourceNoticeView) {
+  if (state.kind === 'skippedPromptTurns') {
+    const turns = state.count === 1 ? '1 turn' : `${formatCount(state.count)} turns`
+    return `${provider.name} totals exclude ${turns} without a complete token count.`
+  }
   if (state.kind === 'missing') return `${provider.name}: no session history at ${directory}.`
   if (state.kind === 'unreadable') return `${provider.name}: ${directory} could not be read (${state.message}).`
   const parts = [

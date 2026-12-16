@@ -48,6 +48,7 @@ export type UsageSourceNoticeView = {
   directory: string
   state:
     | { kind: 'missing' }
+    | { kind: 'skippedPromptTurns'; count: number }
     | { kind: 'partial'; unreadableFiles: number; malformedRecords: number }
     | { kind: 'unreadable'; message: string }
 }

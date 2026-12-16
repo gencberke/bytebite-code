@@ -64,11 +64,14 @@ and cannot move usage into another day.
 
 ### Antigravity and OpenCode prompt results
 
-A separate read-only connection reads settled Turn headers outside the
-engine lock. Count each complete main agent prompt result once at settlement,
+Read bounded pages of Turn headers on the store connection. Release the
+engine lock after each page and before parsing. A separate reader must not
+hold off durable writes during a scan. The initial last row bounds the scan.
+Count each complete main agent prompt result once at settlement,
 including in archived Sessions. Prefer the resolved model and otherwise the
 selected model. Exclude missing, partial, invalid or mismatched reports and
-context sizes. Subtract cache reads and writes from inclusive input, and keep
+context sizes. Show how many settled local Turns were excluded, even when
+none of their reports could be counted. Subtract cache reads and writes from inclusive input, and keep
 reasoning inside output. Turn totals combine requests whose individual prices
 are unknown, even for a familiar model name. They count as unpriced and have
 no transcript directory. Cost shows the excluded token count, marks providers

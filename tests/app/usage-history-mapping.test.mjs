@@ -218,3 +218,14 @@ test('unpriced ACP prompt totals retain their own provider, tokens and missing p
     ]
   )
 })
+
+test('missing local prompt totals remain visible even without a complete session', () => {
+  const view = usageHistoryView({
+    ...history,
+    providers: [{ ...history.providers[0], provider: 'Antigravity', sources: [], skippedPromptTurns: 2 }]
+  })
+  assert.deepEqual(
+    view.sources.map(({ provider, state }) => [provider.name, state]),
+    [['Antigravity', { kind: 'skippedPromptTurns', count: 2 }]]
+  )
+})

@@ -32,13 +32,16 @@ const costTypes = (cost: UsageCostSplit): UsageTypeSplit => ({
 export function usageHistoryView(history: UsageHistory): UsageHistoryView {
   const { totals } = history
   const active = history.providers.filter((entry) => entry.sessions > 0 || entry.totals.tokens.totalTokens > 0)
-  const sources = history.providers.flatMap((entry) =>
-    entry.sources.flatMap((source): UsageSourceNoticeView[] =>
-      source.state.kind === 'complete'
-        ? []
-        : [{ provider: providerMark(entry.provider), directory: source.directory, state: source.state }]
+  const sources = history.providers.flatMap((entry) => {
+    const provider = providerMark(entry.provider)
+    const notices = entry.sources.flatMap((source): UsageSourceNoticeView[] =>
+      source.state.kind === 'complete' ? [] : [{ provider, directory: source.directory, state: source.state }]
     )
-  )
+    if (entry.skippedPromptTurns) {
+      notices.push({ provider, directory: '', state: { kind: 'skippedPromptTurns', count: entry.skippedPromptTurns } })
+    }
+    return notices
+  })
   return {
     bucketSize: history.bucketSize,
     scannedAtMs: history.scannedAtMs,

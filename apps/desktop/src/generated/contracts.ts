@@ -252,6 +252,10 @@ files: number, };
 
 export type UsageProviderHistory = {
 /**
+ * Settled local Turns excluded because a complete prompt report was unavailable.
+ */
+skippedPromptTurns?: number,
+/**
  * The provider name, as in its check, such as `Codex`.
  */
 provider: string,

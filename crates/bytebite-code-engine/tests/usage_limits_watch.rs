@@ -320,6 +320,11 @@ async fn history_counts_only_complete_local_prompt_reports_without_guessing_pric
     let report = read();
     assert_eq!(report.providers.len(), 2);
     assert_eq!(report.providers[1].sessions, 1);
+    assert_eq!(
+        serde_json::to_value(&report.providers[0]).unwrap()["skippedPromptTurns"],
+        1
+    );
+    assert!(serde_json::to_value(&report.providers[1]).unwrap()["skippedPromptTurns"].is_null());
     assert_eq!(report.totals.tokens.total_tokens, 1710.);
     assert_eq!(report.totals.tokens.input_tokens, 210.);
     assert_eq!(report.totals.unpriced_tokens, 1710.);

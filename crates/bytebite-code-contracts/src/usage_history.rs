@@ -103,6 +103,10 @@ pub struct UsageSource {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageProviderHistory {
+    /// Settled local Turns excluded because a complete prompt report was unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skipped_prompt_turns: Option<u32>,
     /// The provider name, as in its check, such as `Codex`.
     pub provider: String,
     /// Distinct provider sessions with usage in the period.

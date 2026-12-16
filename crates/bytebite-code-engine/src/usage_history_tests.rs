@@ -424,3 +424,57 @@ fn the_same_files_follow_a_moving_window_and_new_instance_list() {
     assert_eq!(renamed.providers[0].sources[0].provider_instances, ["two"]);
     assert_eq!(renamed.totals.tokens.input_tokens, 11.0);
 }
+
+#[tokio::test]
+async fn usage_reads_do_not_contend_with_the_engine_for_the_store_writer() {
+    use bytebite_code_contracts::{Command, Setting};
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        root.path().to_owned(),
+        Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
+            root.path().join("unused"),
+        )),
+        root.path().join("store"),
+    );
+    let header = json!({
+        "modelProvider":{"preview":"OpenCode"}, "modelId":{"preview":"local"},
+        "settledAtMs": now() - 120_000.0,
+        "progress":{"usage":{"source":"openCodePromptResult","scope":"mainAgent",
+            "coverage":"complete","counts":{"inputTokens":40,"outputTokens":2}}}
+    })
+    .to_string();
+    {
+        let state = engine.0.lock_state().unwrap();
+        let db = &state.store.as_ref().unwrap().connection;
+        // Hold exclusive ownership between commits. A second reader would
+        // contend with this same engine instead of yielding to its writes.
+        db.execute_batch("PRAGMA locking_mode=EXCLUSIVE;").unwrap();
+        db.execute(
+            "WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<10001)
+             INSERT INTO paging_turns(id,session_id,position,status,header)
+             SELECT 'usage-'||i,'saved',i,'completed',?1 FROM ids",
+            [&header],
+        )
+        .unwrap();
+    }
+    let reader = engine.clone();
+    let read = std::thread::spawn(move || {
+        reader.read_usage_history(UsageHistoryQuery {
+            period: UsagePeriod::Past24Hours,
+        })
+    });
+    for i in 0..32 {
+        let receipt = engine.dispatch(Command::SaveSetting {
+            command_id: format!("save-{i}"),
+            setting: Setting {
+                key: "concurrent".into(),
+                value: json!(i),
+            },
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    }
+    let report = read.join().unwrap().unwrap();
+    assert_eq!(report.totals.tokens.total_tokens, 10001. * 42.);
+    assert!(engine.snapshot().storage.unwrap().error.is_none());
+    engine.shutdown().await;
+}

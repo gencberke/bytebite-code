@@ -80,12 +80,8 @@ impl Engine {
             })
             .collect();
         let window = Window::new(query.period, now() as i64, &chrono::Local);
-        let local = match store
-            .as_deref()
-            .filter(|path| *path != Path::new(":memory:"))
-        {
-            Some(path) => prompt_reports(path, &window)
-                .map_err(|error| format!("Could not read saved Turn usage. {error}"))?,
+        let local = match store {
+            Some(path) => self.prompt_reports(path, &window)?,
             None => vec![],
         };
         Ok(read_sources(sources, &cache, query.period, window, local))
@@ -188,6 +184,7 @@ type ReadTranscript = (PathBuf, Arc<Vec<UsageRecord>>);
 
 /// One history directory after its scan.
 struct ScannedSource {
+    skipped_prompt_turns: u32,
     provider: String,
     // Only CLI transcripts have a history directory and per-request prices.
     directory: Option<PathBuf>,
@@ -201,7 +198,8 @@ impl ScannedSource {
     // Compare immutable parse identities, never the contents of a transcript.
     // A rescan also rechecks directory errors and the ordered instance list.
     fn unchanged(&self, other: &Self) -> bool {
-        self.provider == other.provider
+        self.skipped_prompt_turns == other.skipped_prompt_turns
+            && self.provider == other.provider
             && self.directory == other.directory
             && self.instances == other.instances
             && self.shared_sessions == other.shared_sessions
@@ -463,82 +461,146 @@ fn sessions_in_several_files(scanned: &[ScannedSource]) -> HashSet<(&str, &str)>
 
 /// Only the ACP prompt totals are local to ByteBite. Never add Codex or
 /// Claude Turns to their transcripts, or use context size as token usage.
-/// A separate reader lets streaming writes continue without the engine lock.
-fn prompt_reports(path: &Path, window: &Window) -> rusqlite::Result<Vec<ScannedSource>> {
-    use rusqlite::{Connection, OpenFlags};
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut query = db.prepare(
-        "SELECT session_id, json_extract(header,'$.settledAtMs'),
-                json_extract(header,'$.modelProvider.preview'),
-                coalesce(nullif(json_extract(header,'$.resolvedModel'),''),
-                         json_extract(header,'$.modelId.preview')),
-                json_extract(header,'$.progress.usage')
-         FROM paging_turns
-         WHERE (instr(header,'antigravityPromptResult') OR instr(header,'openCodePromptResult'))
-           AND json_extract(header,'$.settledAtMs') >= ?1
-           AND json_extract(header,'$.settledAtMs') < ?2
-           AND json_type(header,'$.progress.usage')='object'
-         ORDER BY rowid",
-    )?;
-    let mut rows = query.query([window.since_ms, window.until_ms])?;
-    let mut reports = BTreeMap::<String, Vec<UsageRecord>>::new();
-    while let Some(row) = rows.next()? {
-        let Some(provider) = row.get::<_, Option<String>>(2)? else {
-            continue;
-        };
-        let Some(model) = row
-            .get::<_, Option<String>>(3)?
-            .filter(|model| !model.is_empty())
-        else {
-            continue;
-        };
-        let Ok(report) = serde_json::from_str::<TurnUsage>(&row.get::<_, String>(4)?) else {
-            continue;
-        };
-        if report.coverage != TurnUsageCoverage::Complete
-            || !report.is_valid()
-            || !matches!(
-                (provider.as_str(), report.source),
-                ("Antigravity", TurnUsageSource::AntigravityPromptResult)
-                    | ("OpenCode", TurnUsageSource::OpenCodePromptResult)
-            )
-        {
-            continue;
+#[derive(Default)]
+struct LocalPrompts {
+    records: Vec<UsageRecord>,
+    skipped: u32,
+}
+
+impl Engine {
+    /// DELETE journaling lets a second reader block COMMIT. Use the writer's
+    /// connection for one bounded page at a time. No read statement survives
+    /// the engine lock and parsing happens after releasing it. Limit raw rows,
+    /// not matches, so even a long stretch of non-ACP history yields to writes.
+    fn prompt_reports(&self, path: PathBuf, window: &Window) -> Result<Vec<ScannedSource>, String> {
+        let failure = |error: rusqlite::Error| format!("Could not read saved Turn usage. {error}");
+        let mut reports = BTreeMap::<String, LocalPrompts>::new();
+        let mut cursor = 0_i64;
+        let mut end = None;
+        loop {
+            let page = {
+                let state = self.0.lock_state()?;
+                let store = state
+                    .store
+                    .as_ref()
+                    .ok_or("History is no longer available.")?;
+                let db = &store.connection;
+                // A busy conversation must not extend a refresh indefinitely.
+                let last = match end {
+                    Some(last) => last,
+                    None => {
+                        let last: i64 = db
+                            .query_row(
+                                "SELECT coalesce(max(rowid), 0) FROM paging_turns",
+                                [],
+                                |row| row.get(0),
+                            )
+                            .map_err(failure)?;
+                        end = Some(last);
+                        last
+                    }
+                };
+                if cursor >= last {
+                    break;
+                }
+                let mut query = db.prepare_cached(
+                    "SELECT rowid, session_id,
+                        CASE WHEN instr(header,'Antigravity') OR instr(header,'OpenCode') THEN header END
+                     FROM paging_turns WHERE rowid > ?1 AND rowid <= ?2 ORDER BY rowid LIMIT 32"
+                ).map_err(failure)?;
+                query
+                    .query_map([cursor, last], |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                        ))
+                    })
+                    .map_err(failure)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(failure)?
+            };
+            if page.is_empty() {
+                break;
+            }
+            for (rowid, session, header) in page {
+                cursor = rowid;
+                let Some(header) = header else { continue };
+                let mut header: serde_json::Value = serde_json::from_str(&header)
+                    .map_err(|_| "Could not read a saved Turn header.")?;
+                let Some(at) = header["settledAtMs"]
+                    .as_f64()
+                    .map(|time| time as i64)
+                    .filter(|at| (window.since_ms..window.until_ms).contains(at))
+                else {
+                    continue;
+                };
+                let (provider, source) = match header["modelProvider"]["preview"].as_str() {
+                    Some("Antigravity") => {
+                        ("Antigravity", TurnUsageSource::AntigravityPromptResult)
+                    }
+                    Some("OpenCode") => ("OpenCode", TurnUsageSource::OpenCodePromptResult),
+                    _ => continue,
+                };
+                let prompts = reports.entry(provider.to_owned()).or_default();
+                match prompt_record(session, at, source, &mut header) {
+                    Some(record) => prompts.records.push(record),
+                    None => prompts.skipped = prompts.skipped.saturating_add(1),
+                }
+            }
         }
-        let counts = report.counts;
-        let cache_read = u64::from(counts.cached_input_tokens.unwrap_or_default());
-        let cache_write = u64::from(counts.cache_creation_input_tokens.unwrap_or_default());
-        let Some(input) = u64::from(counts.input_tokens.unwrap_or_default())
-            .checked_sub(cache_read + cache_write)
-        else {
-            continue;
-        };
-        reports.entry(provider).or_default().push(UsageRecord {
-            session_id: row.get(0)?,
-            timestamp_ms: row.get::<_, f64>(1)? as i64,
-            model,
-            tokens: UsageTokens {
-                input,
-                cache_read,
-                cache_write,
-                cache_write_1h: 0,
-                output: u64::from(counts.output_tokens.unwrap_or_default()),
-                reasoning: u64::from(counts.reasoning_output_tokens.unwrap_or_default()),
-            },
-            dedupe_key: None,
-        });
+        Ok(reports
+            .into_iter()
+            .map(|(provider, prompts)| ScannedSource {
+                skipped_prompt_turns: prompts.skipped,
+                provider,
+                directory: None,
+                instances: vec![],
+                shared_sessions: false,
+                state: UsageSourceState::Complete,
+                files: vec![(path.clone(), Arc::new(prompts.records))],
+            })
+            .collect())
     }
-    Ok(reports
-        .into_iter()
-        .map(|(provider, records)| ScannedSource {
-            provider,
-            directory: None,
-            instances: vec![],
-            shared_sessions: false,
-            state: UsageSourceState::Complete,
-            files: vec![(path.to_owned(), Arc::new(records))],
-        })
-        .collect())
+}
+
+fn prompt_record(
+    session_id: String,
+    timestamp_ms: i64,
+    source: TurnUsageSource,
+    header: &mut serde_json::Value,
+) -> Option<UsageRecord> {
+    let usage = header.pointer_mut("/progress/usage")?.take();
+    let report = serde_json::from_value::<TurnUsage>(usage).ok()?;
+    if report.coverage != TurnUsageCoverage::Complete
+        || !report.is_valid()
+        || report.source != source
+    {
+        return None;
+    }
+    let model = header["resolvedModel"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| header["modelId"]["preview"].as_str())
+        .filter(|s| !s.is_empty())?;
+    let counts = report.counts;
+    let cache_read = u64::from(counts.cached_input_tokens.unwrap_or_default());
+    let cache_write = u64::from(counts.cache_creation_input_tokens.unwrap_or_default());
+    let input = u64::from(counts.input_tokens?).checked_sub(cache_read + cache_write)?;
+    Some(UsageRecord {
+        session_id,
+        timestamp_ms,
+        model: model.to_owned(),
+        tokens: UsageTokens {
+            input,
+            cache_read,
+            cache_write,
+            cache_write_1h: 0,
+            output: u64::from(counts.output_tokens?),
+            reasoning: u64::from(counts.reasoning_output_tokens.unwrap_or_default()),
+        },
+        dedupe_key: None,
+    })
 }
 
 fn read_sources(
@@ -577,6 +639,7 @@ fn read_sources(
         .map(|(provider, directory, instances, source)| {
             let (state, files) = scan_directory(&directory, &source, window.since_ms, &mut cache);
             ScannedSource {
+                skipped_prompt_turns: 0,
                 provider,
                 directory: Some(directory),
                 instances,
@@ -708,6 +771,10 @@ fn aggregate(scanned: &[ScannedSource], period: UsagePeriod, window: &Window) ->
         providers: providers
             .into_iter()
             .map(|(name, (tally, sessions))| UsageProviderHistory {
+                skipped_prompt_turns: scanned
+                    .iter()
+                    .find(|source| source.provider == name && source.skipped_prompt_turns != 0)
+                    .map(|source| source.skipped_prompt_turns),
                 sources: scanned
                     .iter()
                     .filter(|source| source.provider == name)
