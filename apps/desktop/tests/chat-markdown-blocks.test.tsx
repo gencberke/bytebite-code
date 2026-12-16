@@ -11,6 +11,8 @@ const samples: Record<string, string> = {
   rich: richAnswer.text,
   fileLinks: fileLinksAnswer.text,
   inline: answer.text,
+  indentedContinuation: '🙂a\n\t🙂a\n\t🙂a\n',
+  indentedAfterBlank: '🙂a\n\n\t🙂a\n',
   plain: 'Günaydın, nasılsın?\nİyi çalışıyorum.  ',
   ambiguous: 'This is a list\n1. Item\n2. Next\n\nwww.example.org',
   breaks: 'First  \nsecond\n third',

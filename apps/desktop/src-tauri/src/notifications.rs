@@ -1,8 +1,8 @@
 //! Native Session notifications (notifications spec, GEN-41). The window decides what deserves a
 //! notification; the host owns the system permission, delivery, removal, the Dock badge, clicks and
 //! the moment the app comes forward. Delivery goes through a sink: macOS's notification center only
-//! from an installed app bundle, a recording sink in acceptance builds, and otherwise none, which
-//! reports notifications as unavailable in this build.
+//! from an installed app bundle, Windows toasts only from an installed app, a recording sink in
+//! acceptance builds, and otherwise none, which reports notifications as unavailable in this build.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,11 +11,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 /// Reports a clicked notification's Session to the window.
 #[cfg_attr(
-    not(target_os = "macos"),
-    allow(
-        dead_code,
-        reason = "only the macOS notification delegate reports clicks so far"
-    )
+    not(any(target_os = "macos", windows)),
+    allow(dead_code, reason = "only the macOS and Windows sinks report clicks")
 )]
 const CLICKED_EVENT: &str = "notification-clicked";
 /// Reports that the app came to the foreground, so the window reads the permission again.
@@ -144,7 +141,8 @@ impl Notifications {
         }
     }
 
-    /// The sink this build uses: recording in acceptance builds, macOS's center from a bundle.
+    /// The sink this build uses: recording in acceptance builds, macOS's center from a bundle,
+    /// Windows toasts, which report notifications as unavailable unless the app is installed.
     pub(crate) fn for_this_build() -> Self {
         if let Some(sink) = crate::acceptance::notification_sink() {
             return Self::new(sink);
@@ -152,6 +150,10 @@ impl Notifications {
         #[cfg(target_os = "macos")]
         if macos::running_from_bundle() {
             return Self::new(Box::new(macos::Center::start()));
+        }
+        #[cfg(windows)]
+        if let Some(center) = self::windows::Center::start() {
+            return Self::new(Box::new(center));
         }
         Self::new(Box::new(Unavailable))
     }
@@ -250,11 +252,8 @@ impl Notifications {
 
     /// A clicked notification's Session waits here until the window takes it.
     #[cfg_attr(
-        not(target_os = "macos"),
-        allow(
-            dead_code,
-            reason = "only the macOS notification delegate reports clicks so far"
-        )
+        not(any(target_os = "macos", windows)),
+        allow(dead_code, reason = "only the macOS and Windows sinks report clicks")
     )]
     fn clicked(&self, session_id: String) {
         if let Ok(mut clicked) = self.clicked.lock() {
@@ -315,11 +314,8 @@ pub(crate) fn came_forward(app: &AppHandle) {
 /// continue policy, and open its Session. Clicking never answers anything. The Session waits until
 /// the window takes it, which it does on the event and once it starts listening.
 #[cfg_attr(
-    not(target_os = "macos"),
-    allow(
-        dead_code,
-        reason = "only the macOS notification delegate reports clicks so far"
-    )
+    not(any(target_os = "macos", windows)),
+    allow(dead_code, reason = "only the macOS and Windows sinks report clicks")
 )]
 pub(crate) fn clicked(app: &AppHandle, session_id: String) {
     if let Some(notifications) = state(app) {
@@ -383,6 +379,9 @@ pub(crate) async fn remove_notifications(
     })
     .await
 }
+
+#[cfg(windows)]
+mod windows;
 
 #[cfg(target_os = "macos")]
 mod macos {
@@ -587,10 +586,13 @@ mod macos {
     }
 }
 
-/// The macOS sink reports clicks to the running app; other sinks need nothing.
+/// The macOS and Windows sinks report clicks to the running app; other sinks need nothing.
+/// Windows also takes the app's identity from it, so this comes before `for_this_build`.
 pub(crate) fn report_clicks_to(_app: &AppHandle) {
     #[cfg(target_os = "macos")]
     macos::report_clicks_to(_app);
+    #[cfg(windows)]
+    self::windows::report_clicks_to(_app);
 }
 
 #[cfg(test)]

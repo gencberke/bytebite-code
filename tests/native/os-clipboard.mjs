@@ -23,14 +23,8 @@ const WRITE =
 export const readClipboard = (options = {}) =>
   windows ? Buffer.from(powershell(READ, undefined, options), 'utf8') : execFileSync('/usr/bin/pbpaste', options)
 
-/**
- * The clipboard's text. A WebView2 page that copies text stores its line ends as CR LF, the
- * clipboard's convention on Windows; they are read back as the line ends the page wrote.
- */
-export const readClipboardText = (options = {}) =>
-  windows
-    ? powershell(READ, undefined, options).replaceAll('\r\n', '\n')
-    : execFileSync('/usr/bin/pbpaste', { ...options, encoding: 'utf8' })
+/** Compare the exact text, including mixed line endings, on either platform. */
+export const readClipboardText = (options = {}) => readClipboard(options).toString('utf8')
 
 /** Replaces the clipboard's text. */
 export const writeClipboard = (input, options = {}) => {

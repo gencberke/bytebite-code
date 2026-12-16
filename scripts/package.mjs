@@ -5,6 +5,7 @@
 //   pnpm package --identity "<name>"   sign with a named identity
 //
 // The bundle lands in target/release/bundle/macos/; the record of the checks in artifacts/package/.
+// On Windows the same command builds the unsigned installer; see scripts/windows-package.mjs.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -19,7 +20,11 @@ const run = (command, args, options = {}) => {
 }
 const output = (command, args) => execFileSync(command, args, { encoding: 'utf8' })
 
-if (process.platform !== 'darwin') throw new Error('The package is a macOS app; build it on macOS.')
+if (process.platform === 'win32') {
+  const { packageForWindows } = await import('./windows-package.mjs')
+  process.exit(packageForWindows())
+}
+if (process.platform !== 'darwin') throw new Error('The package is built on macOS or Windows.')
 
 const identity = option('identity') ?? onlySigningIdentity()
 const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json', 'utf8'))

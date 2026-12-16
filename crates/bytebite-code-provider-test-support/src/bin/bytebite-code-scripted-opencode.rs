@@ -227,12 +227,44 @@ fn main() {
     }
 }
 
-/// The process that started this peer, for a test to tell callers apart. Only
-/// Unix names it without a system call of its own; elsewhere it is unreported.
+/// Report the actual parent so the endpoint test can distinguish a child
+/// from a second call inside the conversation process.
+#[cfg(unix)]
 fn parent_process() -> Option<u32> {
-    #[cfg(unix)]
-    return Some(std::os::unix::process::parent_id());
-    #[cfg(not(unix))]
+    Some(std::os::unix::process::parent_id())
+}
+
+#[cfg(windows)]
+fn parent_process() -> Option<u32> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
+        },
+    };
+
+    // SAFETY: take ownership only of a successful snapshot and keep it open
+    // throughout the walk. Each call writes into a sized process entry.
+    unsafe {
+        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if raw == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let snapshot = OwnedHandle::from_raw_handle(raw);
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut listed = Process32FirstW(snapshot.as_raw_handle(), &mut entry);
+        while listed != 0 {
+            if entry.th32ProcessID == std::process::id() {
+                return Some(entry.th32ParentProcessID);
+            }
+            listed = Process32NextW(snapshot.as_raw_handle(), &mut entry);
+        }
+    }
     None
 }
 

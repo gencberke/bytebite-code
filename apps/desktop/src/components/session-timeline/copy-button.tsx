@@ -1,7 +1,9 @@
 import { CheckLgIcon, CopyIcon } from '@/components/ui/icons'
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
+
+export const ClipboardWriter = createContext((text: string) => navigator.clipboard.writeText(text))
 
 /**
  * Icon button that copies text. It confirms where the reader is already looking: the icon
@@ -19,6 +21,7 @@ export function CopyButton({
   className?: string
   disabled?: boolean
 }) {
+  const writeText = useContext(ClipboardWriter)
   const [copied, setCopied] = useState(false)
   const [hinted, setHinted] = useState(false)
 
@@ -39,7 +42,10 @@ export function CopyButton({
       disabled={disabled}
       onClick={() => {
         const value = typeof text === 'function' ? text() : text
-        void navigator.clipboard.writeText(value).then(() => setCopied(true))
+        void writeText(value).then(
+          () => setCopied(true),
+          () => setCopied(false)
+        )
       }}
       className={cn('text-chat-foreground-faint hover:text-chat-foreground', className)}
     >

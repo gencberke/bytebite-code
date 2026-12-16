@@ -32,8 +32,8 @@ export async function hostWindow(control, mode = 'state') {
   const pid = await hostPid(control)
   if (process.platform === 'win32') {
     // Hiding the host window leaves the WebView2 page visible and drawing, so a hide or restore
-    // would not do what the cases rely on; close and reopen need a close button and the Dock.
-    if (mode !== 'state') throw new Error(`No Windows window helper for ${mode}`)
+    // would not do what the cases rely on; a close request uses WM_CLOSE on the one owned window.
+    if (mode !== 'state' && mode !== 'close') throw new Error(`No Windows window helper for ${mode}`)
     const { stdout } = await run(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsWindow, String(pid), mode],

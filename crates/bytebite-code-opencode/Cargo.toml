@@ -16,8 +16,18 @@ bytebite-code-runtime = { path = "../bytebite-code-runtime" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
 bytebite-code-agent-endpoint = { path = "../bytebite-code-agent-endpoint" }
 bytebite-code-engine = { path = "../bytebite-code-engine", features = ["diagnostics"] }
+bytebite-code-provider-test-support = { path = "../bytebite-code-provider-test-support" }
 tempfile = "3"

@@ -1,22 +1,15 @@
-#![cfg(target_os = "macos")]
 //! An Antigravity Session through the engine: its history, the runtime it
 //! keeps between Turns and the conversation it reopens after a restart.
 
 use bytebite_code_antigravity::AntigravityProvider;
 use bytebite_code_contracts::{Command, ItemKind, ModelSelection, TurnStatus};
 use bytebite_code_engine::{Engine, ProviderRegistry};
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-    sync::Arc,
+use bytebite_code_provider_test_support::staged_provider::{
+    LaunchField, StagedProvider, scripted_peer,
 };
+use std::{fs, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
-
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
 
 struct Fixture {
     root: TempDir,
@@ -37,30 +30,15 @@ impl Fixture {
         for path in [&workspace, &control] {
             fs::create_dir(path).unwrap();
         }
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = std::env::var("BYTEBITE_CODE_TEST_ANTIGRAVITY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                [
-                    parent.join("bytebite-code-scripted-antigravity"),
-                    parent.join("../bytebite-code-scripted-antigravity"),
-                ]
-                .into_iter()
-                .find(|path| path.is_file())
-                .expect("build the scripted Antigravity peer first")
-                .canonicalize()
-                .unwrap()
-            });
-        let executable = control.join("agy");
-        let script = format!(
-            "#!/bin/sh\nexport BYTEBITE_CODE_ANTIGRAVITY_SCENARIO={scenario}\nexport BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
-            quote(&control),
-            quote(&control.join("launches")),
-            quote(&peer)
+        let peer = std::env::var_os("BYTEBITE_CODE_TEST_ANTIGRAVITY").map_or_else(
+            || scripted_peer("bytebite-code-scripted-antigravity"),
+            PathBuf::from,
         );
-        fs::write(&executable, script).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let executable = StagedProvider::new(peer)
+            .variable("BYTEBITE_CODE_ANTIGRAVITY_SCENARIO", scenario)
+            .variable("BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR", &control)
+            .record(control.join("launches"), ' ', [LaunchField::Arguments])
+            .stage(&control, "agy");
         Self {
             root,
             workspace,

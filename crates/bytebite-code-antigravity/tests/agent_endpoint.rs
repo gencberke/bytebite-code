@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! The agent endpoint through a real Antigravity adapter (GEN-300): the
 //! scripted agent receives the server in `mcpServers` of `session/new` and
 //! `session/load`, asks for the app's tool as Antigravity does, and calls the
@@ -9,8 +8,9 @@ use bytebite_code_antigravity::AntigravityProvider;
 use bytebite_code_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use bytebite_code_contracts::{Command, InteractionMode, ItemKind, TurnStatus, WorkModes};
 use bytebite_code_engine::{AcceptedCredential, Engine};
+use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use serde_json::{Value, json};
-use std::{net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, path::PathBuf, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
@@ -167,29 +167,14 @@ impl Scripted {
         let control = root.path().join("control");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::create_dir_all(&control).unwrap();
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = [
-            parent.join("bytebite-code-scripted-antigravity"),
-            parent.join("../bytebite-code-scripted-antigravity"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .expect("build the scripted Antigravity peer first")
-        .canonicalize()
-        .unwrap();
-        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        let executable = control.join("agy");
-        std::fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nexport BYTEBITE_CODE_ANTIGRAVITY_SCENARIO={scenario}\nexport BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR={}\nexec {} \"$@\"\n",
-                quote(&control),
-                quote(&peer)
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let peer = std::env::var_os("BYTEBITE_CODE_TEST_ANTIGRAVITY").map_or_else(
+            || scripted_peer("bytebite-code-scripted-antigravity"),
+            PathBuf::from,
+        );
+        let executable = StagedProvider::new(peer)
+            .variable("BYTEBITE_CODE_ANTIGRAVITY_SCENARIO", scenario)
+            .variable("BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR", &control)
+            .stage(&control, "agy");
         Self {
             root,
             workspace,

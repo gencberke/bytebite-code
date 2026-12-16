@@ -821,10 +821,14 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.browser.$('button[aria-label="Settings"]').click()
     await app.browser.$('aside[aria-label="Settings pages"]').$('button=Sessions').click()
     await app.browser.$('h1=Sessions').waitForDisplayed()
-    assert.equal(await keepRunning().getAttribute('aria-checked'), 'true', 'work keeps running by default')
-    await keepRunning().click()
-    await until(async () => (await savedKeepRunning()) === false, 'Keep sessions running is saved off')
-    await until(async () => (await keepRunning().getAttribute('aria-checked')) === 'false', 'the switch shows Off')
+    if (process.platform === 'win32') {
+      assert.equal(await keepRunning().isExisting(), false, 'Windows cannot reopen a hidden last window')
+    } else {
+      assert.equal(await keepRunning().getAttribute('aria-checked'), 'true', 'work keeps running by default')
+      await keepRunning().click()
+      await until(async () => (await savedKeepRunning()) === false, 'Keep sessions running is saved off')
+      await until(async () => (await keepRunning().getAttribute('aria-checked')) === 'false', 'the switch shows Off')
+    }
     await app.browser.$('button[aria-label="Close settings"]').click()
     await app.browser.$('[data-slot="settings-page"]').waitForExist({ reverse: true })
     assert.equal(
@@ -873,7 +877,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.service.cleanupWdioSession(app.browser)
     app.browser = undefined
     app.result.assertions.push(
-      'With Keep sessions running saved off, closing the last window during a working Turn asked "Stop running work and quit?"; Cancel kept the window and the working Turn and provider; Quit in the confirmation took the awaited shutdown, reaped every owned provider process and ended the host'
+      'Closing the last window under the quit policy during a working Turn asked "Stop running work and quit?"; Cancel kept the window and the working Turn and provider; Quit in the confirmation took the awaited shutdown, reaped every owned provider process and ended the host'
     )
   })
   // GEN-41: with Notifications on, a Turn that completes while the window is closed under the continue

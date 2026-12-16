@@ -32,11 +32,12 @@ pub(super) fn read_directory() -> Result<PathBuf, String> {
     )
 }
 
-/// Without an owner and mode check the shared temporary folder could be
-/// redirected through a link or reparse point, so other platforms refuse.
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
 pub(super) fn read_directory() -> Result<PathBuf, String> {
-    Err("The OpenCode usage directory is currently supported only on Unix.".into())
+    windows::kept_directory(std::env::temp_dir().join("bytebite-code-opencode-usage"))
 }
 
 #[cfg(unix)]

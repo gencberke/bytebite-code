@@ -4,11 +4,12 @@
 # window leaves its WebView2 page visible and drawing, so no case can use it as on macOS.
 param(
   [Parameter(Mandatory = $true)][int]$HostPid,
-  [Parameter(Mandatory = $true)][ValidateSet('state')][string]$Mode
+  [Parameter(Mandatory = $true)][ValidateSet('state', 'close')][string]$Mode
 )
 $ErrorActionPreference = 'Stop'
 
 Add-Type -Namespace SphyrnaAcceptance -Name User32 -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr hwnd, uint message, System.IntPtr wParam, System.IntPtr lParam);
 public delegate bool EnumWindowsProc(System.IntPtr hwnd, System.IntPtr lParam);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc callback, System.IntPtr lParam);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr hwnd, out uint pid);
@@ -64,6 +65,13 @@ if (-not (Get-Process -Id $HostPid -ErrorAction SilentlyContinue)) {
   exit 0
 }
 $shown = @($windows | Where-Object { $user32::IsWindowVisible($_) })
+if ($Mode -eq 'close') {
+  if ($shown.Count -ne 1) { throw "Expected one visible acceptance window" }
+  $owner = 0
+  [void]$user32::GetWindowThreadProcessId($shown[0], [ref]$owner)
+  if ($owner -ne $HostPid) { throw "Acceptance window changed owner" }
+  $report.requested = @{ close = $user32::PostMessage($shown[0], 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) }
+}
 $foreground = $user32::GetForegroundWindow()
 $report.running = $true
 $report.hidden = $shown.Count -eq 0

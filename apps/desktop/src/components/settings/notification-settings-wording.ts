@@ -1,3 +1,4 @@
+import { isWindowsPlatform } from '../../lib/desktop-platform.ts'
 // The words of Settings → Notifications (notifications spec, GEN-41).
 
 export const notificationLabels = {
@@ -8,9 +9,11 @@ export const notificationLabels = {
   workCompletesDescription: 'A turn finishes or fails.',
   inputNeeded: 'Input is needed',
   inputNeededDescription: 'An agent asks for approval or an answer.',
-  asking: 'Asking macOS for permission…',
+  asking: isWindowsPlatform ? 'Checking Windows notification settings…' : 'Asking macOS for permission…',
   // The settings path wraps as one piece, never leaving "›" or "Code." alone on a line.
-  denied: `Notifications are off for ByteBite Code in macOS. Allow them in ${unbroken('System Settings › Notifications › ByteBite Code')}.`,
+  denied: isWindowsPlatform
+    ? `Notifications are off for ByteBite Code in Windows. Allow them in ${unbroken('Settings › System › Notifications › ByteBite Code')}.`
+    : `Notifications are off for ByteBite Code in macOS. Allow them in ${unbroken('System Settings › Notifications › ByteBite Code')}.`,
   unavailable: 'Unavailable in this build. The installed app shows notifications.'
 }
 

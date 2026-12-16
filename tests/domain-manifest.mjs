@@ -907,7 +907,8 @@ export const DOMAINS = [
       'tests/tooling/documentation-check.test.mjs',
       'tests/tooling/platform-seams.test.mjs',
       'tests/tooling/rust-boundaries.test.mjs',
-      'tests/tooling/test-suite.test.mjs'
+      'tests/tooling/test-suite.test.mjs',
+      'tests/tooling/windows-package.test.mjs'
     ],
     engineSuites: [
       'bytebite-code-contracts::bytebite_code_contracts',

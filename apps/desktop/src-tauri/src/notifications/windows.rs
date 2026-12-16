@@ -1,0 +1,237 @@
+//! Windows toasts from an installed app (W5). Windows shows a desktop app's toasts only under an
+//! AppUserModelID that a Start menu shortcut carries; the installer puts the bundle identifier on
+//! the app's shortcut, so a build without that shortcut, such as a development binary, reports
+//! notifications as unavailable and never calls the toast platform.
+//!
+//! Windows has no permission prompt: the person allows or blocks the app in Settings › System ›
+//! Notifications, which the notifier's setting reports. A toast is tagged by its Session in one
+//! group, so a newer one replaces it and removal finds it; its click handler lives as long as the
+//! toast is tracked and reports the Session while the app runs. Windows offers no taskbar badge
+//! count to an unpackaged app, so the badge is not shown.
+
+use super::{Notification, NotificationSink, Permission};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use tauri::AppHandle;
+use windows::Data::Xml::Dom::XmlDocument;
+use windows::Foundation::TypedEventHandler;
+use windows::UI::Notifications::{
+    NotificationSetting, ToastNotification, ToastNotificationManager, ToastNotifier,
+};
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::System::Com::{CoIncrementMTAUsage, CoTaskMemFree};
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    GPS_DEFAULT, IPropertyStore, SHGetPropertyStoreFromParsingName,
+};
+use windows::core::{GUID, HSTRING, IInspectable};
+
+/// The app handle a click is reported to, and whose identity names the toasts.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Every Session's toast shares one group; the Session id is its tag.
+const GROUP: &str = "sessions";
+/// `PKEY_AppUserModel_ID`: the AppUserModelID a shortcut carries.
+const APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+    pid: 5,
+};
+
+pub(crate) fn report_clicks_to(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+}
+
+/// The toast platform for an identity Windows knows.
+struct Registered {
+    id: HSTRING,
+    notifier: ToastNotifier,
+}
+
+pub(crate) struct Center {
+    identifier: String,
+    product_name: String,
+    /// Decided on first use, off the main thread: whether the installer's shortcut names this
+    /// app's identity.
+    registered: OnceLock<Option<Registered>>,
+    /// The toasts this run shows, by Session. A toast's click handler lives as long as it does.
+    toasts: Mutex<BTreeMap<String, ToastNotification>>,
+}
+
+impl Center {
+    /// Needs the app handle `report_clicks_to` keeps; without it there is no identity to use.
+    pub(crate) fn start() -> Option<Self> {
+        let config = APP.get()?.config();
+        Some(Self {
+            identifier: config.identifier.clone(),
+            product_name: config.product_name.clone()?,
+            registered: OnceLock::new(),
+            toasts: Mutex::default(),
+        })
+    }
+
+    fn registered(&self) -> Option<&Registered> {
+        self.registered
+            .get_or_init(|| {
+                // Workers have no COM apartment of their own; the process MTA serves them.
+                unsafe { CoIncrementMTAUsage() }.ok()?;
+                if !installed_shortcut(&self.identifier, &self.product_name) {
+                    return None;
+                }
+                let id = HSTRING::from(&self.identifier);
+                let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id).ok()?;
+                Some(Registered { id, notifier })
+            })
+            .as_ref()
+    }
+
+    fn forget(&self, session_id: &str) -> Option<ToastNotification> {
+        self.toasts.lock().ok()?.remove(session_id)
+    }
+}
+
+/// The installer's Start menu shortcut, for the current user or every user, directly under
+/// Programs or in a Start menu folder, carrying this app's identity.
+fn installed_shortcut(identifier: &str, product_name: &str) -> bool {
+    let file = format!("{product_name}.lnk");
+    ["APPDATA", "ProgramData"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|root| PathBuf::from(root).join(r"Microsoft\Windows\Start Menu\Programs"))
+        .flat_map(|programs| {
+            let folders = std::fs::read_dir(&programs)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir());
+            std::iter::once(programs.clone())
+                .chain(folders)
+                .map(|folder| folder.join(&file))
+                .collect::<Vec<_>>()
+        })
+        .any(|shortcut| shortcut_identity(&shortcut).as_deref() == Some(identifier))
+}
+
+fn shortcut_identity(shortcut: &Path) -> Option<String> {
+    if !shortcut.is_file() {
+        return None;
+    }
+    unsafe {
+        let store: IPropertyStore =
+            SHGetPropertyStoreFromParsingName(&HSTRING::from(shortcut), None, GPS_DEFAULT).ok()?;
+        let mut value = store.GetValue(&APP_USER_MODEL_ID).ok()?;
+        let text = PropVariantToStringAlloc(&value);
+        let _ = PropVariantClear(&mut value);
+        let text = text.ok()?;
+        let identity = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as *const _));
+        identity
+    }
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn toast(notification: &Notification) -> windows::core::Result<ToastNotification> {
+    let content = format!(
+        "<toast launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
+        escape(&notification.session_id),
+        escape(&notification.title),
+        escape(&notification.body),
+    );
+    let document = XmlDocument::new()?;
+    document.LoadXml(&HSTRING::from(content))?;
+    let toast = ToastNotification::CreateToastNotification(&document)?;
+    toast.SetTag(&HSTRING::from(&notification.session_id))?;
+    toast.SetGroup(&HSTRING::from(GROUP))?;
+    // Nothing is delivered after Quit; a toast an earlier run left need not outlive a restart.
+    toast.SetExpiresOnReboot(true)?;
+    let session_id = notification.session_id.clone();
+    toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
+        move |_, _| {
+            if let Some(app) = APP.get() {
+                super::clicked(app, session_id.clone());
+            }
+            Ok(())
+        },
+    ))?;
+    Ok(toast)
+}
+
+impl NotificationSink for Center {
+    fn permission(&self) -> Permission {
+        let Some(registered) = self.registered() else {
+            return Permission::Unavailable;
+        };
+        match registered.notifier.Setting() {
+            Ok(NotificationSetting::Enabled) => Permission::Authorized,
+            Ok(_) => Permission::Denied,
+            Err(_) => Permission::Unavailable,
+        }
+    }
+
+    /// Windows never asks: the setting is already decided.
+    fn request_permission(&self) -> Permission {
+        self.permission()
+    }
+
+    fn show(&self, notification: &Notification) -> Result<(), String> {
+        let registered = self
+            .registered()
+            .ok_or("Notifications are unavailable in this build.")?;
+        let failed = |error: windows::core::Error| {
+            format!("Windows did not show the notification: {}", error.message())
+        };
+        let toast = toast(notification).map_err(failed)?;
+        registered.notifier.Show(&toast).map_err(failed)?;
+        if let Ok(mut toasts) = self.toasts.lock() {
+            toasts.insert(notification.session_id.clone(), toast);
+        }
+        Ok(())
+    }
+
+    fn remove(&self, session_ids: &[String]) {
+        let Some(registered) = self.registered() else {
+            return;
+        };
+        let history = ToastNotificationManager::History().ok();
+        let group = HSTRING::from(GROUP);
+        for session_id in session_ids {
+            if let Some(toast) = self.forget(session_id) {
+                let _ = registered.notifier.Hide(&toast);
+            }
+            if let Some(history) = &history {
+                let _ = history.RemoveGroupedTagWithId(
+                    &HSTRING::from(session_id),
+                    &group,
+                    &registered.id,
+                );
+            }
+        }
+    }
+
+    fn remove_all(&self) {
+        let Some(registered) = self.registered() else {
+            return;
+        };
+        let toasts = self
+            .toasts
+            .lock()
+            .map(|mut toasts| std::mem::take(&mut *toasts))
+            .unwrap_or_default();
+        for toast in toasts.values() {
+            let _ = registered.notifier.Hide(toast);
+        }
+        if let Ok(history) = ToastNotificationManager::History() {
+            let _ = history.ClearWithId(&registered.id);
+        }
+    }
+
+    /// Badge notifications need package identity, which the installed app does not have.
+    fn set_badge(&self, _: usize) {}
+}

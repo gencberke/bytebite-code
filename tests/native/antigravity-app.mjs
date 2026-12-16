@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { executableName } from '../../scripts/toolchain.mjs'
 import { CodexApp, alive, chooseHarness, jsonLines, showModelList, until, waitForPopoverControl } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
@@ -30,10 +31,10 @@ export class AntigravityApp extends CodexApp {
     this.environment = {
       BYTEBITE_CODE_CODEX_EXECUTABLE: this.scriptedExecutable,
       BYTEBITE_CODE_CODEX_SCENARIO: 'ordinary',
-      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(this.output, 'antigravity-proxy'),
+      BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE: join(this.output, executableName('antigravity-proxy')),
       BYTEBITE_CODE_ANTIGRAVITY_TARGET: live
         ? installedAntigravity()
-        : join(dirname(binary), 'bytebite-code-scripted-antigravity'),
+        : join(dirname(binary), executableName('bytebite-code-scripted-antigravity')),
       BYTEBITE_CODE_ANTIGRAVITY_TRACE: join(this.trace, 'antigravity.jsonl'),
       BYTEBITE_CODE_ANTIGRAVITY_SCENARIO: scenario,
       BYTEBITE_CODE_ANTIGRAVITY_CONTROL_DIR: this.control
@@ -41,7 +42,13 @@ export class AntigravityApp extends CodexApp {
   }
   async open() {
     await mkdir(this.output, { recursive: true })
-    await copyFile('tests/native/antigravity-proxy.py', this.environment.BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE)
+    // The wire recorder: a Python script on macOS, its native twin where only
+    // native executables start. The twin records Antigravity under this name.
+    const recorder =
+      process.platform === 'win32'
+        ? join(dirname(this.binary), executableName('bytebite-code-wire-recorder'))
+        : 'tests/native/antigravity-proxy.py'
+    await copyFile(recorder, this.environment.BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE)
     await chmod(this.environment.BYTEBITE_CODE_ANTIGRAVITY_EXECUTABLE, 0o755)
     if (this.live && !this.workspace) {
       // The runner's temporary directory is also the app's: the installed CLI may

@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! An OpenCode Session through the engine: the runtime it keeps between
 //! Turns, the conversation it reopens after a restart or a Stop that closed
 //! its process, its one permission mode, and Requests that end with a Stop.
@@ -9,9 +8,12 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_opencode::OpenCodeProvider;
+use bytebite_code_provider_test_support::{
+    liveness::process_exists,
+    staged_provider::{LaunchField, StagedProvider, scripted_peer},
+};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -19,10 +21,6 @@ use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
 const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
-
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
 
 struct Fixture {
     root: TempDir,
@@ -39,31 +37,20 @@ impl Fixture {
         for path in [&workspace, &control] {
             fs::create_dir(path).unwrap();
         }
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = std::env::var("BYTEBITE_CODE_TEST_OPENCODE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                [
-                    parent.join("bytebite-code-scripted-opencode"),
-                    parent.join("../bytebite-code-scripted-opencode"),
-                ]
-                .into_iter()
-                .find(|path| path.is_file())
-                .expect("build the scripted OpenCode peer first")
-                .canonicalize()
-                .unwrap()
-            });
-        let executable = control.join("opencode");
-        let script = format!(
-            "#!/bin/sh\nexport BYTEBITE_CODE_OPENCODE_SCENARIO={scenario}\nexport BYTEBITE_CODE_OPENCODE_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nprintf '%s\\t%s\\n' \"$(pwd -P)\" \"$*\" >> {}\nexec {} \"$@\"\n",
-            quote(&control),
-            quote(&control.join("launches")),
-            quote(&control.join("launch-folders")),
-            quote(&peer)
+        let peer = std::env::var_os("BYTEBITE_CODE_TEST_OPENCODE").map_or_else(
+            || scripted_peer("bytebite-code-scripted-opencode"),
+            PathBuf::from,
         );
-        fs::write(&executable, script).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let executable = StagedProvider::new(peer)
+            .variable("BYTEBITE_CODE_OPENCODE_SCENARIO", scenario)
+            .variable("BYTEBITE_CODE_OPENCODE_CONTROL_DIR", &control)
+            .record(control.join("launches"), ' ', [LaunchField::Arguments])
+            .record(
+                control.join("launch-folders"),
+                '\t',
+                [LaunchField::WorkingFolder, LaunchField::Arguments],
+            )
+            .stage(&control, "opencode");
         Self {
             root,
             workspace,
@@ -105,7 +92,9 @@ impl Fixture {
         fs::read_to_string(self.control.join("launch-folders"))
             .unwrap_or_default()
             .lines()
-            .filter_map(|line| line.strip_suffix("\tacp").map(PathBuf::from))
+            // Canonical, as `pwd -P` gives it on Unix.
+            .filter_map(|line| line.strip_suffix("\tacp"))
+            .map(|folder| PathBuf::from(folder).canonicalize().unwrap())
             .collect()
     }
 
@@ -217,12 +206,7 @@ fn start_with(engine: &Engine, id: &str, text: &str) -> String {
 
 /// Whether the process `pid` still runs.
 fn running(pid: u64) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+    process_exists(pid as u32)
 }
 
 /// The background tasks that carry the Session's children.

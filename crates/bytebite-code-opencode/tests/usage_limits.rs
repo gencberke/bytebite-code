@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! Plan usage limits through the real engine and OpenCode adapter, with only
 //! the `opencode` executable scripted.
 
@@ -7,49 +6,27 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_opencode::OpenCodeProvider;
+use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
-fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
-}
-
 fn fixture(root: &Path) -> (Engine, PathBuf) {
     let control = root.join("control");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&control).unwrap();
     std::fs::create_dir_all(&workspace).unwrap();
-    let current = std::env::current_exe().unwrap();
-    let parent = current.parent().unwrap();
-    let peer = std::env::var("BYTEBITE_CODE_TEST_OPENCODE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| {
-            [
-                parent.join("bytebite-code-scripted-opencode"),
-                parent.join("../bytebite-code-scripted-opencode"),
-            ]
-            .into_iter()
-            .find(|path| path.is_file())
-            .expect("build the scripted OpenCode peer first")
-            .canonicalize()
-            .unwrap()
-        });
-    let executable = control.join("opencode");
-    std::fs::write(
-        &executable,
-        format!(
-            "#!/bin/sh\nexport BYTEBITE_CODE_OPENCODE_SCENARIO=text\nexport BYTEBITE_CODE_OPENCODE_CONTROL_DIR={}\nexec {} \"$@\"\n",
-            quote(&control),
-            quote(&peer)
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let peer = std::env::var_os("BYTEBITE_CODE_TEST_OPENCODE").map_or_else(
+        || scripted_peer("bytebite-code-scripted-opencode"),
+        PathBuf::from,
+    );
+    let executable = StagedProvider::new(peer)
+        .variable("BYTEBITE_CODE_OPENCODE_SCENARIO", "text")
+        .variable("BYTEBITE_CODE_OPENCODE_CONTROL_DIR", &control)
+        .stage(&control, "opencode");
     let registry =
         ProviderRegistry::new("opencode", Arc::new(OpenCodeProvider::new(executable))).unwrap();
     let engine = Engine::open_with_registry(workspace, registry, root.join("store"));

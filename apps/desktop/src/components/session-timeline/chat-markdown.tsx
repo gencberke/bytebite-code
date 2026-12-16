@@ -194,13 +194,15 @@ const TerminalMarkdown = memo(function TerminalMarkdown({ text, markup }: { text
  * streamed text whose meaning crosses blocks (reference-style links, footnotes).
  */
 export function ChatMarkdownDocument({ text, className }: ChatMarkdownProps) {
-  // A settled paragraph without markup, indentation, hard breaks or GFM
-  // links has the same one text node as the full document renderer.
+  // CommonMark drops indentation on continuation lines of a single paragraph.
+  // Only use this spelling after ruling out blank lines, markup and hard breaks.
+  // The Markdown fallback and Copy always receive the original source.
+  const candidate = text.includes('\t') ? text.replaceAll('\n\t', '\n') : text
   const plain =
-    /^[\p{L}\p{N}]/u.test(text) &&
-    !/[^\p{L}\p{M}\p{N} ,.!?'’"\n]/u.test(text) &&
-    !/www\.|^\d+\.| \n|\n[ \n]/im.test(text)
-  const paragraph = plain ? text.trimEnd() : undefined
+    /^[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(candidate) &&
+    !/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic} ,.!?'’"\n]/u.test(candidate) &&
+    !/www\.|^\d+\.| \n|\n[ \n]/im.test(candidate)
+  const paragraph = plain ? candidate.trimEnd() : undefined
   return (
     <div data-slot="chat-markdown" className={cn('min-w-0 break-words', className)}>
       {paragraph ? <MarkdownParagraph>{paragraph}</MarkdownParagraph> : <MarkdownSource text={text} />}

@@ -1,3 +1,5 @@
+import { isWindowsPlatform } from '@/lib/desktop-platform'
+import { ClipboardWriter } from '@/components/session-timeline/copy-button'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
@@ -16,6 +18,10 @@ import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
 import { openWebLinksInBrowser } from '@/real-source/external-links'
+
+// WebView2 rewrites bare LF to CRLF, losing the distinction in mixed-line-ending output.
+const writeText = (text: string) =>
+  isWindowsPlatform ? invoke<void>('copy_text', { text }) : navigator.clipboard.writeText(text)
 
 const source = createRealSessionSource()
 const stopAppearance = followAppearance(source.appearance)
@@ -40,7 +46,9 @@ void source.settingsStore.load().then(() =>
       <TooltipProvider>
         <PresentationClock.Provider value={clock}>
           <FirstRunGate controller={controller}>
-            <SessionScreen controller={controller} />
+            <ClipboardWriter.Provider value={writeText}>
+              <SessionScreen controller={controller} />
+            </ClipboardWriter.Provider>
           </FirstRunGate>
           <WindowCloseConfirmation source={windowClose} />
         </PresentationClock.Provider>

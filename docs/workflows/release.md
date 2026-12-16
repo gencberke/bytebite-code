@@ -33,12 +33,22 @@ still requires Windows readiness and owner approval.
 | Target | Available today | Before distribution |
 | --- | --- | --- |
 | macOS | `pnpm package` builds and signs `target/release/bundle/macos/ByteBite Code.app` on the Mac. Use `pnpm package --identity "<name>"` when needed. | Inspect the checks in `artifacts/package/<run>/package.json`. For public downloads, prepare and verify the final signed, notarized distribution on a clean Mac. |
-| Windows 11 x64 | Experimental development build. There is no installer yet. | Complete the installer, signing and WebView2 setup. Test clean installation, upgrade and removal on Windows. |
+| Windows 11 x64 | Experimental unsigned per-user NSIS installer from `pnpm package`. | Resolve signing, test clean installation, upgrade and removal, and verify the WebView2 bootstrapper on Windows. |
 | Linux | No release target yet. | Select supported distributions and architectures, verify runtime dependencies and test the chosen package on each supported target. |
 
-The [packaging script](../../scripts/package.mjs) currently runs on macOS
-only. It checks the launcher, license, notices, absence of acceptance hooks,
-bundle metadata and signatures. Reject a dirty build even if it only warns.
+The [packaging script](../../scripts/package.mjs) checks the license, notices,
+absence of acceptance hooks, metadata and signatures. Reject a dirty build
+even if it only warns.
+
+On Windows, run from the x64 MSVC host. Check the installer and `SHA256SUMS`
+in `target/release/bundle/nsis/` against `artifacts/package/<run>/package.json`.
+The Start menu shortcut launches `ByteBite Code.exe` directly. Windows uses
+Job Objects for provider processes and ships no macOS launcher. Verify that
+the shortcut has the `dev.bytebite.code` identity, notification clicks open
+the right Session and Quit clears notifications. Check a standard user can
+install without elevation. Installing without WebView2 needs a network
+connection for the bootstrapper.
+
 A successful development build or cross-check does not produce a release.
 Keep signing credentials on approved machines and out of logs and artifacts.
 

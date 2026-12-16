@@ -1,4 +1,3 @@
-#![cfg(target_os = "macos")]
 //! The agent endpoint through a real OpenCode adapter (GEN-302 slice 7): the
 //! scripted agent receives the server in `mcpServers` of `session/new` and
 //! `session/load`, asks for the app's tools as OpenCode does under a user's
@@ -10,8 +9,9 @@ use bytebite_code_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentRep
 use bytebite_code_contracts::{Command, TurnStatus};
 use bytebite_code_engine::{AcceptedCredential, Engine};
 use bytebite_code_opencode::OpenCodeProvider;
+use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use serde_json::{Value, json};
-use std::{net::SocketAddr, os::unix::fs::PermissionsExt, path::Path, path::PathBuf, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tempfile::TempDir;
 use tokio::time::{Duration, sleep, timeout};
 
@@ -157,33 +157,14 @@ impl Scripted {
         let control = root.path().join("control");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::create_dir_all(&control).unwrap();
-        let current = std::env::current_exe().unwrap();
-        let parent = current.parent().unwrap();
-        let peer = std::env::var("BYTEBITE_CODE_TEST_OPENCODE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| {
-                [
-                    parent.join("bytebite-code-scripted-opencode"),
-                    parent.join("../bytebite-code-scripted-opencode"),
-                ]
-                .into_iter()
-                .find(|path| path.is_file())
-                .expect("build the scripted OpenCode peer first")
-                .canonicalize()
-                .unwrap()
-            });
-        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-        let executable = control.join("opencode");
-        std::fs::write(
-            &executable,
-            format!(
-                "#!/bin/sh\nexport BYTEBITE_CODE_OPENCODE_SCENARIO={scenario}\nexport BYTEBITE_CODE_OPENCODE_CONTROL_DIR={}\nexec {} \"$@\"\n",
-                quote(&control),
-                quote(&peer)
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let peer = std::env::var_os("BYTEBITE_CODE_TEST_OPENCODE").map_or_else(
+            || scripted_peer("bytebite-code-scripted-opencode"),
+            PathBuf::from,
+        );
+        let executable = StagedProvider::new(peer)
+            .variable("BYTEBITE_CODE_OPENCODE_SCENARIO", scenario)
+            .variable("BYTEBITE_CODE_OPENCODE_CONTROL_DIR", &control)
+            .stage(&control, "opencode");
         Self {
             root,
             workspace,

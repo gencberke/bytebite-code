@@ -494,6 +494,7 @@ dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-engine",
  "bytebite-code-provider",
+ "bytebite-code-provider-test-support",
  "bytebite-code-runtime",
  "serde_json",
  "tempfile",
@@ -597,6 +598,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-wdio-webdriver",
  "tokio",
+ "windows",
  "windows-sys 0.61.2",
 ]
 
@@ -641,12 +643,14 @@ dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-engine",
  "bytebite-code-provider",
+ "bytebite-code-provider-test-support",
  "bytebite-code-runtime",
  "libc",
  "rusqlite",
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -679,6 +683,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

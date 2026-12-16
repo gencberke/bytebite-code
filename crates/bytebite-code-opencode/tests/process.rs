@@ -1,11 +1,10 @@
-#![cfg(target_os = "macos")]
 //! The OpenCode adapter against the scripted peer, through real owned
 //! processes: its checks, and Turns over the production ACP client.
 use bytebite_code_contracts::{
     InteractionMode, ItemKind, ModelSelection, ProviderCompatibility, QuestionAnswer,
     ToolActionKind, TurnUsageCoverage, TurnUsageSource, WorkModes, WorkStatus,
 };
-use bytebite_code_opencode::{ExecutableSearch, OpenCodeProvider};
+use bytebite_code_opencode::OpenCodeProvider;
 use bytebite_code_provider::{
     Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
     TurnRequest,
@@ -13,8 +12,11 @@ use bytebite_code_provider::{
     execution::{RuntimeTurnInput, drive_runtime_turn, run_single_turn},
     protocol::{Outcome, ProviderEvent, SteerResult, SubagentEvent},
 };
+use bytebite_code_provider_test_support::staged_provider::{
+    LaunchField, StagedProvider, scripted_peer,
+};
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
 const SESSION: &str = "ses_scripted1";
@@ -45,36 +47,15 @@ impl Fixture {
     fn new(scenario: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("workspace")).unwrap();
-        let peer = std::env::var("BYTEBITE_CODE_TEST_OPENCODE").unwrap_or_else(|_| {
-            let executable = std::env::current_exe().unwrap();
-            let parent = executable.parent().unwrap();
-            [
-                parent.join("bytebite-code-scripted-opencode"),
-                parent.join("../bytebite-code-scripted-opencode"),
-            ]
-            .into_iter()
-            .find(|path| path.is_file())
-            .expect("build the scripted OpenCode peer first")
-            .canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned()
-        });
-        let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
-        let executable = root.path().join("opencode");
-        let script = format!(
-            "#!/bin/sh\n\
-             export BYTEBITE_CODE_OPENCODE_SCENARIO={}\n\
-             export BYTEBITE_CODE_OPENCODE_CONTROL_DIR={}\n\
-             printf '%s\\n' \"$*\" >> {}\n\
-             exec {} \"$@\"\n",
-            quote(scenario),
-            quote(root.path().to_str().unwrap()),
-            quote(root.path().join("launches").to_str().unwrap()),
-            quote(&peer)
+        let peer = std::env::var_os("BYTEBITE_CODE_TEST_OPENCODE").map_or_else(
+            || scripted_peer("bytebite-code-scripted-opencode"),
+            PathBuf::from,
         );
-        std::fs::write(&executable, script).unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let executable = StagedProvider::new(peer)
+            .variable("BYTEBITE_CODE_OPENCODE_SCENARIO", scenario)
+            .variable("BYTEBITE_CODE_OPENCODE_CONTROL_DIR", root.path())
+            .record(root.path().join("launches"), ' ', [LaunchField::Arguments])
+            .stage(root.path(), "opencode");
         Self {
             provider: Arc::new(OpenCodeProvider::new(executable)),
             root,
@@ -958,13 +939,15 @@ async fn an_older_version_warns_and_still_lists_its_models() {
     assert_eq!(availability.models.len(), 3);
 }
 
+// The install-folder half links the staged provider in under its Unix name.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_missing_executable_names_the_folders_searched() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");
     let on_path = root.path().join("bin");
     let system = root.path().join("system");
-    let provider = OpenCodeProvider::installed(ExecutableSearch::new(
+    let provider = OpenCodeProvider::installed(bytebite_code_opencode::ExecutableSearch::new(
         vec![on_path.clone()],
         Some(home.clone()),
         vec![system.clone()],

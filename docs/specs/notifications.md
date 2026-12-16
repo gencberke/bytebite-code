@@ -13,7 +13,7 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 ## Entities
 
 - **Preferences:** `enabled` (initially off), `workCompletes` (initially on) and `inputNeeded` (initially on). They are saved with the other desktop preferences ([settings storage](settings-storage.md)). The category switches keep their values while the master is off.
-- **System permission:** not determined, authorized, denied or unavailable. It belongs to macOS. Each delivery reads it; the Notifications page reads it when it opens and again when the app returns to the foreground while it is open.
+- **System permission:** not determined, authorized, denied or unavailable. The operating system owns it. Windows reports the current setting without prompting. Each delivery reads it; the Notifications page reads it when it opens and again when the app returns to the foreground while it is open.
 - **Notification kinds:** completion, failure, usage limit, approval and question. Completion, failure and usage limit belong to Work completes. Approval and question belong to Input is needed.
 - **Attention key:** the Session, its latest Turn and the kind. One key notifies at most once.
 - **Completion mark:** per Session, the newest settlement (the Turn and its settle time) already notified or deliberately skipped, and the observation's baseline: a Session settled in the connection's snapshot counts settlements up to its last activity as handled.
@@ -31,7 +31,7 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 | Master on, app in foreground | Any of the events above | Deliver nothing and update the completion mark, so the event is not replayed later. In-app toasts are not part of R6. |
 | Notification shown | User clicks it | Reveal the window, reopening it if it was closed under the continue policy, focus it and open that Session. Show the Session's current state even if the request was already answered. Clicking never answers anything. |
 | Notifications shown | App comes to the foreground | Remove every shown notification and clear the Dock badge. |
-| Master on | macOS permission is withdrawn | Deliver nothing. The Notifications page, when open or opened, reads the permission again and shows that notifications are not allowed. |
+| Master on | System permission is withdrawn | Deliver nothing. The Notifications page, when open or opened, reads the permission again and shows that notifications are not allowed. |
 
 The app is in the background when its window is hidden, minimized or closed under the continue policy ([window close](window-close-and-quit.md)), or another app is in front. The Dock badge counts the notifications currently shown.
 
@@ -68,6 +68,16 @@ The preferences are one saved value, `notifications`, with the three switches. T
 - A failed delivery changes nothing else: the Session event and its sidebar state stay as they are.
 - No silent maintenance Turn exists yet, so that rule has nothing to filter today.
 - A click for a deleted or archived Session opens the app on New session and says that the Session no longer exists.
+
+## Windows delivery
+
+A Windows installation needs a Start menu shortcut carrying the app identifier.
+Without that identity the host reports delivery unavailable. If permission is
+denied, point to Settings › System › Notifications › ByteBite Code. Clicking a
+toast while the app runs opens the corresponding Session. Quit retires the
+toasts because this build cannot route a notification click after exit.
+The Windows taskbar has no attention count yet. Installed delivery, activation
+and removal still need a real Windows installation check.
 
 ## Differences from the reference
 

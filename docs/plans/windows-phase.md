@@ -630,7 +630,7 @@ The native acceptance runner on Windows:
   there, as are Codex's C6 to C8.
 - The runner still says "native WebKit".
 
-Found in the built app by the native cases and not fixed:
+Findings in the earlier build. For history and Copy, see GEN-333 below.
 
 - A 200 KB message of one paragraph blocks the page for about 25 seconds
   when its Session opens (history-traversal). The time is Markdown's GFM
@@ -719,6 +719,31 @@ This can keep a worktree containing pnpm junctions. A large tree may exceed
 the scan budget. The checks cannot prevent changes made by another process
 after the final scan. See [Session worktrees](../specs/session-worktrees.md#removal-and-windows-file-access).
 
+### Windows history, Session controls and packaging on December 16 (GEN-333)
+
+The 0.2.20 acceptance build passed `history-traversal` after the plain
+paragraph renderer learned to strip a continuation tab and accept emoji.
+The stored and copied text stays unchanged. `large-content` checked exact
+clipboard text including mixed line endings. C7 confirmed Cancel and Quit
+during a scripted Turn. AG1 and AG2 passed with the staged Antigravity
+provider. See [platforms](../platforms.md#capability-by-platform) for limits.
+
+OpenCode passive checks and usage reads share one neutral project directory.
+On Windows it belongs to the current account and grants access only to that
+account. Tests covered a restart, a usage refresh, an ordinary directory
+without that protection and a junction. The eight scripted adapter suites
+passed 119 tests across OpenCode and Antigravity. Six live tests stayed
+disabled. The OpenCode child test checks the parent process ID reported
+by Windows. No signed-in CLI was used.
+
+The release checkpoint library read an isolated 100,000-file repository
+at one and four concurrent readers, clean and with one edit, with one and
+50,001 packed refs. Files root listing and Git marks took 200–306 ms.
+A single Changes result took 3.3–4.3 s. Four simultaneous Changes reads
+all hit the five-second Git subprocess deadline. Each batch released the
+root handle by the time it returned, verified by opening it with delete
+access. These are library timings, excluding rendering and IPC.
+
 ## Next step
 
 In order:
@@ -732,15 +757,13 @@ In order:
 2. Measure worktree removal with large build outputs and check an idle
    live provider holding the worktree open when live runs are authorized.
    Keep the folder on a sharing violation.
-3. A release build measured on Windows: clean and dirty repositories of about
-   100,000 files, small and large `packed-refs`, one and four Sessions; Git
-   starts, time to first row, time until handles are released.
-4. Recheck the paged-history cases that failed. The December 16 Windows
-   build passed Files, workspace Changes and Turn Changes (see
-   [platforms](../platforms.md#capability-by-platform)).
-5. W5 (notifications, closing the last window, the hidden window's page, the
-   frame), then W6 (installer) and W7 (OpenCode and Antigravity suites
-   through the staged scripted provider, test debt).
+3. Trace Git starts and first visible row in the app. Investigate four
+   simultaneous Changes reads on the 100,000-file fixture without relaxing
+   the safety limits.
+4. Verify the [Windows installer](../workflows/release.md#build-by-target)
+   and notifications on an authorized clean profile. Check the remaining
+   W5 window and taskbar behavior and compare the frame in WebView2.
+5. Finish W7 coverage for scripted providers and platform-specific tests.
 
 Not started and waiting on the owner: a real Turn with Claude Code or Codex
 needs the installed CLI signed in (also answers probe P2).

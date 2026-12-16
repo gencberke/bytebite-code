@@ -46,6 +46,8 @@ mod acceptance;
 mod agent_endpoint;
 mod attachment_commands;
 mod background_worker;
+#[cfg(windows)]
+mod clipboard;
 mod editor;
 mod external_link;
 mod keep_awake;
@@ -686,6 +688,8 @@ fn main() {
             read_local_error_log,
             read_usage_history,
             open_editor,
+            #[cfg(windows)]
+            clipboard::copy_text,
             external_link::open_external_link,
             keep_awake::read_keep_awake,
             connect,
@@ -744,6 +748,15 @@ fn main() {
                         && let Some(log) = &errors
                     {
                         log.record(LocalError::HostOperation);
+                    }
+                    // Windows click routing belongs to this process. Retire its toasts on Quit.
+                    #[cfg(windows)]
+                    {
+                        let host = app.clone();
+                        let _ = tauri::async_runtime::spawn_blocking(move || {
+                            host.state::<notifications::Notifications>().remove(None);
+                        })
+                        .await;
                     }
                     #[cfg(feature = "measure")]
                     let _ = tauri::async_runtime::spawn_blocking(

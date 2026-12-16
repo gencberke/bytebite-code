@@ -86,6 +86,7 @@ export const SEAMS = [
     files: [
       'crates/bytebite-code-engine/src/attachments.rs',
       'crates/bytebite-code-opencode/src/usage_limits.rs',
+      'crates/bytebite-code-opencode/src/usage_limits/windows.rs',
       'crates/bytebite-code-engine/src/local_errors.rs',
       'crates/bytebite-code-engine/src/provider_profiles.rs',
       'crates/bytebite-code-engine/src/session_title.rs'
@@ -95,7 +96,11 @@ export const SEAMS = [
     seam: 'Open a link or an editor',
     files: ['apps/desktop/src-tauri/src/editor.rs', 'apps/desktop/src-tauri/src/external_link.rs']
   },
-  { seam: 'Notifications and badge', files: ['apps/desktop/src-tauri/src/notifications.rs'] },
+  {
+    seam: 'Notifications and badge',
+    files: ['apps/desktop/src-tauri/src/notifications.rs', 'apps/desktop/src-tauri/src/notifications/windows.rs']
+  },
+  { seam: 'Exact clipboard text', files: ['apps/desktop/src-tauri/src/clipboard.rs'] },
   { seam: 'Keep awake', files: ['apps/desktop/src-tauri/src/keep_awake.rs'] },
   {
     seam: 'Window: frame, material, close and quit, single instance',
@@ -162,15 +167,8 @@ export const TESTS_OF_ONE_PLATFORM = [
       'crates/bytebite-code-acp/tests/dropped_write.rs',
       'crates/bytebite-code-acp/tests/launch_environment.rs',
       'crates/bytebite-code-acp/tests/setting_update.rs',
-      'crates/bytebite-code-antigravity/tests/agent_endpoint.rs',
-      'crates/bytebite-code-antigravity/tests/engine_sessions.rs',
-      'crates/bytebite-code-antigravity/tests/process.rs',
-      'crates/bytebite-code-antigravity/tests/usage_limits.rs',
       'crates/bytebite-code-engine/src/provider_runtime_tests.rs',
-      'crates/bytebite-code-opencode/tests/agent_endpoint.rs',
-      'crates/bytebite-code-opencode/tests/engine_sessions.rs',
-      'crates/bytebite-code-opencode/tests/process.rs',
-      'crates/bytebite-code-opencode/tests/usage_limits.rs'
+      'crates/bytebite-code-opencode/tests/process.rs'
     ]
   },
   {
