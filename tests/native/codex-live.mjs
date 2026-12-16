@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { installedBackgroundTask, installedBackgroundContinuation } from './background-tasks.mjs'
-import { CodexApp, until, exists } from './codex-app.mjs'
+import { chooseHarness, CodexApp, until, exists, showModelList, waitForPopoverControl } from './codex-app.mjs'
 import { slashRows } from './slash-menu.mjs'
 import { chooseMode } from './work-modes.mjs'
 
@@ -160,14 +160,11 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
   })
   // GEN-69 live: a Codex parent (Full access) delegates one tiny task to the installed OpenCode
   // on its free model at `low`; the child shows in the parent's chat, its result reaches the
-  // parent once and the parent names it. Two differently worded asks at most.
+  // parent once and the parent names it.
   await scenario(
     delegationCase,
     async (app) => {
-      await app.setup()
-      // The free model's efforts as OpenCode reports them (GEN-288), saved through the engine's
-      // own setting so `low` is known before any OpenCode Session has run (as the live engine
-      // cases seed it).
+      // Seed what a previous OpenCode Session would have reported (GEN-288).
       const [seeded] = await app.browser.execute(
         async (command) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command })],
         {
@@ -186,6 +183,34 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
         }
       )
       assert.equal(seeded.accepted, true, seeded.error)
+      // Startup checks merge saved reports into the catalog. Relaunch so
+      // the OpenCode check sees the seed regardless of when its first check finished.
+      await app.close()
+      await app.open()
+      const { browser } = app
+      await chooseHarness(browser, 'OpenCode', 45000)
+      await until(
+        async () => !(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+        'the OpenCode workspace and catalog are ready',
+        45000
+      )
+      await browser.$('button[aria-label="Model and options, OpenCode"]').click()
+      const search = await showModelList(browser)
+      await search.setValue(OPENCODE_FREE_MODEL)
+      const model = browser.$(`[role="option"][data-value$=" ${OPENCODE_FREE_MODEL}"]`)
+      await model.waitForEnabled({ timeout: 45000 })
+      await model.click()
+      const effort = browser.$('[role="slider"][aria-label="Effort"]')
+      await waitForPopoverControl(browser, effort)
+      await effort.click()
+      await browser.keys('Home')
+      await until(
+        async () => (await effort.getAttribute('aria-valuetext'))?.toLowerCase() === 'low',
+        'the authorized OpenCode model offers low effort'
+      )
+      app.result.childPreflight = { model: OPENCODE_FREE_MODEL, effort: 'low' }
+      await chooseHarness(browser, 'Codex', 45000)
+      await app.setup()
       await chooseMode(app, 'Full access')
       const ask = foreground
         ? `Use the bytebite-code delegate tool exactly once with wait true, provider_instance "opencode", model "${OPENCODE_FREE_MODEL}", effort "low", title "Bird probe" and brief "Reply with only the word pelican.". When it returns, confirm the result by calling task_wait exactly once with acknowledge alone, an array containing its task ID. Use no other tools. Answer with the returned word only.`
@@ -214,7 +239,25 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { readOnly: true, timeout: 5000 })
       try {
         const tasks = db.prepare('SELECT * FROM delegated_tasks')
-        if (outcome === 'completed') assert.equal(tasks.all().length, 1, 'the model did not call delegate')
+        if (outcome === 'completed' && tasks.all().length === 0) {
+          const call = db
+            .prepare(
+              `
+            SELECT output.preview AS output FROM paging_items item
+            JOIN paging_texts title
+              ON title.session_id=item.session_id AND title.owner_id=item.id AND title.field='title'
+            LEFT JOIN paging_texts output
+              ON output.session_id=item.session_id AND output.owner_id=item.id AND output.field='output'
+            WHERE item.kind='"mcpToolCall"' AND title.preview='bytebite-code.delegate'
+            ORDER BY item.position DESC LIMIT 1`
+            )
+            .get()
+          assert.fail(
+            call
+              ? `delegate did not create a child: ${call.output || 'no tool output'}`
+              : 'No delegate call was recorded'
+          )
+        }
         const last = db.prepare(`
           SELECT json_extract(t.status, '$') AS status, x.preview AS reply FROM paging_turns t
           LEFT JOIN paging_texts x ON x.session_id=t.session_id AND x.owner_id=t.final_item_id AND x.field='text'
@@ -252,7 +295,10 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
             JSON.stringify(r.message.params).includes(`Delegated task ${task.id}`)
         ).length
         assert.equal(app.result.deliveries, settled.delivery === 'delivered' ? 1 : 0, 'no duplicate push or follow-up')
-        assert.equal(JSON.parse(task.record).model, OPENCODE_FREE_MODEL)
+        const child = JSON.parse(task.record)
+        assert.equal(child.providerInstance, 'opencode')
+        assert.equal(child.model, OPENCODE_FREE_MODEL)
+        assert.equal(child.effort, 'low')
         assert.equal(
           db.prepare('SELECT count(*) AS n FROM paging_turns WHERE session_id=?').get(task.child_session_id).n,
           1

@@ -62,6 +62,14 @@ and [limit recovery](../specs/limit-recovery.md).
   child launch already counted as progress. New tests distinguish it from
   closing and reopening a child. These checks do not establish behavior
   for upstream events that arrive before the provider identifies a Turn.
+- **Live regression:** on `71369e65` a Claude prompt returned
+  `authentication_failed` and `no_credential` even though the isolated
+  profile passed its passive check. The error now withdraws the account's
+  active catalog. Independent QA caught an earlier background task losing
+  its process on this path. Test both the task's final output and retirement
+  after completion. For OpenCode delegation, wait for the exact model and
+  effort in the picker before the first paid request. The original live
+  test could seed its options after the initial catalog read.
 - **Open findings:** memory retention (GEN-35) and Settings dismissal
   latency (GEN-225) remain independent of the history scan measurements.
   Owner acceptance and the decision to start M3 are separate.
