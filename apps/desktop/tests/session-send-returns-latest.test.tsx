@@ -79,16 +79,8 @@ test("the user's send reads the latest Turns when newer work is not loaded", asy
     assert.equal(session.latestReads(), 1, 'the send returns the view to the latest Turn')
     await session.rerender(1, true)
     assert.equal(session.latestReads(), 1, 'one return per send')
-  } finally {
-    await session.close()
-  }
-})
-
-test("the user's send at the loaded end keeps following without a new read", async () => {
-  const session = await openSession()
-  try {
-    await session.rerender(1, false)
-    assert.equal(session.latestReads(), 0)
+    await session.rerender(2, false)
+    assert.equal(session.latestReads(), 1, 'a send at the loaded end needs no new read')
   } finally {
     await session.close()
   }

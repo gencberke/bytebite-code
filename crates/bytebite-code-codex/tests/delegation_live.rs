@@ -342,6 +342,25 @@ fn saved_summary_steer(engine: &Engine, session: &str) -> Option<String> {
         .map(|steer| format!("{:?}", steer.status))
 }
 
+fn assert_delegated_result(saved: &Session, child: Agent, token: &str) {
+    assert!(
+        saved
+            .items
+            .iter()
+            .filter_map(|item| item.subagent.as_ref())
+            .any(|entry| {
+                entry.child_session_id.is_some()
+                    && entry.provider_instance.as_deref() == Some(child.instance())
+                    && entry
+                        .result
+                        .as_deref()
+                        .is_some_and(|result| result.contains(token))
+            }),
+        "expected a result from the delegated {} child",
+        child.instance()
+    );
+}
+
 fn reply(saved: &Session) -> String {
     saved
         .items
@@ -360,6 +379,8 @@ async fn live_a_waiting_delegate_returns_the_result_in_its_own_call() {
         .run("Call the bytebite-code delegate tool once with wait set to true and the brief \"Reply with exactly: PINEAPPLE-42\". Then reply with the result it returned and nothing else.")
         .await;
     let saved = live.report("foreground", &session);
+    assert_eq!(calls_of(&live, "Delegate"), 1);
+    assert_delegated_result(&saved, Agent::Codex, "PINEAPPLE-42");
     assert_eq!(
         saved.turns.len(),
         1,
@@ -397,6 +418,11 @@ async fn live_two_tasks_come_back_together_from_one_wait() {
         .run("Call the bytebite-code delegate tool twice, without wait: once with the brief \"Reply with exactly: KIWI-1\" and once with the brief \"Reply with exactly: KIWI-2\". Then call task_wait once with all set to true. Then reply with both results on one line and nothing else.")
         .await;
     let saved = live.report("parallel", &session);
+    assert_eq!(calls_of(&live, "Delegate"), 2);
+    assert_eq!(calls_of(&live, "TaskWait"), 1);
+    for token in ["KIWI-1", "KIWI-2"] {
+        assert_delegated_result(&saved, Agent::Codex, token);
+    }
     assert_eq!(saved.turns.len(), 1);
     let reply = reply(&saved);
     assert!(
@@ -415,6 +441,15 @@ async fn live_codex_own_subagent_baseline() {
         .run("Spawn one subagent of your own (not a bytebite-code tool) with the task \"Reply with exactly: PINEAPPLE-42\", wait for it, then reply with its result and nothing else.")
         .await;
     let saved = live.report("native", &session);
+    assert_eq!(calls_of(&live, "Delegate"), 0);
+    assert!(
+        saved
+            .items
+            .iter()
+            .filter_map(|item| item.subagent.as_ref())
+            .any(|entry| entry.origin.is_none()),
+        "expected a provider-native child"
+    );
     assert!(reply(&saved).contains("PINEAPPLE-42"), "{}", reply(&saved));
     live.close().await;
 }
@@ -429,6 +464,8 @@ async fn waiting_delegate(label: &str, parent: Agent, child: Agent) {
         ))
         .await;
     let saved = live.report(label, &session);
+    assert_eq!(calls_of(&live, "Delegate"), 1);
+    assert_delegated_result(&saved, child, "PINEAPPLE-42");
     assert_eq!(
         saved.turns.len(),
         1,
@@ -491,6 +528,7 @@ async fn live_claude_reads_a_result_that_arrived_during_its_final_answer() {
         ))
         .await;
     let saved = live.report("claude>codex late", &session);
+    assert_delegated_result(&saved, Agent::Codex, "PAPAYA-9");
     assert!(reply(&saved).contains("PAPAYA-9"), "{}", reply(&saved));
     live.close().await;
 }

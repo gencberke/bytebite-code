@@ -355,7 +355,7 @@ test('an engine epoch change removes file tabs even at the same workspace path',
   close()
 })
 
-test('settlement refreshes a visible file in another Session sharing the workspace', async () => {
+test('settlement refreshes a visible file in the same workspace or a nested Session', async () => {
   const requests = []
   const { source, open, settings, close } = harness(dir, async (request) => {
     requests.push(request.sessionId)
@@ -363,46 +363,27 @@ test('settlement refreshes a visible file in another Session sharing the workspa
   })
   source.snapshot({
     epoch: 'epoch',
-    sessions: [...snapshot().sessions, { id: 'b', workspace: '/work' }, { id: 'c', workspace: '/elsewhere' }]
+    sessions: [
+      ...snapshot().sessions,
+      { id: 'b', workspace: '/work' },
+      { id: 'c', workspace: '/workshop' },
+      { id: 'd', workspace: '/work/src' }
+    ]
   })
   open({ path: 'file.txt' })
   await tick()
   const panels = settings.sidePanels.read()
-  for (const [index, sessionId] of ['c', 'b', 'b'].entries()) {
+  for (const [index, sessionId] of ['c', 'b', 'b', 'd'].entries()) {
     source.event({
       sequence: index + 2,
       update: { kind: 'turnChanged', sessionId, turn: turnOverview(sessionId, 't', 1, 'completed') }
     })
     await tick()
+    assert.equal(requests.length, [1, 2, 2, 3][index], 'ignore similar prefixes and repeated settlement')
   }
-  assert.deepEqual(requests, ['s', 's'])
-  assert.equal(completeText(source, 'file.txt'), '2')
+  assert.deepEqual(requests, ['s', 's', 's'])
+  assert.equal(completeText(source, 'file.txt'), '3')
   assert.deepEqual(settings.sidePanels.read(), panels)
-  close()
-})
-
-test('settlement in a subfolder Session refreshes a visible file at the workspace above it', async () => {
-  const requests = []
-  const { source, open, close } = harness(dir, async (request) => {
-    requests.push(request.sessionId)
-    return result(request, piece(String(requests.length)))
-  })
-  source.snapshot({
-    epoch: 'epoch',
-    sessions: [...snapshot().sessions, { id: 'b', workspace: '/work/src' }, { id: 'c', workspace: '/workshop' }]
-  })
-  open({ path: 'file.txt' })
-  await tick()
-  for (const [index, sessionId] of ['c', 'b'].entries()) {
-    source.event({
-      sequence: index + 2,
-      update: { kind: 'turnChanged', sessionId, turn: turnOverview(sessionId, 't', 1, 'completed') }
-    })
-    await tick()
-  }
-  // A folder that only shares a prefix ('/workshop') is another workspace.
-  assert.deepEqual(requests, ['s', 's'])
-  assert.equal(completeText(source, 'file.txt'), '2')
   close()
 })
 
@@ -447,34 +428,6 @@ test('inactive directory pages share a cache budget while visible pages and tree
   assert.ok(source.tree('s').folders.get('first').page)
   assert.equal(requests.filter(([id, path]) => id === 's' && path === 'first').length, 2)
   assert.equal(requests.filter(([id, path]) => id === 's' && path === 'second').length, 1)
-  close()
-})
-
-test('a failed chat image can be read once again per invalidation', async () => {
-  let requests = 0
-  let readable = false
-  const { source, close } = harness(dir, async (request) => {
-    requests++
-    return result(
-      request,
-      readable ? { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: 1, height: 1 } : { kind: 'missing' }
-    )
-  })
-  const load = () => source.loadChatImage('s', 'chart.png')
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    load()
-    await tick()
-    load()
-    await tick()
-    assert.equal(requests, attempt)
-    assert.equal(source.chatImage('s', 'chart.png'), undefined)
-    source.invalidateSession('s')
-  }
-  readable = true
-  load()
-  await tick()
-  assert.equal(requests, 3)
-  assert.ok(source.chatImage('s', 'chart.png'))
   close()
 })
 
@@ -809,7 +762,7 @@ test('invalidateSession keeps chatImageScope stable when no images need retry an
 
   // Budget eviction schedules a scope bump on the next invalidation, once.
   mode = 'large'
-  for (const name of ['big-1.png', 'big-2.png', 'big-3.png', 'big-4.png']) source.loadChatImage('s', name)
+  for (const name of ['big-1.png', 'big-2.png']) source.loadChatImage('s', name)
   await tick()
   assert.equal(source.chatImage('s', 'big-1.png'), undefined)
   notifications = 0

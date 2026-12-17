@@ -481,12 +481,11 @@ async fn progress_becomes_reasoning_tool_work_and_context_use() {
     assert_eq!(replies(&events), ["Done."]);
 }
 
-/// A request OpenCode still sends (the user's own ask rule) is allowed once
-/// by Full access without being shown, on the request's own number id, and
-/// the edit keeps the diff the request carried.
+/// The user's ask rules still send a request for the edit and the command,
+/// which Full access answers itself.
 #[tokio::test]
-async fn full_access_allows_a_request_once_and_keeps_its_diff() {
-    let fixture = Fixture::new("approval");
+async fn full_access_answers_every_approval_once_without_asking() {
+    let fixture = Fixture::new("edit-and-command");
     let (_controls, events, task) = fixture.start();
     let (events, result) = finish(events, task).await;
     assert_eq!(result, Ok(()));
@@ -506,42 +505,9 @@ async fn full_access_allows_a_request_once_and_keeps_its_diff() {
         Some("hello.txt")
     );
     assert!(fixture.workspace().join("hello.txt").exists());
-    assert_eq!(replies(&events), ["Wrote hello.txt."]);
-    assert_eq!(
-        fixture.responses(),
-        [
-            json!({"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"once"}}})
-        ]
-    );
-    assert_eq!(fixture.violation(), None);
-}
-
-/// The user's ask rules still send a request for the edit and the command,
-/// which Full access answers itself.
-#[tokio::test]
-async fn full_access_answers_every_approval_once_without_asking() {
-    let fixture = Fixture::new("edit-and-command");
-    let (_controls, events, task) = fixture.start();
-    let (events, result) = finish(events, task).await;
-    assert_eq!(result, Ok(()));
-    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, ProviderEvent::Approval { .. }))
-    );
-    assert!(fixture.workspace().join("hello.txt").exists());
-    assert_eq!(
-        fixture
-            .responses()
-            .iter()
-            .map(|response| (
-                response["id"].clone(),
-                response["result"]["outcome"]["optionId"].clone()
-            ))
-            .collect::<Vec<_>>(),
-        [(json!(0), json!("once")), (json!(1), json!("once"))]
-    );
+    assert_eq!(replies(&events), ["Wrote the file and ran the command."]);
+    let allowed = |id| json!({"jsonrpc":"2.0","id":id,"result":{"outcome":{"outcome":"selected","optionId":"once"}}});
+    assert_eq!(fixture.responses(), [allowed(0), allowed(1)]);
     let (kind, command) = *work(&events, "call_shell_1").last().unwrap();
     assert_eq!(*kind, ItemKind::CommandExecution);
     assert_eq!(command.output, "hi\n");

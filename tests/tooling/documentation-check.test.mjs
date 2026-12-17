@@ -71,7 +71,8 @@ test('the entry instructions have a word budget', (t) => {
     writeFileSync(path.join(root, 'AGENTS.md'), '[Archive](docs/archive/README.md) ' + 'rule '.repeat(words))
     return spawnSync(process.execPath, [checker, '--root', root], { encoding: 'utf8' })
   }
-  assert.equal(run(900).status, 0, run(900).stderr)
+  const within = run(900)
+  assert.equal(within.status, 0, within.stderr)
   const over = run(1200)
   assert.equal(over.status, 1)
   assert.match(over.stderr, /AGENTS\.md:1: 1201 words exceeds its budget of 1100/)

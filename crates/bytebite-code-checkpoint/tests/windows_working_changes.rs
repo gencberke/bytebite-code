@@ -173,21 +173,6 @@ fn an_lf_checkout_holding_crlf_content_shows_only_real_changes() {
     );
 }
 
-/// Stock Git for Windows defines the LFS filter in its system configuration.
-/// A definition no listed path requests leaves the read available.
-#[test]
-fn a_system_wide_filter_definition_does_not_refuse_the_read() {
-    assert_system_lfs_filter();
-    let repository = Repository::new(&[("core.autocrlf", "false")]);
-    fs::write(repository.root.join("tracked"), "before\n").unwrap();
-    repository.commit("baseline");
-    fs::write(repository.root.join("tracked"), "after\n").unwrap();
-    assert_eq!(
-        rows(&repository.files()),
-        [("tracked", Layer::Unstaged, Kind::Modified, 1, 1)]
-    );
-}
-
 /// A listed path whose attributes request the system's LFS filter makes the
 /// read unavailable: without the filter its contents would compare wrongly.
 #[test]
@@ -199,7 +184,10 @@ fn a_listed_path_requesting_a_system_wide_filter_is_unavailable() {
     fs::write(root.join("plain"), "plain\n").unwrap();
     repository.commit("baseline");
     fs::write(root.join("plain"), "changed\n").unwrap();
-    assert_eq!(repository.files().len(), 1);
+    assert_eq!(
+        rows(&repository.files()),
+        [("plain", Layer::Unstaged, Kind::Modified, 1, 1)]
+    );
     fs::write(root.join("asset.bin"), "asset\n").unwrap();
     assert!(matches!(
         read_workspace_changes(root).unwrap(),

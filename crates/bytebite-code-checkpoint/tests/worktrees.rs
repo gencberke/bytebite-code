@@ -216,22 +216,6 @@ fn an_occupied_branch_or_folder_is_never_overwritten() {
 }
 
 #[test]
-fn a_branch_named_like_the_prefix_moves_new_names_beside_it() {
-    let repo = Repo::new();
-    repo.git(&["branch", "bytebite"]);
-    let repository = locate(&repo.path).unwrap();
-    assert!(branch_exists(&repository.common_dir, "bytebite").unwrap());
-    let branch = worktree_branch_name("cccccccc", true);
-    assert_eq!(branch, "bytebite-cccccccc");
-    let plan = NewWorktree {
-        folder: worktree_folder(&repo.worktrees_root(), &repository, &branch),
-        branch,
-        base_commit: repo.head(),
-    };
-    create_worktree(&repository, &plan, &AtomicBool::new(false)).unwrap();
-}
-
-#[test]
 fn the_names_a_new_branch_could_take_are_read_in_one_listing() {
     let repo = Repo::new();
     for branch in ["bytebite-aaaaaaaa", "bytebitex", "feature"] {
@@ -249,6 +233,14 @@ fn the_names_a_new_branch_could_take_are_read_in_one_listing() {
     repo.git(&["branch", "bytebite"]);
     let names = worktree_branch_names(&repository.common_dir).unwrap();
     assert_eq!(names, ["bytebite".to_string()].into());
+    let branch = worktree_branch_name("cccccccc", names.contains("bytebite"));
+    assert_eq!(branch, "bytebite-cccccccc");
+    let plan = NewWorktree {
+        folder: worktree_folder(&repo.worktrees_root(), &repository, &branch),
+        branch,
+        base_commit: repo.head(),
+    };
+    create_worktree(&repository, &plan, &AtomicBool::new(false)).unwrap();
 }
 
 #[test]
@@ -334,6 +326,14 @@ fn removing_a_gone_worktree_keeps_the_records_of_other_gone_ones() {
     let away = repo.create("14141414");
     fs::remove_dir_all(&gone.folder).unwrap();
     fs::remove_dir_all(&away.folder).unwrap();
+    let listed = list_worktrees(&repo.path).unwrap();
+    assert_eq!(listed.worktrees.len(), 2);
+    assert!(listed.worktrees.iter().all(|worktree| worktree.missing));
+    let error = verify_worktree(&repository.common_dir, &gone.folder).unwrap_err();
+    assert!(
+        error.starts_with("Worktree folder is unavailable"),
+        "{error}"
+    );
     assert_eq!(
         remove_worktree(&repository.common_dir, &gone.folder).unwrap(),
         Removal::Pruned
@@ -344,7 +344,12 @@ fn removing_a_gone_worktree_keeps_the_records_of_other_gone_ones() {
         .into_iter()
         .map(|worktree| worktree.path)
         .collect();
-    assert_eq!(kept, [away.folder]);
+    assert_eq!(kept, [away.folder.clone()]);
+    assert_eq!(
+        remove_worktree(&repository.common_dir, &away.folder).unwrap(),
+        Removal::Pruned
+    );
+    assert!(list_worktrees(&repo.path).unwrap().worktrees.is_empty());
 }
 
 #[test]
@@ -451,26 +456,6 @@ fn a_locked_worktree_is_kept_with_gits_reason() {
     let error = remove_worktree(&repository.common_dir, &plan.folder).unwrap_err();
     assert!(error.contains("locked"), "{error}");
     assert!(plan.folder.join("apps/file.txt").exists());
-}
-
-#[test]
-fn a_worktree_already_gone_is_pruned_and_unavailable() {
-    let repo = Repo::new();
-    let repository = locate(&repo.path).unwrap();
-    let plan = repo.create("78787878");
-    fs::remove_dir_all(&plan.folder).unwrap();
-    let listed = list_worktrees(&repo.path).unwrap();
-    assert!(listed.worktrees[0].missing);
-    let error = verify_worktree(&repository.common_dir, &plan.folder).unwrap_err();
-    assert!(
-        error.starts_with("Worktree folder is unavailable"),
-        "{error}"
-    );
-    assert_eq!(
-        remove_worktree(&repository.common_dir, &plan.folder).unwrap(),
-        Removal::Pruned
-    );
-    assert!(list_worktrees(&repo.path).unwrap().worktrees.is_empty());
 }
 
 #[test]

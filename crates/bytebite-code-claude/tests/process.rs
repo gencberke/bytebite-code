@@ -188,12 +188,12 @@ async fn next(events: &mut mpsc::UnboundedReceiver<ProviderEvent>) -> ProviderEv
         .expect("provider stopped before event")
 }
 #[tokio::test]
-async fn text_stream_and_completed_share_identity() {
-    let f = Fixture::new("text");
+async fn fragmented_text_stream_and_completed_share_identity() {
+    let f = Fixture::new("fragmented-output");
     let (_controls, mut events, task) = f.start();
     let mut deltas = String::new();
     let mut id = None;
-    let mut completed = None;
+    let mut completed = Vec::new();
     loop {
         match next(&mut events).await {
             ProviderEvent::ItemDelta {
@@ -209,11 +209,12 @@ async fn text_stream_and_completed_share_identity() {
             ProviderEvent::ItemUpdated {
                 reference,
                 text,
-                completed: true,
+                item_kind: bytebite_code_contracts::ItemKind::AssistantMessage,
+                completed: done,
                 ..
             } => {
                 assert_eq!(Some(&reference), id.as_ref());
-                completed = Some(text)
+                completed.push((text, done))
             }
             ProviderEvent::Terminal {
                 outcome: Outcome::Completed,
@@ -222,20 +223,8 @@ async fn text_stream_and_completed_share_identity() {
         }
     }
     assert_eq!(deltas, "Hello, world.");
-    assert_eq!(completed.as_deref(), Some("Hello, world."));
+    assert_eq!(completed, [("Hello, world.".to_string(), true)]);
     task.await.unwrap().unwrap();
-}
-#[tokio::test]
-async fn mode_mismatch_does_not_write_message() {
-    let f = Fixture::new("mode-mismatch");
-    let (_controls, _events, task) = f.start();
-    let error = timeout(Duration::from_secs(10), task)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap_err();
-    assert!(error.contains("permission mode mismatch"), "{error}");
-    assert!(!f.root.join("user-received").exists());
 }
 #[tokio::test]
 async fn approval_allow_uses_original_input_once() {
@@ -406,56 +395,6 @@ async fn rejected_tool_completes_as_failed() {
     task.await.unwrap().unwrap();
 }
 #[tokio::test]
-async fn question_answers_map_choices_and_free_text() {
-    for free_text in [false, true] {
-        let f = Fixture::new("question");
-        let (controls, mut events, task) = f.start();
-        loop {
-            match next(&mut events).await {
-                ProviderEvent::Question {
-                    reference,
-                    questions,
-                    ..
-                } => {
-                    assert_eq!(questions.len(), 2);
-                    let answers = vec![
-                        bytebite_code_contracts::QuestionAnswer {
-                            question_id: questions[0].id.clone(),
-                            option_ids: if free_text {
-                                vec![]
-                            } else {
-                                vec![questions[0].options[0].id.clone()]
-                            },
-                            text: if free_text {
-                                "Custom".into()
-                            } else {
-                                String::new()
-                            },
-                        },
-                        bytebite_code_contracts::QuestionAnswer {
-                            question_id: questions[1].id.clone(),
-                            option_ids: questions[1].options.iter().map(|o| o.id.clone()).collect(),
-                            text: String::new(),
-                        },
-                    ];
-                    controls
-                        .send(ProviderControl::AnswerQuestion {
-                            reference,
-                            answers,
-                            permit: ResponsePermit::default(),
-                        })
-                        .unwrap();
-                }
-                ProviderEvent::Terminal {
-                    outcome: Outcome::Completed,
-                } => break,
-                _ => {}
-            }
-        }
-        task.await.unwrap().unwrap();
-    }
-}
-#[tokio::test]
 async fn withdrawn_request_rejects_late_answer() {
     let f = Fixture::new("approval-cancel");
     let (controls, mut events, task) = f.start();
@@ -574,23 +513,6 @@ async fn exit_while_a_descendant_holds_output_fails_within_the_watchdog() {
     assert!(error.contains("without a result"), "{error}");
     let pid = std::fs::read_to_string(holder).unwrap();
     assert!(!process_exists(pid.trim().parse().unwrap()));
-}
-#[tokio::test]
-async fn fragmented_frames_preserve_stream() {
-    let f = Fixture::new("fragmented-output");
-    let (_controls, mut events, task) = f.start();
-    let mut text = String::new();
-    loop {
-        match next(&mut events).await {
-            ProviderEvent::ItemDelta { text: delta, .. } => text.push_str(&delta),
-            ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            } => break,
-            _ => {}
-        }
-    }
-    task.await.unwrap().unwrap();
-    assert_eq!(text, "Hello, world.");
 }
 #[tokio::test]
 async fn unsupported_effort_is_rejected_before_user_message() {
@@ -972,8 +894,17 @@ async fn completed_per_block_snapshots_keep_stream_identity() {
     }
 }
 #[tokio::test]
-async fn multi_select_with_other_sends_all_literal_values() {
-    for with_choice in [true, false] {
+async fn question_answers_map_choices_and_free_text() {
+    for (format, choice_count, other, expected_sections) in [
+        ("Brief", 2, "", vec!["Header", "Findings"]),
+        (
+            "Custom",
+            1,
+            "My own section",
+            vec!["Header", "My own section"],
+        ),
+        ("Brief", 0, "My own section", vec!["My own section"]),
+    ] {
         let f = Fixture::new("question");
         let (controls, mut events, task) = f.start();
         let mut result = None;
@@ -984,20 +915,27 @@ async fn multi_select_with_other_sends_all_literal_values() {
                     questions,
                     ..
                 } => {
+                    assert_eq!(questions.len(), 2);
+                    let first = format == "Brief";
                     let answers = vec![
                         bytebite_code_contracts::QuestionAnswer {
                             question_id: questions[0].id.clone(),
-                            option_ids: vec![questions[0].options[0].id.clone()],
-                            text: String::new(),
-                        },
-                        bytebite_code_contracts::QuestionAnswer {
-                            question_id: questions[1].id.clone(),
-                            option_ids: if with_choice {
-                                vec![questions[1].options[0].id.clone()]
+                            option_ids: if first {
+                                vec![questions[0].options[0].id.clone()]
                             } else {
                                 vec![]
                             },
-                            text: "My own section".into(),
+                            text: if first { String::new() } else { format.into() },
+                        },
+                        bytebite_code_contracts::QuestionAnswer {
+                            question_id: questions[1].id.clone(),
+                            option_ids: questions[1]
+                                .options
+                                .iter()
+                                .take(choice_count)
+                                .map(|o| o.id.clone())
+                                .collect(),
+                            text: other.into(),
                         },
                     ];
                     controls
@@ -1022,12 +960,11 @@ async fn multi_select_with_other_sends_all_literal_values() {
         task.await.unwrap().unwrap();
         let actual: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
         assert_eq!(
-            actual["Which sections?"],
-            if with_choice {
-                serde_json::json!(["Header", "My own section"])
-            } else {
-                serde_json::json!(["My own section"])
-            }
+            actual,
+            serde_json::json!({
+                "Choose a format": format,
+                "Which sections?": expected_sections
+            })
         );
     }
 }
@@ -1655,18 +1592,6 @@ async fn a_result_only_answer_survives_an_intervening_root_tool() {
             ("I'll check".into(), true),
             ("There are 12 records.".into(), true)
         ]
-    );
-    task.await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn a_streamed_reply_is_not_repeated_from_the_result() {
-    let f = Fixture::new("text");
-    let (_controls, mut events, task) = f.start();
-    let seen = until_terminal(&mut events).await;
-    assert_eq!(
-        assistant_texts(&seen),
-        [("Hello, world.".to_string(), true)]
     );
     task.await.unwrap().unwrap();
 }

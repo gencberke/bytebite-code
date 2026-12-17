@@ -827,6 +827,8 @@ async fn failed_mode_verification_never_sends_the_user_message() {
     wait_turn(&engine, &session, 1).await;
     let detail = engine.detail(&session).unwrap().session;
     assert_eq!(detail.turns[0].status, TurnStatus::Failed);
+    let error = detail.turns[0].error.as_deref().unwrap();
+    assert!(error.contains("permission mode mismatch"), "{error}");
     assert!(detail.provider_conversation_reference.is_none());
     assert!(!fixture.control.join("user-received").exists());
     engine.shutdown().await;

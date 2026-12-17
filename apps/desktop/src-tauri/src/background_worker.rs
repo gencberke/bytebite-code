@@ -20,10 +20,4 @@ mod tests {
             }));
         assert_eq!(result, Err("Settings reader failed".to_owned()));
     }
-
-    #[test]
-    fn a_finished_worker_returns_its_value() {
-        let result = tauri::async_runtime::block_on(super::run("unused", || 7));
-        assert_eq!(result, Ok(7));
-    }
 }

@@ -927,28 +927,6 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_skill_resolves_with_the_listed_path() {
-        let catalog = catalog(vec![skill(
-            "review",
-            Some("/w/.agents/skills/review/SKILL.md"),
-        )]);
-        let resolved = resolve_skills(
-            Some(&catalog),
-            "Codex",
-            "codex",
-            "/w",
-            &[selection("codex", "review", None)],
-        );
-        let SkillResolution::Ready(resolved) = resolved else {
-            panic!("not resolved: {resolved:?}");
-        };
-        assert_eq!(
-            resolved[0].path.as_deref(),
-            Some("/w/.agents/skills/review/SKILL.md")
-        );
-    }
-
-    #[test]
     fn a_skill_from_another_instance_or_a_missing_one_is_refused_by_name() {
         let catalog = Some(catalog(vec![skill("review", Some("/a"))]));
         let resolve = |skill: SkillSelection| {

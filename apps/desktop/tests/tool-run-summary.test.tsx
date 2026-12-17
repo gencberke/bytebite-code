@@ -84,24 +84,24 @@ test('active calls use present tense for each family', () => {
 test('large counts use thousands separators in settled and live wording', () => {
   assert.equal(
     toolRunSummary(
-      Array.from({ length: 12408 }, () => call('list', 'src')),
+      Array.from({ length: 1001 }, () => call('list', 'src')),
       false
     ),
-    'Listed 12,408 folders'
+    'Listed 1,001 folders'
   )
   assert.equal(
     toolRunSummary(
-      Array.from({ length: 12408 }, () => call('search', 'use')),
+      Array.from({ length: 1001 }, () => call('search', 'use')),
       false
     ),
-    'Searched 12,408 times'
+    'Searched 1,001 times'
   )
   assert.equal(
     toolRunSummary(
-      Array.from({ length: 12408 }, () => runningCommand),
+      Array.from({ length: 1001 }, () => runningCommand),
       true
     ),
-    'Running 12,408 commands'
+    'Running 1,001 commands'
   )
 })
 

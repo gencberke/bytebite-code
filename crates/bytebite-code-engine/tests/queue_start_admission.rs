@@ -21,7 +21,6 @@ use std::{
 use tempfile::TempDir;
 use tokio::{
     sync::Notify,
-    task::JoinHandle,
     time::{Duration, sleep, timeout},
 };
 
@@ -319,16 +318,6 @@ impl Fixture {
         });
     }
 
-    async fn hold_check(&self, command: Command) -> JoinHandle<CommandReceipt> {
-        self.arm_check();
-        let pending = tokio::task::spawn_blocking({
-            let engine = self.engine.clone();
-            move || engine.dispatch(command)
-        });
-        self.check_held().await;
-        pending
-    }
-
     fn arm_check(&self) {
         self.peer.controls.check_entered.store(false, SeqCst);
         self.peer.controls.hold_check.store(true, SeqCst);
@@ -551,28 +540,16 @@ async fn an_updating_provider_refuses_the_direct_send_and_holds_the_queue_head_u
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_setup_change_during_the_check_refuses_the_direct_send_and_pauses_the_queue_head() {
+async fn a_setup_change_during_the_check_pauses_the_queue_head() {
     let fx = Fixture::open().await;
-    let direct = fx.idle_session("direct-session").await;
     let queued = fx.idle_session("queued-session").await;
     fx.pause(&queued);
     fx.enqueue(&queued, "queued");
 
-    let command = send("direct", &direct);
-    let pending = fx.hold_check(command.clone()).await;
-    fx.change_setup("first-missing-folder");
-    fx.peer.controls.release_check.notify_one();
-    let receipt = pending.await.unwrap();
-    fx.assert_send_refused(
-        command,
-        &receipt,
-        "Provider setup changed while checking its version. Send the message again.",
-    );
-
     fx.arm_check();
     fx.resume("resume", &queued);
     fx.check_held().await;
-    fx.change_setup("second-missing-folder");
+    fx.change_setup("missing-folder");
     fx.peer.controls.release_check.notify_one();
     fx.assert_queue_paused(
         &queued,

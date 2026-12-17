@@ -184,6 +184,7 @@ test('queue preserves per-Session drafts through refusal, lost receipt and navig
     let settle
     f.setQueue((command) => new Promise((resolve) => (settle = () => resolve(receipt(command)))))
     const pending = f.controller.send('queue')
+    f.controller.composer.setQueueCollapsed(true)
     await f.controller.select('s2')
     f.controller.setDraft('For the second Session')
     settle()
@@ -197,6 +198,8 @@ test('queue preserves per-Session drafts through refusal, lost receipt and navig
         .map(({ sessionId, text }) => ({ sessionId, text })),
       Array.from({ length: 3 }, () => ({ sessionId: 's1', text: 'For the first Session' }))
     )
+    await f.controller.select('s1')
+    assert.equal(f.controller.composer.read().queueCollapsed, true)
   } finally {
     f.close()
   }
@@ -446,18 +449,6 @@ test('a second Delete click while the first is pending sends nothing', async () 
       f.commands.slice(before).map((command) => command.kind),
       ['removeQueuedMessage']
     )
-  } finally {
-    f.close()
-  }
-})
-
-test('a folded queue stays folded across a Session switch for the app run', async () => {
-  const f = await fixture()
-  try {
-    f.controller.composer.setQueueCollapsed(true)
-    await f.controller.select('s2')
-    await f.controller.select('s1')
-    assert.equal(f.controller.composer.read().queueCollapsed, true)
   } finally {
     f.close()
   }

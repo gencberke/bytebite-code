@@ -338,41 +338,6 @@ async fn a_compaction_without_a_reported_after_shows_no_turn_usage_as_after() {
     assert_eq!(notice.tokens_after, None);
 }
 
-// CP2: a message during a compaction queues and runs after it; steering is refused.
-#[tokio::test]
-async fn a_message_waits_behind_a_compaction_and_never_steers_into_it() {
-    let f = Fixture::new(30_000).await;
-    f.peer.next(Step::Hold);
-    assert!(f.send("compact", "/compact").accepted);
-    wait_for(|| f.latest().compaction.is_some()).await;
-    let turn = f.latest();
-    let steer = f.engine.dispatch(Command::SteerTurn {
-        command_id: "steer".into(),
-        session_id: f.session.clone(),
-        expected_turn_id: turn.id.clone(),
-        expected_provider_instance: f.summary().provider_instance,
-        text: "Also check the tests.".into(),
-        skills: None,
-    });
-    assert_eq!(
-        steer.error.as_deref(),
-        Some(compaction::STEER_REFUSAL),
-        "{steer:?}"
-    );
-    assert!(f.queue("queued", "And then the tests.").accepted);
-    f.peer.0.release.notify_one();
-    let next = f.turn_settled(2).await;
-    assert_eq!(next.compaction, None);
-    assert_eq!(
-        f.peer.texts(),
-        [
-            "Remember the word ALPHA.",
-            "/compact",
-            "And then the tests."
-        ]
-    );
-}
-
 // CP2: nothing the queue offers stops a compaction: Steer on a queued message
 // is refused, and the messages start in order once it completes (the owner's
 // decision of 2026-12-08).
@@ -383,6 +348,19 @@ async fn a_queued_message_never_stops_the_compaction_and_starts_after_it() {
     assert!(f.send("compact", "/compact").accepted);
     wait_for(|| f.latest().compaction.is_some()).await;
     let compaction = f.latest();
+    let steer = f.engine.dispatch(Command::SteerTurn {
+        command_id: "steer".into(),
+        session_id: f.session.clone(),
+        expected_turn_id: compaction.id.clone(),
+        expected_provider_instance: f.summary().provider_instance,
+        text: "Also check the tests.".into(),
+        skills: None,
+    });
+    assert_eq!(
+        steer.error.as_deref(),
+        Some(compaction::STEER_REFUSAL),
+        "{steer:?}"
+    );
     assert!(f.queue("first", "First queued.").accepted);
     assert!(f.queue("second", "Second queued.").accepted);
     let second = f.summary().queue.entries[1].id.clone();
@@ -401,7 +379,7 @@ async fn a_queued_message_never_stops_the_compaction_and_starts_after_it() {
     assert_eq!(f.latest().status, TurnStatus::Working);
     assert_eq!(f.summary().queue.entries.len(), 2);
     f.peer.0.release.notify_one();
-    f.turn_settled(3).await;
+    assert_eq!(f.turn_settled(3).await.compaction, None);
     assert_eq!(f.notice(&compaction.id).state, CompactionState::Completed);
     assert_eq!(
         f.peer.texts()[1..],

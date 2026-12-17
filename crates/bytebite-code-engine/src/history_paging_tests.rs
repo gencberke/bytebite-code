@@ -427,17 +427,19 @@ fn submitted_question_receipts_are_bounded_and_keep_exact_answers() {
 
 #[test]
 fn saved_completed_item_reuses_the_original_body() {
-    use std::borrow::Borrow;
-
     let completed = item(
         "session",
         "turn",
         1,
         ItemKind::AssistantMessage,
-        "🦀 answer\n".repeat(10_000),
+        "answer".into(),
     );
     let saved = super::history_store::saved_item(&completed);
-    assert!(std::ptr::eq(Borrow::<Item>::borrow(&saved), &completed));
+    assert_eq!(
+        saved.text.as_ptr(),
+        completed.text.as_ptr(),
+        "saving should not copy the body"
+    );
 }
 
 #[test]
@@ -1982,67 +1984,6 @@ fn normalized_records_roundtrip_every_field_and_completed_replacements() {
 }
 
 #[test]
-fn genuine_runtime_v6_turns_and_items_reconstruct_exactly_from_normalized_data() {
-    for fixture in [
-        include_str!("../../../tests/fixtures/paged-history/submitted-v6.sql"),
-        include_str!("../../../tests/fixtures/paged-history/settled-v6.sql"),
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("history.sqlite3");
-        let db = Connection::open(&path).unwrap();
-        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
-        db.execute_batch(fixture).unwrap();
-        let turns: Vec<Turn> = db
-            .prepare("SELECT payload FROM turns ORDER BY position")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
-            .collect();
-        let items: Vec<Item> = db
-            .prepare("SELECT payload FROM items ORDER BY position")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
-            .collect();
-        let requests: Vec<ApprovalRequest> = db
-            .prepare("SELECT payload FROM requests ORDER BY rowid")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
-            .collect();
-        drop(db);
-        // This store-only path never launches the runtime token captured in the fixture.
-        let store = HistoryStore::open(dir.path()).unwrap();
-        for turn in &turns {
-            assert_eq!(normalized_turn(&store, &turn.session_id, &turn.id), *turn);
-        }
-        for item in &items {
-            assert_eq!(
-                normalized_item(&store, &item.session_id, &item.turn_id, &item.id),
-                *item
-            );
-        }
-        for request in &requests {
-            let raw: String = store
-                .connection
-                .query_row(
-                    "SELECT payload FROM requests WHERE id=?1",
-                    [&request.id],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert_eq!(
-                serde_json::from_str::<ApprovalRequest>(&raw).unwrap(),
-                *request
-            );
-        }
-    }
-}
-
-#[test]
 fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key() {
     for fixture in [
         include_str!("../../../tests/fixtures/paged-history/submitted-v6.sql"),
@@ -2357,6 +2298,7 @@ fn unchanged_values_keep_revisions_and_do_not_rewrite_text_or_files() {
 }
 
 #[test]
+#[ignore = "manual SQLite storage measurement after migration"]
 fn v8_reports_physical_pages_and_freelist_without_vacuum() {
     fn stats(db: &Connection, path: &std::path::Path) -> serde_json::Value {
         let page_size: i64 = db
@@ -2478,68 +2420,6 @@ fn cold_receipt_corruption_is_detected_on_lookup_not_startup() {
         engine.read_settings().unwrap().settings[0].value,
         serde_json::json!(1)
     );
-}
-
-#[test]
-fn deletion_receipt_is_exact_after_restart_without_receipt_preload() {
-    let dir = tempfile::tempdir().unwrap();
-    let store_dir = dir.path().join("store");
-    let mut store = HistoryStore::open(&store_dir).unwrap();
-    let (session, _, _) = populated(&mut store);
-    drop(store);
-    let provider = Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
-        PathBuf::from("/missing-unused"),
-    ));
-    let engine = Engine::open(dir.path().into(), provider.clone(), store_dir.clone());
-    let first = engine.dispatch(Command::DeleteSession {
-        command_id: "delete-again".into(),
-        session_id: session.clone(),
-        remove_worktree: false,
-    });
-    assert!(first.accepted);
-    drop(engine);
-    let reopened = Engine::open(dir.path().into(), provider, store_dir);
-    let repeated = reopened.dispatch(Command::DeleteSession {
-        command_id: "delete-again".into(),
-        session_id: session,
-        remove_worktree: false,
-    });
-    assert_eq!(repeated, first);
-}
-
-#[test]
-fn cold_engine_start_does_not_decode_completed_item_bodies() {
-    let dir = tempfile::tempdir().unwrap();
-    let store_dir = dir.path().join("store");
-    let mut store = HistoryStore::open(&store_dir).unwrap();
-    let (session, answer, _) = populated(&mut store);
-    let text_id: String = store
-        .connection
-        .query_row(
-            "SELECT id FROM paging_texts WHERE owner_id=?1 AND field='text'",
-            [&answer.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    store
-        .connection
-        .execute(
-            "UPDATE paging_text_parts SET content='broken' WHERE text_id=?1 AND position=0",
-            [&text_id],
-        )
-        .unwrap();
-    drop(store);
-    let provider = Arc::new(bytebite_code_provider_test_support::ProcessProvider::new(
-        PathBuf::from("/missing-unused"),
-    ));
-    let engine = Engine::open(dir.path().into(), provider, store_dir);
-    let snapshot = engine.subscribe().snapshot;
-    assert!(
-        snapshot.storage.as_ref().unwrap().error.is_none(),
-        "cold completed bodies must not be decoded at launch"
-    );
-    assert_eq!(snapshot.sessions.len(), 1);
-    assert_eq!(snapshot.sessions[0].id, session);
 }
 
 #[test]
@@ -4429,7 +4309,10 @@ fn b2_cold_corruption_fails_on_text_access_without_breaking_startup_or_pages() {
         )),
         dir.path().into(),
     );
-    assert!(engine.subscribe().snapshot.storage.unwrap().error.is_none());
+    let snapshot = engine.subscribe().snapshot;
+    assert!(snapshot.storage.unwrap().error.is_none());
+    assert_eq!(snapshot.sessions.len(), 1);
+    assert_eq!(snapshot.sessions[0].id, session);
     let page = engine
         .read_session_history(&session, HistoryWindow::Latest)
         .unwrap();

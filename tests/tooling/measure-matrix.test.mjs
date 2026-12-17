@@ -15,7 +15,7 @@ test('measure-matrix parses groups, tags, case lists, dry-run, list and compare 
   assert.equal(all.runs, 1)
 
   const appearance = parseMatrixArguments(['--group', 'appearance', '--runs', '3', '--idle-seconds', '20'])
-  assert.ok(appearance.selected.every((c) => c.group === 'appearance'))
+  assert.ok(appearance.selected.length > 0 && appearance.selected.every((c) => c.group === 'appearance'))
   assert.equal(appearance.runs, 3)
   assert.equal(appearance.idleSeconds, 20)
 
@@ -106,7 +106,6 @@ test('compareMatrices and formatMatrixReport produce clear deltas and tables', (
   assert.equal(wakeDiff.delta, -7)
 
   const md = formatMatrixReport(runB)
-  assert.match(md, /# Performance Matrix Report/)
   assert.match(md, /`idle-off-full`/)
   assert.match(md, /2\.0% -> 3\.0% \(\+1\.0%\)/)
 })

@@ -62,7 +62,8 @@ test('a mounted workspace image retries once per invalidation while its file is 
   try {
     await act(async () => root.render(<Chat />))
     assert.equal(container.textContent, 'Result chart')
-    assert.equal(reads, 1)
+    await act(async () => source.loadChatImage('s', './chart.png'))
+    assert.equal(reads, 1, 'a missing image waits for invalidation before trying again')
 
     await act(async () => source.invalidateSession('s'))
     assert.equal(container.textContent, 'Result chart')

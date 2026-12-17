@@ -134,7 +134,6 @@ export const DOMAINS = [
       'apps/desktop/tests/sidebar-view-preferences.test.tsx',
       'apps/desktop/tests/session-archive.test.tsx',
       'apps/desktop/tests/delegated-archive.test.tsx',
-      'apps/desktop/tests/delegated-child-listing.test.tsx',
       'apps/desktop/tests/session-tabs.test.tsx',
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
       'apps/desktop/tests/new-session-launch.test.tsx',
@@ -372,8 +371,7 @@ export const DOMAINS = [
       'apps/desktop/tests/compaction.test.tsx',
       'apps/desktop/tests/composer-caret-keys.test.tsx',
       'apps/desktop/tests/slash-menu.test.tsx',
-      'apps/desktop/tests/harness-rail.test.tsx',
-      'apps/desktop/tests/activity-clock-cadence.test.tsx'
+      'apps/desktop/tests/harness-rail.test.tsx'
     ],
     toolingTests: [],
     engineSuites: [
@@ -478,7 +476,6 @@ export const DOMAINS = [
       'bytebite-code-codex::admission_checks',
       'bytebite-code-codex::approval_lifecycle',
       'bytebite-code-codex::automatic_checks',
-      'bytebite-code-codex::capabilities',
       'bytebite-code-codex::crash_diagnostics',
       'bytebite-code-codex::discovery_lifecycle',
       'bytebite-code-codex::finder_path',

@@ -289,26 +289,12 @@ mod tests {
 
     #[test]
     fn the_last_window_hides_asks_or_shuts_down() {
-        let live = || true;
-        let quiet = || false;
-        assert_eq!(close_action(true, true, live), CloseAction::Hide);
-        assert_eq!(close_action(true, true, quiet), CloseAction::Hide);
-        assert_eq!(close_action(false, true, live), CloseAction::Confirm);
-        assert_eq!(close_action(false, true, quiet), CloseAction::ShutDown);
-    }
-
-    #[test]
-    fn a_hiding_close_does_not_ask_for_live_work() {
-        let asked = std::cell::Cell::new(false);
-        let action = close_action(true, true, || {
-            asked.set(true);
-            true
-        });
-        assert_eq!(action, CloseAction::Hide);
-        assert!(
-            !asked.get(),
-            "live work is asked only when closing shuts down"
+        assert_eq!(
+            close_action(true, true, || panic!("hiding must not query live work")),
+            CloseAction::Hide
         );
+        assert_eq!(close_action(false, true, || true), CloseAction::Confirm);
+        assert_eq!(close_action(false, true, || false), CloseAction::ShutDown);
     }
 
     #[test]
@@ -316,7 +302,6 @@ mod tests {
         // A hidden window there could be neither shown again nor quit.
         assert_eq!(close_action(true, false, || true), CloseAction::Confirm);
         assert_eq!(close_action(true, false, || false), CloseAction::ShutDown);
-        assert_eq!(CAN_REOPEN_IN_BACKGROUND, cfg!(target_os = "macos"));
     }
 
     #[test]

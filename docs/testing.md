@@ -103,7 +103,7 @@ other suite keeps the production feature set. Select a smaller executed scope wi
 ```sh
 pnpm test:engine --suite bytebite-code-engine::queue_questions
 pnpm test:engine --suite bytebite-code-engine::queue_questions --test fifo_captures_selection_and_runs_in_background_after_cleanup
-pnpm test:engine --test fake_question_capability_is_only_advertised_by_question_scenarios
+pnpm test:engine --test question_answers_are_validated_correlated_and_resolved_once
 ```
 
 A suite is a Cargo test target, qualified with `package::target` when ambiguous;

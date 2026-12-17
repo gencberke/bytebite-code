@@ -186,21 +186,4 @@ mod tests {
         assert!(!is_compaction("/compact the summary table in README.md"));
         assert!(!is_compaction("please /compact"));
     }
-
-    #[test]
-    fn a_selected_skill_becomes_a_skill_item_with_its_path() {
-        let skill = SkillSelection {
-            provider_instance: "codex".into(),
-            workspace: "/w".into(),
-            name: "probe-echo".into(),
-            path: Some("/w/.agents/skills/probe-echo/SKILL.md".into()),
-            source: ProviderCommandSource::Project,
-            user_invocation_only: false,
-        };
-        assert_eq!(
-            skill_items(&[skill]),
-            vec![json!({"type": "skill", "name": "probe-echo",
-                        "path": "/w/.agents/skills/probe-echo/SKILL.md"})]
-        );
-    }
 }

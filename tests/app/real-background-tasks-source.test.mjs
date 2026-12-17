@@ -47,28 +47,6 @@ function fixture() {
   return { source, headers, tails, commands, snapshot, change, reply }
 }
 
-test('sidebar flags publish on membership changes and removal', () => {
-  const { source } = fixture()
-  const updates = []
-  source.subscribe(() => updates.push([...source.backgroundTaskSessions()]))
-  assert.deepEqual([...source.backgroundTaskSessions()], ['a'])
-  source.event({
-    sequence: 11,
-    update: { kind: 'sessionControlChanged', sessionId: 'b', runtimePresent: true, hasBackgroundTasks: true }
-  })
-  source.event({
-    sequence: 12,
-    update: { kind: 'sessionControlChanged', sessionId: 'b', runtimePresent: false, hasBackgroundTasks: true }
-  })
-  source.event({
-    sequence: 13,
-    update: { kind: 'sessionControlChanged', sessionId: 'a', runtimePresent: false, hasBackgroundTasks: false }
-  })
-  source.event({ sequence: 14, update: { kind: 'sessionRemoved', sessionId: 'b' } })
-  assert.deepEqual(updates, [['a', 'b'], ['b'], []])
-  source.close()
-})
-
 test('roster shows unlinked jobs and delayed roster and historical reads preserve newer headers', async () => {
   const { source, change, headers, reply } = fixture()
   source.select('a')
@@ -133,6 +111,16 @@ test('watched output polls at one second, refreshes on revisions and end, and ig
   t.mock.timers.tick(1)
   await setImmediate()
   assert.equal(tails.length, 1)
+  const previous = source.readOutput('a', 'job')
+  let notifications = 0
+  const unsubscribe = source.subscribe(() => notifications++)
+  tails.shift().resolve(output('old'))
+  await setImmediate()
+  assert.equal(source.readOutput('a', 'job'), previous)
+  assert.equal(notifications, 0, 'an unchanged poll does not wake subscribers')
+  unsubscribe()
+  t.mock.timers.tick(1000)
+  await setImmediate()
   change(11, task('job', { outputRevision: 'next' }))
   tails.shift().resolve(output('old', 'stale'))
   await setImmediate()
@@ -241,6 +229,9 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
       { sessionId: 'old', itemId: 'item' },
       { sessionId: 'old', taskId: 'task' }
     ])
+    const updates = []
+    assert.deepEqual([...backgrounds.backgroundTaskSessions()], ['old'])
+    backgrounds.subscribe(() => updates.push([...backgrounds.backgroundTaskSessions()]))
     const snapshots = []
     session.subscribe(() => snapshots.push(session.read().snapshot.backgroundTaskSessions))
     engine.channel({
@@ -254,7 +245,7 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
       kind: 'update',
       event: {
         sequence: 12,
-        update: { kind: 'sessionControlChanged', sessionId: 'new', runtimePresent: true, hasBackgroundTasks: true }
+        update: { kind: 'sessionControlChanged', sessionId: 'new', runtimePresent: false, hasBackgroundTasks: true }
       }
     })
     engine.channel({
@@ -269,34 +260,10 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
     engine.channel({ kind: 'update', event: { sequence: 14, update: { kind: 'sessionRemoved', sessionId: 'new' } } })
     assert.deepEqual(session.read().snapshot.backgroundTaskSessions, [])
     assert.deepEqual([...backgrounds.backgroundTaskSessions()], [])
+    assert.deepEqual(updates, [['old', 'new'], ['new'], []])
   } finally {
     controller.close()
   }
-})
-
-test('a poll at the same revision keeps the output snapshot and sends no notification', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const { source, reply, tails } = fixture()
-  t.after(() => source.close())
-  source.select('a')
-  await setImmediate()
-  reply(10, [task()])
-  await setImmediate()
-  source.watchOutput('a', 'job')
-  await setImmediate()
-  const payload = { revision: 'old', droppedBytes: '0', tail: 'latest output' }
-  tails.shift().resolve(payload)
-  await setImmediate()
-  const previous = source.readOutput('a', 'job')
-  let notifications = 0
-  source.subscribe(() => notifications++)
-  t.mock.timers.tick(1000)
-  await setImmediate()
-  assert.equal(tails.length, 1)
-  tails.shift().resolve(payload)
-  await setImmediate()
-  assert.equal(source.readOutput('a', 'job'), previous)
-  assert.equal(notifications, 0)
 })
 
 test('Retry recovers a failed ended-task read while its output is watched', async (t) => {

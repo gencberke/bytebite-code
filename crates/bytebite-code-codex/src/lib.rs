@@ -2059,6 +2059,16 @@ mod subagent_interrupt {
     }
 }
 
+#[test]
+fn codex_advertises_the_supported_operations_only() {
+    let codex = CodexProvider::new(std::path::PathBuf::from("/not-started/codex"));
+    let available = codex.descriptor().capabilities;
+    assert!(
+        available.continuation && available.interrupt && available.approvals && available.questions
+    );
+    assert!(available.steering && available.attachments && !available.rollback && !available.fork);
+}
+
 #[cfg(test)]
 mod file_change_tests {
     use super::*;

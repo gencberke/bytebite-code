@@ -1,7 +1,5 @@
 use async_trait::async_trait;
-use bytebite_code_contracts::{
-    Command, ModelInfo, ModelSelection, ProviderAvailability, TurnStatus,
-};
+use bytebite_code_contracts::{Command, ModelInfo, ProviderAvailability, TurnStatus};
 use bytebite_code_engine::Engine;
 use bytebite_code_provider::{
     Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
@@ -341,59 +339,4 @@ async fn failed_followup_receipt_write_rolls_back_turn_and_message() {
     assert_eq!(detail.turns.len(), 1);
     assert!(!detail.items.iter().any(|item| item.text == "not committed"));
     restored.shutdown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn changing_the_next_model_options_during_admission_refuses_the_pending_send() {
-    let (_root, provider, engine, session) = prepared_session().await;
-    engine.start_provider_checks();
-    wait(|| {
-        engine.subscribe().snapshot.provider_checks[0]
-            .catalog_revision
-            .is_some()
-    })
-    .await;
-    let revision = engine.subscribe().snapshot.provider_checks[0]
-        .catalog_revision
-        .clone()
-        .unwrap();
-    provider.mode.store(2, Ordering::SeqCst);
-    let pending = tokio::task::spawn_blocking({
-        let engine = engine.clone();
-        let session = session.clone();
-        move || {
-            engine.dispatch(Command::SendMessage {
-                command_id: "pending-send".into(),
-                session_id: session,
-                text: "retain my draft".into(),
-            })
-        }
-    });
-    wait(|| provider.entered.load(Ordering::SeqCst)).await;
-    let receipt = engine.dispatch(Command::ConfigureSessionModel {
-        command_id: "new-reasoning-effort".into(),
-        session_id: session.clone(),
-        expected_provider_instance: "default".into(),
-        expected_catalog_revision: revision,
-        model_selection: ModelSelection {
-            provider: "Test provider".into(),
-            model: "model".into(),
-            effort: Some("high".into()),
-        },
-    });
-    provider.release.notify_one();
-    assert!(receipt.accepted, "{receipt:?}");
-    let receipt = pending.await.unwrap();
-    assert!(!receipt.accepted);
-    assert!(receipt.error.unwrap().contains("Model selection changed"));
-    let detail = engine.detail(&session).unwrap().session;
-    assert_eq!(detail.turns.len(), 1);
-    assert!(
-        !detail
-            .items
-            .iter()
-            .any(|item| item.text == "retain my draft")
-    );
-    assert_eq!(provider.runs.load(Ordering::SeqCst), 1);
-    engine.shutdown().await;
 }

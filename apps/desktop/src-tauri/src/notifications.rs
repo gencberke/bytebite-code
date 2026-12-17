@@ -812,19 +812,17 @@ mod tests {
     }
 
     #[test]
-    fn removing_every_notification_clears_ones_an_earlier_run_left() {
-        let (notifications, recorded) = notifications();
-        notifications.remove(None);
-        let recorded = recorded.lock().unwrap();
-        assert_eq!(recorded.removed_all, 1);
-        assert_eq!(recorded.badge, Some(0));
-    }
-
-    #[test]
     fn coming_forward_again_with_nothing_shown_asks_macos_nothing() {
         let (notifications, recorded) = notifications();
         notifications.remove(None);
-        recorded.lock().unwrap().badge = None;
+        {
+            let mut initial = recorded.lock().unwrap();
+            assert_eq!(
+                initial.removed_all, 1,
+                "clear notifications from earlier runs"
+            );
+            assert_eq!(initial.badge.take(), Some(0));
+        }
         // Every focus comes forward; with nothing shown there is nothing to remove or badge.
         notifications.remove(None);
         notifications.remove(None);

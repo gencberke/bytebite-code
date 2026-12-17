@@ -171,6 +171,7 @@ test('Back waits for selection and Forward still opens the places ahead of it', 
     await click(button('Back'))
     const message = draft()
     assert.ok(message, 'the original New session is one step back from A')
+    assert.equal(button('Back').disabled, true, 'nothing before the first place')
     assert.equal(message.value, 'Keep this unsent draft')
     assert.equal(screen.document.activeElement, message, 'returning to New session focuses its draft')
     await click(button('Forward'))

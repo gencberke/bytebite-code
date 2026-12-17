@@ -122,12 +122,10 @@ const settles = (
   sessionChanged(sessionId, status, extra)
 ]
 
-test('a completed Turn notifies once with the Session title and a fixed kind title', () => {
-  const { send, delivered } = observe([summary('a', 'completed', { title: 'Refactor the parser' })])
-  send(...settles('a', 't1', 1, 2_000, 'completed', { title: 'Refactor the parser' }))
-  assert.deepEqual(delivered, [
-    { sessionId: 'a', kind: 'completion', title: 'Session completed', body: 'Refactor the parser' }
-  ])
+test('completion notifies once per Turn regardless of event order', () => {
+  const { send, delivered } = observe([summary('a', 'completed')])
+  send(...settles('a', 't1', 1, 2_000, 'completed'))
+  assert.equal(delivered.length, 1)
   // Repeated snapshots of the same settled Turn notify nothing more.
   send(turnChanged('a', 't1', 1, 'completed', 2_000), sessionChanged('a', 'completed'))
   assert.equal(delivered.length, 1)

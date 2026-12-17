@@ -1358,10 +1358,10 @@ mod tests {
     // GEN-72: an account-wide usage update that arrives while no attachment has a
     // Turn still gives every attachment the reset of an exhausted window.
     #[tokio::test(start_paused = true)]
-    async fn a_usage_update_between_turns_reaches_every_attachment() {
+    async fn a_usage_update_without_a_turn_refreshes_the_shared_limit() {
         let (frames_tx, frames_rx) = mpsc::channel(16);
         let (writes_tx, _writes_rx) = mpsc::unbounded_channel();
-        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (_commands_tx, commands_rx) = mpsc::channel(16);
         let (_stop_tx, closing_rx) = watch::channel(false);
         let (status_tx, _status_rx) = watch::channel(Status::Running);
         let rate_limits = RateLimits::default();
@@ -1377,24 +1377,6 @@ mod tests {
             status_tx,
             rate_limits.clone(),
         ));
-        let mut routes = Vec::new();
-        for thread in ["thread-a", "thread-b"] {
-            let (route_frames_tx, route_frames_rx) = mpsc::channel(16);
-            let (failed_tx, _failed_rx) = watch::channel(None);
-            let (reply_tx, reply_rx) = oneshot::channel();
-            commands_tx
-                .send(Command::Register {
-                    owner: RuntimeGeneration::next(),
-                    reference: Some(thread.into()),
-                    frames: route_frames_tx,
-                    failed: failed_tx,
-                    reply: reply_tx,
-                })
-                .await
-                .unwrap();
-            reply_rx.await.unwrap().unwrap();
-            routes.push((route_frames_rx, _failed_rx));
-        }
         let update = json!({"method": crate::usage_limits::UPDATED_METHOD, "params": {"rateLimits": {
             "limitId": "codex",
             "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1_800_000_000}

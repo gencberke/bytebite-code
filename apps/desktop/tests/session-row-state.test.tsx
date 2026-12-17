@@ -37,7 +37,24 @@ test('a row shows its state as an icon without an age, and a read Done or Failed
 
     const finishedAt = 1_000_000
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: finishedAt })
-    const clock = createSystemClock()
+    const rawClock = createSystemClock()
+    let listening = 0
+    let minuteSubscriptions = 0
+    const clock = {
+      ...rawClock,
+      subscribe(listener: () => void) {
+        listening++
+        const stop = rawClock.subscribe(listener)
+        return () => {
+          listening--
+          stop()
+        }
+      },
+      subscribeMinute(listener: () => void) {
+        minuteSubscriptions++
+        return rawClock.subscribeMinute!(listener)
+      }
+    }
     const base = { childCount: 0, model: 'Codex', provider: { name: 'Codex', mark: 'codex' as const } }
     const container = document.getElementById('root')!
     const root = createRoot(container)
@@ -50,6 +67,7 @@ test('a row shows its state as an icon without an age, and a read Done or Failed
           <PresentationClock.Provider value={clock}>
             {(
               [
+                ['idle', 'idle', false],
                 ['working', 'working', false],
                 ['waiting', 'needs-answer', false],
                 ['read done', 'done', false],
@@ -75,6 +93,8 @@ test('a row shows its state as an icon without an age, and a read Done or Failed
       )
     try {
       await render()
+      assert.equal(listening, 1, 'only the read Done waits for its mark to fade')
+      assert.equal(minuteSubscriptions, 0, 'no row displays an age')
       assert.equal(mark('working'), 'Working')
       assert.equal(mark('waiting'), 'Needs answer')
       assert.equal(mark('read done'), 'Done', 'a Done read when it finished keeps its mark for a while')
@@ -84,6 +104,7 @@ test('a row shows its state as an icon without an age, and a read Done or Failed
       await React.act(async () => t.mock.timers.tick(30_000))
       assert.equal(mark('read done'), undefined, 'a read Done drops its mark 30 seconds after it finished')
       assert.equal(mark('unread done'), 'Done', 'an unread Done keeps its mark')
+      assert.equal(listening, 0, 'idle rows and faded marks no longer wake the clock')
       assert.equal(mark('failed'), 'Failed', 'an unread Failed keeps its mark')
 
       // Opened now: the failure stays marked for 30 seconds from the reading, not from its finish.

@@ -5,7 +5,6 @@ import {
   connectTransport,
   disconnectTransport,
   importRealSource,
-  openRealController,
   sessionSummary,
   settle
 } from './scripted-engine-connection.ts'
@@ -112,22 +111,6 @@ test('archive commands, the archived list and the inactivity period travel the h
     }
   } finally {
     disconnectTransport()
-  }
-})
-
-test('an archived Session leaves the Session list and a restored one returns', async () => {
-  const engine = new ScriptedEngine({ sessions: [sessionSummary('second'), sessionSummary('first')] })
-  const { controller, close } = await openRealController(engine)
-  try {
-    assert.deepEqual(controller.frame.read().sessionIds, ['second', 'first'])
-    engine.emit({ kind: 'sessionArchived', sessionId: 'first' })
-    await settle()
-    assert.deepEqual(controller.frame.read().sessionIds, ['second'])
-    engine.emit({ kind: 'sessionChanged', session: sessionSummary('first', { restoredAtMs: 10 }) })
-    await settle()
-    assert.deepEqual(new Set(controller.frame.read().sessionIds), new Set(['first', 'second']))
-  } finally {
-    close()
   }
 })
 

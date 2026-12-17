@@ -28,17 +28,6 @@ struct Harness {
     provider: Arc<ProcessProvider>,
 }
 
-#[test]
-fn fake_question_capability_is_only_advertised_by_question_scenarios() {
-    let mut provider = ProcessProvider::new(PathBuf::from("fake"));
-    assert!(!provider.descriptor().capabilities.questions);
-    provider.scenario = "question".into();
-    assert!(provider.descriptor().capabilities.questions);
-    provider.scenario = "queue".into();
-    assert!(provider.descriptor().capabilities.continuation);
-    assert!(!provider.descriptor().capabilities.questions);
-}
-
 impl Harness {
     fn new(scenario: &str) -> Self {
         let root = TempDir::new().unwrap();

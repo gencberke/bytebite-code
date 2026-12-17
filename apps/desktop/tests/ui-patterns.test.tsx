@@ -63,7 +63,6 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { checkPattern } = await import('@ui-sdk/core/testing')
-    const { Switch } = await import('../src/components/ui/switch')
     const { ApplicationSettings } = await import('../src/components/settings/application-settings')
     const { applicationSettings } = await import('../src/components/settings/application-settings-samples')
 
@@ -97,24 +96,6 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
         assert.deepEqual(changes, [true, false])
         assert.equal(control.getAttribute('aria-checked'), 'false')
         assert.equal(document.activeElement, control)
-      } finally {
-        await React.act(async () => root.unmount())
-        container.remove()
-      }
-    })
-
-    await t.test('reports a missing accessible name', async () => {
-      const container = document.createElement('div')
-      document.body.append(container)
-      const root = createRoot(container)
-      try {
-        await React.act(async () => root.render(<Switch />))
-        const control = container.querySelector('[role="switch"]')
-        assert.ok(control instanceof HTMLElement)
-        await assert.rejects(
-          async () => await React.act(async () => checkPattern(control, 'switch')),
-          /has no accessible name/
-        )
       } finally {
         await React.act(async () => root.unmount())
         container.remove()

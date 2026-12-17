@@ -142,7 +142,11 @@ test('Resume spins until the queue moves and says so when it pauses again right 
     }
     await ui.render(paused)
     await ui.click('Resume')
-    assert.equal(ui.resumes, 1)
+    await ui.finishResume(false)
+    assert.equal(ui.button('Resume')?.disabled, false, 'a refusal allows retry')
+    assert.doesNotMatch(ui.text(), /Tried to resume/)
+    await ui.click('Resume')
+    assert.equal(ui.resumes, 2)
     assert.equal(ui.button('Resume')?.disabled, true, 'a second click sends nothing while Resume is pending')
     await ui.finishResume(true)
     assert.equal(ui.button('Resume')?.getAttribute('aria-busy'), 'true', 'accepted, it waits for the queue to move')
@@ -151,17 +155,6 @@ test('Resume spins until the queue moves and says so when it pauses again right 
     await ui.render(paused)
     assert.match(ui.text(), /Tried to resume just now\. Conversation not confirmed/)
     assert.equal(ui.button('Resume')?.disabled, false)
-  })
-})
-
-test('a refused Resume leaves the pause as it was', async () => {
-  await withTray(async (ui) => {
-    const paused = { messages, canSteer: false, active: false, paused: true, pausedReason: 'Stopped' }
-    await ui.render(paused)
-    await ui.click('Resume')
-    await ui.finishResume(false)
-    assert.equal(ui.button('Resume')?.disabled, false)
-    assert.doesNotMatch(ui.text(), /Tried to resume/)
   })
 })
 
