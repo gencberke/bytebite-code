@@ -25,42 +25,27 @@ const control = (queue: QueuedWork[], paused = false): SessionWorkControl => ({
 })
 const working = { id: 'turn', status: 'working' } as const
 
-test('a queued background-task follow-up is not listed on the composer while the queue flows', () => {
-  const view = workControlView(
-    control([entry('task', 'Background task ended: pnpm check', 'job'), entry('user', 'Then update the docs')]),
-    working,
-    (id) => id
-  )
+test('background follow-ups appear only when paused, alongside the user message and its effort', () => {
+  const queue = [
+    entry('task', 'Background task ended: pnpm check', 'job'),
+    {
+      ...entry('user', 'Then update the docs'),
+      options: { selection: { ...selection, effort: 'xhigh' }, runtimeMode: 'full-access' }
+    }
+  ]
+  const flowing = workControlView(control(queue), working, (id) => id)
   assert.deepEqual(
-    view.messages.map((message) => message.text),
-    ['Then update the docs']
+    flowing.messages.map(({ text, settingsLabel }) => [text, settingsLabel]),
+    [['Then update the docs', 'gpt · Extra high · Full access']]
   )
-})
-
-test('a paused queue lists its background-task follow-up so the user can resume or delete it', () => {
-  const view = workControlView(
-    control([entry('task', 'Background task ended: pnpm check', 'job')], true),
-    undefined,
-    (id) => id
-  )
+  const paused = workControlView(control(queue, true), undefined, (id) => id)
   assert.deepEqual(
-    view.messages.map((message) => [message.text, message.canSteer]),
-    [['Background task ended: pnpm check', false]]
+    paused.messages.map(({ id, canSteer }) => [id, canSteer]),
+    [
+      ['task', false],
+      ['user', undefined]
+    ]
   )
-})
-
-test('a queued row reads its effort as the composer does', () => {
-  const view = workControlView(
-    control([
-      {
-        ...entry('user', 'Then update the docs'),
-        options: { selection: { ...selection, effort: 'xhigh' }, runtimeMode: 'full-access' }
-      }
-    ]),
-    working,
-    (id) => id
-  )
-  assert.equal(view.messages[0]?.settingsLabel, 'gpt · Extra high · Full access')
 })
 
 test('while a queued message steers the Turn, its row waits and the others say another message is steering', () => {

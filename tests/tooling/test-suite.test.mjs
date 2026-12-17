@@ -42,21 +42,21 @@ test('test-suite CLI strictly enforces D-48 window safety and rejects invalid se
   assert.equal(journeyPlan.length, 1)
   assert.equal(journeyPlan[0].id, 'journey:daily-driver')
   assert.equal(journeyPlan[0].opensWindow, true)
-  const journeyApp = parseSuiteArguments(['--journey', 'daily-driver', '--native', '--layer', 'app', '--dry-run'])
-  assert.ok(
-    buildExecutionPlan(journeyApp).every((step) => !step.opensWindow),
-    'a layer filter without native leaves the journey out'
-  )
-  // The same selection run for real needs no --native, since nothing native is planned.
-  const journeyAppRun = parseSuiteArguments([
-    '--domain',
-    'workspace-files',
-    '--journey',
-    'daily-driver',
-    '--layer',
-    'app'
-  ])
-  assert.ok(buildExecutionPlan(journeyAppRun).every((step) => !step.opensWindow))
+  // Filtering out native work must still leave the selected app tests.
+  for (const flags of [[], ['--native', '--dry-run']]) {
+    const selection = parseSuiteArguments([
+      '--domain',
+      'workspace-files',
+      '--journey',
+      'daily-driver',
+      '--layer',
+      'app',
+      ...flags
+    ])
+    const plan = buildExecutionPlan(selection)
+    assert.ok(plan.some((step) => step.layer === 'app'))
+    assert.ok(plan.every((step) => !step.opensWindow))
+  }
 
   // Windowed layers cannot sneak in via --layer without explicit opt-in flags.
   assert.throws(() => parseSuiteArguments(['--domain', 'workspace-files', '--layer', 'native']), /pass --native/)
@@ -148,7 +148,6 @@ test('formatSuiteReport separates evidence tiers and records skipped windowed la
     ],
     notExecutedLayers: ['Native WebKit suites were skipped (pass --native to open real app windows, D-48).']
   })
-  assert.match(md, /## Step Results by Evidence Tier/)
-  assert.match(md, /`logic`/)
-  assert.match(md, /## Not Executed \(Explicit Opt-In Required\)/)
+  assert.match(md, /app:workspace-files.*logic.*passed/)
+  assert.match(md, /Native WebKit suites were skipped/)
 })

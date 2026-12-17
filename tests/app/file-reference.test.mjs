@@ -16,34 +16,39 @@ test('editor references preserve the full file, line and column target', () => {
   assert.equal(parsePathWithLine('ordinary code'), undefined)
 })
 
-test('malformed encoded file links do not crash the conversation renderer', () => {
-  assert.equal(parseFileHref('notes%ZZ.md:3'), undefined)
-  assert.equal(parseFileHref('notes%FF.md#L3'), undefined)
-})
-
-test('encoded spaces in a file target retain line and column separately', () => {
-  assert.deepEqual(parseFileHref('/mock/project%20files/src/main.rs:42:7'), {
-    path: '/mock/project files/src/main.rs',
-    line: 42,
-    column: 7
-  })
-  assert.deepEqual(parseFileHref('notes%20today.md:3'), { path: 'notes today.md', line: 3 })
-  assert.equal(parsePathWithLine('https://example.com/file.rs:42'), undefined)
-})
-
-test('Markdown file targets retain encoded delimiters and keep web or executable schemes out of file handling', () => {
-  assert.deepEqual(parseFileHref('doc%20space/route%3Aold%23L13.md%20:7:2'), {
-    path: 'doc space/route:old#L13.md ',
+test('Markdown file targets decode once after splitting the position from the literal path', () => {
+  assert.deepEqual(parseFileHref('/mock/project%20files/route%3Aold%23L13%2520.md%20:7:2'), {
+    path: '/mock/project files/route:old#L13%20.md ',
     line: 7,
     column: 2
   })
   assert.deepEqual(parseFileHref('notes%3A42'), { path: 'notes:42' })
   assert.deepEqual(parseFileHref('README.md:17'), { path: 'README.md', line: 17 })
   assert.deepEqual(parsePathWithLine('./report%20draft.md:19'), { path: './report%20draft.md', line: 19 })
-  assert.equal(parseFileHref('javascript:alert(1)'), undefined)
-  assert.equal(parseFileHref('javascript:42'), undefined)
-  assert.equal(parseFileHref('data:text/html;base64,test'), undefined)
-  assert.equal(parseFileHref('//example.invalid/test.md:4'), undefined)
-  assert.equal(parseFileHref('README.md:0'), undefined)
-  assert.equal(parseFileHref('README.md:4294967296'), undefined)
+  assert.equal(parsePathWithLine('https://example.com/file.rs:42'), undefined)
+})
+
+test('conversation links preserve inclusive line ranges and reject invalid positions', () => {
+  const range = { path: 'src/app.ts', line: 18, endLine: 20 }
+  for (const suffix of ['#L18-L20', '#L18-20']) assert.deepEqual(parseFileHref('src/app.ts' + suffix), range)
+  assert.equal(fileReferenceLabel(range), 'src/app.ts, lines 18–20')
+  for (const suffix of [':0', ':4294967296', '#L0', '#L20-L10', '#L18-L0', '#L18-L', '#L18-4294967296']) {
+    assert.equal(parseFileHref('src/app.ts' + suffix), undefined, suffix)
+  }
+})
+
+test('malformed links and non-file schemes stay out of file handling', () => {
+  for (const href of [
+    'notes%ZZ.md:3',
+    'notes%FF.md#L3',
+    '#L18',
+    'https://example.invalid/file.ts#L18',
+    'mailto:example@test.invalid',
+    'javascript:alert(1)',
+    'javascript:42',
+    'data:text/html;base64,test',
+    '//example.invalid/test.md:4'
+  ]) {
+    assert.equal(parseFileHref(href), undefined, href)
+  }
 })

@@ -137,7 +137,7 @@ async function withPage(run: (page: Page) => Promise<void>) {
 const key = 'general.keepRunning'
 const label = 'Keep sessions running when the window closes'
 
-test('the close preference shows the saved value, and a refused save shows the saved value again until Retry', async () => {
+test('the close switch keeps its saved value through refused and lost saves until Retry succeeds', async () => {
   await withPage(async ({ body, render, act, flush }) => {
     const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
     const { SettingsScreen } = await import('../src/screens/settings-screen')
@@ -192,58 +192,15 @@ test('the close preference shows the saved value, and a refused save shows the s
       assert.match(body.textContent ?? '', /The close preference could not be saved\./)
 
       refusal = undefined
-      const retry = [...body.querySelectorAll('button')].find((button) => button.textContent === 'Retry save')
-      assert.ok(retry, 'the refusal offers Retry')
-      await act(() => retry.click())
+      const retry = () => [...body.querySelectorAll('button')].find((button) => button.textContent === 'Retry save')
+      assert.ok(retry(), 'the refusal offers Retry')
+      await act(() => retry()!.click())
       await flush()
       assert.equal(saves().length, 3, 'Retry sends the refused choice again')
       assert.equal(persisted, true)
       assert.equal(checked(), 'true')
       assert.doesNotMatch(body.textContent ?? '', /could not be saved/)
-    } finally {
-      app.close()
-    }
-  })
-})
 
-test('turning the close preference again after a lost save resends that save and never shows an unsent choice', async () => {
-  await withPage(async ({ body, render, act, flush }) => {
-    const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
-    const { SettingsScreen } = await import('../src/screens/settings-screen')
-    const { ProviderUpdateRequests } = await import('../src/app/provider-update-requests')
-    const engine = new ScriptedEngine()
-    let persisted: boolean | undefined
-    engine.handlers.set('read_settings', (): SettingsSnapshot => ({
-      sequence: engine.snapshot.sequence,
-      settings: persisted === undefined ? [] : [{ key, value: persisted }]
-    }))
-    let refusal: string | undefined
-    engine.decide = (command) => {
-      if (command.kind !== 'saveSetting' || command.setting.key !== key) return
-      if (refusal) return refusal
-      persisted = command.setting.value as boolean
-      engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
-    }
-    const app = await openRealController(engine)
-    try {
-      await app.source.settingsStore.load()
-      const { controller } = app
-      const updateRequests = new ProviderUpdateRequests(controller.action, controller.commandId, () =>
-        controller.source.providers?.read()
-      )
-      await render(
-        <SettingsScreen
-          controller={controller}
-          page="sessions"
-          onPageChange={() => undefined}
-          onClose={() => undefined}
-          updateRequests={updateRequests}
-        />
-      )
-      await flush()
-      const toggle = () => body.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
-      const checked = () => toggle()?.getAttribute('aria-checked')
-      const retry = () => [...body.querySelectorAll('button')].find((button) => button.textContent === 'Retry save')
       const lost = engine.fail(
         (call) => call.name === 'dispatch' && call.args.command?.kind === 'saveSetting',
         new Error('The engine did not answer.')
@@ -259,6 +216,9 @@ test('turning the close preference again after a lost save resends that save and
       await act(() => toggle()!.click())
       await flush()
       assert.equal(checked(), 'true', 'the switch never shows a choice that was not saved')
+      const attempts = saves().slice(3)
+      assert.equal(attempts.length, 2, 'the second click retried the lost save')
+      assert.deepEqual(attempts[1], attempts[0], 'a retry preserves the command and its identity')
       assert.ok(retry())
       lost()
 

@@ -313,54 +313,37 @@ test('default permissions are one level for every provider: saved as a string, c
   )
 })
 
-test('follow-up behavior reads Steer only when saved as such and saves the choice under its key', async () => {
+test('follow-up behavior defaults to Queue for unknown values and survives both changes across reloads', async () => {
   const key = 'general.followUpBehavior'
   const writes = []
-  const settings = source({
-    read: async () => snapshot(1, { [key]: 'later' }),
+  const options = {
+    read: async () => {
+      const saved = writes.at(-1)?.setting
+      return snapshot(writes.length + 1, saved ? { [saved.key]: saved.value } : { [key]: 'later' })
+    },
     submit: async (command) => {
       writes.push(command)
       return receipt(true)
     }
-  })
+  }
+  let settings = source(options)
   await settings.load()
   assert.equal(settings.read().committed.followUpBehavior, 'queue')
-  settings.update({ followUpBehavior: 'steer' })
-  await setImmediate()
+  for (const followUpBehavior of /** @type {const} */ (['steer', 'queue'])) {
+    settings.update({ followUpBehavior })
+    await setImmediate()
+    assert.equal(settings.read().status, 'saved')
+    settings = source(options)
+    await settings.load()
+    assert.equal(settings.read().committed.followUpBehavior, followUpBehavior)
+  }
   assert.deepEqual(
     writes.map((command) => [command.kind, command.setting?.key, command.setting?.value]),
-    [['saveSetting', key, 'steer']]
+    [
+      ['saveSetting', key, 'steer'],
+      ['saveSetting', key, 'queue']
+    ]
   )
-})
-
-test('a saved follow-up behavior is read back after a reload', async () => {
-  /** @type {Record<string, unknown>} */
-  let saved = {}
-  let sequence = 1
-  // One engine store behind two windows' lifetimes: the second load is the reload.
-  const options = {
-    read: async () => snapshot(sequence, saved),
-    submit: async (command) => {
-      sequence++
-      // The store keeps what the command names, so a save under the wrong key is not read back.
-      saved = command.kind === 'saveSetting' ? { [command.setting.key]: command.setting.value } : {}
-      return receipt(true)
-    }
-  }
-  const before = source(options)
-  await before.load()
-  before.update({ followUpBehavior: 'steer' })
-  await setImmediate()
-  assert.equal(before.read().status, 'saved')
-
-  const after = source(options)
-  await after.load()
-  assert.equal(after.read().committed.followUpBehavior, 'steer')
-  after.update({ followUpBehavior: 'queue' })
-  await setImmediate()
-  const again = source(options)
-  await again.load()
-  assert.equal(again.read().committed.followUpBehavior, 'queue')
 })
 
 test('file link destination defaults independently of the editor and uses only a committed save', async () => {

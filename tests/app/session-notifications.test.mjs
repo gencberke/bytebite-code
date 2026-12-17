@@ -431,10 +431,6 @@ test('a reconnect starts a fresh observation', () => {
 function settingsWith(/** @type {string} */ initial, granted = 'authorized') {
   let permission = initial
   let asks = 0
-  /** Whether the page said it was asking macOS while macOS was asked. */
-  let askingShown = false
-  /** @type {(string | undefined)[]} */
-  const removed = []
   /** @type {import('../../apps/desktop/src/generated/contracts.ts').Command[]} */
   const saves = []
   let refuse = false
@@ -443,14 +439,11 @@ function settingsWith(/** @type {string} */ initial, granted = 'authorized') {
     permission: async () => /** @type {any} */ (permission),
     requestPermission: async () => {
       asks++
-      askingShown = settings.read().asking
       permission = granted
       return /** @type {any} */ (permission)
     },
     deliver: async () => 'shown',
-    remove: async (sessionId) => {
-      removed.push(sessionId)
-    },
+    remove: async () => {},
     onClick: () => () => {},
     onForeground: () => () => {}
   }
@@ -473,37 +466,15 @@ function settingsWith(/** @type {string} */ initial, granted = 'authorized') {
   return {
     settings,
     saves,
-    removed,
     asks: () => asks,
-    askingShown: () => askingShown,
     refuse: () => {
       refuse = true
-    },
-    withdraw: () => {
-      permission = 'denied'
     }
   }
 }
 
-test('turning notifications on asks macOS once and saves only when allowed', async () => {
-  const allowed = settingsWith('notDetermined')
-  await setImmediate()
-  assert.equal(allowed.settings.read().permission, 'notDetermined')
-  assert.equal((await allowed.settings.setEnabled(true)).accepted, true)
-  assert.equal(allowed.asks(), 1)
-  assert.equal(allowed.askingShown(), true, 'the page says it is asking while macOS asks')
-  assert.deepEqual(allowed.settings.read(), {
-    preferences: { enabled: true, workCompletes: true, inputNeeded: true },
-    permission: 'authorized',
-    asking: false
-  })
-  const saved = allowed.saves.at(-1)
-  assert.deepEqual(saved?.kind === 'saveSetting' ? saved.setting : saved, {
-    key: 'notifications',
-    value: { enabled: true, workCompletes: true, inputNeeded: true }
-  })
-  assert.deepEqual(allowed.settings.preferences(), { enabled: true, workCompletes: true, inputNeeded: true })
-
+// The rendered Notifications page covers a successful request, save and removal.
+test('denied and unavailable permissions never save or prompt again', async () => {
   for (const [initial, granted] of [
     ['notDetermined', 'denied'],
     ['denied', 'authorized'],
@@ -518,19 +489,17 @@ test('turning notifications on asks macOS once and saves only when allowed', asy
   }
 })
 
-test('turning notifications off saves and removes shown notifications; a refused save shows the saved value', async () => {
+test('a refused category change restores the saved preferences, including defaults for missing fields', async () => {
   const source = settingsWith('authorized')
   source.settings.snapshot(
     partialWire({ sequence: 3, settings: [{ key: 'notifications', value: { enabled: true, workCompletes: false } }] })
   )
   assert.deepEqual(source.settings.read().preferences, { enabled: true, workCompletes: false, inputNeeded: true })
-  await source.settings.setEnabled(false)
-  assert.deepEqual(source.removed, [undefined])
-  assert.equal(source.settings.preferences().enabled, false)
   source.refuse()
   const refused = await source.settings.setCategories({ workCompletes: true })
   assert.equal(refused.accepted, false)
-  assert.deepEqual(source.settings.read().preferences, { enabled: false, workCompletes: false, inputNeeded: true })
+  assert.deepEqual(source.settings.read().preferences, { enabled: true, workCompletes: false, inputNeeded: true })
+  assert.deepEqual(source.settings.preferences(), source.settings.read().preferences)
 })
 
 test('an older permission read never replaces a newer answer', async () => {

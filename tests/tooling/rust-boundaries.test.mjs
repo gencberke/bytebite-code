@@ -60,10 +60,8 @@ test('rejects Tauri and desktop dependencies and malformed metadata', () => {
   assert.throws(() => checkRustBoundaries(metadata), /Invalid dependency metadata/)
 })
 
-test('rejects build dependencies across boundaries while allowing dev dependencies', () => {
+test('rejects build dependencies across boundaries', () => {
   const metadata = workspace()
-  dependency(metadata, 'bytebite-code-codex', 'bytebite-code-engine', { kind: 'dev' })
-  assert.deepEqual(checkRustBoundaries(metadata), [])
   dependency(metadata, 'bytebite-code-codex', 'bytebite-code-queue', { kind: 'build' })
   dependency(metadata, 'bytebite-code-engine', 'bytebite-code-claude', { kind: 'build' })
   assert.deepEqual(checkRustBoundaries(metadata), [

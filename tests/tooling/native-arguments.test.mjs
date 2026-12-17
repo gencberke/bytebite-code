@@ -59,13 +59,6 @@ test('an unknown flag is refused by name', () => {
   assert.throws(() => parseNativeArguments(['--mock']), /Unknown argument '--mock'/)
 })
 
-test('several flags merged into one shell word are refused, not run as the full suite', () => {
-  assert.throws(
-    () => parseNativeArguments(['--built', '--projects --case PJMigration-success']),
-    /Unknown argument '--projects --case PJMigration-success'/
-  )
-})
-
 test('--case needs a value of its own', () => {
   assert.throws(() => parseNativeArguments(['--projects', '--case']), /--case needs a value$/)
   assert.throws(() => parseNativeArguments(['--case', '--projects']), /--case needs a value, not '--projects'/)
@@ -100,7 +93,7 @@ test('the runner refuses a merged argument before it starts any work', () => {
   try {
     const result = spawnSync(
       process.execPath,
-      [resolve('scripts/native-acceptance.mjs'), '--projects --case PJMigration-success'],
+      [resolve('scripts/native-acceptance.mjs'), '--built', '--projects --case PJMigration-success'],
       {
         cwd: directory,
         encoding: 'utf8',

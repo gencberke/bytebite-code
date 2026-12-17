@@ -125,7 +125,7 @@ export const DOMAINS = [
     ],
     componentTests: [
       'apps/desktop/tests/session-row-state.test.tsx',
-      'apps/desktop/tests/model-labels.test.ts',
+      'apps/desktop/tests/model-labels.test.tsx',
       'apps/desktop/tests/session-screen-render.test.tsx',
       'apps/desktop/tests/navigation-history.test.tsx',
       'apps/desktop/tests/session-sidebar.test.tsx',
@@ -368,6 +368,7 @@ export const DOMAINS = [
       'apps/desktop/tests/composer-receipts.test.tsx',
       'apps/desktop/tests/composer-working.test.tsx',
       'apps/desktop/tests/queue-tray.test.tsx',
+      'apps/desktop/tests/work-control-mapping.test.tsx',
       'apps/desktop/tests/compaction.test.tsx',
       'apps/desktop/tests/composer-caret-keys.test.tsx',
       'apps/desktop/tests/slash-menu.test.tsx',
@@ -690,7 +691,6 @@ export const DOMAINS = [
     componentTests: [
       'apps/desktop/tests/files-panel.test.tsx',
       'apps/desktop/tests/path-names.test.tsx',
-      'apps/desktop/tests/file-reference.test.tsx',
       'apps/desktop/tests/tabbed-side-panel.test.tsx',
       'apps/desktop/tests/side-panel-controls.test.tsx'
     ],

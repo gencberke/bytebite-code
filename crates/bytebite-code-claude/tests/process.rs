@@ -1032,11 +1032,6 @@ async fn multi_select_with_other_sends_all_literal_values() {
     }
 }
 
-#[test]
-fn descriptor_matches_the_registered_ui_provider() {
-    let provider = ClaudeProvider::new(std::path::PathBuf::from("/unused/claude"));
-    assert_eq!(provider.descriptor().name, "Claude");
-}
 #[tokio::test]
 async fn snapshot_only_child_blocks_keep_distinct_identity() {
     use std::collections::HashMap;

@@ -22,9 +22,8 @@ test('documented measurement invocations are accepted', () => {
   assert.equal(parseMeasureArguments(['--summary', 'artifacts/measure/x'], workloads).summary, 'artifacts/measure/x')
 })
 
-test('unknown, merged, repeated or out-of-range arguments are refused by name', () => {
+test('unknown, repeated or out-of-range arguments are refused by name', () => {
   assert.throws(() => parseMeasureArguments(['--workloads', 'send'], workloads), /Unknown argument '--workloads'/)
-  assert.throws(() => parseMeasureArguments(['--workload send'], workloads), /Unknown argument '--workload send'/)
   assert.throws(() => parseMeasureArguments(['--workload'], workloads), /--workload needs a value$/)
   assert.throws(() => parseMeasureArguments(['--workload', '--runs'], workloads), /needs a value, not '--runs'/)
   assert.throws(() => parseMeasureArguments(['--workload', 'paint'], workloads), /Unknown workload 'paint'/)

@@ -179,6 +179,13 @@ test('default permissions name the mode each provider starts in, from its own ca
     partialWire({
       providerProfiles: [],
       providerChecks: [
+        // Deliberately first in the snapshot. Settings lists OpenCode last (GEN-302).
+        {
+          ...check,
+          provider: 'OpenCode',
+          providerInstance: 'opencode',
+          workModeCatalog: catalog([['manual', 'Manual', 'approval-required']], 'manual')
+        },
         {
           ...check,
           workModeCatalog: catalog(
@@ -210,11 +217,11 @@ test('default permissions name the mode each provider starts in, from its own ca
   const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
   assert.equal(view.defaultPermission, 'approval-required')
   assert.deepEqual(view.permissionModes, {
-    provider: 'Codex: Accept edits · Claude: Manual',
-    'approval-required': 'Codex: Read only · Claude: Manual',
+    provider: 'Codex: Accept edits · Claude: Manual · OpenCode: Manual',
+    'approval-required': 'Codex: Read only · Claude: Manual · OpenCode: Manual',
     // Claude has no mode at this level and starts in its own default, as the engine does.
-    'auto-accept-edits': 'Codex: Accept edits · Claude: Manual',
-    'full-access': 'Codex: Full access · Claude: Full access'
+    'auto-accept-edits': 'Codex: Accept edits · Claude: Manual · OpenCode: Manual',
+    'full-access': 'Codex: Full access · Claude: Full access · OpenCode: Manual'
   })
 })
 
@@ -607,31 +614,4 @@ test('OpenCode shows as its one installed CLI with its opencode command, mark an
   const added = await source.create({ provider: 'OpenCode', name: 'Work', command: '', configDirectory: '' }, 'add')
   assert.equal(added.error, 'OpenCode accounts cannot be added yet.')
   assert.equal(sent.length, 0)
-})
-
-test('default permissions name OpenCode after the other providers (GEN-302)', () => {
-  const providers = new RealProviders(() => {
-    throw new Error('Unexpected dispatch')
-  })
-  /** @type {(provider: string, label: string) => ProviderCheck} */
-  const manualOnly = (provider, label) => ({
-    ...check,
-    provider,
-    providerInstance: provider.toLowerCase(),
-    workModeCatalog: partialWire({
-      defaultModes: { runtimeMode: 'manual', interactionMode: 'default' },
-      runtimeModes: [partialWire({ id: 'manual', label, level: 'approval-required' })],
-      supportsPlan: true
-    })
-  })
-  providers.update(
-    partialWire({
-      providerProfiles: [],
-      providerChecks: [manualOnly('OpenCode', 'Manual'), manualOnly('Codex', 'Read only')]
-    })
-  )
-  /** @type {SettingsValues} */
-  const draft = partialWire({ defaultPermission: 'approval-required' })
-  const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
-  assert.equal(view.permissionModes?.['approval-required'], 'Codex: Read only · OpenCode: Manual')
 })
