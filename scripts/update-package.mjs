@@ -3,11 +3,18 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { channelForVersion } from './release-version.mjs'
 
-export function updateBuild(channel, env, source) {
+export function updateBuild(channel, env, source, version) {
   delete env.VITE_RELEASE_CHANNEL
   if (channel === undefined) return []
   if (!['stable', 'beta'].includes(channel)) throw new Error('Use --channel stable or --channel beta.')
+  if (version !== undefined) {
+    const expected = channelForVersion(version)
+    if (expected !== channel) {
+      throw new Error(`Version ${version} belongs to ${expected}, not ${channel}.`)
+    }
+  }
   if (source.dirty) throw new Error('Build distribution packages from a clean checkout.')
   const key = env.TAURI_SIGNING_PRIVATE_KEY
   if (!key || !isAbsolute(key) || !relative(process.cwd(), key).startsWith('..') || !statSync(key).isFile())

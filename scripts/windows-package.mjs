@@ -52,7 +52,7 @@ export function packageForWindows(channel) {
       'src-tauri/tauri.package.conf.json',
       '--config',
       'src-tauri/tauri.package.windows.conf.json',
-      ...updateBuild(channel, env, source),
+      ...updateBuild(channel, env, source, config.version),
       '--bundles',
       'nsis'
     ],

@@ -220,11 +220,13 @@ Update all do not affect this path. Only Update & restart may fetch a package.
 A private build without a release key reports that a release build is needed.
 
 The host reads the public GitHub Releases catalog without credentials and
-chooses the greatest newer numeric version with both target assets. Stable
-excludes prereleases. Beta includes both. Save the channel locally, including
-before restart, so a newer stable binary does not opt a Beta user out.
-Switching back to Stable waits for a newer stable version. An unreachable
-catalog is a failed check, never a claim that the app is current.
+chooses the greatest newer SemVer release with both target assets. Stable
+accepts only non-prerelease `X.Y.Z` versions. Beta accepts both `X.Y.Z-beta.N`
+prereleases and full `X.Y.Z` releases, so Beta and Stable can progress
+independently and a promoted Stable `X.Y.Z` cleanly upgrades both tracks. Save
+the channel locally, including before restart, so a newer stable binary does not
+opt a Beta user out. Switching back to Stable waits for a newer stable version.
+An unreachable catalog is a failed check, never a claim that the app is current.
 
 Recheck the offer on install. Verify the signature and signed version before
 closing admission. Refuse restart for active work, sign-in, worktree creation

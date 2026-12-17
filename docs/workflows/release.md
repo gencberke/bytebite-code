@@ -1,25 +1,32 @@
 # Releasing ByteBite Code
 
-**Both channels are manual.** A commit or push never triggers a release.
-The maintainer starts a build with **Run workflow** and separately chooses
-**Publish release** after review. Users cannot see a draft in the app.
+**Both channels are manual.** A commit or push never bumps a version or triggers
+a release. The maintainer prepares a version with `pnpm release`, starts a build
+with **Run workflow**, and separately chooses **Publish release** after review.
+Users cannot see a draft in the app.
 
-| Workflow input | GitHub release | Who gets the update |
-| --- | --- | --- |
-| `beta` (default) | Prerelease | Beta users |
-| `stable` | Full release | Stable and Beta users |
+| Version format | Channel | GitHub release | Who gets the update |
+| --- | --- | --- | --- |
+| `X.Y.Z-beta.N` (`N >= 1`) | `beta` | Prerelease | Beta users |
+| `X.Y.Z` | `stable` | Full release | Stable and Beta users |
 
-Only a higher version with matching platform assets is offered. For example,
-after Beta `0.2.22`, ship the same fixes as Stable `0.2.23` with a fresh build.
-Changing the prerelease checkbox on the old release would leave Beta users
-on the same version and give new installs the wrong default channel.
+Beta and Stable progress independently. For example, while Stable stays on
+`0.2.22`, Beta can iterate through `0.2.23-beta.1`, `0.2.23-beta.2`, and so on
+without inflating the Stable version. When ready to update Stable to Beta's
+current state, run `pnpm release stable` to prepare `0.2.23` and build a fresh
+Stable draft. In SemVer, `0.2.23 > 0.2.23-beta.N > 0.2.22`, so both Stable and
+Beta users upgrade cleanly, and new Stable installs keep the Stable default
+channel. Changing the prerelease checkbox on an old Beta release is not used.
 
 ## Manual release checklist
 
-1. [Select the candidate](#select-the-candidate). Bump the version **before**
-   committing. With owner approval, push the checked commit to `main`.
-2. [Run the workflow](#prepare-a-draft-with-github-actions) once for the chosen
-   channel. One run builds both Apple silicon and Windows x64.
+1. [Select the candidate](#select-the-candidate). Run `pnpm release beta` or
+   `pnpm release stable` (with an optional `patch`, `minor`, `major` or explicit
+   base version) to update all version files and `Cargo.lock`, check the diff,
+   run `pnpm check --quick`, commit and—with owner approval—push to `main`.
+2. [Run the workflow](#prepare-a-draft-with-github-actions). The workflow derives
+   the channel from the version (`-beta.N` → Beta, `X.Y.Z` → Stable) and builds
+   both Apple silicon and Windows x64 into a draft.
 3. [Verify each package](#verify-each-package) against the same commit.
    **Stop here** when preparing a preview for review.
 4. [Publish the reviewed draft](#publish-and-record) only with owner approval.
@@ -40,12 +47,13 @@ while Windows work is pending.
 2. Check [Releases](https://github.com/gencberke/bytebite-code/releases)
    including drafts, [tags](https://github.com/gencberke/bytebite-code/tags)
    and versions already given to testers.
-   Choose one higher numeric `X.Y.Z` across both channels. The tag will be
-   `vX.Y.Z`. Use the workflow input for Beta, never a `-beta` suffix.
-   Increment the patch for a fix or the minor version for a new feature series. Keep
-   [Cargo.toml](../../Cargo.toml), [desktop package.json](../../apps/desktop/package.json)
-   and [tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json) in sync.
-   Run `cargo check -p bytebite-code-desktop` to refresh [Cargo.lock](../../Cargo.lock).
+   Run `pnpm release beta` (or `pnpm release beta minor` / `pnpm release beta 0.3.0`)
+   for a Beta prerelease (`X.Y.Z-beta.N`), or `pnpm release stable` (which
+   promotes a current `X.Y.Z-beta.N` to `X.Y.Z`, or bumps the patch from a
+   Stable version). Add `--dry-run` to preview first. The command keeps
+   [Cargo.toml](../../Cargo.toml), [desktop package.json](../../apps/desktop/package.json),
+   [tauri.conf.json](../../apps/desktop/src-tauri/tauri.conf.json) and
+   [Cargo.lock](../../Cargo.lock) in sync. The tag will be `v<version>`.
    Stage the version files and lockfile together, review the diff, run
    `pnpm check --quick` and commit. Check the displayed version and app identity.
 3. Record the exact commit after the version change. Build from a clean
@@ -75,17 +83,17 @@ storage or caching. Keep the public-only guard and standard runners.
    ```
 
 2. Open [Actions → Prepare desktop release](https://github.com/gencberke/bytebite-code/actions/workflows/desktop-release.yml).
-   Choose **Run workflow**, branch **main**, then **beta** or **stable**.
-   Confirm **Run workflow** once. The workflow reads the desktop version,
-   reserves a draft and builds both targets. It never bumps the version,
-   publishes the release or requires a separate tag push.
+   Choose **Run workflow**, branch **main**, and confirm once. The workflow
+   reads the synced desktop version, derives `beta` (`X.Y.Z-beta.N`) or `stable`
+   (`X.Y.Z`), reserves a draft and builds both targets. It never bumps the
+   version, publishes the release or requires a separate tag push.
 3. Wait for the draft job and both package jobs to pass. Open the draft in
    [Releases](https://github.com/gencberke/bytebite-code/releases). Compare
    the candidate SHA with the workflow run and the intended commit. For a
    read-only check from an authenticated terminal, substitute the actual tag.
 
    ```sh
-   gh release view vX.Y.Z -R gencberke/bytebite-code \
+   gh release view v<version> -R gencberke/bytebite-code \
      --json tagName,targetCommitish,isDraft,isPrerelease,assets \
      --jq '{tagName,targetCommitish,isDraft,isPrerelease,files:[.assets[].name]}'
    ```
@@ -142,7 +150,7 @@ Keep private paths and logs out of public notes.
 
 Push, tag, install or publish only with the [owner's authorization](../working-agreement.md#git).
 
-1. Edit the verified draft. Confirm `vX.Y.Z` targets the tested commit.
+1. Edit the verified draft. Confirm `v<version>` targets the tested commit.
    Keep **Set as a pre-release** checked for Beta and clear for Stable.
    If the channel is wrong, rebuild for the intended channel.
 2. Replace the placeholder notes with changes since each target's previous

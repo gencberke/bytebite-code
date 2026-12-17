@@ -13,6 +13,7 @@
     "test:native": "node scripts/native-acceptance.mjs",
     "dev": "node scripts/development.mjs",
     "package": "node scripts/package.mjs",
+    "release": "node scripts/release-version.mjs",
     "check": "node scripts/check.mjs",
     "test:engine": "node scripts/engine-integration.mjs",
     "contracts": "node scripts/rust-command.mjs run -p bytebite-code-contracts --bin generate-contracts",

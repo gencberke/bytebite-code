@@ -1,13 +1,6 @@
 name: Prepare desktop release
 on:
   workflow_dispatch:
-    inputs:
-      channel:
-        description: Release channel
-        type: choice
-        required: true
-        default: beta
-        options: [beta, stable]
 
 permissions: {}
 concurrency:
@@ -23,6 +16,7 @@ jobs:
       contents: write
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      channel: ${{ steps.release.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,19 +25,30 @@ jobs:
         name: Reserve an unpublished release for this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           version=$(jq -r .version apps/desktop/package.json)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tauri_version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
+          cargo_version=$(awk '/^\[workspace\.package\]/{s=1;next}/^\[/{s=0}s&&/^version *= *"/{gsub(/^version *= *"|".*$/,"");print;exit}' Cargo.toml)
+          test "$version" = "$tauri_version"
+          test "$version" = "$cargo_version"
+          flags=()
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            channel=stable
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; then
+            channel=beta
+            flags+=(--prerelease)
+          else
+            echo "Unsupported version format: $version" >&2
+            exit 1
+          fi
           tag="v$version"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq "length")" = 0
-          flags=()
-          if [[ "$CHANNEL" == beta ]]; then flags+=(--prerelease); else test "$CHANNEL" = stable; fi
           gh release create "$tag" --target "$GITHUB_SHA" --draft "${flags[@]}" \
-            --title "ByteBite Code $version ($CHANNEL)" --notes "Candidate $GITHUB_SHA. Review both packages before publication."
+            --title "ByteBite Code $version ($channel)" --notes "Candidate $GITHUB_SHA. Review both packages before publication."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
   package:
     needs: draft
@@ -68,7 +73,7 @@ jobs:
       run:
         shell: bash
     env:
-      CHANNEL: ${{ inputs.channel }}
+      CHANNEL: ${{ needs.draft.outputs.channel }}
       TAG: ${{ needs.draft.outputs.tag }}
       TRIPLE: ${{ matrix.triple }}
     steps:

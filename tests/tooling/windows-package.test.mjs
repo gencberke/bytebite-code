@@ -87,8 +87,12 @@ test('versions, the installer name and SHA256SUMS', () => {
     '0.2.20'
   )
   assert.equal(sameFileVersion([0, 2, 20], '0.2.20'), true)
+  assert.equal(sameFileVersion([0, 2, 21], '0.2.21-beta.3'), true)
+  assert.equal(sameFileVersion([0, 2, 21], '0.2.21-beta.0'), false)
+  assert.equal(sameFileVersion([0, 2, 21], '0.2.21-alpha.1'), false)
   assert.equal(sameFileVersion([0, 2, 2], '0.2.20'), false)
   assert.equal(sameFileVersion(undefined, '0.2.20'), false)
   assert.equal(installerName('ByteBite Code', '0.2.20'), 'ByteBite Code_0.2.20_x64-setup.exe')
+  assert.equal(installerName('ByteBite Code', '0.2.21-beta.3'), 'ByteBite Code_0.2.21-beta.3_x64-setup.exe')
   assert.equal(sha256Sums([{ sha256: 'ab', name: 'a b.exe' }]), 'ab  a b.exe\n')
 })

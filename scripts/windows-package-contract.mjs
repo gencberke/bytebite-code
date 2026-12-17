@@ -77,7 +77,7 @@ export function cargoWorkspaceVersion(text) {
 
 /** Whether a Windows file version (major, minor, build) states `version`. */
 export function sameFileVersion(parts, version) {
-  const wanted = /^(\d+)\.(\d+)\.(\d+)$/.exec(version)
+  const wanted = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.[1-9]\d*)?$/.exec(version)
   return Boolean(
     wanted && parts?.length === 3 && parts.every((part, index) => Number(part) === Number(wanted[index + 1]))
   )

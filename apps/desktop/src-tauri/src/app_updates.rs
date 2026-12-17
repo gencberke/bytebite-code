@@ -27,6 +27,12 @@ struct Asset {
     name: String,
 }
 
+fn is_beta_prerelease(pre: &str) -> bool {
+    pre.strip_prefix("beta.").is_some_and(|n| {
+        !n.is_empty() && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 fn candidate(releases: &[Release], current: &Version, beta: bool, file: &str) -> Option<Version> {
     let signature = format!("{file}.sig");
     releases
@@ -36,7 +42,11 @@ fn candidate(releases: &[Release], current: &Version, beta: bool, file: &str) ->
             r.assets.iter().any(|a| a.name == file) && r.assets.iter().any(|a| a.name == signature)
         })
         .filter_map(|r| r.tag_name.strip_prefix('v')?.parse::<Version>().ok())
-        .filter(|v| v.pre.is_empty() && v.build.is_empty() && v > current)
+        .filter(|v| {
+            v.build.is_empty()
+                && (v.pre.is_empty() || (beta && is_beta_prerelease(v.pre.as_str())))
+                && v > current
+        })
         .max()
 }
 
@@ -222,5 +232,72 @@ mod tests {
             candidate(&releases, &current, true, "app"),
             Some(Version::new(1, 10, 0))
         );
+    }
+
+    #[test]
+    fn beta_prereleases_progress_independently_and_promote_cleanly_to_stable() {
+        let release = |version: &str, prerelease| Release {
+            tag_name: format!("v{version}"),
+            prerelease,
+            draft: false,
+            assets: ["app", "app.sig"]
+                .map(|name| Asset { name: name.into() })
+                .into(),
+        };
+        let v = |s: &str| Version::parse(s).unwrap();
+
+        let mut releases = vec![
+            release("0.2.22", false),
+            release("0.2.23-beta.1", true),
+            release("0.2.23-beta.2", true),
+            release("0.2.23-beta.10", true),
+            release("0.2.23-alpha.99", true),
+            release("0.2.23-beta.0", true),
+            release("0.2.24-beta.1", false), // misflagged prerelease must still be ignored by Stable
+        ];
+
+        // Stable users stay on 0.2.22 while Beta iterates independently.
+        assert_eq!(candidate(&releases, &v("0.2.22"), false, "app"), None);
+
+        // Beta users pick the numerically highest valid beta prerelease.
+        assert_eq!(
+            candidate(&releases, &v("0.2.22"), true, "app"),
+            Some(v("0.2.24-beta.1"))
+        );
+        releases.pop();
+        assert_eq!(
+            candidate(&releases, &v("0.2.23-beta.2"), true, "app"),
+            Some(v("0.2.23-beta.10"))
+        );
+
+        // Switching from Beta back to Stable never downgrades.
+        assert_eq!(
+            candidate(&releases, &v("0.2.23-beta.2"), false, "app"),
+            None
+        );
+
+        // Promoting Beta to Stable 0.2.23 upgrades both Stable and Beta users cleanly.
+        releases.push(release("0.2.23", false));
+        assert_eq!(
+            candidate(&releases, &v("0.2.22"), false, "app"),
+            Some(v("0.2.23"))
+        );
+        assert_eq!(
+            candidate(&releases, &v("0.2.23-beta.10"), true, "app"),
+            Some(v("0.2.23"))
+        );
+        assert_eq!(
+            candidate(&releases, &v("0.2.23-beta.2"), false, "app"),
+            Some(v("0.2.23"))
+        );
+
+        // A Beta track ahead on 0.3.0-beta.1 is unaffected by a Stable 0.2.24 hotfix.
+        releases.push(release("0.3.0-beta.1", true));
+        releases.push(release("0.2.24", false));
+        assert_eq!(
+            candidate(&releases, &v("0.2.23"), false, "app"),
+            Some(v("0.2.24"))
+        );
+        assert_eq!(candidate(&releases, &v("0.3.0-beta.1"), true, "app"), None);
     }
 }

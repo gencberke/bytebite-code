@@ -40,7 +40,7 @@ const source = {
 // A package never carries the acceptance build's test hooks or a test switch.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('BYTEBITE_CODE')))
 env.APPLE_SIGNING_IDENTITY = identity
-const updateArgs = updateBuild(channel, env, source)
+const updateArgs = updateBuild(channel, env, source, config.version)
 const startedAt = Date.now()
 
 const triple = /host: (\S+)/.exec(output('rustc', ['-vV']))?.[1]
