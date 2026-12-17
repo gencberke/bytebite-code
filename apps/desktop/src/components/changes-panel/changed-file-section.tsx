@@ -10,7 +10,7 @@ import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChangedFileView } from './changes-view'
-import { useNearScrollView } from './near-scroll-view'
+import { useNearScrollView } from '@/lib/near-scroll-view'
 
 const status = {
   added: { letter: 'A', label: 'Added', tone: 'text-git-decoration-added' },

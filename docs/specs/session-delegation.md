@@ -1799,7 +1799,11 @@ The introduction travels as the `instructions` of the endpoint's `initialize` an
 which Claude Code, Codex and OpenCode put before the model (observed
 live). Codex 0.178 shows a shortened first line for a deferred server.
 Keep the checklist request and essential role information within its first
-247 characters. Antigravity ignores server instructions, so its adapter
+247 characters. Both roles also receive the [workspace image
+syntax](workspace-files.md#images-in-conversation-replies) in this prefix
+so they can show a local image in a reply.
+
+Antigravity ignores server instructions, so its adapter
 sends the same text, carried
 on the launch's endpoint grant, as `_meta.antigravity.systemPrompt.append`
 of `session/new` (observed live) and `session/load` (whether Antigravity

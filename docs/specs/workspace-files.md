@@ -193,6 +193,13 @@ for the editor destination and explicit editor actions in the viewer.
 
 ### Images in conversation replies
 
+An agent can embed a workspace image in a reply. Use a workspace-relative
+path with spaces encoded.
+
+```markdown
+![App icon](assets/app%20icon.png)
+```
+
 Local Markdown images use the same confined workspace file read. The reply
 shows a verified raster thumbnail at its natural aspect ratio, with a dialog
 for the larger preview. The source shares the four-read cap with Files and the

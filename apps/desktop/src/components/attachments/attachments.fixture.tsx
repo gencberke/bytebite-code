@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { CardComposer } from '@/components/composer/card-composer'
 import { FixedModelPicker } from '@/components/composer/composer-demo'
+import { ChatImagePreview, ChatImageThumbnail } from '@/components/session-timeline/chat-image'
+import { replyIcon, sentImage } from './attachment-samples'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { AttachmentPicker } from './attachment-picker'
 import { AttachmentPreview, AttachmentFeedback, SavedAttachments, EditorAttemptNotice } from './attachment-details'
@@ -118,10 +120,23 @@ export const imagePreview = defineFixture({
         sizeLabel: '194 B',
         originLabel: 'Dropped file',
         status: 'ready',
-        previewUrl:
-          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAiUlEQVR4nO3QMQ2AQADAwLeEFFZmRkSgAEkYwgQOnpEOl1RAc2NZT00avx/EAwQIECBA4QABAgQIUDhAgAABAhQOECBAgACFG8+9axIgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBygL6DtOjQJECBAgACFAwQIECBA4QABAgQIUDhAgAAB+rMXbPQzzpETn4EAAAAASUVORK5CYII='
+        previewUrl: sentImage.previewUrl
       }}
       onClose={() => {}}
     />
   )
+})
+
+// GEN-343. Compare the saved tile and both states of the agent's workspace image.
+export const sentThumbnail = defineFixture({
+  render: () => frame(<SavedAttachments items={[sentImage]} onInspect={() => {}} />)
+})
+export const sentPreview = defineFixture({
+  render: () => <AttachmentPreview view={sentImage} onClose={() => {}} />
+})
+export const replyThumbnail = defineFixture({
+  render: () => frame(<ChatImageThumbnail image={replyIcon} onOpen={() => {}} />)
+})
+export const replyPreview = defineFixture({
+  render: () => <ChatImagePreview image={replyIcon} onClose={() => {}} />
 })

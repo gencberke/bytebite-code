@@ -32,8 +32,30 @@ export async function readFixturePair(captures, pair, themes) {
 }
 
 export async function renderFixturePair(browser, images, labels, theme) {
+  // A pair of Retina screenshots can exceed the embedded driver's 2 MiB request limit.
+  // Transfer large pairs in pieces, keeping both original PNGs for the canvas comparison.
+  const chunkSize = 1024 * 1024
+  if (images.reduce((size, image) => size + image.data.length, 0) > chunkSize) {
+    const payload = JSON.stringify(images)
+    for (let start = 0; start < payload.length; start += chunkSize) {
+      await browser.execute(
+        (chunk, first) => {
+          if (first) window.__fixturePair = []
+          window.__fixturePair.push(chunk)
+        },
+        payload.slice(start, start + chunkSize),
+        start === 0
+      )
+    }
+    images = null
+  }
   const result = await browser.executeAsync(
     (images, labels, theme, done) => {
+      if (!images) {
+        const chunks = window.__fixturePair
+        delete window.__fixturePair
+        images = JSON.parse(chunks.join(''))
+      }
       const load = async ({ data }) => {
         const image = new Image()
         image.src = `data:image/png;base64,${data}`

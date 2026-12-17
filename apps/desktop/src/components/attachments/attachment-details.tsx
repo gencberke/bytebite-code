@@ -1,3 +1,6 @@
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useNearScrollView } from '@/lib/near-scroll-view'
+import { cn } from '@/lib/class-names'
 import { ExclamationMarkCircleIcon, FileDocumentIcon, ImageSquareIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { PendingIcon } from '@/components/ui/pending-icon'
@@ -45,38 +48,79 @@ export function AttachmentFeedback({
   )
 }
 
-export function SavedAttachments({ items, onInspect }: { items: AttachmentDetailView[]; onInspect(id: string): void }) {
+type MessageThumbnail = (id: string, show: (url: string) => void) => (() => void) | undefined
+
+function SentImage({ item, onThumbnail }: { item: AttachmentDetailView; onThumbnail?: MessageThumbnail }) {
+  const tile = useRef<HTMLSpanElement>(null)
+  const near = useNearScrollView(tile, !!onThumbnail)
+  const [url, setUrl] = useState<string>()
+  const request = useEffectEvent(() => onThumbnail?.(item.id, setUrl))
+  useEffect(() => {
+    if (!near) return
+    const release = request()
+    return () => {
+      release?.()
+      setUrl(undefined)
+    }
+  }, [near, item.id])
+
+  const src = item.previewUrl ?? url
+  return (
+    <span ref={tile} className="flex h-36 w-56 max-w-full items-center justify-center">
+      {src ? (
+        <img src={src} alt="" className="size-full object-contain" />
+      ) : (
+        <span className="flex min-w-0 items-center gap-2 px-3 text-xs text-chat-foreground-faint">
+          <ImageSquareIcon className="size-4 shrink-0" />
+          <span className="truncate">{item.name}</span>
+        </span>
+      )}
+    </span>
+  )
+}
+
+export function SavedAttachments({
+  items,
+  onInspect,
+  onThumbnail
+}: {
+  items: AttachmentDetailView[]
+  onInspect(id: string): void
+  onThumbnail?: MessageThumbnail
+}) {
   if (!items.length) return null
   return (
     <div
       data-slot="saved-attachments"
-      className="flex max-w-full flex-wrap justify-end gap-2"
+      className="flex max-w-full flex-wrap items-end justify-end gap-2"
       aria-label="Sent attachments"
     >
-      {items.map((item) => {
-        const Icon = item.kind === 'image' ? ImageSquareIcon : FileDocumentIcon
-        return (
-          // ui-check-ignore raw-button: a two-line attachment card on the user's surface; no control height fits it
-          <button
-            key={item.id}
-            type="button"
-            aria-label={`Inspect ${item.name}`}
-            onClick={() => onInspect(item.id)}
-            // The user's tint sets it off, no edge; a wash laid over it answers the pointer.
-            className="relative flex max-w-full items-center gap-2 overflow-hidden rounded-lg bg-chat-user-surface px-3 py-2 text-left text-chat-foreground-strong focus-ring after:pointer-events-none after:absolute after:inset-0 after:bg-accent after:opacity-0 after:transition-opacity hover:after:opacity-100"
-          >
-            {item.previewUrl ? (
-              <img src={item.previewUrl} alt="" className="size-10 rounded-md object-cover" />
-            ) : (
-              <Icon className="size-4 shrink-0" />
-            )}
-            <span className="flex min-w-0 flex-col">
-              <span className="truncate text-xs">{item.name}</span>
-              <span className="text-xs text-chat-foreground-faint">{item.sizeLabel}</span>
-            </span>
-          </button>
-        )
-      })}
+      {items.map((item) => (
+        // ui-check-ignore raw-button: a thumbnail or two-line file card on the user's surface
+        <button
+          key={item.id}
+          type="button"
+          aria-label={`Inspect ${item.name}`}
+          title={`${item.name} · ${item.sizeLabel}`}
+          onClick={() => onInspect(item.id)}
+          className={cn(
+            'relative flex max-w-full items-center gap-2 overflow-hidden rounded-lg bg-chat-user-surface text-left text-chat-foreground-strong focus-ring after:pointer-events-none after:absolute after:inset-0 after:bg-accent after:opacity-0 after:transition-opacity hover:after:opacity-100',
+            item.kind === 'file' && 'px-3 py-2'
+          )}
+        >
+          {item.kind === 'image' ? (
+            <SentImage item={item} onThumbnail={onThumbnail} />
+          ) : (
+            <>
+              <FileDocumentIcon className="size-4 shrink-0" />
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-xs">{item.name}</span>
+                <span className="text-xs text-chat-foreground-faint">{item.sizeLabel}</span>
+              </span>
+            </>
+          )}
+        </button>
+      ))}
     </div>
   )
 }
@@ -99,7 +143,9 @@ export function AttachmentPreview({
         if (!open) onClose()
       }}
     >
-      <DialogContent className="max-w-2xl">
+      <DialogContent
+        className={view.kind === 'image' ? 'max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-4xl' : 'max-w-2xl'}
+      >
         <DialogHeader>
           <DialogTitle className="break-words pr-6">{view.name}</DialogTitle>
           <DialogDescription>
@@ -126,7 +172,7 @@ export function AttachmentPreview({
               <img
                 src={view.previewUrl}
                 alt={`Preview of ${view.name}`}
-                className="surface-inset max-h-96 w-full object-contain"
+                className="surface-inset max-h-[calc(100dvh-10rem)] w-full object-contain"
               />
             ) : view.text ? (
               <pre

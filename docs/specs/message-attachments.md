@@ -116,6 +116,13 @@ entry, and attachment identity.
   attachment, one image at a time, and revokes it when the attachment is
   removed or sent, or when its thumbnail finishes after the tile has gone.
   Send never waits for a thumbnail; one that cannot be made leaves the icon.
+- A sent image appears above the user message in attachment order. Near
+  the visible conversation, read its saved copy and fit the whole image
+  into a 224 × 144 px tile. Decode one at a time and release the thumbnail
+  when it leaves the visible area. A failed thumbnail leaves the filename
+  and icon. Inspect still opens the saved image or offers Retry. File cards
+  retain their name and size. This also applies after queue dispatch and
+  reopening a Session.
 - `remove_draft_attachment` and `read_draft_attachment` use the optional
   draft Session ID and attachment ID. `read_message_attachment` uses the
   Session ID, item ID and attachment ID. `read_queued_attachment` uses the

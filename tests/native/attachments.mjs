@@ -98,6 +98,25 @@ async function holdPreparation(app, name) {
     })
 }
 
+async function inlineImage(app, selector, width, height) {
+  const button = app.browser.$(selector)
+  await button.waitForDisplayed()
+  await until(
+    () =>
+      app.browser.execute(
+        (selector, width, height) => {
+          const img = document.querySelector(selector)?.querySelector('img')
+          return img?.complete && img.naturalWidth === width && img.naturalHeight === height && img.width > 0
+        },
+        selector,
+        width,
+        height
+      ),
+    `uncropped inline image in ${selector}`
+  )
+  return button
+}
+
 export async function imagePreview(app, within, name) {
   const inspectButton = inspection(app, within, name)
   await inspectButton.waitForDisplayed()
@@ -210,7 +229,7 @@ export async function codexAttachments(app, capture) {
   assert.deepEqual(firstInput[1], codexImage)
   await assertSavedAttachment(app, firstInput[2], 'file', csvName, csvText)
   await assertSavedAttachment(app, firstInput[3], 'file', pastedName, pastedText)
-  await app.browser.$(savedList).waitForDisplayed()
+  await inlineImage(app, `${savedList} ${inspectButton(imageName)}`, 96, 64)
   const first = stored(app, id)
   assert.equal(first.turns.length, 1)
 
@@ -242,6 +261,8 @@ export async function codexAttachments(app, capture) {
   assert.deepEqual(stored(app, id).queue.entries, [firstQueue])
   assert.equal(stored(app, id).queue.paused, true)
   assert.equal((await codexInputs(app)).length, 1, 'reopening a queued Session does not start work')
+  await inlineImage(app, `${savedList} ${inspectButton(imageName)}`, 96, 64)
+  await capture('attachments-sent')
   await imagePreview(app, savedList, imageName)
   await capture('attachments-saved-image')
   await closePreview(app)
@@ -250,12 +271,41 @@ export async function codexAttachments(app, capture) {
   await imagePreview(app, '[data-slot="queued-messages"]', queuedImage)
   await closePreview(app)
 
+  const icon = await readFile(new URL('../../apps/desktop/src/fixtures/assets/akinti-ClearDark.png', import.meta.url))
+  await writeFile(join(app.workspace, 'app icon.png'), icon)
+  await app.gate('image-reply')
   await app.gate('continue')
   await app.browser.$('button=Resume').click()
   await until(() => stored(app, id).turns[1]?.status === 'completed', 'queued attachments resume after restart')
+  await inlineImage(app, `${savedList} ${inspectButton(queuedImage)}`, 96, 64)
+  const reply = await inlineImage(app, '[aria-label="Open image: App icon"]', 256, 256)
+  // Inspecting the earlier attachment can leave the reader above the new reply.
+  // Jump after the image has taken its space, then check the whole tile is clear of the dock.
   const jump = app.browser.$('button=Jump to latest')
   if (await jump.isExisting()) await jump.click()
-  await inspection(app, savedList, queuedImage).waitForDisplayed()
+  await until(
+    () =>
+      app.browser.execute(() => {
+        const image = document.querySelector('[data-slot="chat-image"]').getBoundingClientRect()
+        const composer = document.querySelector('textarea[aria-label="Message"]').getBoundingClientRect()
+        return (
+          image.top >= 0 &&
+          image.bottom < composer.top &&
+          document
+            .elementFromPoint(image.left + image.width / 2, image.bottom - 2)
+            ?.closest('[data-slot="chat-image"]') != null
+        )
+      }),
+    'whole reply image above composer'
+  )
+  await capture('attachments-reply')
+  await reply.click()
+  const expanded = app.browser.$('[role="dialog"] img[alt="App icon"]')
+  await expanded.waitForDisplayed()
+  assert.ok((await expanded.getSize()).width > (await reply.getSize()).width)
+  await capture('attachments-expanded-reply')
+  await closePreview(app)
+  await until(() => reply.isFocused(), 'focus returns to the reply image')
   const inputs = await codexInputs(app)
   assert.equal(inputs.length, 2)
   const followUp = inputs[1]
@@ -288,6 +338,7 @@ export async function claudeAttachments(app) {
   await assertSavedAttachment(app, blocks[0], 'image', imageName, Buffer.from(imageBase64, 'base64'))
   assert.deepEqual(blocks[1], { type: 'image', source: { type: 'base64', media_type: mime, data: imageBase64 } })
   await assertSavedAttachment(app, blocks[2], 'file', claudeFile, claudeText)
+  await inlineImage(app, `${savedList} ${inspectButton(imageName)}`, 96, 64)
   await textPreview(app, savedList, claudeFile, claudeText)
   await closePreview(app)
   app.result.attachmentInput = 'WebKit synthetic ClipboardEvent and DragEvent; real renderer, IPC and external peer'

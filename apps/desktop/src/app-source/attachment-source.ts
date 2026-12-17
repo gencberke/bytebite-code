@@ -51,8 +51,13 @@ export interface NativeAttachmentSource {
   consume(target: AttachmentTarget, clientIds: string[]): void
   preview(source: AttachmentPreviewTarget): Promise<AttachmentSample>
   /**
-   * The thumbnail of a saved queued or sent image, asked for on first read and published when
+   * The square thumbnail of a queued image, asked for on first read and published when
    * made. Absent until then, and when it cannot be made: the icon shows.
    */
-  savedThumbnail?(source: Exclude<AttachmentPreviewTarget, { kind: 'draft' }>): string | undefined
+  savedThumbnail?(source: Extract<AttachmentPreviewTarget, { kind: 'queue' }>): string | undefined
+  /** Keep an uncropped thumbnail while the message is visible. Dispose when it leaves the view. */
+  messageThumbnail(
+    source: Extract<AttachmentPreviewTarget, { kind: 'message' }>,
+    show: (url: string) => void
+  ): () => void
 }

@@ -11,11 +11,12 @@ use super::{Engine, State};
 
 // Codex 0.178 shortens deferred tool descriptions to 250 characters.
 // Keep both the reporting instruction and each role's essentials in that prefix.
-const PROGRESS: &str = "For multi-step work, list real steps first in the user's language via your task tool \
-    or `update_progress`. Mark each done as soon as it finishes.";
-const MAIN: &str =
-    "[ByteBite Code] marks app messages. `capabilities` lists providers, models and limits.";
-const CHILD: &str = "Child Session. Final reply goes to parent. For messages use `send_message` with session_id \"parent\".";
+const PROGRESS: &str = "Multi-step work: list steps first in the user's language via task tool or \
+    `update_progress`. Mark each done as soon as it finishes.";
+const MAIN: &str = "[ByteBite Code] marks app messages. `capabilities` lists models and limits.";
+const CHILD: &str =
+    "Child Session. Final goes to parent. `send_message` with session_id \"parent\".";
+const IMAGES: &str = "Workspace images: ![alt](path.png)";
 const DETAILS: &str = "Keep one step active. Update the list immediately on changes and before your \
     final reply. Leave blocked steps open. Skip simple requests.";
 
@@ -33,10 +34,10 @@ pub(super) fn introduction(state: &State, session_id: &str) -> String {
     } else {
         (
             MAIN,
-            "You are working in ByteBite Code. Its tools support Session management, messaging and delegation. Unread task results arrive as messages.",
+            "You are working in ByteBite Code. Its tools support Session management, messaging, delegation and provider discovery. Unread task results arrive as messages.",
         )
     };
-    format!("{PROGRESS} {role}\n{DETAILS} {context}")
+    format!("{PROGRESS} {role} {IMAGES}\n{DETAILS} {context}")
 }
 
 impl Engine {

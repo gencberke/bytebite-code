@@ -402,3 +402,37 @@ test('a failed or unfinished thumbnail keeps the icon, sends the images in order
   assert.deepEqual(source.draft(draft), [])
   flow.close()
 })
+
+test('scrolling past a sent image releases its thumbnail even if decoding finishes later', async () => {
+  const held = heldThumbnails()
+  const { source } = fixture(
+    {
+      readMessage: async () => ({
+        attachment: preparedFor({ name: 'chart.png' }),
+        dataBase64: 'iVBORw0K',
+        textPreview: null
+      })
+    },
+    held.thumbnails
+  )
+  const target = /** @type {const} */ ({
+    kind: 'message',
+    sessionId: 'saved',
+    itemId: 'item',
+    attachmentId: 'host-chart.png'
+  })
+  const shown = []
+  const leave = source.messageThumbnail(target, (url) => shown.push(url))
+  await setImmediate()
+  leave()
+  const leaveAgain = source.messageThumbnail(target, (url) => shown.push(url))
+  held.made[0].resolve('blob:late')
+  await setImmediate()
+  held.made[1].resolve('blob:current')
+  await setImmediate()
+  assert.deepEqual(shown, ['blob:current'])
+  assert.deepEqual(held.revoked, ['blob:late'])
+  leaveAgain()
+  assert.deepEqual(held.revoked, ['blob:late', 'blob:current'])
+  source.close()
+})

@@ -287,7 +287,7 @@ export class RealAttachments implements NativeAttachmentSource {
     return attachmentPreview(content)
   }
 
-  savedThumbnail = (source: Exclude<AttachmentPreviewTarget, { kind: 'draft' }>) => {
+  savedThumbnail = (source: Extract<AttachmentPreviewTarget, { kind: 'queue' }>) => {
     const id = source.attachmentId
     const known = this.saved.get(id)
     if (known || this.closed) return known?.url
@@ -300,26 +300,46 @@ export class RealAttachments implements NativeAttachmentSource {
       if (old.url) this.thumbnails.revoke(old.url)
     }
     const current = () => !this.closed && this.saved.get(id) === entry
+    this.requestSavedThumbnail(source, current, (url) => {
+      entry.url = url
+      this.state = { ...this.state }
+      for (const listener of this.listeners) listener()
+    })
+    return undefined
+  }
+
+  messageThumbnail: NativeAttachmentSource['messageThumbnail'] = (source, show) => {
+    let active = true
+    let thumbnail: string | undefined
+    this.requestSavedThumbnail(
+      source,
+      () => active && !this.closed,
+      (url) => {
+        thumbnail = url
+        show(url)
+      }
+    )
+    return () => {
+      active = false
+      if (thumbnail) this.thumbnails.revoke(thumbnail)
+    }
+  }
+
+  private requestSavedThumbnail(
+    source: Exclude<AttachmentPreviewTarget, { kind: 'draft' }>,
+    current: () => boolean,
+    show: (url: string) => void
+  ) {
     this.thumbnailQueue = this.thumbnailQueue
       .then(async () => {
         if (!current()) return
-        const content =
-          source.kind === 'queue'
-            ? await this.port.readQueue(source.sessionId, source.queuedMessageId, id)
-            : await this.port.readMessage(source.sessionId, source.itemId, id)
-        const image = attachmentPreview(content).imageDataUrl
-        if (!image || !current()) return
-        const url = await this.thumbnails.create(image)
-        if (!current()) {
-          this.thumbnails.revoke(url)
-          return
-        }
-        entry.url = url
-        this.state = { ...this.state }
-        for (const listener of this.listeners) listener()
+        const { imageDataUrl } = await this.preview(source)
+        if (!imageDataUrl || !current()) return
+        const url = await this.thumbnails.create(imageDataUrl, source.kind === 'message' ? 'message' : 'square')
+        if (current()) show(url)
+        else this.thumbnails.revoke(url)
       })
       .catch(() => undefined)
-    return undefined
   }
 
   private owned(target: AttachmentTarget, id: string) {

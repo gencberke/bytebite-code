@@ -8,7 +8,7 @@ import { PendingIcon } from '@/components/ui/pending-icon'
 import { ChangedFileSection } from './changed-file-section'
 import type { ChangedFileView, ChangesState } from './changes-view'
 import { changeLayerHeadings } from './changes-wording'
-import { ScrollViewContext } from './near-scroll-view'
+import { ScrollViewContext } from '@/lib/near-scroll-view'
 
 type ChangesPanelProps = {
   state: ChangesState

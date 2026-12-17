@@ -1128,6 +1128,7 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
         .collect::<Vec<_>>();
     for text in &visible {
         assert!(text.contains("`update_progress`") && text.contains("done as soon as it finishes"));
+        assert!(text.contains("![alt](path.png)"), "{text}");
     }
     assert!(visible[0].contains("`capabilities`") && visible[0].contains("[ByteBite Code]"));
     assert!(visible[1].contains("`send_message`") && visible[1].contains("session_id \"parent\""));

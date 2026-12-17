@@ -1977,6 +1977,9 @@ async fn serve() {
                     notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":completed_work})).await;
                     let mut reply=item("assistant","agentMessage",&thread_state.workspace,"completed");
                     if scenario=="large-content" {reply["text"]=json!(std::fs::read_to_string(thread_state.workspace.join("large-reply-source.md")).unwrap());}
+                    if scenario=="ordinary" && dir.join("image-reply").exists() {
+                        reply["text"]=json!("Here is the icon.\n\n![App icon](app%20icon.png)");
+                    }
                     if scenario=="workspace-preview" {
                         let separator = if cfg!(windows) { "-" } else { "%3A" };
                         reply["text"]=json!(format!("[Field notes](specs/field%20notes{separator}phase%23draft.txt:7:3) and [TypeScript notes](src/notes.ts#L7)."));

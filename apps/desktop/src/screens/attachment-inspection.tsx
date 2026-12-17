@@ -29,6 +29,12 @@ export function useAttachmentInspection(
         <>
           <SavedAttachments
             items={message.attachments.map((item) => durableAttachmentDetail(item, 'message'))}
+            onThumbnail={(attachmentId, show) =>
+              native?.messageThumbnail(
+                { kind: 'message', sessionId: message.sessionId, itemId: message.id, attachmentId },
+                show
+              )
+            }
             onInspect={(attachmentId) =>
               setNativeInspection({
                 kind: 'message',

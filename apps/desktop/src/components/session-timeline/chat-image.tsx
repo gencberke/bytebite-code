@@ -55,7 +55,7 @@ export function ChatImagePreview({
       }}
     >
       <DialogContent
-        className="sm:max-w-4xl"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-4xl"
         onKeyDown={(event) => event.stopPropagation()}
         onCloseAutoFocus={
           returnFocus &&
@@ -67,7 +67,7 @@ export function ChatImagePreview({
       >
         <DialogHeader>
           <DialogTitle className="pr-6 break-words">{image.alt}</DialogTitle>
-          <DialogDescription className="font-mono text-xs">
+          <DialogDescription className="break-words font-mono text-xs">
             {image.name} · {image.width} × {image.height}
           </DialogDescription>
         </DialogHeader>
@@ -76,7 +76,7 @@ export function ChatImagePreview({
           alt={image.alt}
           width={image.width}
           height={image.height}
-          className="surface-inset h-auto max-h-160 w-full object-contain"
+          className="surface-inset h-auto max-h-[calc(100dvh-10rem)] w-full object-contain"
         />
       </DialogContent>
     </Dialog>

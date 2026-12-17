@@ -8,6 +8,11 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Chat images ([GEN-343](https://linear.app/gencberke/issue/GEN-343)).**
+The sent image tile and the viewport-sized previews are pending owner review.
+Use `attachments/attachments:sentThumbnail`, `sentPreview`, `replyThumbnail`
+and `replyPreview` for the comparison.
+
 **App icon ([GEN-339](https://linear.app/gencberke/issue/GEN-339)).**
 On 2026-12-17 the owner selected Akıntı 2 (high contrast), replacing the
 D-57 icon. The reference is the rightmost icon in the contrast comparison

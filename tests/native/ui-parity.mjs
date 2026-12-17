@@ -234,6 +234,8 @@ const regions = {
   checksSwitch: 'div:has(> button[aria-label="Check for provider updates"])',
   attachmentOverlay: '[data-slot="attachment-drop-overlay"]',
   attachmentPreview: '[role="dialog"]',
+  sentThumbnail: '[data-slot="saved-attachments"] button[aria-label="Inspect reference.png"]',
+  replyThumbnail: '[data-slot="chat-image"]',
   attachmentQueue: '[data-slot="queued-messages"]',
   request: '[aria-label="Approval request"]',
   question: '[aria-label="Question from the agent"]',
@@ -1643,7 +1645,10 @@ const providerUpdateComparisons = {
 
 const attachmentStates = [
   ['attachments-drop-overlay', 'attachments/attachments', 'drop', 'attachmentOverlay'],
-  ['attachments-saved-image', 'attachments/attachments', 'imagePreview', 'attachmentPreview'],
+  ['attachments-sent', 'attachments/attachments', 'sentThumbnail', 'sentThumbnail'],
+  ['attachments-saved-image', 'attachments/attachments', 'sentPreview', 'attachmentPreview'],
+  ['attachments-reply', 'attachments/attachments', 'replyThumbnail', 'replyThumbnail'],
+  ['attachments-expanded-reply', 'attachments/attachments', 'replyPreview', 'attachmentPreview'],
   ['attachments-queued', 'composer/work-control', 'queuedAttachment', 'attachmentQueue']
 ]
 const attachmentComparison = {
