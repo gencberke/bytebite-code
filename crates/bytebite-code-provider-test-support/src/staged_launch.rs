@@ -5,7 +5,9 @@
 //! [`apply_sidecar`] first in `main`. A peer outside this crate includes this
 //! file by path, so it uses only `std` and `serde_json`.
 
-use serde_json::{Value as Json, json};
+use serde_json::Value as Json;
+#[cfg(windows)]
+use serde_json::json;
 use std::{
     env,
     ffi::OsStr,
@@ -212,6 +214,7 @@ impl Rule {
 }
 
 impl Launch {
+    #[cfg(windows)]
     pub fn to_json(&self) -> Json {
         let variables: Vec<Json> = self
             .variables
@@ -272,6 +275,7 @@ impl Launch {
 }
 
 impl Step {
+    #[cfg(windows)]
     fn to_json(&self) -> Json {
         match self {
             Self::Record {
@@ -383,6 +387,7 @@ fn detach(child: &mut Command) {
 }
 
 impl LaunchField {
+    #[cfg(windows)]
     fn to_json(&self) -> Json {
         match self {
             Self::Arguments => json!("arguments"),
