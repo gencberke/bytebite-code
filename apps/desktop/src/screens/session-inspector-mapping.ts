@@ -1,3 +1,4 @@
+import { childIndex } from './subagent-index'
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { ComposerView, SelectedSessionView } from '@/app/session-controller'
 import { effortLabel } from '@/components/composer/effort-wording'
@@ -55,13 +56,14 @@ export type SubagentSummary = {
 }
 
 export function subagentSummary(
-  subagents: readonly HistoryItem[],
+  entries: readonly HistoryItem[],
   latest: NonNullable<SelectedSessionView['control']>['latestTurn'] | undefined
 ): SubagentSummary {
+  const subagents = childIndex(entries).current
   const working = latest?.status === 'working' || latest?.status === 'stopping'
   return {
     providers: subagents.slice(0, 5).map((item) => item.subagent?.provider ?? undefined),
-    ids: new Set(subagents.map((item) => item.id)),
+    ids: new Set(entries.map((item) => item.id)),
     ...subagentCounts(subagents),
     outliving: subagents.filter(
       (item) => item.subagent?.state === 'running' && !(working && item.turnId === latest?.id)

@@ -1046,6 +1046,10 @@ where the rules above leave a detail open:
 The child entry is the provider subagents entry
 ([presentation](provider-subagents.md#presentation)) with these differences:
 
+- **Follow-ups.** Chat, the Subagents list and Session counts identify a
+  delegated child by its Session. Its latest task supplies its single row
+  and updates an open detail. Reports and result deliveries stay at their
+  original positions and retain their task outcomes.
 - **Provider mark.** The child's own provider mark, not the parent's.
 - **Facts.** Brief, model, outcome and result are always known, so nothing is
   listed as unreported. Progress is the child Session's latest live work, read

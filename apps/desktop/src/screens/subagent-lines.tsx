@@ -1,3 +1,4 @@
+import { childIndex, currentChild } from './subagent-index'
 import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import {
@@ -66,51 +67,32 @@ export const SessionSubagentIds = createContext<ReadonlySet<string>>(new Set())
  */
 export const SessionChildTasks = createContext<ReadonlyMap<string, BackgroundTask>>(new Map())
 
+export const LatestDelegated = createContext<ReadonlyMap<string, HistoryItem>>(new Map())
+
 export function SessionSubagentsProvider({ history, children }: { history: SessionHistoryState; children: ReactNode }) {
   const { list } = useSubagentList(history)
   const tasks = useChildTasks(history.scope.sessionId)
   const idsKey = useSyncExternalStore(list.subscribe, () => childIndex(list.entries()).ids)
-  const ids = useMemo(() => new Set(idsKey ? idsKey.split('\n') : []), [idsKey])
+  // Only membership changes affect identity. Progress still comes from each row's own subscription.
+  const { ids, latest } = useMemo(() => {
+    const ids = new Set(idsKey ? idsKey.split('\n') : [])
+    return { ids, latest: childIndex(list.entries()).latestBySession }
+  }, [idsKey, list])
+  const navigation = useContext(SubagentNavigation)
+  const selected = navigation.selectedChildId && list.entry(navigation.selectedChildId)
+  const selectedChildId = selected ? currentChild(selected, latest).id : navigation.selectedChildId
+  const resolved = useMemo(() => ({ ...navigation, selectedChildId }), [navigation, selectedChildId])
   return (
     <SessionSubagents.Provider value={list}>
       <SessionSubagentIds.Provider value={ids}>
-        <SessionChildTasks.Provider value={tasks}>{children}</SessionChildTasks.Provider>
+        <LatestDelegated.Provider value={latest}>
+          <SubagentNavigation.Provider value={resolved}>
+            <SessionChildTasks.Provider value={tasks}>{children}</SessionChildTasks.Provider>
+          </SubagentNavigation.Provider>
+        </LatestDelegated.Provider>
       </SessionSubagentIds.Provider>
     </SessionSubagents.Provider>
   )
-}
-
-type ChildIndex = {
-  ids: string
-  runningByTurn: Map<string, string[]>
-  byTask: Map<string, string>
-  latestBySession: Map<string, string>
-}
-
-// A progress event publishes one immutable page snapshot. All settled Turns and
-// delivery lines can share its lookups without keeping past snapshots alive.
-const childIndexes = new WeakMap<readonly HistoryItem[], ChildIndex>()
-function childIndex(entries: readonly HistoryItem[]) {
-  const saved = childIndexes.get(entries)
-  if (saved) return saved
-  const runningByTurn = new Map<string, string[]>()
-  const byTask = new Map<string, string>()
-  const latestBySession = new Map<string, string>()
-  const ids: string[] = []
-  for (const item of entries) {
-    ids.push(item.id)
-    if (childRunning(item)) {
-      const running = runningByTurn.get(item.turnId)
-      if (running) running.push(item.id)
-      else runningByTurn.set(item.turnId, [item.id])
-    }
-    const child = item.subagent
-    if (child?.taskId) byTask.set(child.taskId, item.id)
-    if (child?.origin === 'delegated' && child.childSessionId) latestBySession.set(child.childSessionId, item.id)
-  }
-  const index = { ids: ids.join('\n'), runningByTurn, byTask, latestBySession }
-  childIndexes.set(entries, index)
-  return index
 }
 
 /** One child as the list holds it now: the same object until that child changes. */
@@ -267,7 +249,7 @@ export function ChildRequestLine({ senderSessionId, notice }: { senderSessionId:
 /** The entry of the delegated child Session `sessionId`: its latest, since a child given a later task has one per task. */
 function useChildEntryOf(sessionId: string) {
   const list = useContext(SessionSubagents)
-  const id = useSyncExternalStore(list.subscribe, () => childIndex(list.entries()).latestBySession.get(sessionId))
+  const id = useSyncExternalStore(list.subscribe, () => childIndex(list.entries()).latestBySession.get(sessionId)?.id)
   return useSubagent(id)
 }
 

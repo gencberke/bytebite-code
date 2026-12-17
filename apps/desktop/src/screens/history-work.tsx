@@ -27,7 +27,8 @@ import { providerFileChange } from './timeline-mapping'
 import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { isSteerItem } from './steer-mapping'
 import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
-import { DelegatedEndLines, SubagentLines } from './subagent-lines'
+import { currentChild } from './subagent-index'
+import { DelegatedEndLines, LatestDelegated, SubagentLines } from './subagent-lines'
 
 const groupedTool = (item: HistoryItem) =>
   !!item.work &&
@@ -539,6 +540,7 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
+  const latest = useContext(LatestDelegated)
   const childTasks = new Set<string>()
   for (const item of rows) {
     const child = item.subagent
@@ -569,6 +571,7 @@ function WorkRows({
     // Children launched together share one header, as a tool run's calls do. A settled Turn's
     // running child stays below the folded work instead (`KeptSubagents`).
     if (item.kind === 'subagent') {
+      if (currentChild(item, latest) !== item) continue
       if (!active && !owner.childItemId && childRunning(item)) {
         adjacentChildren = false
         continue
