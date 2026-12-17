@@ -145,7 +145,7 @@ export async function openCodeStates(app, { shot }) {
   assert.equal((await browser.$$('[data-question-request]')).length, 1)
   assert.match(await card.getText(), /Which color\?/)
   assert.match(await card.getText(), /Cool/)
-  await browser.$('[data-slot="live-task-list"][aria-label="Progress 1/3"]').waitForDisplayed()
+  assert.equal(await browser.$('[data-slot="live-task-list"]').isExisting(), false)
   await app.capture('opencode-question')
   await card.$('[role="radio"]*=Blue').click()
   await card.$('button=Submit').click()
@@ -179,7 +179,8 @@ export async function openCodeStates(app, { shot }) {
   assert.match(await approval.getText(), /hello\.txt/)
   const progress = browser.$('[data-slot="live-task-list"]')
   await progress.waitForDisplayed()
-  assert.match(await progress.getText(), /Progress/)
+  assert.equal(await progress.getAttribute('aria-label'), 'Tasks 1/2')
+  assert.match(await progress.getText(), /Write hello\.txt/)
   await app.capture('opencode-manual-approval')
   await app.choose('Allow once')
   await until(async () => (await lastTurn(app)) === 'completed', 'Manual edit completes')
@@ -187,6 +188,10 @@ export async function openCodeStates(app, { shot }) {
   assert.equal(await approval.isExisting(), false)
   assert.equal(await progress.isExisting(), false)
   assert.equal((await app.received()).filter((frame) => frame.result?.outcome?.optionId === 'once').length, 1)
+
+  const edit = (await turns(app)).at(-1)
+  await edit.$('[data-slot="turn-line"]').click()
+  await edit.$('[data-slot="task-list"][aria-label="Tasks 2/2"]').waitForDisplayed()
 
   // Settings → Providers lists OpenCode with its mark.
   await openProviders(app)

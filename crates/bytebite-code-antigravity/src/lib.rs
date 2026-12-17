@@ -545,18 +545,35 @@ impl AttachedRuntime {
             ));
         }
         let mut servers = self.agent_servers();
+        // Antigravity does not read a server's `instructions`, so
+        // the app's introduction joins its system prompt (verified
+        // live in the subagent flow findings). It goes with the
+        // server, whose tools it describes.
+        let introduction = self
+            .launch
+            .agent_endpoint
+            .as_ref()
+            .filter(|grant| !grant.introduction.is_empty())
+            .map(|grant| {
+                serde_json::json!({"antigravity": {"systemPrompt": {"append": grant.introduction}}})
+            });
         match self.launch.conversation_reference.clone() {
             Some(reference) => {
                 // A failed load never falls back to a new conversation.
                 let mut loaded = self
                     .connection
-                    .load_session(&reference, &self.launch.workspace, &servers)
+                    .load_session(
+                        &reference,
+                        &self.launch.workspace,
+                        &servers,
+                        introduction.as_ref(),
+                    )
                     .await;
                 if matches!(loaded, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
                     servers.clear();
                     loaded = self
                         .connection
-                        .load_session(&reference, &self.launch.workspace, &servers)
+                        .load_session(&reference, &self.launch.workspace, &servers, None)
                         .await;
                 }
                 self.options = loaded.map_err(|failure| match failure {
@@ -568,18 +585,6 @@ impl AttachedRuntime {
                 self.session = Some(reference);
             }
             None => {
-                // Antigravity does not read a server's `instructions`, so
-                // the app's introduction joins its system prompt (verified
-                // live in the subagent flow findings). It goes with the
-                // server, whose tools it describes.
-                let introduction = self
-                    .launch
-                    .agent_endpoint
-                    .as_ref()
-                    .filter(|grant| !grant.introduction.is_empty())
-                    .map(|grant| {
-                        serde_json::json!({"antigravity": {"systemPrompt": {"append": grant.introduction}}})
-                    });
                 let mut started = self
                     .connection
                     .new_session(&self.launch.workspace, &servers, introduction.as_ref())

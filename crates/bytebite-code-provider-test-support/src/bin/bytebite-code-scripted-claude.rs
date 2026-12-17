@@ -62,7 +62,7 @@ const INIT: &str = "44444444-4444-4444-8444-444444444444";
 const RESULT: &str = "55555555-5555-4555-8555-555555555555";
 const REQUEST: &str = "permission-1";
 /// The app's tools, asked for one after another when Claude asks (GEN-300).
-const APP_TOOLS: [&str; 11] = [
+const APP_TOOLS: [&str; 12] = [
     "capabilities",
     "read_session",
     "wait",
@@ -74,6 +74,7 @@ const APP_TOOLS: [&str; 11] = [
     "task_cancel",
     "task_answer",
     "task_wait",
+    "update_progress",
 ];
 const TOOL: &str = "tool-1";
 /// The `steer` scenario's long command.

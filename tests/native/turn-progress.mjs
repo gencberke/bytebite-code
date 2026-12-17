@@ -117,7 +117,7 @@ export async function claudeTurnProgress(app, capture) {
   await app.send('Complete a Turn without a usable report.')
   const missing = await settled(app, 2, 'Usage not reported')
   await openWork(missing)
-  assert.equal(await missing.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Progress 2/2')
+  assert.equal(await missing.$('[data-slot="task-list"]').isExisting(), false)
   const details = await openDetails(app)
   await until(
     async () => (await details.getText()).includes('Context not reported yet'),
@@ -154,7 +154,7 @@ export async function claudeTurnProgress(app, capture) {
   for (const report of reports) await openWork(report)
   assert.equal(await reports[0].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/1')
   assert.equal(await reports[1].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 0/1')
-  assert.equal(await reports[2].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Progress 2/2')
+  assert.equal(await reports[2].$('[data-slot="task-list"]').isExisting(), false)
   app.result.assertions.push(
     'Live Claude task and context reports, complete first-Turn usage, partial resumed usage, and unavailable usage are distinct and remain attached to their Turns after relaunch and loading older work.'
   )

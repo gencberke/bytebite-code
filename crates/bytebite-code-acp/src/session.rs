@@ -189,14 +189,13 @@ impl Connection {
         session: &str,
         cwd: &Path,
         servers: &[HttpMcpServer],
+        meta: Option<&Value>,
     ) -> Result<Vec<ConfigOption>, CallFailure> {
-        let reply = self
-            .call(
-                "session/load",
-                json!({"sessionId": session, "cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)}),
-                SESSION_LIMIT,
-            )
-            .await?;
+        let mut params = json!({"sessionId": session, "cwd": cwd.to_string_lossy(), "mcpServers": wire_servers(servers)});
+        if let Some(meta) = meta {
+            params["_meta"] = meta.clone();
+        }
+        let reply = self.call("session/load", params, SESSION_LIMIT).await?;
         Ok(config_options(&reply))
     }
 

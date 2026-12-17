@@ -438,6 +438,7 @@ async fn quit_revokes_every_credential_and_issues_no_more() {
             .0
             .agent_credentials
             .issue(agent_credentials::CallerScope {
+                progress_turn: Some("turn".into()),
                 session_id: first,
                 provider_instance: "default".into(),
                 generation: RuntimeGeneration::next(),
@@ -514,6 +515,7 @@ async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_no
             .0
             .agent_credentials
             .issue(agent_credentials::CallerScope {
+                progress_turn: Some("turn".into()),
                 session_id: session.clone(),
                 provider_instance: "default".into(),
                 generation,

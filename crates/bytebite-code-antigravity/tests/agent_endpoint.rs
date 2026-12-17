@@ -380,6 +380,14 @@ async fn a_cold_resume_gets_a_new_credential_and_a_reused_runtime_none() {
     let (second_pid, method, server) = &servers[1];
     assert_ne!(*second_pid, first_pid);
     assert_eq!(method, "session/load");
+    for entry in scripted.journal("agent-servers.jsonl") {
+        assert!(
+            entry["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("`update_progress`")
+        );
+    }
     assert_eq!(server["url"], fixture.endpoint.url());
     assert_ne!(token(&servers[0].2), token(server));
     assert_eq!(scripted.answered()[2], (*second_pid, Ok(session.clone())));

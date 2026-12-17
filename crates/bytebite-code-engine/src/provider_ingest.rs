@@ -4,8 +4,8 @@ use super::session_state::SessionState;
 use super::{Engine, close_requests, has_proposed_response, id, now, question, revoke};
 use bytebite_code_contracts::{
     ApprovalRequest, ContentField, EntityUpdate, HistoryItem, Item, ItemKind, QuestionRequest,
-    RequestStatus, SessionSummary, TurnOrigin, TurnProgress, TurnStatus, TurnUsageCoverage,
-    WorkItem, WorkStatus,
+    RequestStatus, SessionSummary, Turn, TurnOrigin, TurnProgress, TurnStatus, TurnTasks,
+    TurnUsageCoverage, WorkItem, WorkStatus,
 };
 use bytebite_code_provider::agent_endpoint::AGENT_TOKEN_BODY_LEN;
 use bytebite_code_provider::protocol::{Outcome, ProviderEvent};
@@ -22,6 +22,26 @@ pub(super) fn valid_failure_detail(detail: &str) -> bool {
 
 pub(super) fn valid_resolved_model(model: &str) -> bool {
     !model.trim().is_empty() && model.len() <= 256
+}
+
+/// Native reports and the agent endpoint replace only the task part of a Turn.
+pub(super) fn task_update(session_id: &str, turn: &Turn, tasks: TurnTasks) -> Option<EntityUpdate> {
+    if turn
+        .progress
+        .as_ref()
+        .and_then(|progress| progress.tasks.as_ref())
+        == Some(&tasks)
+    {
+        return None;
+    }
+    let mut turn = turn.clone();
+    turn.progress
+        .get_or_insert_with(TurnProgress::default)
+        .tasks = Some(tasks);
+    Some(EntityUpdate::TurnChanged {
+        session_id: session_id.into(),
+        turn,
+    })
 }
 
 impl Engine {
@@ -413,23 +433,11 @@ impl Engine {
             }
             ProviderEvent::TasksUpdated { tasks } => {
                 let Some(turn) = turn else { return };
-                if !tasks.is_valid()
-                    || turn
-                        .progress
-                        .as_ref()
-                        .and_then(|progress| progress.tasks.as_ref())
-                        == Some(&tasks)
-                {
+                if !tasks.is_valid() {
                     return;
                 }
-                let mut turn = turn.clone();
-                turn.progress
-                    .get_or_insert_with(TurnProgress::default)
-                    .tasks = Some(tasks);
-                changes.push(EntityUpdate::TurnChanged {
-                    session_id: session_id.into(),
-                    turn,
-                });
+                let Some(change) = task_update(session_id, turn, tasks) else { return };
+                changes.push(change);
             }
             ProviderEvent::UsageUpdated { usage, context } => {
                 let Some(turn) = turn else { return };

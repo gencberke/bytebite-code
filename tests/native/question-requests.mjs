@@ -111,7 +111,7 @@ export async function questionAnswers(app) {
   await app.send('Ask a nonblocking question.')
   await card(app).waitForDisplayed()
   assert.equal((await app.browser.$$('[data-question-request]')).length, 1)
-  await app.browser.$('[data-slot="live-task-list"]').waitForDisplayed()
+  assert.equal(await app.browser.$('[data-slot="live-task-list"]').isExisting(), false)
   assert.doesNotMatch(await app.text(), /Duplicate markdown question/)
   await app.appearance('question-async')
   await card(app).$('[role="radio"]*=Blue').click()

@@ -86,7 +86,7 @@ after the latest message and the context in the Session details, then verify sav
 per-Turn usage and task status after restarting the app. Codex exercises a
 known window and preserved Plan
 Item; Claude exercises a missing window and distinct complete, partial and
-unavailable usage through paged history, including completed Progress without a task report. Each case writes its real-app and
+unavailable usage through paged history, including absence of a checklist without a task report. Each case writes its real-app and
 pending-fixture pairs in light and dark under `ui-parity/pairs/`.
 
 ## Default provider state
@@ -1505,7 +1505,7 @@ bubble, and that no delivery Turn follows when the Turn ends.
 [GEN-302](specs/opencode.md)) chooses OpenCode with the scripted OpenCode
 peer's `subagent-stop-question` scenario: Full access and Manual on the permission menu, with no Plan control, a Turn whose working subagent opens in the detail panel, Stop closing the process
 without `session/cancel`, a follow-up that loads the conversation in a new
-process and answers a question on one card, a switch to Manual with progress visible during edit approval, and the Providers row. Each case writes pending fixture pairs in
+process and answers a question on one card, a switch to Manual with an agent-endpoint checklist during edit approval and both steps completed after the write, and the Providers row. Each case writes pending fixture pairs in
 light and dark.
 
 ## Compaction, Keep awake and resources

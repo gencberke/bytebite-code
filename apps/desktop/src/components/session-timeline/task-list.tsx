@@ -16,7 +16,7 @@ export function taskProgress(list: TaskListView) {
   return {
     done,
     total: list.tasks.length,
-    label: `${list.observed ? 'Progress' : 'Tasks'} ${done}/${list.tasks.length}`
+    label: `Tasks ${done}/${list.tasks.length}`
   }
 }
 
@@ -44,7 +44,7 @@ export function TaskRow({ task, settled }: { task: TaskListView['tasks'][number]
 
 /** The live list follows the last message even while the agent waits for an answer. */
 export function LiveTaskList({ list }: { list: TaskListView }) {
-  const [open, setOpen] = useState(!list.observed)
+  const [open, setOpen] = useState(true)
   const current =
     list.tasks.find((task) => task.status === 'in-progress') ?? list.tasks.find((task) => task.status === 'pending')
   const { label } = taskProgress(list)

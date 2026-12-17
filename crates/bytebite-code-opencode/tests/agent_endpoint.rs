@@ -330,12 +330,12 @@ async fn the_conversation_and_its_child_call_as_the_session_without_a_request() 
         .into_iter()
         .filter(|frame| frame.get("method").is_none() && frame["result"]["outcome"].is_object())
         .collect();
-    assert_eq!(responses.len(), 11, "{responses:?}");
+    assert_eq!(responses.len(), 12, "{responses:?}");
     let ids: std::collections::BTreeSet<_> = responses
         .iter()
         .map(|frame| frame["id"].to_string())
         .collect();
-    assert_eq!(ids.len(), 11, "one answer per request");
+    assert_eq!(ids.len(), 12, "one answer per request");
     assert!(
         responses
             .iter()

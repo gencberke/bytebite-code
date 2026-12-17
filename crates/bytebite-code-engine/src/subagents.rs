@@ -581,6 +581,9 @@ impl Engine {
             },
         );
         forget_oldest_settled(&mut live.subagents);
+        if created || before.state.is_terminal() != terminal {
+            state.bind_agent_progress(session_id);
+        }
         self.transition(
             state,
             vec![EntityUpdate::ItemChanged {

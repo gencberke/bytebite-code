@@ -1273,9 +1273,9 @@ that could not be previewed.
 
 ## D-60: No Plan control; the model's own task list sits on the composer
 
-**Clarified 2026-12-16 ([GEN-306](https://linear.app/gencberke/issue/GEN-306)).**
-Show [observed progress](specs/turn-progress.md#progress-without-a-task-report)
-until a provider supplies its own list. No additional instructions are sent.
+**Amended by the owner 2026-12-17 ([GEN-306](https://linear.app/gencberke/issue/GEN-306)).**
+This replaces the December 16 activity-based checklist and the original
+prohibition on adding task instructions.
 
 Status: accepted
 
@@ -1294,8 +1294,10 @@ Owner, 2026-11-22 ([GEN-211](https://linear.app/gencberke/issue/GEN-211)).
    unexposed. A Session saved in Plan shows Plan as its permission, and
    choosing any permission sends the default interaction mode with it, which
    leaves Plan.
-4. **No injected instructions.** Claude Code's and Codex's own prompts already
-   drive their task tools for multi-step work, and T3 Code injects none either.
+4. **Ask for real steps.** Give all four providers a brief
+   [task reporting instruction](specs/turn-progress.md#asking-for-progress).
+   Use the agent's own steps and completion reports. Tool counts, elapsed
+   time and Turn lifecycle events cannot stand in for tasks.
 
 This revises D-57's "existing Plan and keyboard actions remain available"; the
 provider-native Plan semantics under D-44 still hold where a Session is in Plan.

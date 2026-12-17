@@ -128,6 +128,9 @@ fn tool_call(params: &Value) -> Option<Result<AgentCall, AgentCallError>> {
         "task_answer" => serde_json::from_value(arguments)
             .map(AgentCall::TaskAnswer)
             .map_err(unfit),
+        "update_progress" => serde_json::from_value(arguments)
+            .map(AgentCall::UpdateProgress)
+            .map_err(unfit),
         "task_wait" => serde_json::from_value(arguments)
             .map(AgentCall::TaskWait)
             .map_err(unfit),
@@ -334,6 +337,29 @@ fn tools() -> Value {
                 "additionalProperties": false,
             },
             "_meta": always_loaded,
+        },
+        {
+            "name": "update_progress",
+            "description": "Show your full checklist for this Turn before starting multi-step work. Resend it as steps change and complete. Skip if using a native task tool.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array", "maxItems": bytebite_code_contracts::TurnTasks::MAX_STEPS,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": { "type": "string", "minLength": 1, "maxLength": 512 },
+                                "status": { "type": "string", "enum": ["pending", "inProgress", "completed"] }
+                            },
+                            "required": ["text", "status"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["steps"],
+                "additionalProperties": false
+            }
         },
     ])
 }

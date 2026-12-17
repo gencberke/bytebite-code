@@ -973,6 +973,129 @@ fn result_bytes(value: &impl serde::Serialize) -> usize {
 }
 
 #[tokio::test]
+async fn progress_belongs_to_the_working_turn_at_the_gate_even_on_reuse() {
+    use bytebite_code_contracts::TaskStatus::{Completed, InProgress};
+    use bytebite_code_contracts::agent_calls::{ProgressStep, UpdateProgressCall};
+    let (fixture, _store) = checked_fixture().await;
+    let (session, token) = fixture.session("hold:first").await;
+    let (other, _) = fixture.session("hold:other").await;
+    let report = |text: &str, status| {
+        AgentCall::UpdateProgress(UpdateProgressCall {
+            steps: vec![ProgressStep {
+                text: text.into(),
+                status,
+            }],
+        })
+    };
+    let tasks = |session: &str| {
+        fixture
+            .engine
+            .read_session_control(session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .progress
+            .and_then(|progress| progress.tasks)
+    };
+    let first = report("Check archive settings", InProgress);
+    assert_eq!(
+        fixture.call(&token, first.clone()).await.unwrap(),
+        Some(AgentReply::UpdateProgress { updated: true })
+    );
+    assert_eq!(
+        fixture.call(&token, first.clone()).await.unwrap(),
+        Some(AgentReply::UpdateProgress { updated: false })
+    );
+    assert_eq!(
+        code(fixture.call(&token, report(" ", Completed)).await),
+        AgentErrorCode::InvalidRequest
+    );
+    let before = tasks(&session).unwrap();
+    assert_eq!(before.steps[0].status, InProgress);
+    assert!(tasks(&other).is_none());
+    let delayed = fixture
+        .engine
+        .accept_agent_credential(&token, fixture.endpoint.connect())
+        .await
+        .unwrap();
+    fixture
+        .call(&token, report("Check archive settings", Completed))
+        .await
+        .unwrap();
+    fixture.script.release("hold:first");
+    fixture.settled(&session, 0).await;
+    let saved = tasks(&session).unwrap();
+    assert_eq!(saved.steps[0].id, before.steps[0].id);
+    assert_eq!(saved.steps[0].status, Completed);
+    assert_eq!(
+        code(fixture.call(&token, first.clone()).await),
+        AgentErrorCode::CallerNotActive
+    );
+    fixture.follow(&session, "hold:second");
+    until(|| {
+        fixture
+            .script
+            .prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, text)| text == "hold:second")
+    })
+    .await;
+    assert_eq!(
+        code(fixture.engine.agent_call(&delayed, Some(first)).await),
+        AgentErrorCode::CallerNotActive
+    );
+    assert!(tasks(&session).is_none());
+    fixture
+        .call(&token, report("Verify archive retention", InProgress))
+        .await
+        .unwrap();
+    assert_eq!(
+        tasks(&session).unwrap().steps[0].text,
+        "Verify archive retention"
+    );
+    // A native child shares the token. A call accepted while it works
+    // stays ambiguous even after the provider announces the child's exit.
+    let child = |status| {
+        fixture.engine.ingest_subagent(
+            &session,
+            Some(&fixture.working_turn(&session)),
+            Some(delayed.scope.generation),
+            ProviderEvent::Subagent {
+                event: bytebite_code_provider::protocol::SubagentEvent {
+                    reference: "native".into(),
+                    state: Some(status),
+                    ..Default::default()
+                },
+            },
+        );
+    };
+    child(bytebite_code_contracts::SubagentState::Running);
+    let ambiguous = fixture
+        .engine
+        .accept_agent_credential(&token, fixture.endpoint.connect())
+        .await
+        .unwrap();
+    child(bytebite_code_contracts::SubagentState::Completed);
+    assert_eq!(
+        code(
+            fixture
+                .engine
+                .agent_call(&ambiguous, Some(report("Child", Completed)))
+                .await
+        ),
+        AgentErrorCode::InvalidRequest
+    );
+    fixture
+        .call(&token, report("Verify archive retention", Completed))
+        .await
+        .unwrap();
+    fixture.script.release("hold:second");
+    fixture.script.release("hold:other");
+}
+
+#[tokio::test]
 async fn read_session_pages_the_messages_and_keeps_each_result_within_its_bound() {
     let fixture = fixture();
     let (_, token) = fixture.session("caller").await;

@@ -1631,7 +1631,9 @@ the app's own data.
 
 ### Tools
 
-The endpoint offers eleven tools. The five below handle Session operations.
+The endpoint offers twelve tools. The five below handle Session operations.
+[`update_progress`](turn-progress.md#asking-for-progress) replaces the calling
+Turn's checklist and returns `updated` indicating whether it changed.
 [Delegation and messages](#tools-for-delegation-and-messages) use `send_message`,
 `delegate`, `task_status`, `task_cancel`, `task_answer` and `task_wait`.
 The [original cost measurement](../reference/m2-agent-interface-findings.md#context-cost-measured)
@@ -1774,15 +1776,16 @@ before the first call. `delegate` and `task_wait` carry `_meta`
 the start. On December 8, those definitions added about 530 tokens per
 request and saved one request and about 2 s at the first delegation
 ([measured](../reference/m2-subagent-flow-findings.md#seventh-round-the-lookup-before-the-first-call-verified-live)).
-The other nine stay behind the lookup. Codex and OpenCode offer no such
+The remaining tools stay behind the lookup. Codex and OpenCode offer no such
 switch and ignore the mark, as Antigravity does.
 
 ### What an agent is told about where it runs
 
 The [role introduction](../../crates/bytebite-code-engine/src/agent_introduction.rs)
 and [tool descriptions](../../crates/bytebite-code-agent-endpoint/src/mcp_protocol.rs)
-describe app capabilities and protocol requirements. They leave work style
-and report format to user and project instructions. They express no
+describe app capabilities and protocol requirements. Both roles also receive
+the [task reporting instruction](turn-progress.md#asking-for-progress) for
+multi-step work (D-60). They express no
 preference about starting or reusing native or delegated agents.
 
 - **A Session the user directs** learns about Session management, messaging,
@@ -1794,11 +1797,13 @@ preference about starting or reusing native or delegated agents.
 
 The introduction travels as the `instructions` of the endpoint's `initialize` answer,
 which Claude Code, Codex and OpenCode put before the model (observed
-live). Antigravity does not, so its adapter sends the same text, carried
+live). Codex 0.178 shows a shortened first line for a deferred server.
+Keep the checklist request and essential role information within its first
+247 characters. Antigravity ignores server instructions, so its adapter
+sends the same text, carried
 on the launch's endpoint grant, as `_meta.antigravity.systemPrompt.append`
-of `session/new` (observed live); a conversation reopened with
-`session/load` is sent none, and whether Antigravity keeps it there is
-not established. An agent without the endpoint's server is told nothing.
+of `session/new` (observed live) and `session/load` (whether Antigravity
+applies it on load is unverified). An agent without the endpoint's server is told nothing.
 A side chat, once it exists, gets its own text here.
 
 ### Approvals of the app's own tools
@@ -1825,7 +1830,7 @@ with two entries of one name has not been probed.
 | Claude Code | Launch with `--allowedTools mcp__bytebite-code__*` (a rule naming tools, not a secret), as T3 Code does. Plan mode asks past the rule, so in Plan the adapter answers `allow` without creating a Request when `tool_name` is exactly `mcp__bytebite-code__` followed by one of the endpoint's tool names, once the Turn's `init` has verified its mode and workspace; a background child's request that arrives before then is shown as a normal approval. | In Manual, no `can_use_tool` arrives with the rule; one arrives without it. Live in Plan through the app (2026-12-07, Claude Haiku 5.5 at medium, Claude Code 2.1.330), a `can_use_tool` for `mcp__bytebite-code__capabilities` arrived despite the rule and became a Request. With the Plan allow added, a second live run in Plan (same model and version) called `capabilities` as its own Session with no Request. |
 | Codex | `default_tools_approval_mode = "approve"` on the server entry. Without it a call asks, and fails in Full access, where the approval policy is never. | In Accept edits (slice 0), and live in Read only and Full access through the app (2026-12-07, GPT-6 Luna at medium), calls ran with no request. |
 | Antigravity | The adapter answers `allow_once` without creating a Request when `toolCall.name` is exactly `mcp_bytebite-code_` followed by one of the endpoint's tool names. | The request carries that name, `kind: other` and options `allow` (`allow_once`) and `deny`. Live in Manual through the app (2026-12-07, Gemini 4 Hydrogen at medium, Antigravity 1.5.25), the call ran with no Request. |
-| OpenCode | Full access, its only mode, answers any request that still arrives with `allow_once` without creating a Request (D-76); OpenCode's own policy asks for none ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | Scripted: the eleven requests a user's ask rule would make each answered once, no Request. Live in Full access (2026-12-07, `opencode/deepseek-v4.1-flash-free` at low, OpenCode 2.4.5), the call ran with no Request. |
+| OpenCode | Full access answers an offered `allow_once` automatically. Manual shows permission requests when OpenCode asks ([GEN-302](https://linear.app/gencberke/issue/GEN-302) slice 7). | Scripted: each app tool allowed once in Full access, no Request. Live in Full access (2026-12-07, `opencode/deepseek-v4.1-flash-free` at low, OpenCode 2.4.5), the call ran with no Request. |
 
 ### Injection per provider
 
@@ -2040,7 +2045,7 @@ answers:
    it. Later the same day the owner agreed to a tool that answers a
    child's question: built as `task_answer`, a task tool, and on
    2026-12-08 `task_wait` ([question 8](#open-questions)). The endpoint
-   lists eleven tools. See [Tools](#tools) for the measurements.
+   then listed eleven tools. See [Tools](#tools) for the measurements.
 2. **Depth and count limits.** "At first a subagent must not delegate to
    other subagents: depth 1." Built: a delegated child's `delegate` is
    `limit_reached`, and `capabilities` says so. The count limit of eight

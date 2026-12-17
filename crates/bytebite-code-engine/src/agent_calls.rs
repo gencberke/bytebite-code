@@ -220,6 +220,26 @@ impl Engine {
                 capabilities(state, scope, delegation)
                     .map(|reply| Some(AgentReply::Capabilities(reply)))
             }
+            Some(AgentCall::UpdateProgress(call)) => {
+                let turn = working_turn(state, &scope.session_id)?;
+                if scope.progress_turn.is_none() || state.subagent_working(&scope.session_id) {
+                    return Err(invalid(
+                        "Native agents share this connection. Skip progress updates while they work.",
+                    ));
+                }
+                if scope.progress_turn.as_ref() != Some(&turn.id) || turn.compaction.is_some() {
+                    return Err(caller_not_active());
+                }
+                let tasks = progress_tasks(call)?;
+                let change = super::provider_ingest::task_update(&scope.session_id, &turn, tasks);
+                let updated = change.is_some();
+                if let Some(change) = change
+                    && !self.transition(state, vec![change], None, true)
+                {
+                    return Err(endpoint_error());
+                }
+                Ok(Some(AgentReply::UpdateProgress { updated }))
+            }
             Some(AgentCall::ReadSession(read)) => self
                 .read_session(state, scope, read)
                 .map(|reply| Some(AgentReply::ReadSession(Box::new(reply)))),
@@ -685,6 +705,41 @@ pub(super) fn caller_not_active() -> AgentCallFailure {
         "Your Turn is no longer working, so this call cannot change anything.",
     )
     .into()
+}
+
+fn progress_tasks(
+    call: bytebite_code_contracts::agent_calls::UpdateProgressCall,
+) -> Result<bytebite_code_contracts::TurnTasks, AgentCallFailure> {
+    use bytebite_code_contracts::{TaskStatus, TurnTask, TurnTasks};
+    if call.steps.len() > TurnTasks::MAX_STEPS
+        || call
+            .steps
+            .iter()
+            .filter(|step| step.status == TaskStatus::InProgress)
+            .count()
+            > 1
+    {
+        return Err(invalid("Send up to 64 steps with at most one in progress."));
+    }
+    let tasks = TurnTasks {
+        explanation: None,
+        steps: call
+            .steps
+            .into_iter()
+            .enumerate()
+            .map(|(index, step)| TurnTask {
+                id: format!("progress-{index}"),
+                text: bytebite_code_provider::redact_agent_credentials(&step.text).into_owned(),
+                status: step.status,
+            })
+            .collect(),
+    };
+    if !tasks.is_valid() {
+        return Err(invalid(
+            "Each step needs nonblank text of at most 512 UTF-8 bytes.",
+        ));
+    }
+    Ok(tasks)
 }
 
 /// The caller's Turn, which a mutation needs working at its commit.

@@ -259,6 +259,7 @@ impl Engine {
             confirmed_work: false,
             started: true,
         });
+        state.bind_agent_progress(session_id);
         self.publish_control(&mut state, session_id.into(), true);
         Admission::Started(turn_id, receive)
     }
