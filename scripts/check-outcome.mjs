@@ -18,7 +18,7 @@ export function summaryLine(results, quick, skipped = []) {
   const names = (status) => results.filter((result) => result.status === status).map((result) => result.name)
   const failed = names('failed')
   const manual = names('needs a person')
-  const left = skipped.length ? `; ${skipped.length} unaffected left out, --quick --all runs them` : ''
+  const left = skipped.length ? `; ${skipped.length} aggregate steps omitted` : ''
   const scope = quick ? ` (native app run not included${left})` : ''
   if (failed.length) return `${failed.length} of ${results.length} checks failed: ${failed.join(', ')}`
   if (manual.length)

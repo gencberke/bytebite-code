@@ -30,13 +30,18 @@ export function sourceIdentity() {
   }
 }
 
-/** Paths that differ from HEAD: tracked changes, both sides of a rename, and untracked files. */
+/** Prefer the commit in the index. Before staging, include untracked files and both sides of renames. */
 export function changedPaths() {
   const list = (output) => output.split('\0').filter(Boolean)
-  return [
-    ...list(git('diff', '--name-only', '--no-renames', '-z', 'HEAD')),
-    ...list(git('ls-files', '--others', '--exclude-standard', '-z'))
-  ]
+  const staged = list(git('diff', '--cached', '--name-only', '--no-renames', '-z'))
+  if (staged.length) return { staged: true, paths: staged }
+  return {
+    staged: false,
+    paths: [
+      ...list(git('diff', '--name-only', '--no-renames', '-z')),
+      ...list(git('ls-files', '--others', '--exclude-standard', '-z'))
+    ]
+  }
 }
 
 export function sourceChanged(before, after) {

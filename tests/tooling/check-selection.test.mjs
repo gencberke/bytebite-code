@@ -1,46 +1,67 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { summaryLine } from '../../scripts/check-outcome.mjs'
-import { selectSteps } from '../../scripts/check-selection.mjs'
+import { fileURLToPath } from 'node:url'
+import { fileChecks, selectSteps } from '../../scripts/check-selection.mjs'
 
-const names = ['documentation', 'tooling-tests', 'rust-lint', 'ui-lint', 'ui-component-tests', 'engine-integration']
-const skipped = (paths) => selectSteps(names, paths).skipped.map((step) => step.name)
+const suites = ['tooling-tests', 'app-tests', 'ui-component-tests', 'engine-integration', 'normal-host', 'rust-lint']
 
-test('a clean tree or a path outside the known areas runs every step', () => {
-  assert.deepEqual(selectSteps(names, []), { run: names, skipped: [] })
-  assert.deepEqual(skipped(['docs/status.md', 'scripts/check.mjs']), [])
-  assert.deepEqual(skipped(['apps/desktop/package.json']), [])
-  assert.deepEqual(skipped(['Cargo.lock']), [])
+test('an icon change, an unknown path and a clean tree cannot start a full suite or compile the host', () => {
+  const icon = ['apps/desktop/src-tauri/icons/AppIcon.icns', 'scripts/build-app-icon.mjs', 'docs/design/surfaces.md']
+  for (const paths of [icon, ['new-tool/config'], [], ['Cargo.lock'], ['apps/desktop/src/screens/session-screen.tsx']])
+    assert.deepEqual(selectSteps(suites, paths).run, [], paths.join(', '))
+  assert.deepEqual(fileChecks([], false), [])
 })
 
-test('a documentation-only change runs the documentation check alone', () => {
-  assert.deepEqual(selectSteps(names, ['docs/status.md', 'AGENTS.md']).run, ['documentation'])
-  // A Markdown file inside source is not documentation.
-  assert.deepEqual(skipped(['crates/bytebite-code-engine/README.md']), ['ui-component-tests'])
-})
-
-test('only the slow step of the untouched side is left out', () => {
-  assert.deepEqual(skipped(['apps/desktop/src/app/session.ts', 'docs/status.md']), ['engine-integration'])
-  assert.deepEqual(skipped(['tests/app/history.test.mjs']), ['engine-integration'])
-  assert.deepEqual(skipped(['crates/bytebite-code-queue/src/lib.rs']), ['ui-component-tests'])
-  assert.deepEqual(skipped(['apps/desktop/src-tauri/src/main.rs']), ['ui-component-tests'])
-  // Generated contracts are UI source, so a wire change keeps both slow steps.
+test('a mixed change retains the affected static checks and runs each dedicated test once', () => {
+  const paths = [
+    'docs/testing.md',
+    'crates/bytebite-code-engine/src/lib.rs',
+    'apps/desktop/src/app/history-diff-parser.ts',
+    'tests/app/history-diff-parser.test.mjs',
+    'apps/desktop/src/components/usage/usage-chart.tsx',
+    '.codex/config.toml',
+    '.claude/settings.json'
+  ]
+  const expected = ['documentation', 'rust-format', 'ui-typecheck']
+  assert.deepEqual(selectSteps([...expected, 'ui-system', ...suites], paths).run, expected)
+  const checks = fileChecks(paths, true)
+  const ui = checks.find(([, , args]) => args.includes('check:ui'))
   assert.deepEqual(
-    skipped(['crates/bytebite-code-contracts/src/lib.rs', 'apps/desktop/src/generated/contracts.ts']),
-    []
+    ui[2].slice(1),
+    paths.filter((path) => path.startsWith('apps/desktop/src/'))
   )
+  const files = checks.flatMap(([, , args]) =>
+    args.includes('--test') || args.includes('test:file') ? [args.at(-1)] : []
+  )
+  assert.deepEqual(files.sort(), [
+    'tests/app/history-diff-parser.test.mjs',
+    'tests/tooling/agent-guard.test.mjs',
+    'tests/usage-chart.test.tsx'
+  ])
 })
 
-test('a quick summary names how many steps were left out', () => {
-  const line = summaryLine([{ name: 'documentation', status: 'passed' }], true, [{ name: 'ui-lint', reason: 'x' }])
-  assert.match(
-    line,
-    /All 1 checks passed \(native app run not included; 1 unaffected left out, --quick --all runs them\)\./
-  )
-})
-
-test('agent settings run tooling checks even alongside documentation', () => {
-  for (const path of ['.claude/settings.json', '.codex/config.toml'])
-    assert.deepEqual(selectSteps(names, [path, 'docs/testing.md']).run, ['documentation', 'tooling-tests'])
-  assert.deepEqual(skipped(['.codex/other-script.sh']), [])
+test('the commit plan ignores unrelated work and broad checks still require explicit flags', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'commit-plan-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const git = (...args) => execFileSync('git', args, { cwd })
+  const runner = fileURLToPath(new URL('../../scripts/check.mjs', import.meta.url))
+  const plan = (...flags) => execFileSync(process.execPath, [runner, '--dry-run', ...flags], { cwd, encoding: 'utf8' })
+  git('init', '--quiet')
+  assert.doesNotMatch(plan('--quick'), /: (pnpm|cargo|node) /)
+  mkdirSync(join(cwd, 'apps/desktop/src-tauri/icons'), { recursive: true })
+  writeFileSync(join(cwd, 'apps/desktop/src-tauri/icons/icon.png'), 'asset')
+  writeFileSync(join(cwd, 'unrelated.rs'), '')
+  assert.match(plan('--quick'), /cargo fmt/)
+  git('add', 'apps/desktop/src-tauri/icons/icon.png')
+  const icon = plan('--quick')
+  assert.match(icon, /git diff --check --cached/)
+  assert.doesNotMatch(icon, /: (pnpm|cargo|node) /)
+  const all = plan('--quick', '--all')
+  assert.match(all, /test:engine/)
+  assert.doesNotMatch(all, /test:native/)
+  assert.match(plan(), /test:native/)
 })

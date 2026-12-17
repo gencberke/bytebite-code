@@ -62,7 +62,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm install` | Install pinned workspace dependencies. |
 | `pnpm docs:check` | Validate local links in the README and contribution guide, documentation navigation, anchors, plan lifecycle and spec structure. Pair with a whitespace check for docs-only changes. |
 | `pnpm check` | Run the aggregate quality, app and engine checks plus the default deterministic native run. Opens test windows and needs the owner's word. See [testing](testing.md#command-routes) for coverage and results. |
-| `pnpm check --quick` | Run the aggregate's 15 non-window checks, including the normal host compile. Omits the native app build and run, and the steps the uncommitted paths cannot affect; `pnpm check --quick --all` runs all 15. |
+| `pnpm check --quick` | Check staged paths, or working tree changes if nothing is staged. Preview with `--dry-run`. Run [affected behavior checks](testing.md#change-to-check-selection) once. Only `pnpm check --quick --all` runs all 15 non-window steps. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
 | `pnpm check:platform-seams` | Reject Rust code that names an operating system outside the listed [platform seams](plans/windows-phase.md#platform-seams); `node scripts/platform-seams.mjs --list` prints every file that names one. Not part of `pnpm check` until the owner accepts the seam rule. |

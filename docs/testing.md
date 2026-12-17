@@ -160,9 +160,11 @@ with JSDoc; a deliberately partial one goes through `partialWire` from
 
 ## Change-to-check selection
 
-Choose the row's affected behavior and its dependents, using the relevant
-scenario names in the [native guide](testing-native.md). This is a manual
-impact table, not an automatic claim that paths determine all risks.
+Choose the smallest check that catches each risk, including dependencies.
+Run [affected cases](testing-native.md) missing from the quick check separately.
+For one app or tooling file use
+`node --import ./tests/runaway-guard.mjs --test --test-concurrency=1 tests/app/<file>.test.mjs`
+or its `tests/tooling/` equivalent. Pair engine `--test` with `--suite` to narrow compilation.
 
 | Changed area | Selected checks and dependent behavior |
 | --- | --- |
@@ -170,12 +172,14 @@ impact table, not an automatic claim that paths determine all risks.
 | Engine queue/admission/lifecycle | `pnpm test:engine --suite bytebite-code-engine::<affected target>`, including queue/Stop/answer/retry/rollback and registry dependencies where affected; native queue/recovery or the changed journey. |
 | Store/index/history projection | Selected engine history/migration/recovery tests plus affected native paging/restart/Retry; do not use compile alone. |
 | Adapter or runtime | Selected adapter/runtime suite, affected engine admission/registry/order tests and deterministic native provider flow. Installed-provider evidence only when required by compatibility risk, with the models [D-63](decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) allows or the owner's word for others. |
-| UI source/controller/history | Affected `node --test tests/app/<file>.test.mjs` (on the scripted connection or history reader where ordering matters), desktop typecheck, selected assembled native flow; visible changes also use UI parity and `pnpm check:ui`. |
+| App icon | Inspect generated platform assets and compare affected appearances at icon sizes. Run the relevant generator when inputs change. |
+| UI source/controller/history | Affected app or component tests (on the scripted connection or history reader where ordering matters), desktop typecheck, selected assembled native flow; visible changes also use UI parity and `pnpm check:ui`. |
 | Native test setup/diagnostics | Syntax/lint/format and the affected native case; a diagnostic assertion never substitutes for its visible outcome. |
-| Dependency manifests/boundaries | `pnpm check:rust-boundaries`, `pnpm test:tooling`, affected compile/contract consumers; use a deliberate forbidden-edge probe for a checker change. |
-| Engine runner/selection | `pnpm test:tooling`, actual selected suite/test and invalid/empty selection with cleanup evidence. Check the unselected command once when default routing changes. |
+| Dependency manifests/boundaries | Affected compile or contract consumers. For Rust edges check `pnpm check:rust-boundaries`, including the forbidden-edge case in `rust-boundaries.test.mjs` when editing the checker. |
+| Engine runner/selection | `engine-test-selection.test.mjs`, actual selected case and invalid/empty selection with cleanup evidence. |
+| Commit checks | Exercise affected routing and failure cases. Use `--dry-run` to inspect the broad commands without starting them. |
 | Documentation | `pnpm docs:check` and whitespace/navigation checks; no product run for prose alone. |
-| Unknown area or uncertain dependencies | Ask the change owner to choose an explicit check set and record why. Unknown impact never selects zero checks. |
+| Unknown area or uncertain dependencies | Trace consumers and choose a focused check for the risk. Record the evidence or the gap. An unfamiliar path never justifies a full suite by itself. |
 
 ## Evidence and completion
 
@@ -241,44 +245,36 @@ Debug-build timings are not performance evidence.
 
 ## Command routes
 
-The Node suites run one test file at a time, including through the domain runner.
-This keeps per-file RSS ceilings from adding up across several concurrent workers.
+Run from the root. Node suites run files serially to bound memory.
+`pnpm check:ui` checks [class names](design/STYLEGUIDE.md#verifying-ui-work)
+for appearance changes. Visual comparison remains necessary.
 
-Run from the repository root. `pnpm docs:check` plus whitespace checks covers
-the documentation-specific checks; the [pre-commit quick check](working-agreement.md#git) on a documentation-only tree runs just that. Changed checker tooling needs its focused checks.
-`pnpm check:ui` checks class names against the [style guide](design/STYLEGUIDE.md#verifying-ui-work)
-and belongs to any change of appearance; it reads text and proves nothing about how a
-surface looks or behaves.
-`pnpm test:native` runs deterministic native scenarios; `pnpm test:engine` runs
-real-process and store integration; `pnpm check` aggregates quality, engine and
-native checks without live models.
+Before [committing](working-agreement.md#git), stage your files and run
+`pnpm check --quick`. Preview with `--dry-run`. The [selector](../scripts/check-selection.mjs)
+uses staged paths, otherwise all changes including untracked files. Checks read
+disk, so keep staged files consistent with their working copies.
 
-`pnpm check` never stops at the first failure: every step runs, the summary
-lists each result, and the command exits nonzero if any step failed. The engine
-runner continues past a failing suite, and every native suite runs all of its
-cases, in the same way. A live-provider run is the exception: it stops at its
-first failing case, because every case spends real provider calls. A case
-selection that matches nothing fails. `pnpm check
---quick` leaves out the native app run, which takes minutes, needs a visible
-desktop and cannot overlap another native run; a quick pass is not a full pass.
-Before a commit it also leaves out the steps your uncommitted paths cannot
-affect (`scripts/check-selection.mjs`): a documentation-only change runs the
-documentation check alone. Project agent settings add tooling tests for
-TOML/JSON and hook coverage. UI-only changes skip engine integration and
-Rust-only changes skip component tests. A clean tree, unknown paths or
-`--quick --all` run every quick step. Standalone `--all` is invalid. Skipped steps are printed and recorded as
-`skipped` in the result; they are not evidence about those steps.
-Each run records the commit and the uncommitted-change identity it checked in
-`artifacts/check/<run>/results.json`; the latest finished full run is
-`artifacts/check/latest.json` and the latest quick run `latest-quick.json`. Read
-those files for the current check state instead of trusting a sentence in a
-document. `sourceChangedDuringRun` is true when files changed under the run.
+- Check whitespace, changed-file formatting and lint, and relevant documentation,
+  Rust boundaries, Rust formatting, type and UI rules.
+- Run edited app, component and tooling tests and matching same-name files
+  once. The selector also maps settings and scripts to dedicated tooling tests.
+  Cover remaining risks using the
+  [impact table](#change-to-check-selection).
+- Clean trees run nothing. Unknown paths never expand selection.
+  `--quick --all` explicitly requests all non-window steps, including Rust
+  builds and full suites. Standalone `--all` is invalid.
 
-Test windows (D-48): the native cases open app windows over the owner's work, and
-all but the work-mode suite need them visible. `pnpm check --quick` builds and
-runs nothing native, opens no windows, and is the everyday check and the one a
-commit needs. While working, run the cases of the flow you changed, a few at
-most, with `pnpm test:native --built --case <id>` and its suite flag, and say so
+Full `pnpm check` adds deterministic native scenarios without live models.
+Aggregate, engine and native runners finish all selected steps and exit
+nonzero on failure. Empty case matches fail. Live runs stop at first failure
+to conserve quota.
+
+`artifacts/check/<run>/results.json` records source identity, selected paths
+(`changes`), omitted steps (`skipped`) and `sourceChangedDuringRun`. Consult
+`artifacts/check/latest.json` or `latest-quick.json` for finished runs.
+
+Native cases open windows (D-48). All but work-mode need them visible.
+Run only affected cases with `pnpm test:native --built --case <id>` and its suite flag, and say so
 first; the [native guide](testing-native.md#commands-and-prerequisites) names the
 cases. For a visible change this includes the short `--ui-parity` capture of the
 surface it touches: its app case and, where one exists, its `*-fixtures` case.
@@ -295,8 +291,8 @@ counts them as unverified and returns success if every automated check passed.
 
 Some daily flows have no automatic check at all. Each such flow is named, with
 what a person does, in one list in `scripts/manual-flows.mjs`; every `pnpm check`
-run, quick or full, prints it after the summary and records it as `manualFlows`
-in `results.json`. A flow leaves that list only when a case in a default run
+run records it as `manualFlows` in `results.json`. The full and `--quick --all`
+commands also print it after the summary. A flow leaves that list only when a case in a default run
 covers it; a new uncovered flow is added there, not to this page.
 
 Use `pnpm test:codex:native` for scripted Codex

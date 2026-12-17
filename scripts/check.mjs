@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-outcome.mjs'
-import { selectSteps } from './check-selection.mjs'
+import { fileChecks, selectSteps } from './check-selection.mjs'
 import { MANUAL_FLOWS } from './manual-flows.mjs'
 import { changedPaths, sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { runTool, toolEnvironment } from './toolchain.mjs'
@@ -26,9 +26,9 @@ const steps = [
   ['detail-stream-cost', 'node', ['tests/session-detail-cost.mjs']],
   [NATIVE_STEP, 'pnpm', ['test:native']]
 ]
-const unknown = process.argv.slice(2).filter((argument) => !['--quick', '--all'].includes(argument))
+const unknown = process.argv.slice(2).filter((argument) => !['--quick', '--all', '--dry-run'].includes(argument))
 if (unknown.length) {
-  console.error(`Unknown option: ${unknown.join(' ')}\nUsage: pnpm check [--quick [--all]]`)
+  console.error(`Unknown option: ${unknown.join(' ')}\nUsage: pnpm check [--quick [--all]] [--dry-run]`)
   process.exit(2)
 }
 // --quick leaves out the native app run: it takes minutes, needs the desktop
@@ -38,19 +38,26 @@ if (process.argv.includes('--all') && !quick) {
   console.error('--all requires --quick. Use pnpm check --quick --all to run all non-window checks.')
   process.exit(2)
 }
-const quickSteps = steps.filter(([name]) => name !== NATIVE_STEP)
-// A quick run leaves out the steps the uncommitted paths cannot affect; a clean
-// tree, an unrecognized path or --all runs every quick step. The full run never selects.
-const selection =
-  quick && !process.argv.includes('--all')
-    ? selectSteps(
-        quickSteps.map(([name]) => name),
-        changedPaths()
-      )
-    : { run: steps.map(([name]) => name), skipped: [] }
-const selected = (quick ? quickSteps : steps).filter(([name]) => selection.run.includes(name))
+const available = quick ? steps.filter(([name]) => name !== NATIVE_STEP) : steps
+const changes = quick && !process.argv.includes('--all') ? changedPaths() : null
+const names = available.map(([name]) => name)
+const selection = changes ? selectSteps(names, changes.paths) : { run: names, skipped: [] }
+const selected = available.filter(([name]) => selection.run.includes(name))
+if (changes) {
+  if (!changes.paths.length) {
+    console.log('No changed paths. No checks run.')
+    process.exit(0)
+  }
+  console.log(`Selecting checks for ${changes.paths.length} ${changes.staged ? 'staged' : 'working tree'} paths`)
+  selected.push(...fileChecks(changes.paths, changes.staged))
+}
+if (process.argv.includes('--dry-run')) {
+  for (const [name, command, args] of selected) console.log(`${name}: ${command} ${args.join(' ')}`)
+  process.exit(0)
+}
 
-const env = toolEnvironment()
+// TypeScript 7 uses Go's scheduler. Leave capacity for the desktop during a commit.
+const env = toolEnvironment(changes && !process.env.GOMAXPROCS ? { GOMAXPROCS: '2' } : {})
 const source = sourceIdentity()
 const startedAt = new Date().toISOString()
 const output = resolve('artifacts/check', startedAt.replaceAll(':', '-'))
@@ -66,7 +73,8 @@ const record = (finished) => {
     // True when the tree changed under the run: the result then describes neither tree exactly.
     sourceChangedDuringRun: sourceChanged(source, after),
     steps: results,
-    // Left out because no uncommitted path can affect them; not evidence about those steps.
+    // Record the selection separately from the identity of the working tree used to run it.
+    changes,
     skipped: selection.skipped,
     notRun: selected.slice(results.length).map(([name]) => name),
     manualFlows: MANUAL_FLOWS,
@@ -114,11 +122,13 @@ console.log(
 )
 for (const result of results)
   console.log(`  ${result.status.padEnd(14)} ${String(result.seconds).padStart(4)}s  ${result.name}`)
-for (const step of selection.skipped) console.log(`  ${'skipped'.padEnd(14)}       ${step.name} (${step.reason})`)
+if (changes) console.log('  Verify affected behavior separately if the checks above do not cover it.')
 console.log(`\n${summaryLine(results, quick, selection.skipped)}`)
 for (const reason of results.flatMap((result) => result.needsPerson ?? [])) console.log(`Needs a person: ${reason}`)
-console.log('\nNo automatic check covers these; a person does:')
-for (const flow of MANUAL_FLOWS) console.log(`  - ${flow}`)
+if (!changes) {
+  console.log('\nNo automatic check covers these; a person does:')
+  for (const flow of MANUAL_FLOWS) console.log(`  - ${flow}`)
+}
 if (summary.sourceChangedDuringRun)
   console.log('Warning: files changed while the checks ran; this result does not describe one exact tree.')
 console.log(`Evidence: ${output}`)

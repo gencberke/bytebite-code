@@ -1,45 +1,83 @@
-// Which steps of `pnpm check` a set of changed paths can affect, apart from
-// the runner so the rules can be tested. The rules only ever leave out a step
-// no changed path can reach: an unknown path, or a clean tree, runs everything.
+// Everyday checks opt in by path. New aggregate steps, unknown paths and a
+// clean tree must never turn a commit into a workspace build or a suite run.
+import { existsSync } from 'node:fs'
+import { posix } from 'node:path'
+import { formatPaths } from './format-paths.mjs'
 
-const DOCS = [/^docs\//, /^[^/]+\.md$/]
-// The generated contracts are UI source: `contracts` fails when they are stale,
-// so a Rust change that alters the wire always shows up as a UI path too.
-const UI = [/^apps\/desktop\/src\//, /^apps\/desktop\/tests\//, /^tests\/app\//, /^tests\/session-detail-cost\.mjs$/]
-const RUST = [/^crates\//, /^apps\/desktop\/src-tauri\//]
-
-const kind = (path) => {
-  if (['.codex/config.toml', '.claude/settings.json'].includes(path)) return 'settings'
-  if (DOCS.some((rule) => rule.test(path))) return 'docs'
-  if (UI.some((rule) => rule.test(path))) return 'ui'
-  if (RUST.some((rule) => rule.test(path))) return 'rust'
-  return 'other'
+const applies = {
+  documentation: /^(docs\/|[^/]+\.md$|scripts\/documentation-check\.mjs$)/,
+  'rust-boundaries': /(^|\/)Cargo\.toml$|^scripts\/rust-boundaries\.mjs$/,
+  'rust-format': /\.rs$|(^|\/)\.?rustfmt\.toml$/,
+  'ui-typecheck':
+    /^(apps\/desktop\/((src|tests)\/.*\.tsx?|vite\.config\.ts|tsconfig[^/]*\.json)|tests\/app\/.*\.(mjs|ts))$/,
+  'ui-system': /^scripts\/ui-system-check\.mjs$/
 }
 
-// The slow steps, each with the kinds of path that cannot change its result.
-const UNAFFECTED_BY = {
-  'engine-integration': ['docs', 'settings', 'ui'],
-  'ui-component-tests': ['docs', 'settings', 'rust']
-}
-
-/**
- * Splits step names into those to run and those the changed paths cannot affect.
- * `changedPaths` are the uncommitted paths, relative to the repository root.
- */
-export function selectSteps(names, changedPaths) {
-  const all = { run: [...names], skipped: [] }
-  if (changedPaths.length === 0) return all
-  const kinds = new Set(changedPaths.map(kind))
-  if (kinds.has('other')) return all
-  const skip = (name) => {
-    if (kinds.size === 1 && kinds.has('docs')) return name === 'documentation' ? null : 'only documentation changed'
-    if (kinds.has('settings') && !kinds.has('rust') && !kinds.has('ui'))
-      return ['documentation', 'tooling-tests'].includes(name) ? null : 'only agent settings and documentation changed'
-    const unaffected = UNAFFECTED_BY[name]
-    return unaffected && [...kinds].every((changed) => unaffected.includes(changed))
-      ? `no ${name === 'engine-integration' ? 'Rust' : 'UI'} path changed`
-      : null
+export function selectSteps(names, paths) {
+  const run = []
+  const skipped = []
+  for (const name of names) {
+    const rule = applies[name]
+    if (rule && paths.some((path) => rule.test(path))) run.push(name)
+    else skipped.push({ name, reason: rule ? 'no matching path' : 'outside the focused commit check' })
   }
-  const skipped = names.map((name) => ({ name, reason: skip(name) })).filter((step) => step.reason)
-  return { run: names.filter((name) => !skipped.some((step) => step.name === name)), skipped }
+  return { run, skipped }
+}
+
+// Focused tooling tests whose names differ from the files they exercise.
+const toolingTests = new Map([
+  ['.codex/config.toml', ['agent-guard']],
+  ['.claude/settings.json', ['agent-guard']],
+  ['scripts/check.mjs', ['check-selection', 'check-outcome']],
+  ['scripts/source-identity.mjs', ['check-selection']],
+  ['scripts/toolchain.mjs', ['check-outcome']],
+  ['scripts/engine-integration.mjs', ['engine-test-selection']],
+  ['scripts/process-staging.mjs', ['native-arguments']],
+  ['scripts/measurement-arguments.mjs', ['native-measure']],
+  ['scripts/measurement-summary.mjs', ['native-measure']],
+  ['scripts/measure-matrix-lib.mjs', ['measure-matrix']],
+  ['scripts/test-suite-lib.mjs', ['test-suite']],
+  ['scripts/windows-package-contract.mjs', ['windows-package']],
+  ['tests/domain-manifest.mjs', ['test-suite']],
+  ['tests/native/fixture-pair.mjs', ['native-fixture-pair']]
+])
+
+// Only dedicated files. Shared imports (contracts, the session screen, etc.)
+// reach dozens of suites. Their affected flows are chosen by behavior.
+function testFiles(paths) {
+  const files = new Set()
+  for (const path of paths) {
+    if (/^(tests\/(app|tooling)\/[\w.-]+\.test\.mjs|apps\/desktop\/tests\/[\w.-]+\.test\.tsx)$/.test(path))
+      files.add(path)
+    if (/^apps\/desktop\/src\/(?:[^/]+\/)*[\w.-]+\.tsx?$/.test(path)) {
+      const { name } = posix.parse(path)
+      files.add(`tests/app/${name}.test.mjs`)
+      files.add(`apps/desktop/tests/${name}.test.tsx`)
+    }
+    if (/^scripts\/[\w-]+\.mjs$/.test(path)) files.add(`tests/tooling/${posix.parse(path).name}.test.mjs`)
+    for (const name of toolingTests.get(path) ?? []) files.add(`tests/tooling/${name}.test.mjs`)
+  }
+  return [...files].filter(existsSync)
+}
+
+export function fileChecks(paths, staged) {
+  if (!paths.length) return []
+  const steps = [['whitespace', 'git', ['diff', '--check', staged ? '--cached' : 'HEAD']]]
+  const present = paths.filter(existsSync)
+  const format = present.filter((path) => formatPaths.some((pattern) => posix.matchesGlob(path, pattern)))
+  const ui = present.filter((path) => /^apps\/desktop\/src\/(?!generated\/).*\.tsx?$/.test(path))
+  const lint = [...ui, ...present.filter((path) => /^((scripts|tests)\/.*\.mjs|eslint\.config\.mjs)$/.test(path))]
+  if (format.length) steps.push(['changed-format', 'pnpm', ['exec', 'prettier', '--check', '--', ...format]])
+  if (lint.length) steps.push(['changed-lint', 'pnpm', ['exec', 'eslint', '--', ...lint]])
+  if (ui.length && !paths.includes('scripts/ui-system-check.mjs'))
+    steps.push(['changed-ui-system', 'pnpm', ['check:ui', ...ui]])
+  for (const file of testFiles(paths)) {
+    const name = file.replaceAll('/', '-')
+    steps.push(
+      file.startsWith('apps/desktop/')
+        ? [name, 'pnpm', ['--dir', 'apps/desktop', 'test:file', file.slice('apps/desktop/'.length)]]
+        : [name, 'node', ['--import', './tests/runaway-guard.mjs', '--test', '--test-concurrency=1', file]]
+    )
+  }
+  return steps
 }

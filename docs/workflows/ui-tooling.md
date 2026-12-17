@@ -51,7 +51,7 @@ inputs](https://reactcosmos.org/docs/fixtures/fixture-inputs) documentation.
 `pnpm --dir apps/desktop check:cosmos` typechecks Cosmos separately and runs the
 selected SDK checks. `pnpm --dir apps/desktop test:ui-patterns` runs only the
 SDK tests. The desktop component suite also runs those tests as part of
-`pnpm check` and `pnpm check --quick`. Cosmos typechecking is a separate
+`pnpm check` and `pnpm check --quick --all`. Cosmos typechecking is a separate
 command. The SDK tests exercise the actual ApplicationSettings switch and its
 local callback using a simulated DOM, plus a missing-name negative control and
 the dialog Close tooltip's focus rule. Add a specific pattern check only when
