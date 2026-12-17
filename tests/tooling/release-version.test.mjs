@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   channelForVersion,
   nextReleaseVersion,
@@ -9,6 +14,30 @@ import {
   replaceJsonVersion
 } from '../../scripts/release-version.mjs'
 import { updateBuild } from '../../scripts/update-package.mjs'
+
+test('a failed lock refresh leaves the same Beta available on retry', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bytebite-release-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const script = fileURLToPath(new URL('../../scripts/release-version.mjs', import.meta.url))
+  const release = () => spawnSync(process.execPath, [script, 'beta', '--offline'], { cwd, encoding: 'utf8' })
+  mkdirSync(join(cwd, 'apps/desktop/src-tauri'), { recursive: true })
+  const files = {
+    'Cargo.toml': '[workspace]\nmembers = ["app"]\n[workspace.package]\nversion = "0.2.22"\n',
+    'Cargo.lock': 'version = 4\n',
+    'apps/desktop/package.json': '{\n  "version": "0.2.22"\n}\n',
+    'apps/desktop/src-tauri/tauri.conf.json': '{\n  "version": "0.2.22"\n}\n'
+  }
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(cwd, file), text)
+  assert.equal(release().status, 1, 'missing workspace member')
+  for (const [file, text] of Object.entries(files)) assert.equal(readFileSync(join(cwd, file), 'utf8'), text)
+
+  mkdirSync(join(cwd, 'app/src'), { recursive: true })
+  writeFileSync(join(cwd, 'app/Cargo.toml'), '[package]\nname = "app"\nversion.workspace = true\n')
+  writeFileSync(join(cwd, 'app/src/lib.rs'), '')
+  const retry = release()
+  assert.equal(retry.status, 0, retry.stderr)
+  for (const file of Object.keys(files)) assert.match(readFileSync(join(cwd, file), 'utf8'), /"0\.2\.23-beta\.1"/)
+})
 
 test('parseReleaseVersion and channelForVersion accept Stable X.Y.Z and Beta X.Y.Z-beta.N only', () => {
   assert.deepEqual(parseReleaseVersion('0.2.22'), {
