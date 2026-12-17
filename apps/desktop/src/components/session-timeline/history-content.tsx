@@ -78,9 +78,10 @@ export function HistoryRange({
     </span>
   )
 }
-export function HistoryEntry({ id, children }: { id: string; children: ReactNode }) {
+/** A history row's marker. `through` names the last row it displays when it shows several. */
+export function HistoryEntry({ id, through, children }: { id: string; through?: string; children: ReactNode }) {
   return (
-    <span data-history-entry={id} className="contents">
+    <span data-history-entry={id} data-history-through={through} className="contents">
       {children}
     </span>
   )

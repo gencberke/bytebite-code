@@ -390,7 +390,10 @@ automatic read never switches live following off. Calls folded under a run's
 header are not in view: a folded run stands for its first and latest resident
 calls, so retention keeps the pages at both ends and may release the pages in
 between. Opening the run displays its calls, and the gap they leave then loads
-as it comes into view. T3 Code, which has no history pages, renders a group's
+as it comes into view. A group of subagent lines is not folded: it displays
+every child it holds, so while it is within reach retention keeps every row
+from its first child to its last, including the `delegate` calls its lines
+stand for. T3 Code, which has no history pages, renders a group's
 deferred work when it is expanded; loading the gap only once it is in view
 keeps the same result while retention stays bounded.
 

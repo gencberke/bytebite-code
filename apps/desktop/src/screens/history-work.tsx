@@ -590,9 +590,14 @@ function WorkRows({
   })
   return identified.map((group) => {
     const first = group.items[0]!
+    // The group displays every child it holds, so retention keeps the rows between them too.
     if (first.kind === 'subagent')
       return (
-        <HistoryEntry key={group.key} id={first.id}>
+        <HistoryEntry
+          key={group.key}
+          id={first.id}
+          through={group.items.length > 1 ? group.items.at(-1)!.id : undefined}
+        >
           <SubagentLines items={group.items} />
         </HistoryEntry>
       )

@@ -284,10 +284,13 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       const reach: string[] = []
       // Rows displayed with a marker of their own; the rest are folded under the marker before them.
       const markers = new Map<string, HTMLElement>()
+      // Markers that display the rows after them up to another, rather than folding them.
+      const through = new Map<string, string>()
       for (const marker of resident) {
         const id = marker.dataset.historyEntry ?? ''
         if (!page.entry(id)) continue
         markers.set(id, marker)
+        if (marker.dataset.historyThrough) through.set(id, marker.dataset.historyThrough)
         const box = historyEntryBounds(marker)
         if (box.bottom > viewport.top && box.top < viewport.bottom) visible.push(id)
         if (box.bottom >= viewport.top - HISTORY_EDGE_REACH && box.top <= viewport.bottom + HISTORY_EDGE_REACH)
@@ -306,7 +309,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         anchor: page.visibleAnchorId()
       })
       if (!running.current && !page.refreshing().pending) {
-        const keep = historyWindowIds(page, historyReachedIds(page, reach, marked), 1)
+        const keep = historyWindowIds(page, historyReachedIds(page, reach, marked, through), 1)
         if (keep.length < page.entries().length) page.retain(keep)
       }
       if (failure) return

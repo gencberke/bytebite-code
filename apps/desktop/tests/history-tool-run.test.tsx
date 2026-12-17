@@ -330,7 +330,12 @@ async function openTurn(script: Script) {
       await React.act(async () => {
         for (let index = 0; index < count; index++) {
           total++
-          history.event(1000 + total, { kind: 'itemChanged', sessionId: 'session', item: item(total - 1) })
+          const position = total - 1
+          history.event(1000 + total, {
+            kind: 'itemChanged',
+            sessionId: 'session',
+            item: script.workItems?.[position - 1] ?? item(position)
+          })
         }
       })
     },
@@ -756,6 +761,65 @@ test('a resize below a reader does not remeasure every call of a fully resident 
     assert.equal(turn.anchor(), anchor)
     await turn.scrollBy(-VIEW)
     assert.notEqual(turn.anchor(), anchor, 'reader movement still updates the anchor')
+  } finally {
+    await turn.close()
+  }
+})
+
+test('delegated children that arrive one page at a time stay one group with every line', async () => {
+  // As a lead delegates: each `delegate` call, then its child, each read as its own live page.
+  const delegateCall = (position: number, task: string): HistoryItem => ({
+    ...item(position),
+    kind: 'mcpToolCall',
+    work: {
+      title: text(`call-${position}:title`, 'bytebite-code.delegate'),
+      status: 'succeeded',
+      output: text(`call-${position}:output`, JSON.stringify({ task_id: task })),
+      outputDroppedBytes: 0,
+      changeCount: 0,
+      delegatedTaskId: task,
+      action: { kind: 'mcp', target: 'bytebite-code.delegate' }
+    }
+  })
+  const child = (position: number, task: string): HistoryItem => ({
+    ...item(position),
+    kind: 'subagent',
+    completed: false,
+    work: null,
+    subagent: {
+      origin: 'delegated',
+      taskId: task,
+      childSessionId: `${task}-session`,
+      providerInstance: 'default',
+      provider: 'OpenCode',
+      state: 'running',
+      title: `Audit ${task}`,
+      background: false,
+      startedAtMs: Date.now() - 60_000,
+      unreported: []
+    }
+  })
+  const tasks = ['a', 'b', 'c', 'd', 'e']
+  const workItems = [
+    item(1),
+    ...tasks.flatMap((task, index) => [delegateCall(2 + 2 * index, task), child(3 + 2 * index, task)])
+  ]
+  const turn = await openTurn({ total: 2, workItems })
+  try {
+    for (let arrival = 0; arrival < tasks.length * 2; arrival++) {
+      await turn.grow(1)
+      await turn.settle(8)
+    }
+    for (let poke = 0; poke < 3; poke++) await turn.inspect()
+    const groups = turn.container.querySelectorAll('[data-slot="child-work-group"]')
+    assert.equal(groups.length, 1, 'the children share one header')
+    assert.equal(
+      groups[0]!.querySelectorAll('[data-slot="child-work-row"]').length,
+      tasks.length,
+      'every child keeps its line'
+    )
+    assert.equal(turn.container.querySelectorAll('[data-item-id^="item-"]').length, 1, 'no delegate call reappears')
+    assert.deepEqual(turn.repeated(), [], 'no page is read again')
   } finally {
     await turn.close()
   }

@@ -43,11 +43,14 @@ export function historyWindowIds<T extends { id: string; position: number }>(
  * folded under its run's header) belongs to the marker before it. A folded run stands for its first
  * and its last resident row: retention keeps the pages at both ends of the run and may release the
  * pages in between, which become a gap that loads again once the run is displayed (GEN-160).
+ * A marker that displays every row up to another (`through`, such as a group of subagent lines)
+ * reaches all of them, so none of its lines is released while it is in reach.
  */
 export function historyReachedIds<T extends { id: string; position: number }>(
   page: HistoryPageState<T>,
   visible: string[],
-  marked: Set<string>
+  marked: Set<string>,
+  through?: ReadonlyMap<string, string>
 ) {
   const rows = page.entries()
   const reached = new Set<string>()
@@ -55,6 +58,9 @@ export function historyReachedIds<T extends { id: string; position: number }>(
     const start = page.indexOf(id)
     if (start < 0) continue
     let end = start
+    const last = through?.get(id)
+    const shown = last === undefined ? -1 : page.indexOf(last)
+    for (; end < shown; end++) reached.add(rows[end]!.id)
     while (end + 1 < rows.length && !marked.has(rows[end + 1]!.id)) end++
     reached.add(rows[start]!.id).add(rows[end]!.id)
   }
