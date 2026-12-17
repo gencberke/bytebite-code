@@ -110,7 +110,7 @@ display on either.
 ## Commands and events
 
 - `WatchResourceUsage { commandId, watching }`, always accepted, as
-  `WatchUsageLimits` is (`crates/bytebite-code-contracts/src/lib.rs:984`). Several
+  `WatchUsageLimits` is (in `crates/bytebite-code-contracts/src/lib.rs`). Several
   watchers count once; the UI sends one watch per window.
 - `ResourceUsageChanged { sample: { generation, sequence, sampledAtMs, total,
   rows, coverage, windowCounted, error? } }`, an update that is not part of the
@@ -118,7 +118,7 @@ display on either.
   sequence.
 - The mode is saved with the existing settings command. The host reads it at
   startup and applies each saved change it observes on the engine's update
-  stream, which it already subscribes to (`apps/desktop/src-tauri/src/main.rs:465`).
+  stream, which it subscribes to in `apps/desktop/src-tauri/src/keep_awake.rs`.
 - The host reports `KeepAwakeStatus { revision, mode, state, reason? }` to the
   window as the `keep-awake-changed` event, and answers `read_keep_awake` when a
   window connects. `revision` grows with each change, so the window ignores a

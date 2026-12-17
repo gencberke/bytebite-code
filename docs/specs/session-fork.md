@@ -82,10 +82,10 @@ exported as the fork's.
 A boundary is recorded from what the adapter already sees: Codex's turn id,
 and on Claude Code the `uuid` of the last assistant frame of the Turn whose
 `parent_tool_use_id` is empty (a subagent's frames never count). The Claude
-stream already reads that field (`crates/bytebite-code-claude/src/stream.rs:211`).
+stream already reads that field (`crates/bytebite-code-claude/src/stream.rs`).
 Today no provider event carries a boundary and every adapter reports
-`fork: false` (`crates/bytebite-code-contracts/src/lib.rs:1353`), and the Session
-holds one conversation reference (`lib.rs:412`).
+`fork: false` (`ProviderCapabilities` in `crates/bytebite-code-contracts/src/lib.rs`),
+and the Session holds one conversation reference (`Session` in `lib.rs`).
 
 "The latest Completed Turn without a boundary" covers Sessions saved before
 this ships. It is a fork point only while it is still the source's latest
@@ -203,9 +203,9 @@ provider, never as a separate provider message.
    prompt carries the handoff.
 7. Neither command runs Git or changes a file.
 8. Usage history counts a fork's copied history once: Codex's copied burst is
-   already suppressed (`crates/bytebite-code-codex/src/usage_history.rs:139`); a
+   already suppressed (`crates/bytebite-code-codex/src/usage_history.rs`); a
    Claude fork's copied records share the source's message and request ids,
-   which are the dedupe key (`crates/bytebite-code-claude/src/usage_history.rs:75`).
+   which are the dedupe key (`crates/bytebite-code-claude/src/usage_history.rs`).
 
 ## Interactions with the rest of the app
 
@@ -297,7 +297,7 @@ case in the projects suite.
 
 | Surface | Covered by | Needs |
 | --- | --- | --- |
-| Fork in the Session menu and the window bar | Built and drawn: `SessionMenu` "Fork" (`components/session-list/session-menu.tsx:59`, fixture `session-list/session-menu`) and the window bar's "Fork session" icon (`components/session-view/session-actions.tsx:28`, shown in `session-inspector` fixtures); `BranchAlt` is fork's icon (D-67). Not wired in the app today. | Nothing new: shown only when the Session has a fork point; forks at the latest one. |
+| Fork in the Session menu and the window bar | Built and drawn: `SessionMenu` "Fork" (`components/session-list/session-menu.tsx`, fixture `session-list/session-menu`) and the window bar's "Fork session" icon (`components/session-view/session-actions.tsx`, shown in `session-inspector` fixtures); `BranchAlt` is fork's icon (D-67). Not wired in the app today. | Nothing new: shown only when the Session has a fork point; forks at the latest one. |
 | Fork from this response on a settled reply | Nothing. T3 Code puts it beside the reply's Copy and time on hover. | **New design.** States: hidden, shown on hover and focus beside the reply's existing actions, busy while the fork is created, absent on inherited rows and on replies that are not fork points. |
 | Fork marker in the fork ("Forked from <source>" with Open) and in the source ("Forked to <fork>" with Open) | The one-line faint notice (`PlainNotice`, `session-timeline/plans-and-notices:notices`) has no action. | **New design** (a notice with an action). States: source present, source deleted (no action), fork deleted in the source's marker. |
 | Inherited history in the fork | The ordinary timeline. | Design decides whether inherited rows look different. States: unsent fork with inherited history and an empty composer; bound fork with its own Turns after the marker. |
@@ -314,7 +314,7 @@ case in the projects suite.
    completion; the engine saves it. Nothing visible. No design, probe or
    question blocks it.
 2. **Engine fork on Codex (FK2, FK3).** Lineage, a Session with no Turn of
-   its own (the summary today assumes one, `crates/bytebite-code-contracts/src/lib.rs:521`),
+   its own (the summary today assumes one in `crates/bytebite-code-contracts/src/lib.rs`),
    `CreateFork`, inherited history reads, first-Send resolution with
    `thread/fork`, refusals, Stop and restart. Proves the core on one provider.
    Probe F4 refines the unloaded case but does not block the slice.

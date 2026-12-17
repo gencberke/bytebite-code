@@ -444,18 +444,18 @@ Run from the repository root:
 | `pnpm test:app` | Controller, history and source checks on the real source for ordering, background consistency, reset and cancellation. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick --all` omits only that last step. Plain `--quick` selects focused checks and opens no windows. The full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
 | `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release`, `--case <id>` or `--stage <root>` (requires `--built --release`); anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
-| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the test-adapter skeleton cases A2 and A5 (reported separately as test-adapter evidence), the C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS9` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the test-adapter skeleton cases A2 and A5 (reported separately as test-adapter evidence), the C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude (`CS1`–`CS13-steer`), scripted Antigravity (`AG1`–`AG5-steps`) and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
-| `pnpm test:codex:native` | Build and run only C1, C1-stream, C1-titled-work, C1-send-retry, C2-command, C2-file, C2-permission, C3, C4, C4-background-tasks, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6 and C6-menu with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
+| `pnpm test:codex:native` | Build and run only C1, C1-stream, C1-titled-work, C1-send-retry, C2-command, C2-file, C2-permission, C3, C4, C4-background-tasks, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6, C6-menu, C7-window-layout, C7-window-close, C7-window-close-confirm, C8-notify-completed, C8-notify-approval, C9-skill and C9-subagents with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
 | `pnpm test:native --case A2` / `--case A5` | One walking-skeleton case on the test-support fake provider; test-adapter evidence, not product-adapter evidence. |
-| `pnpm test:codex:live` | Explicit L1–L4, L5-background-task and L6-background-continuation against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. `--case CPL1` compacts from the slash menu and checks a follow-up recalls an earlier word (GEN-73); `--case DL1` registers the installed OpenCode and has a Full access parent delegate one task to `opencode/deepseek-v4.1-flash-free` at `low`, checking the child's line, one delivery and that the parent names the result in its own final reply (GEN-69). Explicitly select `--case DL2` to wait and acknowledge in a single parent Turn. It runs only when selected. |
-| `pnpm test:native --history` | Only deterministic H cases: H1, H2, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |
+| `pnpm test:codex:live` | Explicit L1–L4, L5-background-task, L6-background-continuation, CPL1 and DL1 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. `CPL1` compacts from the slash menu and checks a follow-up recalls an earlier word (GEN-73); `DL1` registers the installed OpenCode and has a Full access parent delegate one task to `opencode/deepseek-v4.1-flash-free` at `low`, checking the child's line, one delivery and that the parent names the result in its own final reply (GEN-69). Only `DL2` (wait and acknowledge in a single parent Turn) is opt-in via `--case DL2`. |
+| `pnpm test:native --history` | Only deterministic H cases: H1, H2, H2-terminal-interrupted, H2-terminal-completed, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 and N7-hidden-window (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
-| `pnpm test:native --projects` | Project and session cases PJ1–PJ7, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
-| `pnpm test:native --claude` | Scripted Claude cases CS1–CS11, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
-| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), GEN-287, AG3 (an invoked subagent whose request names it and which ends with its Turn, GEN-68), AG3-skill (a Skill from the slash menu, GEN-75) and AG4-steer (Mod+Enter steers a draft into the working Turn as a second prompt, GEN-320) and AG5-steps (live task tray and saved steps after restart, GEN-306). `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up, restart and agreement between complete prompt counts and unpriced Usage history (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
+| `pnpm test:native --projects` | Project and session cases PJ1–PJ7, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). Default run has no live cases; `--case PJL7-codex` and `--case PJL7-claude` are explicit live variants. |
+| `pnpm test:native --claude` | Scripted Claude cases CS1–CS13-steer, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
+| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), AG3 (an invoked subagent whose request names it and which ends with its Turn, GEN-68), AG3-skill (a Skill from the slash menu, GEN-75), AG4-steer (Mod+Enter steers a draft into the working Turn as a second prompt, GEN-320) and AG5-steps (live task tray and saved steps after restart, GEN-306). `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up, restart and agreement between complete prompt counts and unpriced Usage history (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -488,7 +488,7 @@ artifact hook are also compiled only with `acceptance`.
 build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs.
 `artifacts/native/latest-run.txt` points to the latest attempt. A build failure is recorded as `failed`; a runner error is `unverified` only when physical input could not be exercised (`NATIVE_INPUT_UNVERIFIED`, exit 3), otherwise `failed`. The Codex suites list their scenarios as `unverified` up front, so scenarios not reached after a crash stay `unverified`; failed setup is a nonzero command.
 `artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
-Deterministic runs have separate `skeleton/` (test-adapter), `codex/` and `history/` results; explicit live runs use `live/`. Each suite entry in the run's `results.json` carries `evidence` (`real-adapter` or `test-adapter`), and the command's closing summary lists the two groups separately. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git.
+Deterministic runs have separate `skeleton/` (test-adapter), `codex/` and `history/` results; explicit live runs use `live/` for Codex, `claude/` for Claude and `antigravity/` for Antigravity. Each suite entry in the run's `results.json` carries `evidence` (`real-adapter` or `test-adapter`), and the command's closing summary lists the two groups separately. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git.
 
 Native terminal assertions require a displayed Turn line and the appropriate
 user-visible result prefix (Worked for / Interrupted after / Failed after), with
@@ -688,8 +688,9 @@ run. Compare those hashes with the identity record to tie a measurement to its b
 To run acceptance against a specific retained release build, use
 `pnpm test:native --built --release --stage <root> …`, where `<root>` contains
 `identity.json` and `bin/` from `pnpm native:build --release --stage`. The runner
-checks all seven executable names and hashes, verifies its private run copies,
-and records the selected build identity in `staging.json`. Measurement stages
+checks all staged executable names and hashes (seven on macOS/Linux, eight on
+Windows where `bytebite-code-wire-recorder` is added), verifies its private run
+copies, and records the selected build identity in `staging.json`. Measurement stages
 and files that differ from their recorded hashes are refused. Without `--stage`,
 `--built --release` continues to use `target/release`.
 
@@ -1069,7 +1070,9 @@ limits are in the archived test record, not a second living results ledger here.
 
 ## Documentation-only checks
 
-`pnpm docs:check` validates owned navigation, anchors and plan/spec lifecycle;
+`pnpm docs:check` validates owned navigation, anchors, plan/spec lifecycle and
+word budgets on `AGENTS.md`, `docs/working-agreement.md`,
+`docs/workflows/tracking.md` and `docs/testing.md`;
 it is the first step of `pnpm check`. It has no native or model prerequisite.
 For a docs-only change, run it plus whitespace checks; if the checker changes,
 run Node syntax, focused lint/format and positive/negative temporary fixtures.
@@ -1093,7 +1096,7 @@ The helper waits for the requested fixture content because native navigation
 can return while the previous page is still mounted. `--built` requires a matching
 recorded product binary. Adjacent paging-smoke/chat-scroll protect anchor/live
 behavior after completed-body ownership changes. Focused source checks are
-`node --test tests/app/history-text-residency.test.mjs tests/app/history-text-state.test.mjs`.
+`node --import ./tests/runaway-guard.mjs --test --test-concurrency=1 tests/app/history-text-residency.test.mjs tests/app/history-text-state.test.mjs`.
 
 Compare full expected source with actual clipboard, not a DOM selection/preview.
 Text/code/output hashes avoid logging megabytes; marker ranges intersect the
@@ -1119,7 +1122,7 @@ Adjacent `--codex --case C2-file` protects the shared Pierre provider-card path.
 Use `--built` only when the recorded binary matches the current product source.
 
 Focused boundary checks are `node scripts/rust-command.mjs test -p bytebite-code-checkpoint --test working_changes`, `--lib git_read::tests` on that crate,
-and `node --test tests/app/workspace-changes-source.test.mjs`. These cover
+and `node --import ./tests/runaway-guard.mjs --test --test-concurrency=1 tests/app/workspace-changes-source.test.mjs`. These cover
 repository/path scope, limits/process cleanup, non-UTF-8/filter/symlink behavior
 and stale delayed reads that native input cannot deterministically schedule.
 The [journey record](journeys.md#a3-current-uncommitted-workspace-changes) records actual
@@ -1132,7 +1135,7 @@ It exercises custom diff prefixes and compares both rendered lines with the
 `trackedTypeChange` fixture. It also checks
 that unavailable counts do not say zero in accessible disclosure text. The
 focused rendered-content regression is
-`pnpm --dir apps/desktop exec tsx --tsconfig tsconfig.app.json --test tests/changed-file-counts.test.tsx`.
+`pnpm --dir apps/desktop test:file tests/changed-file-counts.test.tsx`.
 
 ## Physical fixture acceptance still required
 
@@ -1276,12 +1279,12 @@ same open output node, inner position and outer anchor through failure and Retry
 ## Paged history PH1–PH9
 
 Run `pnpm test:native --paged-history`, or add `--built` for an already recorded
-matching native build. The default route runs 15 distinct real-app cases serially;
+matching native build. The default route runs 16 distinct real-app cases serially;
 `--case PH1` through `PH9` select the relevant native subset. Individual cases are
 `history-traversal`, `paging-smoke`, `history-nested-resync`, `large-content`,
 `large-output`, `history-diff-revisions`, `history-file-pages`, `history-pressure`,
-`history-read-retry`, `history-selection`, `history-resync`, `chat-scroll`,
-`history-multi-restart`, `history-migration` and `history-corruption`.
+`history-read-retry`, `history-selection`, `history-resync`, `history-archive-gap`,
+`chat-scroll`, `history-multi-restart`, `history-migration` and `history-corruption`.
 Traversal, multi-restart and corruption import the tracked 41-Session
 [browse store](../tests/fixtures/paged-history/README.md#browse-store) into a
 fresh store, so no case needs local `artifacts/` evidence. The deterministic

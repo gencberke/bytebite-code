@@ -65,7 +65,7 @@ end.
 | Session without a runtime | A Turn is accepted | Open a runtime with the Turn's settings, or attach to the instance's Codex runtime, resume the stored conversation as today, then send the Turn. |
 | Attachment quiet or pinned, runtime ready and not stale | A Turn is accepted | Apply the Turn's settings to the live runtime (see [Settings](#settings-on-a-live-runtime)), then send the Turn on it. No new process starts. |
 | Attachment busy | The Turn settles | The runtime stays. The attachment becomes pinned if a task is running or a Request is pending, otherwise quiet. Requests of the settled Turn expire as today. |
-| Attachment quiet | It has been quiet for 30 minutes, or more than 5 quiet Claude Code runtimes exist | Release it without a notice. The Claude cap releases the least recently used first. The Session stays continuable and its next Turn resumes the conversation on a compatible runtime. |
+| Attachment quiet | It has been quiet for 30 minutes, or more than 5 quiet capped single-process runtimes exist | Release it without a notice. The cap releases the least recently used first. The Session stays continuable and its next Turn resumes the conversation on a compatible runtime. |
 | Attachment pinned | Time passes | Nothing. A runtime is never closed for idleness while one of its Sessions has a running task or a pending Request. |
 | Runtime ready | It becomes stale: the provider was updated, or its profile or environment changed | It takes no new Turn. Quiet attachments are closed at once. A busy one finishes its Turn; a pinned one keeps its tasks. It is closed when it is quiet. |
 | Attachment pinned, runtime stale or the Turn needs a setting only a new runtime can take | A message is sent | The message is accepted into the queue and held, with the reason that background tasks are running. It is released when the tasks have ended or were stopped; the runtime is then replaced and the conversation resumed. |
@@ -78,9 +78,10 @@ end.
 
 A Codex runtime is shared by the Sessions of one provider instance. It closes
 when it has no attachment left and has been quiet for 30 minutes. The cap of 5
-counts Claude Code runtimes only, since each is its own process. Releasing
-one attachment unloads that conversation and never ends the process while
-another attachment is busy or pinned.
+counts quiet runtimes of providers that opt in to capping single-process
+runtimes (Claude Code, Antigravity and OpenCode); Codex's shared runtime is
+excluded. Releasing one attachment unloads that conversation and never ends the
+process while another attachment is busy or pinned.
 
 ### Settings on a live runtime
 
@@ -207,9 +208,10 @@ when each slice lands.
 
 ## Differences from the reference
 
-- **At most 5 quiet Claude Code runtimes are kept.** T3 Code keeps a quiet
-  session 30 minutes, as here, but has no cap. The owner chose 30 minutes and 5
-  on 2026-11-24, because each quiet Claude Code process holds about 275 MiB.
+- **At most 5 quiet capped runtimes are kept.** T3 Code keeps a quiet session
+  30 minutes, as here, but has no cap. The owner chose 30 minutes and 5 on
+  2026-11-24 because each quiet single-process runtime (Claude Code,
+  Antigravity, OpenCode) holds its own process memory (~275 MiB for Claude).
 - **A pinned runtime has no time limit.** T3 Code releases a session with
   pending work after four hours without provider activity. Here it stays until
   the task ends, the user stops it, the Session is deleted or the application

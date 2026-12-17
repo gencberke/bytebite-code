@@ -28,12 +28,12 @@ that is ready or still checking keeps the draft, a primary that was ready once
 keeps it for the window's life, and a failure caused by the chosen folder never
 moves it (GEN-245). A renderer reload starts this rule again.
 
-Descriptors expose the operations the application adapter implements. Codex
-declares continuation, interrupt, approvals, questions, steering and attachments.
-Steering additionally needs a live Turn in a supported mode. An operation
-requires an adapter declaration and the relevant admission checks.
+Descriptors expose the operations the application adapter implements. Codex and
+Claude both declare continuation, interrupt, approvals, questions, steering,
+attachments and title generation. Steering additionally needs a live Turn in a
+supported mode. An operation requires an adapter declaration and the relevant
+admission checks.
 
-Claude declares continuation, interrupt, approvals, questions and attachments.
 Rollback and fork remain unavailable with both adapters. The scripted fake
 question scenario declares questions for its simulated flow. Queued continuation
 uses the recorded instance and its own version checks. An absent instance holds

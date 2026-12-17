@@ -116,11 +116,12 @@ collection and stay visible when the Turn folds.
 
 The latest message in the live conversation is followed by the current
 Turn's collapsible task list (GEN-310). The same Turn supplies the context
-indicator. The list shows the model's own roadmap
-while it works (D-60); the app asks for no written plan. An empty task snapshot clears the task rows. The context indicator
+indicator in Session details (Model section). The list shows the model's
+progress checklist while it works (D-60), without requiring a written Plan
+document. An empty task snapshot clears the task rows. The context indicator
 shows a percentage only with a reported window size. With just a used count, it
 shows that count and identifies the missing window size. If the latest Turn
-has no context report, the composer omits its indicator.
+has no context report, Session details shows "Context not reported yet".
 
 Each saved Turn uses its own paged progress for the task list inside the work disclosure and the settled Turn
 bar. Complete usage shows the sum of input and output. Partial usage labels

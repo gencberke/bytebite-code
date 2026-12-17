@@ -79,7 +79,9 @@ repeat only the failed part. This tests repo comprehension, not actual harness
 startup configuration or application behavior.
 
 `pnpm docs:check` validates owned navigation/anchors, reachability, the Claude
-import, plan lifecycle, unique spec index entries, decision status and
-nonempty purpose and acceptance sections. Historical bodies and frozen upstream copies are
-excluded; artifact availability is informational. Semantic/code agreement and
-runtime/visual acceptance still require their own evidence.
+import, plan lifecycle, unique spec index entries, decision status, nonempty
+purpose and acceptance sections, and word budgets on `AGENTS.md`,
+`docs/working-agreement.md`, `docs/workflows/tracking.md` and `docs/testing.md`.
+Historical bodies and frozen upstream copies are excluded; artifact availability
+is informational. Semantic/code agreement and runtime/visual acceptance still
+require their own evidence.

@@ -166,7 +166,7 @@ Track new structure work with the delivery package that needs it.
 | Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `bytebite-code-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | The release baseline and paired streaming measurements are recorded. Use the [measurement guide](testing-native.md#measurement-runs) for the build and workload details. The issue tracks remaining measurement and budget decisions | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
-| Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the controller stays the one owner of selection, configure and history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of ten screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
+| Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the controller stays the one owner of selection, configure and history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of thirteen screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
 
 The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
 preserves the reasoning, risks and measurement workloads. Turn checkpoints feed
@@ -258,7 +258,7 @@ thread even when its caller is canceled before taking the result. Launch
 reaping runs outside the engine lock, so history is readable immediately.
 Until reaping succeeds, setup and sends are
 refused with a reason. The user can retry afterward.
-The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. The current ownership mechanism uses macOS private APIs; packaging remains open.
+The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. On macOS ownership uses private launchd/coalition APIs with `bytebite-code-launcher` bundled by `pnpm package`; on Windows it uses Job Objects via `bytebite-code-owned-process` with signed release packages built by [release.md](workflows/release.md).
 
 The engine owns a shared Codex process slot per provider instance as well as
 the Session's attachment. It waits for a stale or idle process to finish
@@ -377,9 +377,9 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `bytebite-code-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; what agents ask through the agent endpoint and delegated tasks; checkpoint settlement is later work. | contracts, queue, provider, checkpoint, runtime (the agent endpoint's connection origin lookup and the resource readout's process reads) |
 | `bytebite-code-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `bytebite-code-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts, owned-process (Windows) |
-| `bytebite-code-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider, owned-process (Windows) |
+| `bytebite-code-runtime` | Owned provider processes (macOS launchd/coalition jobs and Windows Job Objects), private transport, cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | contracts, provider, owned-process (Windows) |
 | `bytebite-code-owned-process`         | On Windows, the one constructor for the processes the app starts for its own work: command line, environment block, Job Object, pipes and `NUL`, creation suspended inside the job with only the listed handles, resume, ending the job and a bounded wait. It holds no policy: what may run, when, and with which environment stays with the caller. Empty elsewhere. | nothing of ours                                                                                                                          |
-| `bytebite-code-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the definitions of its eleven tools, with GEN-301's and GEN-69's. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
+| `bytebite-code-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the definitions of its twelve tools, with GEN-301's, GEN-69's and GEN-306's `update_progress`. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
 | `bytebite-code-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations, and what the ACP adapters share above the wire (prompt blocks, streamed replies, tool call items, Request bookkeeping). It names no agent. | contracts, provider, runtime |
 | adapter crates | `bytebite-code-codex`, `bytebite-code-claude`, `bytebite-code-antigravity` and `bytebite-code-opencode`: provider protocol and policy translation. The Antigravity and OpenCode adapters also use `bytebite-code-acp` (GEN-302). | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
@@ -431,6 +431,11 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, deletion reservations, recovery state | nothing; proposes changes |
+| `message_input` | Validating and preparing user message text and attachments for first sends, follow-ups and queued edits | nothing | nothing |
+| `compaction` | Manual and idle compaction policy, admission and tracking | sessions, runtimes, providers, settings | compaction state |
+| `limit_recovery` | Limited-Session detection, reset-time tracking and opt-in automatic resume timers | sessions, settings, closing | limit-recovery timers |
+| `command_catalog` | Provider slash-command and Skill catalog reads, caching and updates | providers, sessions, draft | command catalogs |
+| `session_worktrees` | Linked Git worktree discovery, creation, checkout binding and optional removal on Session deletion | sessions, draft, epoch | worktree operations |
 | `queue` | Queue commands, the queue kick and finding queue-only obstacles for its head | sessions, runtimes, providers, recovery state | queue kicks |
 | `turn_start` | Building a new Turn, its user message and the provider start, shared by a first message, a follow-up and a queue head | providers | nothing; returns the Turn, Item and start effect |
 | `steering` | Steer commands and settling a steer | sessions, Session runtimes and steer permits | Session steer permits |
@@ -491,7 +496,10 @@ its public entry and the modules listed after it.
 | `appearance`, `session_view`, `editor` | Saved preference values and their settings keys |
 | `attachments` | Message attachment kinds, inputs and prepared content |
 | `background_task` | Background task records, their header and output reads |
-| `branches` | The branch picker's list and switch requests and outcomes |
+| `branches`, `worktrees` | The branch picker's list/switch requests and linked Git worktree choices and outcomes |
+| `compaction`, `limit_recovery` | Compaction outcomes and usage-limit recovery state |
+| `path_spelling` | Canonical on-disk path spelling shared across engine, checkpoint and runtime |
+| `provider_commands` | Slash-menu command and Skill catalog entries |
 | `session_archive` | A Session's archive state, its reason and the inactivity period |
 | `history` | Bounded read-only projections of saved Session history |
 | `turn_progress` | Turn tasks and provider-reported usage |
@@ -517,13 +525,16 @@ its public entry and the modules listed after it.
 | `maintenance` | An adapter-proven install target and the installer interface |
 | `title` | The shared title request, prompt, schema and limits |
 | `attached_input` | The text block every adapter sends for an attached document |
-| `usage_history` | A provider's session history source, its line parser and usage records |
+| `usage_history`, `turn_usage` | A provider's session history source, line parser, usage records and Turn usage helpers |
+| `catalog_cancel`, `catalog_reports`, `skill_files` | Slash-command catalog cancellation, catalog reports and local Skill file discovery |
 
 **`bytebite-code-runtime`** (owned provider processes and their discovery)
 
 | Module | Owns |
 | --- | --- |
-| `lib.rs` | macOS runtime ownership through a private launchd job; owned spawns, probes and cleanup |
+| `lib.rs` | Platform runtime ownership (macOS private launchd/coalition jobs and Windows Job Objects); owned spawns, probes and cleanup |
+| `windows` | Windows Job Object process ownership, launcher bridge and bounded cleanup (`bytebite-code-owned-process`) |
+| `node_script`, `process_policy` | Resolving Node-backed provider scripts and per-process exit grace / cleanup policy |
 | `executable_search` | Where to look for a provider CLI |
 | `shell_path` | Background discovery of the login shell's PATH |
 | `probe` | Running an owned, bounded noninteractive probe |
@@ -533,7 +544,15 @@ its public entry and the modules listed after it.
 | `process_usage` | One pass over this user's processes reading CPU time and physical footprint of those in owned coalitions, the app's own processes, an owned record's coalition and the power state that paces sampling |
 | `provider_installation` | Which installer owns a provider's executable |
 | `sign_in` | Running a sign-in command as an owned job until it exits, is canceled or times out |
-| `bin/bytebite-code-launcher` | The launcher binary for owned jobs |
+| `bin/bytebite-code-launcher` | The launcher binary for owned macOS jobs |
+| `bin/bytebite-code-owned-process-fixture` | Fixture binary exercising owned-process spawning and Job Object cleanup in tests |
+
+**`bytebite-code-owned-process`** (Windows process constructor; empty on non-Windows targets)
+
+| Module | Owns |
+| --- | --- |
+| `command_line`, `environment` | Escaping Windows command lines and constructing clean environment blocks |
+| `job`, `start`, `stdio` | Creating a suspended process inside a kill-on-close Job Object with explicit stdio handles, resuming and tearing down the job |
 
 **`bytebite-code-codex`** (the Codex adapter, `CodexProvider`)
 
@@ -544,8 +563,9 @@ its public entry and the modules listed after it.
 | `turn_connection` | Ordered attachment I/O, background task controls and pre-prompt settings confirmation |
 | `shared_host` | App-server connection and attachment routes, RPC ownership, unload and process-loss fanout |
 | `runtime` | The app-server process, its JSON-RPC and logging sink |
-| `approval`, `mcp_approval`, `question` | Turning native approval, MCP elicitation and question requests into Requests and answers |
+| `approval`, `mcp_approval`, `question`, `async_question` | Turning native approval, MCP elicitation and blocking/async question requests into Requests and answers |
 | `steering` | Sending steers and settling their responses |
+| `subagent`, `command_catalog` | Codex native subagents and slash-command/Skill catalog reading |
 | `tool_activity` | MCP and web tool work items |
 | `command_action`, `command_output_tail` | What a shell command did (read, list, search) and its retained output tail |
 | `background_task` | Codex background terminals, their controls and polling |
@@ -564,14 +584,15 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | `ClaudeProvider` and its Turn handling |
-| `runtime` | The Claude CLI process |
+| `runtime`, `process_policy` | The Claude CLI process and its exit-grace cleanup policy |
 | `stream` | Correlating streamed assistant messages and snapshots |
 | `prompt_result` | Which `result` frame settles this Turn |
 | `turn_settings` | Resolving the selected model and applying live settings before a prompt |
-| `tool_action` | A tool use's Item title and action |
+| `tool_action`, `hosted_tool` | A tool use's Item title/action and Claude hosted tool work items |
 | `background_task` | Claude background tasks, their controls and notifications |
 | `model_name` | A model's display name with its resolved version |
 | `request`, `mcp_approval` | Pending approvals, MCP elicitations and questions, and their answers |
+| `steering`, `compaction`, `subagent`, `command_catalog` | Steer frames, compaction handling, Claude native subagents and slash-command/Skill catalogs |
 | `turn_progress` | Task progress and Turn usage |
 | `title` | Generated titles |
 | `compatibility` | Claude Code's version policy |
@@ -586,7 +607,7 @@ its public entry and the modules listed after it.
 | `lib.rs` | `AgentCallHandler`, the one place each request's credential and call go, with the introduction sent on `initialize` and what else waits for the caller |
 | `listener` | `AgentEndpoint`: binding `127.0.0.1` on an OS-chosen port, serving, and closing with every open connection |
 | `request_checks` | `Host`, `Origin`, path, method and body-size refusals, the bearer credential and the `401` |
-| `mcp_protocol` | JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`, notifications, and the definitions of the eleven tools |
+| `mcp_protocol` | JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`, notifications, and the definitions of the twelve tools |
 
 **`bytebite-code-acp`** (the Agent Client Protocol client; no agent's names)
 
@@ -611,7 +632,8 @@ its public entry and the modules listed after it.
 | `lib.rs` | `AntigravityProvider`, its checks, and the attached runtime with its conversation and settings |
 | `turn` | One prompt: streamed replies and reasoning, tool calls, tasks, usage, Requests and Stop |
 | `request` | Antigravity's approvals and permission-method questions, and its form wording, on the shared Request code |
-| `catalog` | The model catalog from `agy models` |
+| `catalog`, `command_catalog` | The model catalog from `agy models` and slash-command/Skill discovery |
+| `steering`, `subagent` | Steered prompts into a working Turn and native Antigravity subagents |
 | `usage_limits` | Reading plan usage limits from `agy usage --json` |
 | `permission_mode` | The app's permission modes and Antigravity's `mode` setting |
 | `compatibility` | Antigravity's version policy |
@@ -626,7 +648,8 @@ its public entry and the modules listed after it.
 | `usage_limits` | Reading the OpenCode Go allowance from OpenCode's own server, in one kept folder |
 | `request` | Approvals answered with Allow once and OpenCode's form wording, on the shared Request code |
 | `subagent` | OpenCode's child sessions: their entries and work, their `agent` background tasks, and ending them all when Stop closes the process (D-76) |
-| `permission_mode` | Full access, the one mode OpenCode offers, and OpenCode's `build` agent (D-76) |
+| `permission_mode`, `launch_rules` | Manual and Full access modes (default Full access), OpenCode's `build` agent and launch-directory rules |
+| `steering` | Steered follow-ups into a working OpenCode Turn |
 | `catalog` | The model catalog from `opencode --standalone models` |
 | `command_catalog` | The slash menu's list: read from a conversation opened with no prompt and then removed, and passed on as a runtime's conversation reports it (slice 6) |
 | `compatibility` | OpenCode's version policy and reading `opencode --version` |
@@ -637,12 +660,13 @@ its public entry and the modules listed after it.
 | --- | --- |
 | `lib.rs` | `PeerCommand`, the commands sent to a scripted peer |
 | `agent_endpoint` | A scripted peer's real HTTP MCP call to the agent endpoint with the header it was given |
-| `process` | `ProcessProvider`, a provider that runs a peer process |
+| `process`, `execution`, `staged_launch`, `staged_provider` | `ProcessProvider`, execution adapters and staged scripted-peer launches |
 | `liveness` | Shared process-liveness probes for test assertions |
 | `bin/bytebite-code-fake-provider` | The scripted fake provider |
 | `bin/bytebite-code-scripted-claude` | A scripted Claude peer for tests |
 | `bin/bytebite-code-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
 | `bin/bytebite-code-scripted-opencode` | A scripted OpenCode peer for tests: `--version`, `--standalone models` and the ACP server |
+| `bin/bytebite-code-wire-recorder` | Native wire-recorder executable used by Windows acceptance runs |
 
 **`bytebite-code-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
 
@@ -660,8 +684,8 @@ its public entry and the modules listed after it.
 | `turn_checkpoint`, `turn_capture`, `turn_budget` | Per-Turn checkpoints in app-owned scratch storage, their capture from a private index and their shared deadline |
 | `branches` | Local branch list, switch and create; never stashes, forces or touches remotes |
 | `checkout` | Fast checkout inspection (branch, detached HEAD, linked worktree) from `.git` metadata without a subprocess |
-| `worktrees` | Lists and validates linked worktrees, adds them and removes them through Git. The Windows implementation checks for redirected or locked paths and supervises writes in jobs. |
-| `workspace_tree` | Descriptor-relative access to a saved workspace for the Files tree and viewer |
+| `worktrees`, `worktree_records` | Lists and validates linked worktrees, parses worktree metadata, adds them and removes them through Git. The Windows implementation checks for redirected or locked paths and supervises writes in jobs. |
+| `workspace_tree`, `pinned_folder`, `folder_junction`, `tree_git_directories` | Descriptor-relative access to a saved workspace for the Files tree and viewer, pinning folders against symlink/junction redirection and `.git` directory handling |
 
 **`bytebite-code-queue`** has one module, `lib.rs`: queue proposals from explicit
 values; the engine owns observation, commit and execution.
@@ -671,15 +695,18 @@ values; the engine owns observation, commit and execution.
 | Module | Owns |
 | --- | --- |
 | `agent_endpoint` | Binding the agent endpoint as the engine starts, its gate and answers through `Engine::accept_agent_credential` and `Engine::agent_call`, closing it when Quit begins, and logging a failed bind or serve |
+| `app_updates` | Reading public GitHub Releases without credentials, selecting signed Stable (`X.Y.Z`) or Beta (`X.Y.Z-beta.N` / `X.Y.Z`) updates, verifying signatures and handing off installation after clean Quit |
 | `main.rs` | Starting the engine, the Tauri commands the renderer calls, and quit with its stop limit |
 | `named_provider` | Creating a Codex or Claude provider from a provider profile |
 | `background_worker` | Running blocking command work; a failed worker returns the command's fixed text, never panic or cancellation text |
 | `attachment_commands` | Picking, dropping and preparing attachment files |
+| `clipboard` | Platform clipboard reads and writes (including the Windows clipboard seam) |
 | `external_link` | Opening a web link in the system browser (`open_external_link`); anything but http or https is refused |
 | `editor` | Finding and launching the chosen editor |
+| `notifications` (with `notifications/windows.rs`) | Background macOS notifications / Windows toasts, Dock badge / taskbar count and click-to-focus routing |
 | `window_appearance` | Native light or dark and the window material |
 | `window_close` | Closing the last window, reopening and explicit Quit by the saved close preference, asking first when the close would stop live work |
-| `keep_awake` | Keep awake: the one macOS sleep assertion by the saved mode and the working Sessions, followed on its own engine subscription on one blocking thread, released at Quit; `read_keep_awake` and `keep-awake-changed` for the window |
+| `keep_awake` | Keep awake: the platform sleep assertion/power request (macOS IOKit, Windows power request) by the saved mode and working Sessions, followed on its own engine subscription on one blocking thread, released at Quit; `read_keep_awake` and `keep-awake-changed` for the window |
 | `renderer_events` | Forwarding engine events to the WebView, batching consecutive appends into one message |
 | `measurement` | Measurement builds only: aggregates for the WebView |
 | `acceptance` | Acceptance builds only (no-ops otherwise): scripted providers, the isolated data directory, control files, the renderer pause, the Quit command, WebDriver, hidden windows and WebContent attribution |

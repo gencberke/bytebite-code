@@ -20,7 +20,7 @@ link for who is working, what is next and what waits for acceptance.
 | [Delivery recovery](delivery-recovery.md) | Provider receipts, queued attempts and lost wait replies ([GEN-313](https://linear.app/gencberke/issue/GEN-313)). |
 | [Live conversation](live-conversation.md) | Stop, navigation, tool details, subagents, reading position, reply rendering and usage limits ([GEN-311](https://linear.app/gencberke/issue/GEN-311), [GEN-312](https://linear.app/gencberke/issue/GEN-312), [GEN-232](https://linear.app/gencberke/issue/GEN-232)). |
 | [Workspace Changes read boundary](changes-read-boundary.md) | Workspace binding, Git read isolation, per-file patches and large status listings ([GEN-99](https://linear.app/gencberke/issue/GEN-99)). |
-| [The agent endpoint](agent-endpoint.md) | One local MCP endpoint, the Session credential, five tools and per-provider injection ([GEN-300](https://linear.app/gencberke/issue/GEN-300)). |
+| [The agent endpoint](agent-endpoint.md) | One local MCP endpoint, the Session credential, twelve tools and per-provider injection ([GEN-300](https://linear.app/gencberke/issue/GEN-300)). |
 | [Delegated tasks and messages between Sessions](session-delegation.md) | Code map, slices, probes, design surfaces and the owner's answers for delegation and messages ([GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-301](https://linear.app/gencberke/issue/GEN-301)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 | [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |

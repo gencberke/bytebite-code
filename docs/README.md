@@ -60,7 +60,7 @@ Run from the repository root. Test selection and commands live in testing.
 | Command | Use |
 | --- | --- |
 | `pnpm install` | Install pinned workspace dependencies. |
-| `pnpm docs:check` | Validate local links in the README and contribution guide, documentation navigation, anchors, plan lifecycle and spec structure. Pair with a whitespace check for docs-only changes. |
+| `pnpm docs:check` | Validate local links in the README and contribution guide, documentation navigation, anchors, plan lifecycle, spec structure and core-doc word budgets. Pair with a whitespace check for docs-only changes. |
 | `pnpm check` | Run the aggregate quality, app and engine checks plus the default deterministic native run. Opens test windows and needs the owner's word. See [testing](testing.md#command-routes) for coverage and results. |
 | `pnpm check --quick` | Check staged paths, or working tree changes if nothing is staged. Preview with `--dry-run`. Run [affected behavior checks](testing.md#change-to-check-selection) once. Only `pnpm check --quick --all` runs all 15 non-window steps. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
@@ -71,6 +71,7 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
 | `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. On Windows see [platforms](platforms.md#building-on-windows) for the prerequisites and what the app cannot do yet. |
 | `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher, MIT license and third-party notices, and check it against the [original package contract](archive/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
+| `pnpm release <beta\|stable>` | Prepare the next Beta (`X.Y.Z-beta.N`) or Stable (`X.Y.Z`) version across `Cargo.toml`, `apps/desktop/package.json`, `tauri.conf.json` and `Cargo.lock` without committing or pushing. Accepts optional `patch`, `minor`, `major` or an explicit version, plus `--dry-run`. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
 | `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |

@@ -16,7 +16,7 @@ and motion choices. Both local servers bind to loopback and may choose another
 port if one is occupied. Restart Cosmos after adding a new fixture directory if
 the running server does not discover it.
 
-Cosmos adapters currently import 24 of the gallery's 65 fixture modules and
+Cosmos adapters currently import 24 of the gallery's 78 fixture modules and
 explicitly select exports from them. Modules without an adapter include
 `session-tabs/session-tab-strip`, `side-panel/panel-tabs` and `ui/controls`.
 The adapters render the original gallery fixtures with the gallery frame and its
@@ -53,8 +53,8 @@ selected SDK checks. `pnpm --dir apps/desktop test:ui-patterns` runs only the
 SDK tests. The desktop component suite also runs those tests as part of
 `pnpm check` and `pnpm check --quick --all`. Cosmos typechecking is a separate
 command. The SDK tests exercise the actual ApplicationSettings switch and its
-local callback using a simulated DOM, plus a missing-name negative control and
-the dialog Close tooltip's focus rule. Add a specific pattern check only when
+local callback using a simulated DOM, and the dialog Close tooltip's focus
+rule. Add a specific pattern check only when
 the component and test state fit.
 
 A regression in the dialog check does not fail by itself: the render never

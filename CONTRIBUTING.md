@@ -1,6 +1,6 @@
 # Contributing to ByteBite Code
 
-Start with the [macOS setup](README.md#run-on-macos). Feedback on a real task is useful even if you have no code to contribute. You can use [GitHub Issues](https://github.com/gencberke/sphyrna/issues/new/choose) without access to the maintainer’s Linear workspace.
+Start with the [macOS setup](README.md#run-on-macos). Feedback on a real task is useful even if you have no code to contribute. You can use [GitHub Issues](https://github.com/gencberke/bytebite-code/issues/new/choose) without access to the maintainer’s Linear workspace.
 
 ## Before you change code
 

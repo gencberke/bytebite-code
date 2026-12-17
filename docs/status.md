@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-16. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
+Updated 2026-12-17. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
 [stabilization before M3](roadmap.md#stabilization-before-m3).**
 For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
@@ -40,6 +40,8 @@ fixes ([GEN-306](https://linear.app/gencberke/issue/GEN-306)), plus the
 December 16 review fixes (`6bd7a923`). Visual/physical acceptance and
 live provider checks remain open on GEN-306, GEN-328, GEN-329, GEN-334
 and GEN-335.
+
+The source tree is now at `0.2.22` (separate from the installed `0.2.21` Mac baseline) and adds signed Stable/Beta desktop updates from GitHub Releases, the public two-platform release-draft workflow (`pnpm release` + [release.md](workflows/release.md)), the Akıntı hammerhead app icon and sent-image previews. Visual/physical acceptance and live provider checks remain open on GEN-306, GEN-328, GEN-329, GEN-334 and GEN-335.
 
 The installed build guards against repeated agent messages and quota
 retries without progress, handles uncertain Steer receipts and withdraws

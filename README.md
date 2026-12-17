@@ -12,7 +12,7 @@
   <a href="#run-on-macos">Run on macOS</a> ·
   <a href="#your-first-session">First session</a> ·
   <a href="#find-your-way-around">Code map</a> ·
-  <a href="https://github.com/gencberke/sphyrna/issues/new/choose">Give feedback</a> ·
+  <a href="https://github.com/gencberke/bytebite-code/issues/new/choose">Give feedback</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
@@ -72,11 +72,11 @@ The first launch compiles the Rust engine and opens the desktop app. The develop
 2. Choose **New session** and select a folder you trust. Start with a disposable Git project. Choose a model and review its permission mode before sending anything.
 3. Try “Find the entry point and explain how to run the tests. Leave the files unchanged.” Then ask for a small edit and open **Changes** to inspect it.
 
-Session history is stored locally. Your chosen provider can receive prompts and project context, use your quota, run commands and change files. **OpenCode currently runs with Full access only.**
+Session history is stored locally. Your chosen provider can receive prompts and project context, use your quota, run commands and change files. **OpenCode defaults to Full access; choose Manual when you want permission prompts.**
 
 ## Give feedback
 
-[Open an issue](https://github.com/gencberke/sphyrna/issues/new/choose) with the task you were trying to finish, where you got stuck and what you expected. A redacted screenshot helps. Remove private code, account details, local paths and secrets before posting.
+[Open an issue](https://github.com/gencberke/bytebite-code/issues/new/choose) with the task you were trying to finish, where you got stuck and what you expected. A redacted screenshot helps. Remove private code, account details, local paths and secrets before posting.
 
 ## Find your way around
 

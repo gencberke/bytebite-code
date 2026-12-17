@@ -8,9 +8,10 @@
 //   pnpm release stable                   promote current beta (0.2.23-beta.2 -> 0.2.23) or bump patch
 //   pnpm release stable minor|major|0.3.0 set a chosen stable version
 //   Add --dry-run to preview without writing files, or --offline to skip remote tag checks.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { runTool } from './toolchain.mjs'
 
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.([1-9]\d*))?$/
 const BASE_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/
@@ -238,7 +239,7 @@ function main(argv) {
   writeFileSync(FILES.desktop, nextDesktop)
   writeFileSync(FILES.tauri, nextTauri)
 
-  const lock = spawnSync('cargo', ['metadata', '--format-version', '1', '--offline'], {
+  const lock = runTool('cargo', ['metadata', '--format-version', '1', '--offline'], {
     stdio: ['ignore', 'ignore', 'inherit']
   })
   if (lock.status !== 0) {

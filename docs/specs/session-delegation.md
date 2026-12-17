@@ -1431,13 +1431,13 @@ Archive of a parent with running tasks, as built (GEN-69 slice 9;
 | Capability | Codex | Claude Code | Antigravity | OpenCode |
 | --- | --- | --- | --- | --- |
 | Caller (has the endpoint) | Yes | Yes | Yes | Yes (GEN-302 slice 7) |
-| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Only from a caller in Full access outside Plan, its only mode (D-76); a model offers effort only after a Session reported it (D-74) |
+| Target of `delegate`, `start_session`, `send_message` | Yes | Yes | Yes | Manual or Full access outside Plan (default Full access); a model offers effort only after a Session reported it (D-74) |
 | A caller in Plan can start a child there | Yes | Yes | Yes | No: it offers no Plan (D-76) |
 | Result pushed into a working parent Turn | Yes (`thread/inject_items`) | Yes (`next` frame, marked synthetic) | Yes (a second `session/prompt`; refused while a Request is open) | Yes (`_session/steering`) |
 | `send_message` with `steer` | Codex Default Turns that accept guidance | Turns that accept guidance (not Plan) | Turns that accept guidance | Turns that accept guidance |
 | The user's own steer in the composer | Yes | Yes (D-83) | Yes (D-83) | Yes, when the agent advertises `_session/steering` (D-83) |
 | Child Requests in the parent's chat | Yes | Yes | Yes | Yes |
-| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | OpenCode's own policy asks nothing; Full access allows what still asks once (GEN-302 slice 7) |
+| Own tools approved without a Request | Server approval mode | Allowed-tools rule; by name in Plan | By name | Full access allows what asks once (GEN-302 slice 7); Manual surfaces permission requests |
 | Longest waiting call ([call length](#limits)) | 280 s | 240 s | 170 s | 240 s |
 
 The push row follows
@@ -2107,8 +2107,7 @@ answers:
    it; if necessary it waits." Built as [`task_wait`](#taskwait), a task
    tool apart from the Session tools (answer 1), called again within each
    provider's tool-call limit; the queued delivery stays the fallback for a
-   result nobody read. The steered delivery to a working Codex parent
-   (plan slice 6, after probe P2) is not built.
+   result nobody read.
 
 None for the agent endpoint.
 

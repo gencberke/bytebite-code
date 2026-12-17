@@ -45,7 +45,7 @@ migrates saved visibility and tool selection into per-Session tabs.
 | Tab | Changes and Files are singletons. A file tab represents a normalized path from that Session's workspace, with an optional one-based line or inclusive line range. Position is an instruction to reveal the source and does not identify a second tab. The Open page appears as **New tab**. |
 | Files tree | Rooted at the Session's saved workspace, whether a Project's root, a worktree, a managed workspace or a non-Git folder. A row refers to a workspace-relative path and kind. Each folder has its own expansion, loading, page and error state. Focus and selected file are distinct. |
 | File preview | In-memory data for a particular tab, workspace binding and file revision. Its states include loading, text (complete or limited), Markdown source or preview, image, binary, missing, outside the workspace, and error. |
-| File-link destination | A committed General setting, independent of the editor choice. **Open file links in** defaults to **Side panel**. The other choice is labeled with the selected editor where known. |
+| File-link destination | A committed General setting, independent of the editor choice. **Open file links in** defaults to **Side panel**; the other option is **Preferred editor**, paired with a separate **Preferred editor** selector. |
 
 ## States and transitions
 

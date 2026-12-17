@@ -149,7 +149,7 @@ at `bb546c12`. The owner accepted the wired work on 2026-12-05 under
 [GEN-45](https://linear.app/gencberke/issue/GEN-45):
 `session-list/session-archive:menuWithArchive`, `archiveRefused` and
 `restoreBeforeSending`, and `settings/session-archive-settings:archiveOff`,
-`archiveOn`, `archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`,
+`archiveOn`, `archiveDaysInvalid` (later replaced by `deletionOnly` when GEN-335 switched to preset timers), `archiveSaveFailed`, `listLoading`,
 `listEmpty`, `listReadFailed`, `listMore` and `restoreStates`.
 
 **Notifications (2026-12-06).** The connected Notifications page keeps the

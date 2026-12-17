@@ -22,11 +22,11 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Session list | Per session: id, title, project, worktree name (a plain branch is not shown in rows), provider instance, last activity time, unread, child count, state, the latest turn's text. | Real sidebar summary/selection is wired; Project membership, pins and unread are wired by Group 2; the latest Turn line is wired from the Session summary; worktree/child management and activity cards remain later. |
-| Session state | One of working, needs approval, needs answer, queue paused, done, failed, error, delivery unconfirmed, idle. | Working, needs approval, needs answer, done, failed and idle are wired from the agreed lifecycle; queue paused from the Session summary's held queue (GEN-245). Error and delivery-unconfirmed states and activity sorting remain later. |
-| Latest turn line | One line on a row and an Activity card: the latest turn, or why the Session needs the user. The UI shortens it from the right by the child count, worktree mark and harness mark. | The Session summary carries a bounded preview, and the row truncates it to the available width. |
-| Pinning, unread, rename, archive, delete | Rename/pin/read/delete commands are wired. Archive and optional worktree removal remain later. | Group 2 deletes ByteBite Code history only, preserving workspace files and provider history. Generated titles remain X13. |
-| Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
+| Session list | Per session: id, title, project, worktree name (a plain branch is not shown in rows), provider instance, last activity time, unread, child count, state, the latest turn's text. | Real sidebar summary/selection, Project membership, pins, unread, Activity cards, worktrees and child navigation are wired. |
+| Session state | One of working, background, needs approval, needs answer, limited, queue paused, done, failed, error, delivery unconfirmed, idle. | Working, background, needs approval, needs answer, limited, queue paused, done, failed, error and idle are wired alongside Activity attention/last-activity sorting; `delivery-unconfirmed` remains unmapped in `sessionState`. |
+| Latest turn line | One line on an Activity card: the latest turn, or why the Session needs the user. The UI shortens it from the right by the child count, worktree mark and harness mark. | The Session summary carries a bounded preview; Projects rows omit the latest Turn line. |
+| Pinning, unread, rename, archive, delete | Rename, pin, read/unread, archive, restore, inactivity/deletion timers and delete (with optional worktree removal) are wired. | Deletion removes ByteBite Code history only unless worktree removal is chosen; provider history is preserved. Generated titles are wired (X13). |
+| Projects | Id, name, root, pinned, position. | Rendered with a monochrome folder mark (`ProjectIcon`); Projects carry no color or initials. |
 | Fork | A command from a session, optionally from a point in it. | Orchestration, "Fork". |
 | Live updates | Changes to any of the above arrive as events, without a reload. [O18] | Snapshot-plus-sequence subscription. A4 supplies an acceptance-only receiver pause that causes actual broadcast lag and the normal resyncRequired path. The [assembled regression](../journeys.md#a4-foundation-completion) covers streaming, nested open output/anchors, current controls and stale selection/removal reads. The hook does not fabricate domain events; production behavior is unchanged by its absence. |
 
@@ -74,10 +74,10 @@ notice keeps it under Details and saved history retains it with its Turn.
 | Runtime mode | Provider-native choices, descriptions, warnings and selected next-message mode. | Connected for Codex and Claude, including Full access. Active and queued messages retain accepted modes. |
 | Plan mode | Catalog support and next-message Plan selection. | Engine and adapters only; no control in the app (D-60), and choosing a permission leaves a saved Plan. Claude Plan overrides its effective permission while retaining the execution choice; Codex Plan keeps the selected sandbox. Durable plan cards remain visible in folded history. |
 | Models | Per provider instance: models with labels and effort levels (with the default). | The model and effort picker configures the next message in a new or saved Session. The setup contract carries no model description. |
-| Session location | Saved workspace path and optional Project. | The composer shows the assigned Project name, or the folder when the Session has no Project. A branch chip needs reported checkout metadata. |
-| Context usage | Latest Turn context used in tokens and its window size when reported. | The composer shows the known count. It shows a percentage only with a reported window size (P15). |
+| Session location | Saved workspace path, optional Project and checkout metadata. | New session names its Project and branch in the headline; an open Session shows its folder, branch and worktree in Session details. |
+| Context usage | Latest Turn context used in tokens and its window size when reported. | Shown in Session details (Model section), with a percentage only when a window size is reported (P15). |
 | Attachments | Pick, drop or paste supported files, prepare them with visible status, and preview prepared content. Send or Queue waits for captured preparations and keeps the draft if one fails. | O21. Connected through host preparation and preview reads and the `submitAttachedMessage` command. Supported formats, limits and text-only steering are in the [attachment spec](../specs/message-attachments.md). See [GEN-23](https://linear.app/gencberke/issue/GEN-23) and the [physical Finder drop](https://linear.app/gencberke/issue/GEN-143). |
-| Skills | The provider's skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. ByteBite Code's own `/` commands are not chosen yet. |
+| Skills | The provider's commands and skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. Provider commands and Skills are wired; ByteBite Code adds no commands of its own (R8 is out of M2). |
 
 ## New session
 
@@ -87,8 +87,8 @@ notice keeps it under Details and saved history retains it with its Turn.
 | --- | --- | --- |
 | Project or managed workspace | For the picker; adding a Project uses the system folder dialog. The managed target uses an empty draft path and no Project. | The managed workspace is allocated on first send. The saved workspace path is shown in the projectless Session. |
 | Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Checks and model catalogs follow the selected instance. A saved Session keeps its instance. Named profiles are managed in Settings. |
-| Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | The [local branch picker](../specs/branch-switching.md) is connected in New session and saved Sessions ([GEN-263](https://linear.app/gencberke/issue/GEN-263)). Worktree choices are separate M2 scope (G2). |
-| Start | A reusable draft carrying the Project or managed target and provider instance, with a command for the first message. | StartSession takes the current target and provider from the draft and saves the workspace path with the first Turn. Worktree choices remain later. |
+| Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | The [local branch picker](../specs/branch-switching.md) and [linked worktree choices](../specs/session-worktrees.md) are connected in New session and saved Sessions ([GEN-263](https://linear.app/gencberke/issue/GEN-263)). |
+| Start | A reusable draft carrying the Project or managed target, optional worktree choice and provider instance, with a command for the first message. | StartSession takes the current target, worktree choice and provider from the draft and saves the workspace path with the first Turn. |
 
 ## Changes panel
 
@@ -114,14 +114,14 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 ## Status bar
 
-`components/status-bar/`. The real status bar shows Settings and the provider
-update indicator when there is an update state to report.
+`components/status-bar/`. The real status bar wires Settings, the app/provider
+update indicator, provider usage limits, resource usage and Keep awake.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Resource usage | CPU and memory of ByteBite Code and the provider processes it runs, in total and per live session. | X16, moved from M3 to M2 by D-39; measurement still needs a spec. |
-| Usage | Per provider: plan and its usage limits (a 5-hour and a weekly window), the used share and when each resets. | Engine source: the snapshot's `usageLimits`, `usageLimitsChanged`/`usageLimitsRemoved` and `refreshUsageLimits` ([spec](../specs/usage-limits.md)). The popover waits for its design ([GEN-113](https://linear.app/gencberke/issue/GEN-113)). |
-| Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | R7/M2 (D-39); needs a shell/engine capability and lifecycle spec. |
+| Resource usage | CPU and memory of ByteBite Code and the provider processes it runs, in total and per live session. | X16/M2 (D-39). Wired via `WatchResourceUsage` / `ResourceUsageChanged` ([spec](../specs/resource-usage-and-keep-awake.md)). |
+| Usage | Per provider: plan and its usage limits (a 5-hour and a weekly window), the used share and when each resets. | Wired via the snapshot's `usageLimits`, `usageLimitsChanged`/`usageLimitsRemoved` and `refreshUsageLimits` ([spec](../specs/usage-limits.md)), with the Usage popover and Settings → Usage history. |
+| Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | R7/M2 (D-39). Wired via `read_keep_awake` / `keep-awake-changed` and the saved setting ([spec](../specs/resource-usage-and-keep-awake.md)). |
 | Provider updates | Per-instance versions, progress and result, with Update, Retry, Dismiss or a copyable manual command where available. An update covers the provider kind. Existing Turns can finish while that provider refuses new messages and holds previously queued work. | P6, M1 (D-54). The status indicator and provider rows use the `ProviderUpdates` snapshot/event payload and `refreshProviderUpdates`, `updateProviders`, `dismissProviderUpdate` and `setProviderUpdateChecks` commands. See the [provider updates spec](../specs/provider-checks.md#provider-updates) for installer and Update all eligibility and [GEN-80](https://linear.app/gencberke/issue/GEN-80) for native evidence. |
 
 ## Settings
@@ -130,7 +130,7 @@ update indicator when there is an update state to report.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (sidebar, conversation and Glass composer switches, an amount and a material), each Session's side panel (`sidePanels`), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
+| Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, contrast, motion, translucency (one Transparency choice: off/medium/high/max driving window material), font, interface and code sizes, each Session's side panel (`sidePanels`), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
 | Provider instances | Each instance has a status and a Check again action. Named profiles can be added, edited or removed. | [Provider registry](../specs/provider-registry.md) and [provider checks](../specs/provider-checks.md) cover management and automatic checks. A known-broken version keeps the composer's draft available. |
 | Title generation | One global provider-instance/model selection; generating, fallback and manually renamed title states. | X13/D-39: separate from the coding conversation; first-message fallback and manual rename are preserved. |
 | Editor and local logs | Preferred editor, actionable file/line-open failures and access to logs. | General settings connects the [editor preference and host operation](../specs/editor-links.md#preference-and-request) and the [local error log](../specs/local-error-log.md). |

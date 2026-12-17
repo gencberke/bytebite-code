@@ -37,7 +37,7 @@ owned app-server are labelled for the Turn. Other unknown blocking requests
 fail explicitly; unmodelled non-blocking Items are notices. Command output retains
 the most recent 8 MiB with a byte-count marker when earlier output is dropped.
 
-`runtime.rs` owns framing and RPC waits; `runtime_job.rs` owns process lifetime.
+`runtime.rs` owns framing and RPC waits; `bytebite-code-runtime` (aliased as `runtime_job` in `lib.rs`) owns process lifetime.
 Individual JSONL frames are limited to 8 MiB and an oversized frame is a protocol
 error; cumulative command output may exceed that limit via bounded deltas. At most 1,024 early messages may precede an RPC response. Version checks allow 10s,
 RPCs 15s, pipe writes 1s, Stop 5s and post-exit buffered output 1s. There is no
@@ -69,10 +69,11 @@ LaunchAgents configuration, privileged daemon or process-name killing is used.
 
 The ABI bindings use Apple process-info flavors 17/20 and audit-token signalling;
 references are recorded in `THIRD_PARTY_NOTICES.md` at the repository root.
-Native evidence covers macOS arm64 27.2. Other versions remain unverified;
-other OSes explicitly reject Codex runtime launch rather than offering weaker
-ownership. Build the launcher alongside the host (`pnpm dev`, native/engine
-scripts do this); standalone distribution packaging remains outside this slice.
+Native evidence covers macOS arm64 27.2. On Windows, `bytebite-code-runtime`
+uses Job Objects via `bytebite-code-owned-process` (no macOS launcher); other
+OSes explicitly reject Codex runtime launch rather than offering weaker
+ownership. On macOS, `pnpm dev`, `pnpm package` and the native/engine scripts
+build and stage `bytebite-code-launcher` beside the host binary.
 
 The host enables wire/process artifacts only in acceptance builds. Account,
 configuration, initialization and thread responses are reduced to needed fields;
