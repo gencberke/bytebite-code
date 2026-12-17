@@ -1,6 +1,11 @@
 name: Prepare desktop release
 on:
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: Expected main commit (optional for manual runs)
+        type: string
+        required: false
 
 permissions: {}
 concurrency:
@@ -25,8 +30,10 @@ jobs:
         name: Reserve an unpublished release for this commit
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
           set -euo pipefail
+          test -z "$CANDIDATE" || test "$CANDIDATE" = "$GITHUB_SHA"
           version=$(jq -r .version apps/desktop/package.json)
           tauri_version=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)
           cargo_version=$(awk '/^\[workspace\.package\]/{s=1;next}/^\[/{s=0}s&&/^version *= *"/{gsub(/^version *= *"|".*$/,"");print;exit}' Cargo.toml)
@@ -49,6 +56,46 @@ jobs:
             --title "ByteBite Code $version ($channel)" --notes "Candidate $GITHUB_SHA. Review both packages before publication."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: draft
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.9.0
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.18.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check --quick --all --dry-run
+      - name: Run non-window checks
+        shell: bash
+        run: |
+          if ! pnpm check --quick --all; then
+            for log in artifacts/check/*/*.log; do
+              echo "::group::$log"
+              tail -n 60 "$log"
+              echo "::endgroup::"
+            done
+            exit 1
+          fi
+          git diff --exit-code
+      - name: Exercise the desktop updater's release selection
+        run: cargo test --locked -p bytebite-code-desktop app_updates::tests -- --test-threads=1
 
   package:
     needs: draft
@@ -117,3 +164,23 @@ jobs:
           files=("$dir"/*)
           test "${#files[@]}" = 3
           gh release upload "$TAG" "${files[@]}"
+
+  verify:
+    needs: [draft, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      # GitHub restricts discovery of unpublished drafts to writers.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.9.0
+          package-manager-cache: false
+      - name: Verify uploaded draft, checksums, signing keys and signed versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-release.mjs --draft

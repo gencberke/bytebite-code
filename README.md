@@ -5,7 +5,7 @@
 <h1 align="center">ByteBite Code</h1>
 
 <p align="center">
-  A macOS workspace for coding agents. Pick a project, run a session, and review the diff alongside the conversation.
+  A desktop workspace for coding agents. Pick a project, run a session, and review the diff alongside the conversation.
 </p>
 
 <p align="center">
@@ -21,7 +21,14 @@
   <img src="docs/images/new-session-light.png" alt="ByteBite Code with projects and open sessions in the sidebar and the new session composer on the main branch of ledger-api." width="100%">
 </picture>
 
-**Early preview** · Build from source on macOS. Windows support is in progress.
+**Early preview** · Look for a published Stable build in [Releases](https://github.com/gencberke/bytebite-code/releases). Until one is published, use the [macOS source instructions](#run-on-macos).
+
+| System | First installation from a published release |
+| --- | --- |
+| macOS on Apple silicon | Extract `ByteBite-Code-macos-arm64.app.tar.gz` and move ByteBite Code to Applications. |
+| Windows 11 x64 (experimental) | Run `ByteBite-Code-windows-x64-setup.exe` for your user. WebView2 setup may need internet access. |
+
+The app verifies signed updates. The preview lacks Apple notarization and Windows Authenticode, so Gatekeeper or SmartScreen may warn or block launch. Use only the official release files. Choose **Settings → General → App updates** for Stable or Beta. The app checks at startup and every six hours. Finish active work before choosing **Update & restart** in the updates menu.
 
 ByteBite Code works with **Codex, Claude Code, Antigravity and OpenCode** through their local command-line tools. Bring your own provider account. Each session keeps its own provider, conversation and work history.
 

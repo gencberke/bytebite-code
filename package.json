@@ -14,6 +14,8 @@
     "dev": "node scripts/development.mjs",
     "package": "node scripts/package.mjs",
     "release": "node scripts/release-version.mjs",
+    "release:prepare": "node scripts/prepare-release.mjs",
+    "release:verify": "node scripts/verify-release.mjs",
     "check": "node scripts/check.mjs",
     "test:engine": "node scripts/engine-integration.mjs",
     "contracts": "node scripts/rust-command.mjs run -p bytebite-code-contracts --bin generate-contracts",
