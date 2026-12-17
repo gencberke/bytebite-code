@@ -111,13 +111,26 @@ export const keepAwakeOpen = defineFixture({
 })
 
 // Provider updates (GEN-137). The persistent trigger and manual release checks await owner review.
-function Updates({ updates }: { updates: ProviderUpdatesView }) {
+function Updates({ updates, preview = false }: { updates: ProviderUpdatesView; preview?: boolean }) {
   return (
     <Frame tall>
       <StatusBar
         onOpenSettings={() => undefined}
         leading={
           <ProviderUpdateIndicator
+            appUpdate={
+              preview
+                ? {
+                    version: '0.2.21',
+                    latest: '0.2.22',
+                    channel: 'beta',
+                    phase: 'available',
+                    refresh: () => undefined,
+                    select: () => undefined,
+                    install: () => undefined
+                  }
+                : undefined
+            }
             updates={updates}
             onRefresh={() => undefined}
             onUpdate={() => undefined}
@@ -131,6 +144,11 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
     </Frame>
   )
 }
+
+export const appUpdateAvailable = defineFixture({
+  width: 800,
+  render: () => <Updates preview updates={updatesAvailable} />
+})
 
 export const updateIdle = defineFixture({ width: 800, render: () => <Updates updates={updatesIdle} /> })
 

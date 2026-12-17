@@ -44,6 +44,7 @@ const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 mod acceptance;
 mod agent_endpoint;
+mod app_updates;
 mod attachment_commands;
 mod background_worker;
 #[cfg(windows)]
@@ -589,7 +590,13 @@ fn main() {
     // Registered before every other plugin, so a second launch ends before it opens anything.
     #[cfg(windows)]
     let builder = window_close::hand_second_launch_to_first(builder);
+    let builder = if context.config().plugins.0.contains_key("updater") {
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        builder
+    };
     let builder = builder
+        .manage(app_updates::AppUpdates::default())
         .plugin(tauri_plugin_dialog::init())
         .manage(attachment_commands::AttachmentSelections::default())
         .manage(window_close::Lifetime::default())
@@ -657,6 +664,8 @@ fn main() {
         })
         .manage(RendererConnection::default())
         .invoke_handler(tauri::generate_handler![
+            app_updates::check_app_update,
+            app_updates::install_app_update,
             attachment_commands::pick_attachment_files,
             attachment_commands::prepare_message_attachment,
             attachment_commands::remove_draft_attachment,
@@ -712,6 +721,7 @@ fn main() {
     let builder = builder.menu(application_menu).on_menu_event(|app, event| {
         if event.id().as_ref() == QUIT_MENU_ITEM {
             acceptance::record_quit_menu();
+            app_updates::exit_transition(app, window_close::Lifetime::exit_confirmed);
             app.exit(0);
         }
     });
@@ -727,7 +737,7 @@ fn main() {
         .expect("build ByteBite Code");
     app.run(move |app, event| match event {
         tauri::RunEvent::ExitRequested { api, .. } => {
-            let step = app.state::<window_close::Lifetime>().exit_requested();
+            let step = app_updates::exit_transition(app, window_close::Lifetime::exit_requested);
             if step == window_close::ExitStep::Exit {
                 return;
             }
@@ -746,9 +756,8 @@ fn main() {
                 let shutdown = app.state::<Engine>().shutdown_within(SHUTDOWN_LIMIT);
                 let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
-                    if !shutdown.await
-                        && let Some(log) = &errors
-                    {
+                    let clean = shutdown.await;
+                    if !clean && let Some(log) = &errors {
                         log.record(LocalError::HostOperation);
                     }
                     // Windows click routing belongs to this process. Retire its toasts on Quit.
@@ -768,8 +777,13 @@ fn main() {
                     if let Some(log) = errors {
                         let _ = tauri::async_runtime::spawn_blocking(move || log.flush()).await;
                     }
+                    let restart = app_updates::finish(&app, clean).await;
                     app.state::<window_close::Lifetime>().cleaned_up();
-                    app.exit(0);
+                    if restart {
+                        app.request_restart();
+                    } else {
+                        app.exit(0);
+                    }
                 });
             }
         }

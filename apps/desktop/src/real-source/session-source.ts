@@ -1,6 +1,7 @@
 import { UnconfirmedCommand, type AttachedDraftDispatch, type SessionSource } from '@/app-source/session-source'
 import type { Command, CommandReceipt } from '@/generated/contracts'
 import { connectEngine, dispatch, readUsageHistory } from './engine-connection'
+import { appUpdates } from './app-updates'
 import { RealProviders } from './provider-source'
 import { createRealConversationSource } from './conversation-source'
 import { createRealWorkControlSource } from './work-control-source'
@@ -171,6 +172,7 @@ export function createRealSessionSource(): SessionSource & {
     previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
   }
   return {
+    appUpdates: appUpdates(),
     appearance: settingsStore.appearance,
     attachments,
     backgroundTasks,

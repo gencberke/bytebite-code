@@ -210,6 +210,30 @@ workflow has its own acceptance scope in
 The [earlier default Codex slice](../journeys.md#r5-j01-automatic-provider-state)
 records the initial native flow and independent reviews.
 
+## Desktop app updates
+
+Settings → General → App updates selects Stable or Beta. The provider updates
+popover offers an independent app release check above a divider. A distribution
+build checks on launch and every six hours. Manual refresh and channel
+changes check immediately. Automatic provider preferences, CLI scans and
+Update all do not affect this path. Only Update & restart may fetch a package.
+A private build without a release key reports that a release build is needed.
+
+The host reads the public GitHub Releases catalog without credentials and
+chooses the greatest newer numeric version with both target assets. Stable
+excludes prereleases. Beta includes both. Save the channel locally, including
+before restart, so a newer stable binary does not opt a Beta user out.
+Switching back to Stable waits for a newer stable version. An unreachable
+catalog is a failed check, never a claim that the app is current.
+
+Recheck the offer on install. Verify the signature and signed version before
+closing admission. Refuse restart for active work, sign-in, worktree creation
+or provider installation, including work started during download. Take the
+[normal Quit path](window-close-and-quit.md), release history ownership and
+install only after clean shutdown. On failure before shutdown allow another
+check. After shutdown report a failed handoff and let the user reopen.
+See [distribution](../workflows/release.md#signed-app-updates).
+
 ## Provider updates
 
 In Settings → Providers, **Check all** runs readiness checks for eligible

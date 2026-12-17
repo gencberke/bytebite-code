@@ -89,7 +89,7 @@ export async function importRealSource<T>(load: () => Promise<T>): Promise<T> {
       if (
         context.parentURL?.startsWith(sourceRoot.href) &&
         /^\.\.?\//.test(specifier) &&
-        !/\.[cm]?[jt]sx?$/.test(specifier)
+        !/\.(?:[cm]?[jt]sx?|json)$/.test(specifier)
       )
         return nextResolve(`${specifier}.ts`, context)
       return nextResolve(specifier, context)

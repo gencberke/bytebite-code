@@ -19,6 +19,7 @@ import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import type { SessionSummary } from '@/generated/contracts'
 import { deferredScreen } from './deferred-screen'
 import { useAppearance } from './use-appearance'
+import { useAppUpdates } from '@/app/use-app-updates'
 import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { ReplyCoveredContext } from '@/components/session-timeline/use-paced-text'
@@ -53,6 +54,7 @@ const { Deferred: SettingsScreen, preload: preloadSettings } = deferredScreen(()
  */
 export function SessionScreen({ controller }: { controller: SessionController }) {
   const frame = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
+  const appUpdate = useAppUpdates(controller.source.appUpdates)
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { selected, setup, workspaceDraft } = frame
@@ -382,6 +384,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               leading={
                 providerUpdates ? (
                   <ProviderUpdateIndicator
+                    appUpdate={appUpdate}
                     updates={latestUpdates}
                     onRefresh={() => void updateRequests.refresh()}
                     onUpdate={() => void updateRequests.update(null)}
@@ -414,6 +417,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           <>
             {settingsOpen && controller.source.providers ? (
               <SettingsScreen
+                appUpdate={appUpdate}
                 controller={controller}
                 page={settingsPage}
                 onPageChange={setSettingsPage}

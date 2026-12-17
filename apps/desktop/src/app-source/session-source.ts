@@ -70,6 +70,7 @@ export interface SessionSource {
   readonly conversation?: ConversationSource
   readonly workspaces?: WorkspaceSource
   readonly workControl?: WorkControlSource
+  readonly appUpdates?: import('./app-updates').AppUpdateSource
   readonly providers?: ProviderSource
   readonly workspaceFiles?: WorkspaceFilesSource
   readonly workspaceChanges?: WorkspaceChangesSource

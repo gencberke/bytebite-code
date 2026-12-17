@@ -155,7 +155,7 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
 #[tauri::command]
 pub(crate) fn confirm_window_close(app: AppHandle) {
     // A Dock activation that arrives before the exit request must not show the window again.
-    app.state::<Lifetime>().exit_confirmed();
+    crate::app_updates::exit_transition(&app, Lifetime::exit_confirmed);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
@@ -228,6 +228,7 @@ pub(crate) fn route_terminate_to_quit(app: &AppHandle) {
         if let Some(app) = APP.get() {
             crate::acceptance::record_terminate_request();
             // The shutdown ends the process itself once owned work is stopped.
+            crate::app_updates::exit_transition(app, Lifetime::exit_confirmed);
             app.exit(0);
         }
         NS_TERMINATE_CANCEL

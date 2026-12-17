@@ -14,9 +14,16 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { StatusBarIcon } from './status-bar'
 import { outdatedUpdateLabel, updateImpact } from './provider-update-wording'
-import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView } from './status-bar-view'
+import { AppUpdateRow } from './app-update-row'
+import type {
+  AppUpdateView,
+  ProviderUpdateEntryView,
+  ProviderUpdateState,
+  ProviderUpdatesView
+} from './status-bar-view'
 
 type ProviderUpdateIndicatorProps = {
+  appUpdate?: AppUpdateView
   updates: ProviderUpdatesView
   /** Fetches release information without running an installer or changing automatic checks. */
   onRefresh: () => void
@@ -40,6 +47,7 @@ type ProviderUpdateIndicatorProps = {
 
 /** Provider updates stays beside Settings. A dot flags an available release even during another install. */
 export function ProviderUpdateIndicator({
+  appUpdate,
   updates,
   onRefresh,
   onUpdate,
@@ -81,6 +89,7 @@ export function ProviderUpdateIndicator({
   const checking = updates.checkState === 'checking'
   const message = checkMessage(updates)
   const summary = [
+    appUpdate?.latest && `ByteBite Code ${appUpdate.latest} available`,
     state &&
       summarize(
         state,
@@ -98,13 +107,13 @@ export function ProviderUpdateIndicator({
       <PopoverTrigger asChild>
         <StatusBarIcon
           label={`Provider updates, ${summary}`}
-          tooltip="Provider updates"
+          tooltip={appUpdate ? 'App and provider updates' : 'Provider updates'}
           hint={summary}
           className={state ? 'text-sidebar-foreground' : undefined}
         >
           <span className="relative flex">
             <StateIcon state={state ?? 'available'} />
-            {available.length > 0 ? (
+            {available.length > 0 || appUpdate?.latest ? (
               <span
                 aria-hidden="true"
                 data-slot="provider-update-dot"
@@ -124,7 +133,8 @@ export function ProviderUpdateIndicator({
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         onOpenAutoFocus={focusPopover}
       >
-        <div className="flex items-center justify-between pt-1.5 pr-1.5 pl-3">
+        {appUpdate && <AppUpdateRow app={appUpdate} providerBusy={updatePending || updating.length > 0} />}
+        <div className="flex items-center justify-between pr-1.5 pl-3 first:pt-1.5">
           <span className="font-medium text-muted-foreground">Provider updates</span>
           <IconButton
             label="Refresh provider updates"

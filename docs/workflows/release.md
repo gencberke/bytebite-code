@@ -88,7 +88,46 @@ For an approved GitHub release, point `vX.Y.Z` at the verified commit.
 Attach the verified packages and `SHA256SUMS` to one release. List supported
 systems, changes since each target's previous build, upgrade steps, known
 limitations and omitted platforms. Verify the downloads. Repository visibility
-is a separate decision. ByteBite Code has no in-app self-updater.
+is a separate decision.
+
+## Signed app updates
+
+The desktop reads public GitHub Releases from `gencberke/bytebite-code`.
+No Actions, site, API token in the client or developer tools on the user's
+machine are required. Until the repository and releases are public, an
+anonymous check cannot see private releases. Existing builds without this
+updater need a one-time manual upgrade. See [app behavior](../specs/provider-checks.md#desktop-app-updates).
+
+1. On each build machine generate a password-protected Tauri signing key
+   once with `pnpm --dir apps/desktop tauri signer generate -w <absolute-key-path>`.
+   Use a private directory outside the repo. Back up the key, its adjacent
+   `.pub` file and the password securely. Use the same key for both channels
+   of that target on every release. Losing it requires manual reinstallation.
+   Use separate keys per target. Never share a private key through Git or a
+   release. This signature is independent of Apple signing and notarization
+   and Windows Authenticode.
+2. Allocate a unique increasing numeric version even for a beta. For example,
+   use 0.2.22 for a preview and 0.2.23 for the next stable. Never reuse a
+   version. Build from the same clean commit on each target. Set
+   `TAURI_SIGNING_PRIVATE_KEY` to the absolute key file path and supply
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` through a secure environment.
+   Run `pnpm package --channel beta` or `pnpm package --channel stable`.
+   Plain `pnpm package` stays local-only. Remove signing variables afterwards.
+3. Check the resulting files under `artifacts/updates/<version>/<channel>/<triple>/`.
+   The macOS app archive or Windows installer doubles as the update. Preserve
+   each filename, its adjacent `.sig` and target checksum file. Confirm a clean
+   first install and an upgrade from an earlier signed build on disposable
+   data. Check relaunch, history, channel retention and a tampered download.
+4. After approval create a draft GitHub Release at the verified `vX.Y.Z` tag.
+   Attach the staged files for every approved target. Mark Beta as a GitHub
+   prerelease and Stable as a full release. Check the flag before publishing.
+   The catalog scans the latest 100 releases. Keep the current stable and
+   beta for each supported target in this window. Never replace signed assets
+   in place. Withdraw a bad release and ship a higher fixed version.
+
+After publication verify an anonymous check and download. Confirm the
+[app update](../specs/provider-checks.md#desktop-app-updates) on each target,
+including a busy refusal and switching back to Stable without a downgrade.
 
 ## Hotfix and recovery
 

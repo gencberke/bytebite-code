@@ -5,6 +5,7 @@
 // The installer and its SHA256SUMS land in target/release/bundle/nsis/; the record of the checks
 // in artifacts/package/. Windows starts providers inside Job Objects, so the macOS launcher
 // sidecar is not built or shipped: the installed shortcut starts the app executable itself.
+import { updateBuild, stageUpdate } from './update-package.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
@@ -22,7 +23,7 @@ import {
 
 const output = (command, args) => execFileSync(command, args, { encoding: 'utf8' })
 
-export function packageForWindows() {
+export function packageForWindows(channel) {
   if (process.platform !== 'win32') throw new Error('The installer is built on Windows.')
   const config = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json', 'utf8'))
   const packageConfig = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.package.conf.json', 'utf8'))
@@ -51,6 +52,7 @@ export function packageForWindows() {
       'src-tauri/tauri.package.conf.json',
       '--config',
       'src-tauri/tauri.package.windows.conf.json',
+      ...updateBuild(channel, env, source),
       '--bundles',
       'nsis'
     ],
@@ -151,6 +153,7 @@ export function packageForWindows() {
   console.log(`\n${checks.length - failed.length} of ${checks.length} package checks passed. ${folder}`)
   if (source.dirty) console.log('Warning: the tree had uncommitted changes. The package does not describe one commit.')
   if (failed.length) return 1
+  stageUpdate(record, channel, startedAt)
   console.log(installer)
   return 0
 }

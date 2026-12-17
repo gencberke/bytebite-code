@@ -234,6 +234,7 @@ function SettingsProviders({
 }
 
 export function SettingsScreen({
+  appUpdate,
   controller,
   page,
   onPageChange,
@@ -242,6 +243,7 @@ export function SettingsScreen({
   onOpenArchived
 }: {
   controller: SessionController
+  appUpdate?: import('@/components/status-bar/status-bar-view').AppUpdateView
   page: SettingsPageId
   onPageChange(page: SettingsPageId): void
   onClose(): void
@@ -304,6 +306,7 @@ export function SettingsScreen({
         sections={settingsSections(shown, settingsState?.load ? undefined : view, {
           automatic: Boolean(automatic),
           archived: Boolean(archived),
+          updates: Boolean(appUpdate && view),
           diagnostics: Boolean(diagnostics)
         })}
         saveStatus={
@@ -321,6 +324,7 @@ export function SettingsScreen({
         ) : null}
         {settings && settingsState && !settingsState.load && view && general ? (
           <GeneralSettings
+            appUpdate={appUpdate}
             view={view}
             onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
             onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}

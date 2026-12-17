@@ -274,3 +274,36 @@ async fn queueing_on_a_profile_with_a_stalled_folder_leaves_the_engine_free() {
     free.expect("queueing waited on the stalled profile folder under the engine lock");
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn app_restart_reserves_idle_engine_only_after_installer_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        workspace.path().into(),
+        Arc::new(CompletedProvider),
+        directory.path().into(),
+    );
+    let (done, receiver) = tokio::sync::watch::channel(false);
+    engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .maintenance
+        .jobs
+        .push(receiver);
+    assert!(!engine.reserve_idle_shutdown());
+    done.send(true).unwrap();
+    assert!(engine.reserve_idle_shutdown());
+    assert!(!engine.reserve_idle_shutdown());
+    engine.shutdown().await;
+    assert!(engine.release_history_for_restart());
+    let reopened = Engine::open(
+        workspace.path().into(),
+        Arc::new(CompletedProvider),
+        directory.path().into(),
+    );
+    assert_eq!(reopened.snapshot().storage.unwrap().error, None);
+    reopened.shutdown().await;
+}

@@ -1,0 +1,226 @@
+//! Public GitHub Releases are the catalog. The renderer can choose a channel
+//! and confirm a version, never supply a download URL, key or installer.
+use bytebite_code_engine::Engine;
+use semver::Version;
+use serde::Deserialize;
+use std::{sync::Mutex, time::Duration};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+const CATALOG: &str = "https://api.github.com/repos/gencberke/bytebite-code/releases";
+const DOWNLOADS: &str = "https://github.com/gencberke/bytebite-code/releases/download";
+const NETWORK: &str = "Could not check GitHub Releases. Try again later.";
+const BUSY: &str = "Finish active work, sign-ins and provider updates before restarting.";
+const UNSUPPORTED: &str = "Install a release build to receive app updates.";
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+    prerelease: bool,
+    draft: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+}
+
+fn candidate(releases: &[Release], current: &Version, beta: bool, file: &str) -> Option<Version> {
+    let signature = format!("{file}.sig");
+    releases
+        .iter()
+        .filter(|r| !r.draft && (beta || !r.prerelease))
+        .filter(|r| {
+            r.assets.iter().any(|a| a.name == file) && r.assets.iter().any(|a| a.name == signature)
+        })
+        .filter_map(|r| r.tag_name.strip_prefix('v')?.parse::<Version>().ok())
+        .filter(|v| v.pre.is_empty() && v.build.is_empty() && v > current)
+        .max()
+}
+
+fn package() -> Result<&'static str, &'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Ok("ByteBite-Code-macos-arm64.app.tar.gz"),
+        ("macos", "x86_64") => Ok("ByteBite-Code-macos-x64.app.tar.gz"),
+        ("windows", "x86_64") => Ok("ByteBite-Code-windows-x64-setup.exe"),
+        _ => Err(UNSUPPORTED),
+    }
+}
+
+fn client() -> Result<reqwest::Client, &'static str> {
+    reqwest::Client::builder()
+        .user_agent("ByteBite-Code")
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|_| NETWORK)
+}
+
+#[tauri::command]
+pub async fn check_app_update(app: AppHandle, beta: bool) -> Result<Option<String>, &'static str> {
+    if !app.config().plugins.0.contains_key("updater") {
+        return Err(UNSUPPORTED);
+    }
+    let file = package()?;
+    let releases = client()?
+        .get(format!("{CATALOG}?per_page=100"))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| NETWORK)?
+        .json::<Vec<Release>>()
+        .await
+        .map_err(|_| NETWORK)?;
+    Ok(candidate(&releases, &app.package_info().version, beta, file).map(|v| v.to_string()))
+}
+
+#[derive(Default)]
+pub struct AppUpdates {
+    installing: tokio::sync::Mutex<()>,
+    pending: Mutex<Option<(Update, Vec<u8>)>>,
+}
+
+/// Serialize the Quit decision with the final admission check. If Quit wins,
+/// the downloader sees a closing lifetime and cannot request a restart.
+pub fn exit_transition<T>(
+    app: &AppHandle,
+    transition: impl FnOnce(&crate::window_close::Lifetime) -> T,
+) -> T {
+    let updates = app.state::<AppUpdates>();
+    let _pending = updates
+        .pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    transition(&app.state::<crate::window_close::Lifetime>())
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    app: AppHandle,
+    beta: bool,
+    version: String,
+) -> Result<(), &'static str> {
+    let updates = app.state::<AppUpdates>();
+    let _guard = updates
+        .installing
+        .try_lock()
+        .map_err(|_| "An app update is already running.")?;
+    let engine = app.state::<Engine>();
+    if engine.has_live_work() || engine.installer_running() {
+        return Err(BUSY);
+    }
+    if check_app_update(app.clone(), beta).await?.as_ref() != Some(&version) {
+        return Err("The release changed. Check again.");
+    }
+    let url = format!("{DOWNLOADS}/v{version}/{}", package()?);
+    let signature = client()?
+        .get(format!("{url}.sig"))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| NETWORK)?
+        .text()
+        .await
+        .map_err(|_| NETWORK)?;
+    // restore_update verifies the signed version as well as the package bytes.
+    let mut update = app
+        .updater_builder()
+        .endpoints(vec![CATALOG.parse().map_err(|_| NETWORK)?])
+        .map_err(|_| NETWORK)?
+        .build()
+        .map_err(|_| UNSUPPORTED)?
+        .restore_update(
+            serde_json::json!({"version": version, "url": url, "signature": signature.trim()}),
+        )
+        .map_err(|_| NETWORK)?
+        .ok_or("Check for updates again.")?;
+    update.timeout = Some(Duration::from_secs(300));
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|_| "Download or signature verification failed. Check again.")?;
+    // An ordinary Quit during the download must never turn into an install.
+    let mut pending = updates.pending.lock().map_err(|_| BUSY)?;
+    if app.state::<crate::window_close::Lifetime>().closing() || !engine.reserve_idle_shutdown() {
+        return Err(BUSY);
+    }
+    *pending = Some((update, bytes));
+    drop(pending);
+    app.exit(0);
+    Ok(())
+}
+
+/// Run only after the ordinary Quit path has retired agents, jobs and notifications.
+/// NSIS exits the process itself. macOS returns after replacing the bundle.
+pub async fn finish(app: &AppHandle, clean: bool) -> bool {
+    let Some((update, bytes)) = app
+        .state::<AppUpdates>()
+        .pending
+        .lock()
+        .ok()
+        .and_then(|mut p| p.take())
+    else {
+        return false;
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if clean
+            && handle.state::<Engine>().release_history_for_restart()
+            && update.install(bytes).is_ok()
+        {
+            return true;
+        }
+        handle
+            .dialog()
+            .message("ByteBite Code could not finish updating. Reopen the app and check again.")
+            .blocking_show();
+        false
+    })
+    .await
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn channel_selection_requires_a_complete_newer_release_for_this_machine() {
+        let release = |version: &str, prerelease| Release {
+            tag_name: format!("v{version}"),
+            prerelease,
+            draft: false,
+            assets: ["app", "app.sig"]
+                .map(|name| Asset { name: name.into() })
+                .into(),
+        };
+        let mut releases = vec![
+            release("1.4.0", true),
+            release("1.2.0", false),
+            release("1.5.0", false),
+            release("1.6.0", true),
+            release("1.3.0", false),
+        ];
+        releases[2].assets.pop();
+        releases[3].draft = true;
+        let current = Version::new(1, 1, 0);
+        assert_eq!(
+            candidate(&releases, &current, false, "app"),
+            Some(Version::new(1, 3, 0))
+        );
+        assert_eq!(
+            candidate(&releases, &current, true, "app"),
+            Some(Version::new(1, 4, 0))
+        );
+        assert_eq!(candidate(&releases, &current, true, "other"), None);
+        assert_eq!(
+            candidate(&releases, &Version::new(1, 4, 0), false, "app"),
+            None
+        );
+        releases.push(release("1.10.0", false));
+        assert_eq!(
+            candidate(&releases, &current, true, "app"),
+            Some(Version::new(1, 10, 0))
+        );
+    }
+}

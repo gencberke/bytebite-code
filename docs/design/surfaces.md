@@ -338,6 +338,12 @@ images leave their alternative text in the reply. The native comparison for
 these connected states remains open.
 
 - Changes shows current uncommitted workspace changes grouped under Conflicts, Staged, Unstaged and Untracked headings, no Turn scope picker or rollup (D-43). The headings replace the label each row repeated (2026-12-05, [GEN-296](https://linear.app/gencberke/issue/GEN-296)); an expanded file mounts its diff only while it is near the visible part of the list. The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh, a Session switch, window focus and settled work refresh the list, and a switch keeps showing that Session's last list while it reads; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
+- The updates popover also has a ByteBite Code section above the CLI list
+  ([GEN-338](https://linear.app/gencberke/issue/GEN-338)). Show the installed
+  version, refresh, check result and a separate Update & restart action.
+  Keep the same background and a thin divider above the provider list.
+  Settings → General → App updates owns the Stable/Beta channel choice. An available app update shares the availability dot. The CLI
+  list keeps its own refresh and Update all. The extension awaits visual review.
 - Provider updates stays beside Settings in the status bar (D-85). Its
   popover offers Refresh even with automatic checks off. A dot marks any
   available release, including a manual one. The icon uses an arrow at rest, a still clock for a running installer, a green check for success, a red

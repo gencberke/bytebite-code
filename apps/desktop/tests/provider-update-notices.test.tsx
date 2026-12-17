@@ -469,3 +469,76 @@ test('a note added to a finished install shows with Updated and Outdated on both
     }
   })
 })
+
+test('app checks follow the saved channel, mark the trigger and never run a provider installer', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUpdateIndicator } = await import('../src/components/status-bar/provider-update-indicator')
+    const { AppUpdateSettings } = await import('../src/components/settings/application-settings')
+    const { useAppUpdates } = await import('../src/app/use-app-updates')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    const calls: string[] = []
+    const source = {
+      version: '1.0.0',
+      channel: 'stable' as const,
+      automatic: false,
+      save(value: string) {
+        calls.push('save ' + value)
+      },
+      async check(value: string) {
+        calls.push('check ' + value)
+        return value === 'beta' ? '1.1.0' : null
+      },
+      async install(value: string, version: string) {
+        calls.push(value + ' ' + version)
+        throw 'Finish active work.'
+      }
+    }
+    function Menu() {
+      const appUpdate = useAppUpdates(source)!
+      return (
+        <TooltipProvider>
+          <ProviderUpdateIndicator
+            updates={{ entries: [] }}
+            appUpdate={appUpdate}
+            onRefresh={() => calls.push('cli check')}
+            onUpdate={() => calls.push('cli install')}
+            onDismiss={() => {}}
+            defaultOpen
+          />
+          <AppUpdateSettings appUpdate={appUpdate} />
+        </TooltipProvider>
+      )
+    }
+    try {
+      await React.act(async () => root.render(<Menu />))
+      assert.equal(button(document.querySelector('[role="dialog"]')!, 'Beta'), undefined)
+      const check = document.querySelector<HTMLButtonElement>('[aria-label="Check for app updates"]')!
+      await React.act(async () => check.click())
+      assert.match(document.body.textContent!, /No newer app version/)
+      await React.act(async () => button(document, 'Beta')!.click())
+      assert.ok(document.querySelector('[data-slot="provider-update-dot"]'))
+      const install = button(document, 'Update & restart')!
+      await React.act(async () => {
+        install.click()
+        install.click()
+      })
+      assert.match(document.body.textContent!, /Finish active work/)
+      await React.act(async () => button(document, 'Stable')!.click())
+      assert.equal(document.querySelector('[data-slot="provider-update-dot"]'), null)
+      assert.deepEqual(calls, [
+        'check stable',
+        'save beta',
+        'check beta',
+        'save beta',
+        'beta 1.1.0',
+        'save stable',
+        'check stable'
+      ])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})

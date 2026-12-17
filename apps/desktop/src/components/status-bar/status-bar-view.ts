@@ -86,3 +86,15 @@ export type ProviderUpdatesView = {
   checkState?: 'checking' | 'current' | 'unavailable'
   checksEnabled?: boolean
 }
+
+export type AppUpdateView = {
+  version: string
+  channel: 'stable' | 'beta'
+  phase: 'idle' | 'checking' | 'available' | 'current' | 'failed' | 'installing'
+  latest?: string
+  error?: string
+  saveError?: boolean
+  select: (channel: 'stable' | 'beta') => void
+  refresh: () => void
+  install: () => void
+}

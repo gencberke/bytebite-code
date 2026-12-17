@@ -32,6 +32,10 @@ refresh states and Update all. Use `settings/provider-management:updateAll`,
 `status-bar/status-bar:updateAvailable`, `updateIdle`, `updateChecking`,
 `updateChecksOff`, `updateCurrent` and `updateCheckUnavailable`.
 
+The app section in `status-bar/status-bar:appUpdateAvailable` is a new proposal
+([GEN-338](https://linear.app/gencberke/issue/GEN-338)). The previous approval
+covers the provider controls alone.
+
 **Subagents in chat and the side panel ([GEN-319](https://linear.app/gencberke/issue/GEN-319)).**
 The two-line rows in `session-timeline/child-work:narrowColumn`,
 `severalChildren`, `subagentsTabList` and `subagentsTabAllDone`, and the detail header in

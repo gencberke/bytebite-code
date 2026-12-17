@@ -23,6 +23,44 @@ impl State {
 }
 
 impl Engine {
+    /// Atomically stop new admissions only when an unattended restart cannot
+    /// interrupt work. A refused restart leaves the running engine untouched.
+    pub fn reserve_idle_shutdown(&self) -> bool {
+        let Ok(mut state) = self.0.state.lock() else {
+            return false;
+        };
+        if state.closing
+            || Self::storage_failed(&state)
+            || state.has_live_work()
+            || !state.worktree_launches.is_empty()
+            || state.provider_checks.values().any(|check| {
+                check
+                    .sign_in
+                    .as_ref()
+                    .is_some_and(|sign_in| sign_in.running)
+            })
+            || state.maintenance.jobs.iter().any(|job| !*job.borrow())
+        {
+            return false;
+        }
+        state.closing = true;
+        self.0.agent_credentials.close();
+        true
+    }
+
+    /// Called after a clean shutdown, immediately before replacing this process.
+    /// LaunchServices may start the new instance before the old one exits.
+    pub fn release_history_for_restart(&self) -> bool {
+        let Ok(mut state) = self.0.state.lock() else {
+            return false;
+        };
+        if !state.closing || Self::storage_failed(&state) {
+            return false;
+        }
+        state.store.take();
+        true
+    }
+
     /// A working Turn, a pending Request, a running background task or a
     /// queue about to start. Completed history and idle runtimes are not live work.
     pub fn has_live_work(&self) -> bool {

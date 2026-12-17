@@ -6,6 +6,7 @@
 //
 // The bundle lands in target/release/bundle/macos/; the record of the checks in artifacts/package/.
 // On Windows the same command builds the unsigned installer; see scripts/windows-package.mjs.
+import { updateBuild, stageUpdate } from './update-package.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -20,9 +21,11 @@ const run = (command, args, options = {}) => {
 }
 const output = (command, args) => execFileSync(command, args, { encoding: 'utf8' })
 
+const channel = option('channel')
+if (process.argv.includes('--channel') && !channel) throw new Error('Specify stable or beta.')
 if (process.platform === 'win32') {
   const { packageForWindows } = await import('./windows-package.mjs')
-  process.exit(packageForWindows())
+  process.exit(packageForWindows(channel))
 }
 if (process.platform !== 'darwin') throw new Error('The package is built on macOS or Windows.')
 
@@ -37,6 +40,8 @@ const source = {
 // A package never carries the acceptance build's test hooks or a test switch.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.includes('BYTEBITE_CODE')))
 env.APPLE_SIGNING_IDENTITY = identity
+const updateArgs = updateBuild(channel, env, source)
+const startedAt = Date.now()
 
 const triple = /host: (\S+)/.exec(output('rustc', ['-vV']))?.[1]
 if (!triple) throw new Error('rustc did not report its host triple')
@@ -49,7 +54,17 @@ copyFileSync(
 )
 run(
   'pnpm',
-  ['--dir', 'apps/desktop', 'tauri', 'build', '--config', 'src-tauri/tauri.package.conf.json', '--bundles', 'app'],
+  [
+    '--dir',
+    'apps/desktop',
+    'tauri',
+    'build',
+    '--config',
+    'src-tauri/tauri.package.conf.json',
+    ...updateArgs,
+    '--bundles',
+    'app'
+  ],
   { env }
 )
 
@@ -127,6 +142,7 @@ const failed = checks.filter((entry) => !entry.passed)
 console.log(`\n${checks.length - failed.length} of ${checks.length} package checks passed. ${folder}`)
 if (source.dirty) console.log('Warning: the tree had uncommitted changes. The package does not describe one commit.')
 if (failed.length) process.exit(1)
+stageUpdate(record, channel, startedAt)
 console.log(app)
 
 function onlySigningIdentity() {

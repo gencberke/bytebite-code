@@ -22,14 +22,43 @@ const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
   { value: 'full-access', label: 'Full access' }
 ]
 
+type ChannelSetting = Pick<
+  import('../status-bar/status-bar-view').AppUpdateView,
+  'channel' | 'select' | 'phase' | 'saveError'
+>
+
+export function AppUpdateSettings({ appUpdate }: { appUpdate: ChannelSetting }) {
+  return (
+    <SettingsGroup title="App updates">
+      <SettingsRow
+        label="Update channel"
+        description="Stable includes regular releases. Beta also includes early versions for testing."
+      >
+        <SettingsChoice
+          label="Update channel"
+          value={appUpdate.channel}
+          choices={[
+            { value: 'stable', label: 'Stable' },
+            { value: 'beta', label: 'Beta' }
+          ]}
+          disabled={appUpdate.phase === 'installing' || appUpdate.phase === 'checking'}
+          onValueChange={appUpdate.select}
+        />
+      </SettingsRow>
+      {appUpdate.saveError && <SettingsNote>Could not save the update channel. Try again.</SettingsNote>}
+    </SettingsGroup>
+  )
+}
+
 type GeneralProps = {
+  appUpdate?: ChannelSetting
   view: ApplicationSettingsView
   onSidebar?(value: SidebarSettingsValue): void
   onFileLinkTarget(value: FileLinkTarget): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
 }
 
-export function GeneralSettings({ view, onSidebar, onFileLinkTarget, onEditor }: GeneralProps) {
+export function GeneralSettings({ appUpdate, view, onSidebar, onFileLinkTarget, onEditor }: GeneralProps) {
   return (
     <>
       {view.sidebar && onSidebar ? <SidebarSettingsGroup value={view.sidebar} onValueChange={onSidebar} /> : null}
@@ -41,6 +70,7 @@ export function GeneralSettings({ view, onSidebar, onFileLinkTarget, onEditor }:
           onEditor={onEditor}
         />
       ) : null}
+      {appUpdate && <AppUpdateSettings appUpdate={appUpdate} />}
     </>
   )
 }
@@ -60,12 +90,13 @@ type Props = {
 export function settingsSections(
   page: SettingsPageId,
   view?: ApplicationSettingsView,
-  extras: { automatic?: boolean; archived?: boolean; diagnostics?: boolean } = {}
+  extras: { updates?: boolean; automatic?: boolean; archived?: boolean; diagnostics?: boolean } = {}
 ) {
   const sections: string[] = []
   if (page === 'general') {
     if (view?.sidebar) sections.push('Sidebar')
     if (view?.editor !== undefined) sections.push('Editor')
+    if (extras.updates) sections.push('App updates')
     if (extras.diagnostics) sections.push('Diagnostics')
   } else if (page === 'sessions' && view) {
     sections.push('Sessions')

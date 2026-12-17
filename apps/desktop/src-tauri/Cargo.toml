@@ -33,6 +33,9 @@ tokio.workspace = true
 
 bytebite-code-codex = { path = "../../../crates/bytebite-code-codex" }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "zip"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+semver = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

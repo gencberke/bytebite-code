@@ -38,7 +38,7 @@ Done when:
 unavailable), packaging, the checks and rules that keep macOS and Windows
 together.
 **Not in scope:** Linux (kept possible, not built), Windows on ARM, the
-Microsoft Store, an in-app updater (a [product](../product.md) non-goal),
+Microsoft Store, an in-app updater (separate [distribution work](../workflows/release.md#signed-app-updates)),
 providers hosted in WSL, any change to macOS behavior.
 
 **Completion owner:** unassigned until the phase starts. **Dependencies:** none

@@ -18,6 +18,12 @@ The look is ByteBite Code's own: monochrome, with the hammerhead as its mark. Th
 4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
 5. **First-class providers.** M1 required Codex and Claude Code. The M2 release also supports Antigravity and OpenCode. A delegated task can run on a different provider in its own child Session. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
 
+## Desktop updates
+
+People install one local [release](workflows/release.md#signed-app-updates) and
+choose Stable or Beta in Settings → General → App updates. App updates are signed
+and installed only on request. Provider CLI updates stay independent.
+
 ## Non-goals
 
 Decided by the owner:
@@ -25,7 +31,6 @@ Decided by the owner:
 - Running or controlling the app across machines: remote access, tunnels, pairing, a hosted web client, a mobile client.
 - Opening a user-operated terminal inside ByteBite Code.
 - Automatically sending usage information or error reports outside the machine.
-- An in-app self-update mechanism for ByteBite Code.
 - An in-app iOS Simulator or Android Emulator panel.
 - Editing a sent message to rerun the session from that point.
 - Exporting a session to a file.
