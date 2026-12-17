@@ -1,0 +1,114 @@
+name: Prepare desktop release
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        required: true
+        default: beta
+        options: [beta, stable]
+
+permissions: {}
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.repository == 'gencberke/bytebite-code' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: release
+        name: Reserve an unpublished release for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version apps/desktop/package.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq "length")" = 0
+          flags=()
+          if [[ "$CHANNEL" == beta ]]; then flags+=(--prerelease); else test "$CHANNEL" = stable; fi
+          gh release create "$tag" --target "$GITHUB_SHA" --draft "${flags[@]}" \
+            --title "ByteBite Code $version ($CHANNEL)" --notes "Candidate $GITHUB_SHA. Review both packages before publication."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: draft
+    if: github.event.repository.visibility == 'public'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            key: UPDATER_MACOS_KEY
+            public_key: UPDATER_MACOS_PUBLIC_KEY
+            triple: aarch64-apple-darwin
+          - runner: windows-2025
+            key: UPDATER_WINDOWS_KEY
+            public_key: UPDATER_WINDOWS_PUBLIC_KEY
+            triple: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHANNEL: ${{ inputs.channel }}
+      TAG: ${{ needs.draft.outputs.tag }}
+      TRIPLE: ${{ matrix.triple }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.9.0
+          package-manager-cache: false
+      - name: Install pinned tools and dependencies
+        run: |
+          set -euo pipefail
+          npm install --global pnpm@12.18.0
+          pnpm install --frozen-lockfile
+          rustc -vV | grep -F "host: $TRIPLE"
+      - name: Build and sign the updater package
+        env:
+          SIGNING_KEY: ${{ secrets[matrix.key] }}
+          PUBLIC_KEY: ${{ secrets[matrix.public_key] }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" && test -n "$PUBLIC_KEY" || exit 1
+          umask 077
+          key="$RUNNER_TEMP/bytebite.key"
+          trap 'rm -- "$key" "$key.pub"' EXIT
+          printf %s "$SIGNING_KEY" > "$key"
+          printf %s "$PUBLIC_KEY" > "$key.pub"
+          unset SIGNING_KEY PUBLIC_KEY
+          export TAURI_SIGNING_PRIVATE_KEY="$key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
+          args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then args+=(--identity -); fi
+          pnpm package --channel "$CHANNEL" "${args[@]}"
+      - name: Attach only verified assets to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$TAG" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
+          dir="artifacts/updates/${TAG#v}/$CHANNEL/$TRIPLE"
+          files=("$dir"/*)
+          test "${#files[@]}" = 3
+          gh release upload "$TAG" "${files[@]}"

@@ -119,7 +119,8 @@ for (const executable of [mainBinary(), 'bytebite-code-launcher']) {
   const signed = spawnSync('codesign', ['-dvv', join(app, 'Contents/MacOS', executable)], { encoding: 'utf8' })
   check(
     `${executable} is signed by ${identity}`,
-    signed.stderr.includes(`Authority=${identity}`),
+    signed.status === 0 &&
+      (identity === '-' ? signed.stderr.includes('Signature=adhoc') : signed.stderr.includes(`Authority=${identity}`)),
     authority(signed.stderr)
   )
 }

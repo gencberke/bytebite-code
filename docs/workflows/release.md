@@ -32,7 +32,7 @@ still requires Windows readiness and owner approval.
 
 | Target | Available today | Before distribution |
 | --- | --- | --- |
-| macOS | `pnpm package` builds and signs `target/release/bundle/macos/ByteBite Code.app` on the Mac. Use `pnpm package --identity "<name>"` when needed. | Inspect the checks in `artifacts/package/<run>/package.json`. For public downloads, prepare and verify the final signed, notarized distribution on a clean Mac. |
+| macOS | `pnpm package` builds and signs `target/release/bundle/macos/ByteBite Code.app` on the Mac. Use `pnpm package --identity "<name>"` when needed. | Inspect the checks in `artifacts/package/<run>/package.json`. The free preview uses `--identity -` for ad-hoc signing. Verify first launch on a clean Mac and disclose Gatekeeper warnings. Developer ID signing and notarization are separate. |
 | Windows 11 x64 | Experimental unsigned per-user NSIS installer from `pnpm package`. | Resolve signing, test clean installation, upgrade and removal, and verify the WebView2 bootstrapper on Windows. |
 | Linux | No release target yet. | Select supported distributions and architectures, verify runtime dependencies and test the chosen package on each supported target. |
 
@@ -98,10 +98,10 @@ machine are required. Until the repository and releases are public, an
 anonymous check cannot see private releases. Existing builds without this
 updater need a one-time manual upgrade. See [app behavior](../specs/provider-checks.md#desktop-app-updates).
 
-1. On each build machine generate a password-protected Tauri signing key
-   once with `pnpm --dir apps/desktop tauri signer generate -w <absolute-key-path>`.
+1. Reuse the existing signing key for each target. For a new target only,
+   generate a Tauri signing key once with `pnpm --dir apps/desktop tauri signer generate -w <absolute-key-path>`.
    Use a private directory outside the repo. Back up the key, its adjacent
-   `.pub` file and the password securely. Use the same key for both channels
+   `.pub` file and any password securely. Use the same key for both channels
    of that target on every release. Losing it requires manual reinstallation.
    Use separate keys per target. Never share a private key through Git or a
    release. This signature is independent of Apple signing and notarization
@@ -128,6 +128,31 @@ updater need a one-time manual upgrade. See [app behavior](../specs/provider-che
 After publication verify an anonymous check and download. Confirm the
 [app update](../specs/provider-checks.md#desktop-app-updates) on each target,
 including a busy refusal and switching back to Stable without a downgrade.
+
+## Prepare a draft with GitHub Actions
+
+The [desktop release workflow](../../.github/workflows/desktop-release.yml)
+runs only from public `gencberke/bytebite-code` on `main`. It uses standard
+hosted runners without artifact storage or caching. Keep it disabled for
+private repositories even when a private account has included minutes.
+
+1. Review the exact commit, version, dependencies, build scripts and checks
+   above before running a signing job. Restrict repository write access.
+   Each platform uses a permanent signing key from GitHub Actions Secrets.
+   Store the Tauri key file and adjacent public file as `UPDATER_MACOS_KEY`
+   and `UPDATER_MACOS_PUBLIC_KEY`, or `UPDATER_WINDOWS_KEY` and
+   `UPDATER_WINDOWS_PUBLIC_KEY`. These automated keys have no passphrase.
+   Keep the originals in owner-only storage with an encrypted offline backup.
+2. Choose Actions → Prepare desktop release → Run workflow on main. Choose
+   beta or stable. The workflow prepares a draft for that commit, compiles
+   on Apple silicon and Windows x64, and uploads the checked packages directly
+   to the draft. It never publishes. The Apple preview uses an ad-hoc signature
+   and Windows has no Authenticode signature. Warn testers about OS prompts.
+3. Verify both jobs and all six assets. A failed job can leave a partial
+   draft. Retry only the failed job after resolving transient failures. For
+   source changes, discard the unpublished draft before a fresh run. Never
+   publish a partial draft. Replace the placeholder notes and follow the
+   verification and approval steps above.
 
 ## Hotfix and recovery
 
