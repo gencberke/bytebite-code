@@ -106,7 +106,8 @@ available.
 - **Sidebar shortcuts ([GEN-334](https://linear.app/gencberke/issue/GEN-334)).**
   Hover or focus an Activity card to reveal Archive beside the menu. It uses
   the same guarded command without opening the Session. The Archived section
-  above the footer uses the sidebar accent across its heading and list.
+  above the footer has a rounded sidebar accent inset 8px on both sides.
+  Opening it extends the same background around the scrollable list.
   Right-click a Project row, Activity card or archived card to copy its
   ByteBite Session ID or, when confirmed, the provider's thread ID. Copying
   never selects, restores or resumes the Session. Clipboard failure shows the

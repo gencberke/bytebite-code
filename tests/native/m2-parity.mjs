@@ -31,6 +31,7 @@ const pairStates = [
   ['m2-settings-sidebar', 'settingsPage', sidebarSettings, 'sidebarRows', 'root', false],
   ['m2-settings-sidebar-failed', 'settingsPage', sidebarSettings, 'sidebarSaveFailed', 'root', false],
   ['m2-menu-archive', 'sidebar', sessionArchive, 'menuWithIds', 'root', false],
+  ['m2-archive-heading', 'sidebar', 'session-list/archive-tray', 'collapsed', 'root', false],
   ['m2-archive-tray', 'sidebar', 'session-list/archive-tray', 'expanded', 'root', false],
   ['m2-quick-archive', 'card', sessionArchive, 'quickArchive', 'root', false],
   ['m2-archive-refused', 'center', sessionArchive, 'archiveRefused', 'root', false],
@@ -676,6 +677,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   )
   observed.archive.afterIdleArchive = { activityRows: activityAfterArchive.rows, archived: await archivedSessions() }
   const tray = 'section[aria-label="Archived sessions"]'
+  await capture('m2-archive-heading')
   await browser().$('button[aria-label="Archived"]').click()
   await browser()
     .$(`${tray} [role="button"][aria-label="${await archivedTitle(ids.idle)}"]`)
