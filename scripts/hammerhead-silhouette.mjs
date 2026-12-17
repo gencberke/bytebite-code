@@ -1,5 +1,5 @@
 // The hammerhead's silhouette from above and the way a silhouette is posed. Shared by the scripts
-// that draw it: hammerhead-sketches.mjs (the Turn sketch, ByteBite's poses and the icon) and
+// that draw it: hammerhead-sketches.mjs (the Turn sketch and ByteBite's poses) and
 // ocean-sprites.mjs.
 
 // ---------- The silhouette, top-down, in body coordinates ----------
@@ -46,7 +46,7 @@ export const mirror = (polygon) => polygon.map(([s, n]) => [s, -n]).reverse()
 
 /**
  * `chordScale` thickens the hammer front to back, `bodyScale` widens the body and `eyeR` sizes the
- * eyes: the icon uses a bolder build than the sketches so it survives small sizes.
+ * eyes: the smaller character drawings use a bolder build.
  */
 export function silhouette({ span = 0.19, chordScale = 1, bodyScale = 1, eyeR = 0.011 } = {}) {
   // Body: a spindle, widest just behind the pectorals, narrowing to the tail stalk and the neck.

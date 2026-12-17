@@ -17,6 +17,13 @@ real app was compared with them natively and the owner accepted the pairs on
 2026-11-20, pinning them as the baseline
 ([GEN-130](https://linear.app/gencberke/issue/GEN-130)).
 
+## App icon
+
+[Akıntı](../decisions.md#d-87-the-high-contrast-hammerhead-icon) shows the hammerhead
+turning under the surface, viewed obliquely from above. Light picks out the
+head, fins and tail against dark water. Preserve this framing across the
+macOS appearances and the [static exports](STYLEGUIDE.md#identity).
+
 ## Shell and sidebar
 
 [GEN-316](https://linear.app/gencberke/issue/GEN-316), selected December 13.

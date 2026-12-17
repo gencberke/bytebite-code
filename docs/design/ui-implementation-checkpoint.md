@@ -8,6 +8,14 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**App icon ([GEN-339](https://linear.app/gencberke/issue/GEN-339)).**
+On 2026-12-17 the owner selected Akıntı 2 (high contrast), replacing the
+D-57 icon. The reference is the rightmost icon in the contrast comparison
+on GEN-339, source `akinti.png` (SHA-256 prefix `10cf557cb2cc`) at scale 0.712.
+`brand/hammerhead-appearances:appearancesInTheDock` shows the compiled
+fallback and Icon Composer renders in a simulated Dock. The installed
+Dock appearance still needs comparison.
+
 **Turn navigator ([GEN-327](https://linear.app/gencberke/issue/GEN-327)).**
 The owner approved `session-view/turn-navigator:interactive` at `abbd669d`
 on 2026-12-15. Use the compact hover and selected captures on the issue.
@@ -413,7 +421,7 @@ the launch canvas (`new-session/pill-new-session:gitProjectReady` and
 (`brand/hammerhead-appearances:appearancesInTheDock`). The reference panels use
 sample data. The live provider, Project and workspace determine which options
 appear. The 960×640 launch canvas and working composer were compared in light
-and dark. The icon was compared with the Apple and Finder renders. The native result is on [GEN-188](https://linear.app/gencberke/issue/GEN-188).
+and dark. The original Solid icon was compared with the Apple and Finder renders. The native result is on [GEN-188](https://linear.app/gencberke/issue/GEN-188).
 
 **Readable type and frameless composer controls (2026-11-22).** [D-59](../decisions.md#d-59-readable-type-and-one-appearance-system-after-codex-desktop)
 revises the composer fixtures in place: `composer/pill-composer` and

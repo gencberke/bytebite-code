@@ -1,10 +1,8 @@
-// The macOS 26 icon appearances and a Dock like the owner's (Clear, dark), simulated so an icon's
-// foreground can be judged in a fixture. macOS renders Clear and Tinted itself from the icon's
-// layers; this approximates that and proves nothing about the real Dock.
+// The Dock and its neighbours are simulated. The ByteBite icon comes from the app's assets.
 import { FolderIcon, GridIcon, type IconComponent, PulseIcon, SparklesIcon, TerminalIcon } from '@/components/ui/icons'
-import { useId, type CSSProperties, type ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 
-export type Appearance = 'default' | 'dark' | 'clearDark' | 'clearLight' | 'tinted'
+type Appearance = 'default' | 'dark' | 'clearDark' | 'clearLight' | 'tinted'
 
 export const appearanceNames: Record<Appearance, string> = {
   default: 'Default',
@@ -14,51 +12,13 @@ export const appearanceNames: Record<Appearance, string> = {
   tinted: 'Tinted · dark, blue'
 }
 
-/**
- * An icon asset color or a color of the simulated macOS desktop around it: these are not app UI,
- * so they do not come from the theme tokens.
- */
-// ui-check-ignore raw-color: icon asset and simulated desktop colors, not app UI
+// ui-check-ignore raw-color: simulated macOS desktop colors
 const c = (l: number, chroma = 0, hue = 0, alpha = 1) => `oklch(${l} ${chroma} ${hue} / ${alpha})`
 
-/** How each appearance paints the tile and the icon's foreground. */
-export const looks: Record<Appearance, { tile: CSSProperties; top: string; bottom: string; shadow?: string }> = {
-  default: {
-    tile: { background: `radial-gradient(circle at 30% 10%, ${c(0.3, 0, 0)}, ${c(0.17, 0, 0)} 95%)` },
-    top: c(0.99, 0, 0),
-    bottom: c(0.95, 0, 0)
-  },
-  dark: {
-    tile: { background: `radial-gradient(circle at 30% 10%, ${c(0.22, 0, 0)}, ${c(0.11, 0, 0)} 95%)` },
-    top: c(0.93, 0, 0),
-    bottom: c(0.78, 0, 0)
-  },
-  // A dark frosted glass tile; the foreground as light glass with a soft shadow beneath.
-  clearDark: {
-    tile: {
-      background: `linear-gradient(160deg, ${c(0.42, 0.01, 240, 0.5)}, ${c(0.2, 0.01, 240, 0.55)})`,
-      backdropFilter: 'blur(14px) saturate(1.3)',
-      boxShadow: `inset 0 1px 0 ${c(1, 0, 0, 0.28)}, inset 0 0 0 1px ${c(1, 0, 0, 0.1)}, inset 0 -1px 0 ${c(0, 0, 0, 0.25)}`
-    },
-    top: c(0.96, 0.003, 240),
-    bottom: c(0.76, 0.006, 240),
-    shadow: c(0, 0, 0, 0.45)
-  },
-  clearLight: {
-    tile: {
-      background: `linear-gradient(160deg, ${c(1, 0, 0, 0.5)}, ${c(0.9, 0.01, 240, 0.32)})`,
-      backdropFilter: 'blur(14px) saturate(1.3)',
-      boxShadow: `inset 0 1px 0 ${c(1, 0, 0, 0.7)}, inset 0 0 0 1px ${c(1, 0, 0, 0.25)}`
-    },
-    top: c(1, 0, 0),
-    bottom: c(0.9, 0.005, 240),
-    shadow: c(0.25, 0.02, 240, 0.35)
-  },
-  tinted: {
-    tile: { background: `radial-gradient(circle at 30% 10%, ${c(0.3, 0.06, 250)}, ${c(0.15, 0.04, 255)} 95%)` },
-    top: c(0.9, 0.06, 245),
-    bottom: c(0.7, 0.11, 250)
-  }
+const clearTile: CSSProperties = {
+  background: `linear-gradient(160deg, ${c(0.42, 0.01, 240, 0.5)}, ${c(0.2, 0.01, 240, 0.55)})`,
+  backdropFilter: 'blur(14px) saturate(1.3)',
+  boxShadow: `inset 0 1px 0 ${c(1, 0, 0, 0.28)}, inset 0 0 0 1px ${c(1, 0, 0, 0.1)}, inset 0 -1px 0 ${c(0, 0, 0, 0.25)}`
 }
 
 /** The macOS icon grid: an 824 unit rounded square centered in the 1024 canvas. */
@@ -78,7 +38,7 @@ export function tileBox(size: number): CSSProperties {
 function ClearApp({ icon: Icon, size }: { icon: IconComponent; size: number }) {
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <div className="absolute flex items-center justify-center" style={{ ...tileBox(size), ...looks.clearDark.tile }}>
+      <div className="absolute flex items-center justify-center" style={{ ...tileBox(size), ...clearTile }}>
         <Icon style={{ width: size * 0.42, height: size * 0.42, color: c(0.9, 0.004, 240) }} />
       </div>
     </div>
@@ -165,61 +125,6 @@ export function IconAppearanceSheet({ icon }: { icon: RenderIcon }) {
           ))}
         </Wallpaper>
       </section>
-    </div>
-  )
-}
-
-/** An icon's foreground layer: its parts, and its head with the eyes as even-odd holes. */
-export type IconLayers = { readonly parts: readonly string[]; readonly head: string }
-
-/** A layered hammerhead icon on its tile, painted as `appearance` paints it. */
-export function LayeredIcon({
-  layers,
-  appearance,
-  size
-}: {
-  layers: IconLayers
-  appearance: Appearance
-  size: number
-}) {
-  const id = useId()
-  const look = looks[appearance]
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <div className="absolute" style={{ ...tileBox(size), ...look.tile }} />
-      <svg
-        viewBox="0 0 1024 1024"
-        className="absolute inset-0"
-        width={size}
-        height={size}
-        role="img"
-        aria-label={`ByteBite Code icon, ${appearanceNames[appearance]}`}
-      >
-        <defs>
-          <clipPath id={`${id}-clip`}>
-            <rect x={100} y={100} width={824} height={824} rx={185} />
-          </clipPath>
-          {/* One gradient across the tile, so the parts of the shark share it without seams. */}
-          <linearGradient id={`${id}-fill`} gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924">
-            <stop offset="0%" stopColor={look.top} />
-            <stop offset="100%" stopColor={look.bottom} />
-          </linearGradient>
-          {look.shadow ? (
-            <filter id={`${id}-shadow`} x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="14" stdDeviation="16" floodColor={look.shadow} />
-            </filter>
-          ) : null}
-        </defs>
-        <g clipPath={`url(#${id}-clip)`}>
-          <g fill={`url(#${id}-fill)`} filter={look.shadow ? `url(#${id}-shadow)` : undefined}>
-            {layers.parts.map((part) => (
-              <path key={part.slice(0, 24)} d={part} />
-            ))}
-            {/* The eyes are holes in the foreground layer: the tile shows through them. */}
-            <path d={layers.head} fillRule="evenodd" />
-          </g>
-        </g>
-      </svg>
     </div>
   )
 }

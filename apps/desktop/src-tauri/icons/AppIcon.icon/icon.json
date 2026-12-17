@@ -1,26 +1,21 @@
 {
-  "fill": { "solid": "srgb:0.08627,0.08627,0.08627,1" },
+  "fill": { "solid": "srgb:0.01569,0.01961,0.02745,1" },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "hammerhead-foreground.svg",
-          "name": "Solid hammerhead",
-          "glass": true,
-          "position": { "scale": 1.2427184466019416, "translation-in-points": [0, 0] }
-        }
-      ],
-      "shadow": { "kind": "neutral", "opacity": 0.25 },
-      "translucency": { "enabled": true, "value": 0.5 }
-    },
-    {
-      "layers": [
+          "image-name": "akinti.png",
+          "name": "Akıntı",
+          "glass": false,
+          "position": { "scale": 0.712, "translation-in-points": [0, 0] }
+        },
         {
-          "image-name": "hammerhead-background.svg",
-          "name": "Background",
+          "image-name": "ink.svg",
+          "name": "Ink",
           "glass": false
         }
-      ]
+      ],
+      "translucency": { "enabled": false, "value": 0 }
     }
   ],
   "supported-platforms": { "squares": ["macOS"] }

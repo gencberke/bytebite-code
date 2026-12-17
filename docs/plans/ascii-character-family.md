@@ -23,8 +23,8 @@ nothing.
   2026-11-25 ([GEN-270](https://linear.app/gencberke/issue/GEN-270)). The
   hammerhead works because it was built for characters: one silhouette from
   above as polygons in body coordinates, posed along a centerline, filled with
-  a density ramp that grows denser where the body is thick. Everything in this
-  plan is built that way.
+  a density ramp that grows denser where the body is thick. The in-app
+  drawings use this method. The [app icon](#the-app-icon) has its own artwork.
 - **The scene's direction is accepted** (owner, 2026-11-26, from the
   prototype): this view, this cast, blue in the water. Its look is refined
   while building.
@@ -36,18 +36,18 @@ nothing.
 - **Movement follows the app's own Motion setting** (owner, 2026-11-26):
   Settings, Appearance, Motion, with System, Full and Reduced. No new setting.
 
-## One source, three uses
+## Drawing sources
 
-A silhouette in body coordinates is the only thing drawn by hand. From it come:
+The ocean scene and character drawings share a silhouette in body coordinates.
 
 | Use | What it is | Drawn as |
 | --- | --- | --- |
 | The ocean scene | The sea from above behind New session: light on the water, ByteBite, the crew | One canvas, characters picked on the GPU |
 | Character drawings | ByteBite in a pose, or a crew member, on an empty surface | Text in a `<pre>`, as today |
-| The app icon | The Solid silhouette as layers | SVG layers, as today |
+| The app icon | Akıntı, the high-contrast hammerhead | Icon Composer document |
 
-A new pose is a new centerline; a new animal is a new silhouette; both then
-appear in all three uses.
+The ocean scene and character drawings take a new centerline for each pose
+and a new silhouette for each animal.
 
 ## The ocean scene
 
@@ -349,14 +349,12 @@ the search palette before any session exists; an About section in Settings.
 
 ## The app icon
 
-Today's icon is already this family: the Solid hammerhead from the same
-silhouette, built as layers so macOS can draw its Clear and Tinted looks, and
-approved in every appearance (D-57, `hammerhead-appearances.fixture.tsx`). The
-character picture tried as an icon is dropped. After the silhouettes are
-improved, two or three compositions are shown beside today's in the same
-appearance sheet (`fixtures/macos-icon-appearances.tsx`), and the owner keeps
-today's or picks one. A chosen icon is checked once in the real Dock from a
-packaged build, which needs the owner's word.
+On 2026-12-17 the owner chose Akıntı 2, a high-contrast hammerhead in
+reflected light ([D-87](../decisions.md#d-87-the-high-contrast-hammerhead-icon),
+[GEN-339](https://linear.app/gencberke/issue/GEN-339)). It replaces the
+Solid icon and the pending pose comparisons. See the [style guide](../design/STYLEGUIDE.md#identity)
+for the source and exports. Compare the chosen icon in the real Dock
+from a packaged build when the owner authorizes one.
 
 ## Steps
 
@@ -383,14 +381,12 @@ packaged build, which needs the owner's word.
 7. ~~**The first drawing surfaces**~~: dropped by the owner on 2026-11-26
    after seeing the pending states (Projects, Usage and Files with a drawing);
    the app keeps its plain empty states.
-8. **The icon compositions.** The first round (today's pose in characters at
-   14, 18 and 24 across) did not convince; the second round draws the
-   hammerhead in characters in today's pose and four of ByteBite's poses.
+8. **The icon compositions.** The [chosen artwork](#the-app-icon) supersedes both rounds of character grids.
 9. **Retire the picture route**: the raster drawings and their script, the
    converter and its generated drawings, and their fixtures.
 
-Steps 1 to 4 are the scene and run in that order. Steps 5 to 8 are the
-drawings; step 6 feeds step 1's cast, so the crew's top-down silhouettes are
+Steps 1 to 4 are the scene and run in that order. Steps 5 to 7 are the
+drawings, and step 8 is the icon. Step 6 feeds step 1's cast, so the crew's top-down silhouettes are
 best drawn early. Each step becomes an issue when the owner accepts the plan.
 Step 9 waits until no session is editing the converter.
 
@@ -454,16 +450,12 @@ Answered on 2026-11-26, from the pending fixtures:
 - No drawings on the app's other surfaces: step 7 is dropped.
 - The icon in characters needs another round, in other poses.
 
-Still open, each asked where it comes up and not before:
-
-1. Mood by pose and one mark, with no faces: acceptable? Before step 6.
-2. Icon: which pose in characters, if any, replaces today's Solid icon?
+Still open for step 6: is mood by pose and one mark, with no faces, acceptable?
 
 ## Implementation review
 
-- **State:** steps 2 to 5 are built (the scene moves at 8 frames a second
-  since the owner's go); steps 6 and 8 are pending fixtures; step 7 is
-  dropped.
+- **State:** review required for the [app icon](#the-app-icon) in the real Dock.
+  The previous review covered the ocean scene.
 - **Last review:** three independent Codex passes (GPT-6.2 Sol, max effort) on
   the night of 2026-11-26, over every commit since 2026-11-25 13:34; reports in
   `artifacts/review/codex-2026-11-26/`. Pass 3's findings on the scene (it woke
@@ -479,11 +471,9 @@ Still open, each asked where it comes up and not before:
 Step 1's look is settled (GEN-272). Step 2 is built (GEN-273, D-68): the still
 scene behind New session, its quiet zone measured from the greeting and
 composer, context loss handled and the glow with the Turn sketch as the
-fallback. Steps 6 and 8 wait for the owner as pending fixtures: ByteBite's
-poses (`bytebite-poses.fixture.tsx`), the crew without Nori
-(`crew.fixture.tsx`) and the icon's second round, the hammerhead in characters
-in five poses with Rise in the Dock (`icon-compositions.fixture.tsx`). Step 7
-is dropped. Steps 3 and 4 are done: the owner
+fallback. Step 6 has pending fixtures for ByteBite's poses
+(`bytebite-poses.fixture.tsx`) and the crew without Nori (`crew.fixture.tsx`).
+Step 7 is dropped. Steps 3 and 4 are done: the owner
 said go, and New session's scene moves at 8 frames a second under the Motion
 setting. Its cost while typing and while a Session opens is measured next,
 when the owner allows a native run.
