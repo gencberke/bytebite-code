@@ -778,7 +778,8 @@ async fn the_protocol_requests_are_answered_for_an_accepted_credential() {
             "task_status",
             "task_cancel",
             "task_answer",
-            "task_wait"
+            "task_wait",
+            "update_progress"
         ]
     );
     // The two tools a delegation always needs are in the prompt from the

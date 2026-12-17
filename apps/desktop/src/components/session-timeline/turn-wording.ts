@@ -32,22 +32,3 @@ export const turnStoppingLabel = 'Stopping…'
 
 /** The title of a reasoning row. */
 export const reasoningLabel = 'Thinking'
-
-export const turnProgressSteps = {
-  start: 'Start work',
-  input: 'Request input',
-  respond: 'Finish turn',
-  command: 'Run commands',
-  read: 'Read files',
-  list: 'Inspect folders',
-  search: 'Search the workspace',
-  edit: 'Edit files',
-  create: 'Create files',
-  web: 'Search the web',
-  mcp: 'Use connected tools',
-  tool: 'Use tools'
-}
-
-export function observedStepLabel(label: string, count: number) {
-  return count > 1 ? `${label} · ${count}` : label
-}

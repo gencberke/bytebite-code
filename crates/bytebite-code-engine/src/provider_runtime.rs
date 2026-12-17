@@ -108,6 +108,25 @@ impl State {
         attachment.quiet_since
     }
 
+    /// Native children share the root credential. The endpoint cannot tell
+    /// whose checklist it received while any such child is running.
+    pub(super) fn bind_agent_progress(&self, session: &str) {
+        if let Some(runtime) = self.runtime(session)
+            && let Some(registration) = runtime
+                .attachment
+                .as_ref()
+                .and_then(|a| a.agent_credential.as_ref())
+        {
+            registration.bind_turn(
+                runtime
+                    .turn
+                    .as_ref()
+                    .filter(|_| !self.subagent_working(session))
+                    .map(|turn| turn.id.as_str()),
+            );
+        }
+    }
+
     pub(super) fn task_pinned(&self, session: &str) -> bool {
         self.runtime(session)
             .and_then(|r| r.attachment.as_ref())
@@ -226,6 +245,7 @@ impl Engine {
                 runtime.request_close();
             }
             runtime.turn = Some(turn);
+            state.bind_agent_progress(&session_id);
         } else {
             self.open_attachment(state, session_id.clone(), admitted, turn);
         }
@@ -256,13 +276,13 @@ impl Engine {
             .0
             .agent_credentials
             .issue(super::agent_credentials::CallerScope {
+                progress_turn: Some(turn.id.clone()),
                 session_id: session_id.clone(),
                 provider_instance: provider_instance.clone(),
                 generation,
             })
             .map(|(mut grant, registration)| {
-                grant.introduction =
-                    super::agent_introduction::introduction(state, &session_id).into();
+                grant.introduction = super::agent_introduction::introduction(state, &session_id);
                 admitted.launch.agent_endpoint = Some(grant);
                 registration
             });

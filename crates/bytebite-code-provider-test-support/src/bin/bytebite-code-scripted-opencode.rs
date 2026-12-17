@@ -1465,6 +1465,22 @@ impl Peer {
 
     fn approval(&mut self, id: &Value) {
         let path = self.cwd.join("hello.txt");
+        let server = (self.scenario == "subagent-stop-question").then(|| self.agent_header());
+        let progress = |status: &str| {
+            if let Some((url, header)) = &server {
+                let reply = bytebite_code_provider_test_support::agent_endpoint::call(
+                    url,
+                    header,
+                    "update_progress",
+                    json!({"steps": [
+                        {"text": "Prepare the greeting", "status": "completed"},
+                        {"text": "Write hello.txt", "status": status}
+                    ]}),
+                );
+                journal("progress.jsonl", &reply);
+            }
+        };
+        progress("inProgress");
         self.announce_write(&path);
         match self.ask(json!(0), self.write_call(&path, "pending")) {
             Answer::Selected(option) if option == "once" => {
@@ -1472,6 +1488,7 @@ impl Peer {
                 notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
                               "status":"completed",
                               "content":text_content(&format!("Created file successfully: {}", path.display()))}));
+                progress("completed");
                 notify(text("agent_message_chunk", "Wrote hello.txt."));
                 self.end(id, "end_turn");
             }
@@ -1614,7 +1631,7 @@ fn commands(added: &[&str]) -> Value {
 }
 
 /// The endpoint's tools, as OpenCode would name them `bytebite-code_<tool>`.
-const AGENT_TOOLS: [&str; 11] = [
+const AGENT_TOOLS: [&str; 12] = [
     "capabilities",
     "read_session",
     "wait",
@@ -1626,6 +1643,7 @@ const AGENT_TOOLS: [&str; 11] = [
     "task_cancel",
     "task_answer",
     "task_wait",
+    "update_progress",
 ];
 
 /// The `bytebite-code` entry of a conversation request's `mcpServers`.

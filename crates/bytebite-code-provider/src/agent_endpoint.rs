@@ -35,6 +35,7 @@ pub const AGENT_TOOLS: &[&str] = &[
     "task_cancel",
     "task_answer",
     "task_wait",
+    "update_progress",
 ];
 
 /// Whether `name` is one of the endpoint's tools as a provider spells a
@@ -192,6 +193,7 @@ mod tests {
             "task_cancel",
             "task_answer",
             "task_wait",
+            "update_progress",
         ] {
             assert!(is_agent_tool(
                 &format!("mcp__bytebite-code__{tool}"),

@@ -28,6 +28,7 @@ pub const AGENT_READ_MAX_LIMIT: u32 = 50;
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum AgentCall {
     Capabilities,
+    UpdateProgress(UpdateProgressCall),
     ReadSession(ReadSessionCall),
     Wait(WaitCall),
     StopSession(StopSessionCall),
@@ -38,6 +39,20 @@ pub enum AgentCall {
     TaskCancel(TaskCall),
     TaskAnswer(TaskAnswerCall),
     TaskWait(TaskWaitCall),
+}
+
+/// A full checklist for the caller's working Turn. The endpoint assigns row IDs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProgressCall {
+    pub steps: Vec<ProgressStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgressStep {
+    pub text: String,
+    pub status: crate::TaskStatus,
 }
 
 /// The most tasks one `task_wait` names: as many as can run at once.
@@ -251,6 +266,7 @@ pub struct DelegateCall {
 #[serde(untagged)]
 pub enum AgentReply {
     Capabilities(AgentCapabilities),
+    UpdateProgress { updated: bool },
     ReadSession(Box<AgentSessionRead>),
     Wait(AgentWait),
     StopSession(AgentStop),

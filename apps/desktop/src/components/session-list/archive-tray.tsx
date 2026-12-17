@@ -35,7 +35,7 @@ export function ArchiveTray({
   return (
     <section
       aria-label={labels.list}
-      className="mt-2 flex max-h-1/2 min-h-0 shrink-0 flex-col bg-sidebar-accent px-2 pt-1 pb-3"
+      className="mx-2 my-3 flex max-h-1/2 min-h-0 shrink-0 flex-col gap-1 overflow-hidden rounded-md bg-sidebar-accent"
     >
       <RowButton
         ref={heading}

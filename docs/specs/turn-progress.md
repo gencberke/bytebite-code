@@ -41,22 +41,36 @@ over-limit data. A snapshot admits up to 64 rows with up to 512 UTF-8 bytes per
 task text, 80 bytes per ID and 1,024 bytes for the optional explanation.
 An explicitly reported empty list is valid.
 
-## Progress without a task report
+## Asking for progress
 
-For user and continuation Turns on every provider, show a compact Progress list as soon as
-work starts. Derive it from the current Turn and its loaded work rows.
-Starting work, requesting input, running and successful groups of actions, and completion
-of the Turn are observable. Group like actions with counts, omit child work,
-and never mark failed or unconfirmed actions successful. The final step
-finishes on successful settlement. Stop, failure, compaction and unsaved
-outcomes have no inferred completion. This summary uses the same history
-window as the transcript and adds no model calls, prompts or saved plan.
+For multi-step work the [agent introduction](session-delegation.md#what-an-agent-is-told-about-where-it-runs)
+asks for a short checklist in the user's language before the first action,
+one active step, immediate updates as the work changes, and completion of
+finished steps before the final reply. Skip simple requests. This instruction
+travels with the existing connection. It adds no user message or separate
+planning Turn. Tool calls still use model context and can cost requests.
 
-The first valid provider snapshot takes precedence, including an explicit
-empty list. Preserve its counts and statuses. In settled history a step
-last reported in progress shows a static pause mark with “Completion not
-reported”. A successful Turn alone cannot confirm a provider's unfinished
-tasks. Claude acknowledgements may be plain text or one text content block.
+Use one reporting path. Native reports include Codex `turn/plan/updated`,
+Claude task tools, Antigravity `update_steps` and ACP `plan` updates.
+When no native task tool is available the agent can send the full list to
+ByteBite's `update_progress`. Its `steps` contain `text` and `status`
+(`pending`, `inProgress`, `completed`), with at most one active step.
+Rows have stable positions. The tool accepts no target. The caller's
+working Turn at the request gate must still be working at commit, including
+on reused connections. Compaction cannot accept a checklist.
+While provider-native subagents share the attachment, the endpoint cannot
+attribute a call to the root. It declines checklist writes if a native child
+is running at the gate or at commit. Native reports remain available, and
+a delegated Session has its own credential.
+
+The latest valid report replaces the list without changing usage or context.
+An identical report changes nothing. Without a report, or after an empty
+report, omit the list both live and in history. Never infer steps from tool
+calls. An agent may omit a report or leave work unfinished. In settled
+history a step last reported in progress shows a static pause mark with
+“Completion not reported”. A successful Turn alone cannot confirm an
+unfinished task. Claude acknowledgements may be plain text or one text
+content block.
 
 ## Reported token usage
 

@@ -599,13 +599,13 @@ impl AttachedRuntime {
                 // history it replays before its reply is dropped by the client.
                 let mut loaded = self
                     .connection
-                    .load_session(&reference, &self.launch.workspace, &servers)
+                    .load_session(&reference, &self.launch.workspace, &servers, None)
                     .await;
                 if matches!(loaded, Err(CallFailure::Refused(_))) && self.withdraw_agent_server() {
                     servers.clear();
                     loaded = self
                         .connection
-                        .load_session(&reference, &self.launch.workspace, &servers)
+                        .load_session(&reference, &self.launch.workspace, &servers, None)
                         .await;
                 }
                 self.options = loaded.map_err(|failure| match failure {

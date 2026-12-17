@@ -399,7 +399,8 @@ impl Peer {
     fn receive_servers(&mut self, method: &str, params: &Value) {
         journal(
             "agent-servers.jsonl",
-            &json!({"pid": std::process::id(), "method": method, "servers": params["mcpServers"]}),
+            &json!({"pid": std::process::id(), "method": method, "servers": params["mcpServers"],
+                 "instructions": params["_meta"]["antigravity"]["systemPrompt"]["append"]}),
         );
         self.agent_server = params["mcpServers"]
             .as_array()
@@ -475,6 +476,7 @@ impl Peer {
             "task_cancel",
             "task_answer",
             "task_wait",
+            "update_progress",
         ] {
             let call = json!({"toolCallId":tool,"title":name,"kind":"other",
                               "status":"pending","name":format!("mcp_bytebite-code_{name}"),"rawInput":{}});

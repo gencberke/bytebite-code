@@ -2,8 +2,6 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import type { HistoryPageState } from '@/app/history-page-state'
 import { historyGaps } from '@/app/history-window'
 import { useHistoryChild } from './use-history-child'
-import { LiveTaskList, TaskList } from '@/components/session-timeline/task-list'
-import { observedTurnProgress } from './conversation-mapping'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
 import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
 import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
@@ -27,7 +25,8 @@ import { providerFileChange } from './timeline-mapping'
 import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { isSteerItem } from './steer-mapping'
 import { childRunning, delegatedTaskOf, pushedRequest, pushedResult } from './child-work-mapping'
-import { DelegatedEndLines, SubagentLines } from './subagent-lines'
+import { currentChild } from './subagent-index'
+import { DelegatedEndLines, LatestDelegated, SubagentLines } from './subagent-lines'
 
 const groupedTool = (item: HistoryItem) =>
   !!item.work &&
@@ -418,32 +417,6 @@ function BackgroundWorkItem({
   )
 }
 
-/** Reuse the work disclosure's resident page. Never open another read for progress. */
-export function ObservedProgress({
-  history,
-  turn,
-  waiting
-}: {
-  history: SessionHistoryState
-  turn: TurnOverview
-  waiting: boolean
-}) {
-  const page = useHistoryChild(
-    history,
-    `items:${turn.id}`,
-    () => history.items(turn.id, 'all'),
-    (expected) => history.releaseItems(turn.id, 'all', expected)
-  )
-  useSyncExternalStore(page.subscribe, page.version)
-  const list = observedTurnProgress(
-    turn.status,
-    page.entries(),
-    waiting ? 'pending' : turn.requestCount ? 'closed' : undefined
-  )
-  if (!list) return null
-  return turn.status === 'working' ? <LiveTaskList list={list} /> : <TaskList list={list} />
-}
-
 export function HistoryWork({
   history,
   turn,
@@ -539,6 +512,7 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
+  const latest = useContext(LatestDelegated)
   const childTasks = new Set<string>()
   for (const item of rows) {
     const child = item.subagent
@@ -569,6 +543,7 @@ function WorkRows({
     // Children launched together share one header, as a tool run's calls do. A settled Turn's
     // running child stays below the folded work instead (`KeptSubagents`).
     if (item.kind === 'subagent') {
+      if (currentChild(item, latest) !== item) continue
       if (!active && !owner.childItemId && childRunning(item)) {
         adjacentChildren = false
         continue

@@ -1,3 +1,4 @@
+import { childIndex, currentChild } from './subagent-index'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
 import type { SessionHistoryState } from '@/app/session-history-state'
@@ -60,7 +61,12 @@ export function useSubagentList(history: SessionHistoryState) {
 /** A detail observes only its child. Returning to the list reads the latest snapshot. */
 export function useSessionSubagents(history: SessionHistoryState, selectedId?: string) {
   const { list, error, retry, reading } = useSubagentList(history)
-  const value = useSyncExternalStore(list.subscribe, () => (selectedId ? list.entry(selectedId) : list.entries()))
+  const value = useSyncExternalStore(list.subscribe, () => {
+    const index = childIndex(list.entries())
+    if (!selectedId) return index.current
+    const item = list.entry(selectedId)
+    return item && currentChild(item, index.latestBySession)
+  })
   // Read a child absent from the shared list on its own lease, even while the
   // list is still loading. A later list page can supply it and cancel this read.
   const missing = !value ? selectedId : undefined
@@ -71,6 +77,9 @@ export function useSessionSubagents(history: SessionHistoryState, selectedId?: s
     (expected) => history.releaseSubagents(expected, 'detail')
   )
   const child = useSyncExternalStore(detail.subscribe, () => (missing ? detail.entry(missing) : undefined))
+  const resolved = useSyncExternalStore(list.subscribe, () =>
+    child ? currentChild(child, childIndex(list.entries()).latestBySession) : undefined
+  )
   const target = useMemo(() => (missing ? { id: missing, page: detail } : undefined), [missing, detail])
   const [failure, setFailure] = useState<{ target: NonNullable<typeof target>; message: string }>()
   const [attempt, setAttempt] = useState(0)
@@ -99,7 +108,7 @@ export function useSessionSubagents(history: SessionHistoryState, selectedId?: s
   if (target) {
     const detailError = !child && failure?.target === target ? failure.message : undefined
     return {
-      entries: child ? [child] : [],
+      entries: resolved ? [resolved] : [],
       pending: !child && !detailError,
       error: detailError,
       retry: () => {

@@ -110,9 +110,8 @@ export type DeferredFileChangeView = Omit<FileChangeView, 'hunks'> & {
 
 export type TaskStatus = 'pending' | 'in-progress' | 'done'
 
-/** Provider tasks or a summary of observed work when no list was reported. */
+/** The agent's own task list for the turn (a todo list), as the provider reports it. */
 export type TaskListView = {
-  observed?: boolean
   tasks: { id: string; text: string; status: TaskStatus }[]
 }
 

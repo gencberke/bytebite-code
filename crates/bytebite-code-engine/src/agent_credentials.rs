@@ -30,6 +30,8 @@ pub(super) type TokenHash = [u8; 32];
 /// Who a credential speaks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CallerScope {
+    /// Captured at the HTTP gate, before reading a potentially delayed request body.
+    pub(super) progress_turn: Option<String>,
     pub(super) session_id: String,
     pub(super) provider_instance: String,
     pub(super) generation: RuntimeGeneration,
@@ -222,6 +224,17 @@ pub struct AcceptedCredential {
 pub(super) struct CredentialRegistration {
     index: std::sync::Weak<CredentialIndex>,
     hash: TokenHash,
+}
+
+impl CredentialRegistration {
+    /// A warm attachment keeps its token. Already accepted requests keep their old Turn.
+    pub(super) fn bind_turn(&self, turn_id: Option<&str>) {
+        if let Some(index) = self.index.upgrade()
+            && let Some(entry) = index.lock().entries.get_mut(&self.hash)
+        {
+            entry.scope.progress_turn = turn_id.map(str::to_owned);
+        }
+    }
 }
 
 impl Drop for CredentialRegistration {
@@ -433,6 +446,7 @@ mod tests {
 
     fn scope(session: &str) -> CallerScope {
         CallerScope {
+            progress_turn: Some("turn".into()),
             session_id: session.into(),
             provider_instance: "default".into(),
             generation: RuntimeGeneration::next(),

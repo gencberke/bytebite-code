@@ -9,23 +9,34 @@ use super::agent_calls::endpoint_error;
 use super::agent_credentials::AcceptedCredential;
 use super::{Engine, State};
 
-/// A Session the user directs.
-const MAIN: &str = "You are working inside ByteBite Code. Its tools support Session management, \
-    messaging and task delegation. `capabilities` lists available providers, models and limits. \
-    Unread task results arrive as messages. Messages prefixed [ByteBite Code] come from the app.";
-
-/// A Session started for a delegated task.
-const CHILD: &str = "You are working in a child Session in ByteBite Code. \
-    For delegated tasks, your final reply is the result returned to the parent agent. \
-    `send_message` with session_id \"parent\" sends a separate message to that agent.";
+// Codex 0.178 shortens deferred tool descriptions to 250 characters.
+// Keep both the reporting instruction and each role's essentials in that prefix.
+const PROGRESS: &str = "For multi-step work, list real steps first in the user's language via your task tool \
+    or `update_progress`. Mark each done as soon as it finishes.";
+const MAIN: &str =
+    "[ByteBite Code] marks app messages. `capabilities` lists providers, models and limits.";
+const CHILD: &str = "Child Session. Final reply goes to parent. For messages use `send_message` with session_id \"parent\".";
+const DETAILS: &str = "Keep one step active. Update the list immediately on changes and before your \
+    final reply. Leave blocked steps open. Skip simple requests.";
 
 /// The introduction for `session_id`'s agent.
-pub(super) fn introduction(state: &State, session_id: &str) -> &'static str {
+pub(super) fn introduction(state: &State, session_id: &str) -> String {
     let delegated = state
         .sessions
         .get(session_id)
         .is_some_and(|session| session.summary.delegated_by.is_some());
-    if delegated { CHILD } else { MAIN }
+    let (role, context) = if delegated {
+        (
+            CHILD,
+            "You are working in a delegated Session in ByteBite Code.",
+        )
+    } else {
+        (
+            MAIN,
+            "You are working in ByteBite Code. Its tools support Session management, messaging and delegation. Unread task results arrive as messages.",
+        )
+    };
+    format!("{PROGRESS} {role}\n{DETAILS} {context}")
 }
 
 impl Engine {
@@ -34,7 +45,7 @@ impl Engine {
     pub async fn agent_introduction(&self, credential: &AcceptedCredential) -> Option<String> {
         self.locked(credential, |_, state, scope| {
             if state.sessions.contains_key(&scope.session_id) {
-                Ok(introduction(state, &scope.session_id).to_string())
+                Ok(introduction(state, &scope.session_id))
             } else {
                 Err(endpoint_error())
             }

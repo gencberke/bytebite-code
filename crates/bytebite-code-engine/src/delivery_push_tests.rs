@@ -1121,8 +1121,16 @@ async fn a_parent_and_its_child_are_each_introduced_to_their_role() {
             .unwrap();
         told.push(fixture.engine.agent_introduction(&accepted).await.unwrap());
     }
-    assert!(told[0].contains("`capabilities`") && told[0].contains("[ByteBite Code]"));
-    assert!(told[1].contains("`send_message`") && told[1].contains("session_id \"parent\""));
+    // Codex shows only a short prefix for a deferred server.
+    let visible = told
+        .iter()
+        .map(|text| text.chars().take(247).collect::<String>())
+        .collect::<Vec<_>>();
+    for text in &visible {
+        assert!(text.contains("`update_progress`") && text.contains("done as soon as it finishes"));
+    }
+    assert!(visible[0].contains("`capabilities`") && visible[0].contains("[ByteBite Code]"));
+    assert!(visible[1].contains("`send_message`") && visible[1].contains("session_id \"parent\""));
     let launched: Vec<String> = fixture
         .script
         .grants

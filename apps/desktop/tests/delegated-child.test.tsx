@@ -817,4 +817,31 @@ test('children delegated one after another share one header, their delegate call
   assert.equal(work.querySelectorAll('[data-slot="child-work-row"]').length, 2, 'each child keeps its own line')
   const calls = [...work.querySelectorAll('[data-item-id]')].map((call) => call.getAttribute('data-item-id'))
   assert.deepEqual(calls, ['call-d', 'call-c'], 'failed and unrelated tools keep their rows')
+
+  // Keep the detail open while the same Session receives another task.
+  const click = (target: Element) =>
+    ui.act(async () => {
+      ;(target as HTMLElement).click()
+      await settle()
+    })
+  await click(work.querySelector('[data-child-id="child-a"] button')!)
+  const original = engine.items.get(turn.id)![2]!
+  const finished = { ...original, completed: true, subagent: { ...original.subagent!, state: 'completed' as const } }
+  const follow = child('follow', 7, 'task-follow', 'Engine review')
+  follow.subagent!.childSessionId = original.subagent!.childSessionId
+  follow.subagent!.brief = 'Check the revised patch'
+  await ui.act(async () => {
+    const items = engine.items.get(turn.id)!
+    items[2] = finished
+    items.push(follow)
+    for (const item of [finished, follow]) engine.emit({ kind: 'itemChanged', sessionId: parent.id, item })
+    await settle()
+  })
+  const ids = (selector: string) =>
+    [...ui.container.querySelectorAll(selector)].map((row) => row.getAttribute('data-child-id'))
+  assert.deepEqual(ids('[data-slot="turn-work"] [data-slot="child-work-row"]'), ['child-b', 'follow'])
+  const panel = ui.container.querySelector('[data-slot="child-work-panel"]')!
+  assert.match(panel.textContent!, /Check the revised patch/)
+  await click(panel.querySelector('[aria-label="Back to subagents"]')!)
+  assert.deepEqual(ids('[data-slot="subagents-panel"] button[data-child-id]'), ['child-b', 'follow'])
 })
