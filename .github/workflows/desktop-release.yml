@@ -71,6 +71,8 @@ jobs:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       NODE_OPTIONS: --max-old-space-size=4096
+      # Keep process-heavy fixtures from competing on small hosted runners.
+      RUST_TEST_THREADS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +88,14 @@ jobs:
         shell: bash
         run: |
           if ! pnpm check --quick --all; then
+            # The aggregate log ends with compiler output and only suite names.
+            for log in artifacts/engine/*/*.log; do
+              if grep -q 'test result: FAILED' "$log"; then
+                echo "::group::$log"
+                grep -E -A 6 'panicked at|\.\.\. FAILED' "$log"
+                echo "::endgroup::"
+              fi
+            done
             for log in artifacts/check/*/*.log; do
               echo "::group::$log"
               tail -n 60 "$log"
@@ -154,6 +164,31 @@ jobs:
           args=()
           if [[ "$RUNNER_OS" == macOS ]]; then args+=(--identity -); fi
           pnpm package --channel "$CHANNEL" "${args[@]}"
+      - name: Install and launch the Windows package on the disposable runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item "artifacts/updates/*/$env:CHANNEL/$env:TRIPLE/*-setup.exe"
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Setup exited with $($install.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'ByteBite Code/ByteBite Code.exe'
+          $app = Start-Process -FilePath $exe -PassThru
+          if ($app.WaitForExit(10000)) { throw "Early exit $($app.ExitCode)" }
+          if (!$app.MainWindowHandle.ToInt64()) { throw 'No application window' }
+          $app.CloseMainWindow()
+      - name: Extract and launch the Apple silicon package on the disposable runner
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          tar -xzf artifacts/updates/*/"$CHANNEL"/"$TRIPLE"/*.app.tar.gz -C "$dir"
+          app="$dir/ByteBite Code.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/ByteBite Code" &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
       - name: Attach only verified assets to the draft
         env:
           GH_TOKEN: ${{ github.token }}

@@ -906,6 +906,7 @@ export const DOMAINS = [
       'tests/tooling/release-version.test.mjs',
       'tests/tooling/rust-boundaries.test.mjs',
       'tests/tooling/test-suite.test.mjs',
+      'tests/tooling/verify-release.test.mjs',
       'tests/tooling/windows-package.test.mjs'
     ],
     engineSuites: [
