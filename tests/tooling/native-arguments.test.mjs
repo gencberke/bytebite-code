@@ -163,6 +163,11 @@ test('acceptance copies every recorded executable out of the explicitly selected
     assert.equal(binary.sha256, fixture.identity.stage.binaries[index].sha256)
     assert.equal(sha256(readFileSync(binary.staged)), binary.sha256)
   }
+
+  // A rebuild during a run must not change the staged host, even on a shared filesystem.
+  const host = stage.binaries[0]
+  writeFileSync(host.source, 'next build')
+  assert.equal(sha256(readFileSync(host.staged)), host.sha256)
 })
 
 test('acceptance refuses debug and measurement stage identities', async (t) => {

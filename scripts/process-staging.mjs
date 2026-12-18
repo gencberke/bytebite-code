@@ -1,3 +1,4 @@
+import { constants, createReadStream } from 'node:fs'
 import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { basename, join, relative, resolve } from 'node:path'
@@ -62,6 +63,13 @@ export async function stageAcceptanceRelease(directory) {
   return { ...stage, selectedBuild: { identityPath, identity } }
 }
 
+// Bound memory even when checking a large debug host or many test binaries.
+export async function fileSha256(path) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
 // launchd does not inherit the calling app's Documents-folder permission.
 // Keep generated executables and disposable test data in a short private path;
 // short paths also keep the runtime's Unix socket names within macOS limits.
@@ -76,13 +84,10 @@ export async function stageProcesses(paths, expectedHashes) {
     for (const source of paths) {
       const name = basename(source)
       const staged = join(bin, name)
-      await copyFile(source, staged)
-      const hash = async (path) =>
-        createHash('sha256')
-          .update(await readFile(path))
-          .digest('hex')
-      const sha256 = await hash(staged)
-      if (sha256 !== (await hash(source))) throw new Error(`Staged executable differs: ${source}`)
+      // Independent copies share disk blocks where supported. Node otherwise makes a regular copy.
+      await copyFile(source, staged, constants.COPYFILE_FICLONE)
+      const sha256 = await fileSha256(staged)
+      if (sha256 !== (await fileSha256(source))) throw new Error(`Staged executable differs: ${source}`)
       if (expectedHashes && sha256 !== expectedHashes.get(name))
         throw new Error(`Staged executable ${source} differs from its identity record`)
       binaries.push({ source, staged, sha256 })
@@ -110,6 +115,7 @@ export async function preserveFixtures(stage, destination) {
   const links = []
   await cp(stage.temporary, destination, {
     recursive: true,
+    mode: constants.COPYFILE_FICLONE,
     filter: async (source) => {
       const metadata = await lstat(source)
       // Git read contexts may still contain junctions after host shutdown.

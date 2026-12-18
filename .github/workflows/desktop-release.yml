@@ -73,6 +73,8 @@ jobs:
       run:
         shell: bash
     env:
+      # Hosted packaging uses the runner's capacity instead of the local limit.
+      CARGO_BUILD_JOBS: default
       CHANNEL: ${{ needs.draft.outputs.channel }}
       TAG: ${{ needs.draft.outputs.tag }}
       TRIPLE: ${{ matrix.triple }}

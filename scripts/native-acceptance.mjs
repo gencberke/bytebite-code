@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { constants, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp, link, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, resolve, join } from 'node:path'
-import { createHash } from 'node:crypto'
 import {
+  fileSha256,
   stageProcesses,
   stageAcceptanceRelease,
   cleanupStage,
@@ -194,9 +194,7 @@ if (!process.argv.includes('--runner')) {
       for (const binary of stage.binaries) {
         const wrapped = join(macos, basename(binary.staged))
         await link(binary.staged, wrapped)
-        const wrappedHash = createHash('sha256')
-          .update(await readFile(wrapped))
-          .digest('hex')
+        const wrappedHash = await fileSha256(wrapped)
         if (wrappedHash !== binary.sha256) throw new Error(`Wrapped executable differs: ${binary.source}`)
         binary.wrapped = wrapped
       }
@@ -213,9 +211,7 @@ if (!process.argv.includes('--runner')) {
       stage.wrapper = {
         bundle,
         infoPlist: 'tests/fixtures/native/Info.plist',
-        infoSha256: createHash('sha256')
-          .update(await readFile(join(contents, 'Info.plist')))
-          .digest('hex')
+        infoSha256: await fileSha256(join(contents, 'Info.plist'))
       }
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
@@ -252,7 +248,7 @@ if (!process.argv.includes('--runner')) {
         env: environmentWith(process.env, { ...pickerEnv, ...temporaryEnvironment(stage.temporary) })
       }
     )
-    await cp(stagedRun, run, { recursive: true })
+    await cp(stagedRun, run, { recursive: true, mode: constants.COPYFILE_FICLONE })
     await writeFile(join(run, 'webdriver.log'), `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ?? ''}`)
     await preserveFixtures(stage, join(run, 'fixtures'))
   } catch (error) {
@@ -308,9 +304,7 @@ const binary = process.argv.includes('--binary')
   : resolve('target/debug', executableName('bytebite-code-desktop'))
 const build = {
   binary,
-  sha256: createHash('sha256')
-    .update(await readFile(binary))
-    .digest('hex'),
+  sha256: await fileSha256(binary),
   backgroundWindow: process.env.BYTEBITE_CODE_ACCEPTANCE_BACKGROUND === '1',
   platform: process.platform,
   arch: process.arch,

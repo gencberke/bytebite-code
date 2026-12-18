@@ -198,6 +198,10 @@ integration within current authority and removes each worktree once its branch
 is merged; record any worktree in the issue while it exists. A solo feature
 needs no worktree split.
 
+On one machine, the lead schedules builds and tests serially across
+worktrees, including overnight. Workers can investigate and edit in parallel.
+Assign one runner for shared checks on the assembled change.
+
 Give each worker a self-contained brief with the user goal, their part in
 it, context, write boundaries, done criteria and checks. For broad work ask
 specialists to find what the plan missed, including risks in unchanged areas.

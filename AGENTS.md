@@ -57,9 +57,11 @@ Windows gaps wait for the next Windows release.
 **Checks.** Stage your files and run `pnpm check --quick` before committing.
 Prove each changed behavior once with the [smallest relevant checks](docs/testing.md#change-to-check-selection).
 Preview with `--dry-run`. Never run suites just to commit.
+Follow the [local build rules](docs/testing.md#local-builds). Pair engine
+`--test` with `--suite` to limit compilation.
 Announce necessary focused windows first. Full native runs and full `pnpm check`
 require owner approval or absence confirmed by the owner.
-Run one test process at a time (4 GiB heap). For UI use
+Serialize builds and test runs across agents (4 GiB Node heap). For UI use
 `pnpm --dir apps/desktop test:file tests/<name>.test.tsx`. If `tests/runaway-guard.mjs`
 kills one above 1.5 GB or 180 s/file, find the loop. Never rerun or raise limits.
 

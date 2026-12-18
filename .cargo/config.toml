@@ -1,0 +1,8 @@
+# Keep local builds responsive, including Cargo invoked by Tauri.
+[build]
+jobs = 2
+
+# Test inherits dev. Keep incremental builds, assertions and overflow checks
+# at their defaults, with file and line information for backtraces.
+[profile.dev]
+debug = "line-tables-only"

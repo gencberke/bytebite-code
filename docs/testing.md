@@ -91,6 +91,21 @@ confirmed cause and verified fix separately. Mark missing evidence
 unverified. Unexplained repeat work or lost user input leaves the affected
 acceptance open. Record it on the [existing issue](workflows/tracking.md).
 
+## Local builds
+
+[Cargo defaults](../.cargo/config.toml) limit local compilation to two jobs.
+Development and test builds keep incremental compilation, assertions, overflow
+checks and backtrace locations. For variable inspection, temporarily set
+`CARGO_PROFILE_DEV_DEBUG=full` for the affected command. Release settings
+are unchanged and hosted packaging uses the runner's CPU count.
+
+Reuse the checkout's `target`. Avoid routine `cargo clean`, per-agent builds
+and sharing writable targets between worktrees. Skip Rust builds for isolated
+docs or frontend checks. For compile feedback use `cargo check -p <package>`
+only if the next test won't already compile that code. Run affected behavior
+checks regardless. Reuse `--built` only with matching inputs, features and
+profile. Rebuild when uncertain or proving the final tree.
+
 ## Focused engine commands
 
 `pnpm test:engine` keeps the full engine/contracts/provider run and doc tests.
@@ -103,17 +118,18 @@ other suite keeps the production feature set. Select a smaller executed scope wi
 ```sh
 pnpm test:engine --suite bytebite-code-engine::queue_questions
 pnpm test:engine --suite bytebite-code-engine::queue_questions --test fifo_captures_selection_and_runs_in_background_after_cleanup
-pnpm test:engine --test question_answers_are_validated_correlated_and_resolved_once
 ```
 
 A suite is a Cargo test target, qualified with `package::target` when ambiguous;
 a package name selects its library tests. Test names match exactly; when no exact name exists, an
 unambiguous module suffix is accepted. Unknown, ambiguous and zero-test selections
-fail. `--test` alone may compile/list several targets to locate the test, but
-executes only one exact test. `--suite` also narrows compilation. A selected
+fail. `--test` alone compiles the aggregate before locating one test.
+Use `--suite` to narrow compilation. A selected
 run does not run unrelated doc tests. `--help` lists the syntax.
 
-Selected runs retain the ordinary peer build, staged binary SHA-256 identity,
+Engine and native stages request copy-on-write where supported and stream
+SHA-256 checks of both original and staged binaries.
+Selected runs retain the ordinary peer build,
 isolated temporary directory, fixtures and cleanup. `artifacts/engine/<run>/`
 contains requested/resolved selection, results and staging cleanup, including
 failed test discovery after staging.
