@@ -8,6 +8,11 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Diff comments ([GEN-50](https://linear.app/gencberke/issue/GEN-50)).**
+The line editor and removable comment are pending owner review. Compare
+`changes-panel/workspace-changes:lineComment` and
+`composer/composer:withReviewComment` with `diff-comments`.
+
 **Provider logs ([GEN-81](https://linear.app/gencberke/issue/GEN-81)).**
 The folder action in General → Diagnostics is pending owner review.
 See `settings/application-settings:providerLogs` and `providerLogsFailed`.

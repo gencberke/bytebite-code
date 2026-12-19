@@ -16,6 +16,8 @@ import type {
   SlashMenuView
 } from './composer-view'
 import { SendButton } from './send-button'
+import type { DiffCommentView } from '../changes-panel/changes-view'
+import { ReviewCommentPills } from './review-comment-pills'
 import { SkillPills } from './skill-pills'
 import { fileMention, fileTokenAt, useFileMentions } from './file-mentions'
 import { filterSlashItems, optionId, ComposerMenu, slashHintId } from './slash-menu'
@@ -59,6 +61,9 @@ type ComposerProps = {
    * `/name `; a Skill's `/query` is removed and the screen adds its pill.
    */
   onChooseSlashItem?: (item: SlashItemView) => void
+  restoredAttachmentCount?: number
+  comments?: DiffCommentView[]
+  onRemoveComment?: (index: number) => void
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
   /**
@@ -116,6 +121,9 @@ export function Composer({
   slashMenu,
   fileMentions,
   onChooseSlashItem,
+  restoredAttachmentCount = 0,
+  comments = [],
+  onRemoveComment,
   skills = [],
   onRemoveSkill,
   draftLead,
@@ -144,6 +152,8 @@ export function Composer({
   }, [editingId])
   const hasDraft =
     draft.trim().length > 0 ||
+    restoredAttachmentCount > 0 ||
+    comments.length > 0 ||
     skills.length > 0 ||
     attachments.some(
       (attachment) => attachment.status === 'ready' || (allowPendingAttachments && attachment.status === 'pending')
@@ -285,6 +295,11 @@ export function Composer({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
+    // Closing an editor can transfer focus while Enter is still down.
+    if (event.key === 'Enter' && event.repeat && !event.shiftKey) {
+      event.preventDefault()
+      return
+    }
 
     if (menuOpen) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -385,12 +400,30 @@ export function Composer({
         </div>
       ) : null}
       {draftLead}
+      {restoredAttachmentCount > 0 && (
+        <p role="status" className="px-1 py-1 text-xs text-muted-foreground">
+          Retrying includes {restoredAttachmentCount} original{' '}
+          {restoredAttachmentCount === 1 ? 'attachment' : 'attachments'}.
+        </p>
+      )}
       <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
       {attachmentFeedback}
       {/* Present while empty, so assistive technology announces the reason when it appears. */}
       <p role="status" data-slot="composer-reason" className="px-1 py-1 text-xs text-muted-foreground empty:hidden">
         {shownReason}
       </p>
+      {comments.length > 0 && (
+        <ReviewCommentPills
+          comments={comments}
+          remove={
+            onRemoveComment &&
+            ((index) => {
+              onRemoveComment(index)
+              textarea.current?.focus()
+            })
+          }
+        />
+      )}
       <SkillPills skills={skills} onRemove={onRemoveSkill && removeSkill} />
       <textarea
         ref={textarea}

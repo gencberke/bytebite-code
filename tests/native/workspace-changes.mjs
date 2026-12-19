@@ -498,3 +498,135 @@ export async function workspaceChanges(app) {
   )
   await captureTypeChangeFixture(app)
 }
+
+/** A comment snapshots the selected layer and side. New Git reads and a
+ * renderer restart cannot replace that excerpt or submit anything. */
+export async function diffComments(app, capture, settle) {
+  const { browser } = app
+  await app.setup()
+  git(app, 'init', '-q')
+  git(app, 'config', 'user.name', 'ByteBite Code native fixture')
+  git(app, 'config', 'user.email', 'test@example.invalid')
+  const path = join(app.workspace, 'same.txt')
+  await writeFile(path, 'original\n')
+  git(app, 'add', 'same.txt')
+  git(app, 'commit', '-qm', 'Baseline')
+  await writeFile(path, 'staged\n')
+  git(app, 'add', 'same.txt')
+  await writeFile(path, 'not selected\n')
+  await app.gate('continue')
+  await app.send('Prepare the review')
+  await app.terminal('completed', { expand: false })
+  const { session } = await app.identity()
+  const starts = async () =>
+    (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start')
+  const draft = () => browser.$('textarea[aria-label="Message"]')
+  const pill = () => browser.$('button[aria-label="Preview comment on same.txt · staged · +1"]')
+  const body = () => browser.$('textarea[aria-label="Review comment"]')
+  await draft().setValue('Check the change')
+  await showChanges(browser)
+  const trigger = () => browser.$('button[aria-label="Comment on a line in same.txt (Staged)"]')
+  await trigger().waitForExist()
+  // Exercise the actual mounted diff and its slotted action. The embedded
+  // driver does not move a physical mouse over shadow DOM.
+  const staged = section(app, 'same.txt', 'staged')
+  await until(async () => (await rows(app, 'same.txt', 'staged')).includes('original'), 'staged deletion mounted')
+  const hoverRemoved = await browser.execute(() => {
+    const file = document.querySelector('[data-change-layer="staged"][data-change-path="same.txt"]')
+    const line = file
+      .querySelector('diffs-container')
+      .shadowRoot.querySelector('[data-line][data-line-type="change-deletion"]')
+    if (!line) return false
+    line.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, composed: true, pointerType: 'mouse' }))
+    return true
+  })
+  assert.equal(hoverRemoved, true)
+  const plus = staged.$('button[aria-label="Add comment"]')
+  await plus.waitForDisplayed()
+  await plus.click()
+  await body().waitForExist()
+  await settle(browser)
+  assert.match(await browser.$('pre[aria-label="Selected lines"]').getText(), /-original/)
+  await browser.keys('Escape')
+  await settle(browser)
+  await body().waitForExist({ reverse: true })
+  const open = async () => {
+    await trigger().click()
+    await body().waitForExist()
+    await settle(browser)
+    await browser.$('input[aria-label="Line number"]').setValue('1')
+  }
+  await open()
+  const preview = () => browser.$('pre[aria-label="Selected lines"]')
+  await preview().waitForDisplayed()
+  assert.match(await preview().getText(), /\+staged/)
+  await browser.execute(() => {
+    const select = document.querySelector('select[aria-label="Diff side"]')
+    select.value = 'deletions'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await until(async () => (await preview().getText()).includes('-original'), 'removed side has old text')
+  await browser.keys('Escape')
+  await settle(browser)
+  await body().waitForExist({ reverse: true })
+  assert.equal(await pill().isExisting(), false)
+  await open()
+  await body().setValue('Why was this changed?')
+  await capture('line-comment')
+  await browser.$('button=Add to draft').click()
+  await settle(browser)
+  await pill().waitForDisplayed()
+  assert.equal(await draft().getValue(), 'Check the change')
+  await browser.execute(() =>
+    document
+      .querySelector('textarea[aria-label="Message"]')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }))
+  )
+  await capture('line-comment-draft')
+  await browser.$('button[aria-label="Comment on a line in same.txt (Unstaged)"]').click()
+  await body().waitForExist()
+  await settle(browser)
+  await browser.$('input[aria-label="Line number"]').setValue('1')
+  await body().setValue('Remove this comment')
+  await browser.$('button=Add to draft').click()
+  await settle(browser)
+  const other = browser.$('button[aria-label="Remove comment on same.txt · unstaged · +1"]')
+  await other.waitForDisplayed()
+  await other.click()
+  await other.waitForExist({ reverse: true })
+  await pill().waitForDisplayed()
+  await section(app, 'same.txt', 'unstaged').waitForExist()
+  await writeFile(path, 'replacement\n')
+  git(app, 'add', 'same.txt')
+  await refresh(app)
+  await section(app, 'same.txt', 'unstaged').waitForExist({ reverse: true })
+  await section(app, 'same.txt', 'staged').waitForExist()
+  await app.reload()
+  await app.selectSession(session, { expand: false })
+  await pill().waitForDisplayed()
+  await pill().click()
+  await browser.$('[role="dialog"] pre').waitForExist()
+  await settle(browser)
+  const saved = await browser.$('[role="dialog"] pre').getText()
+  assert.match(saved, /\+staged/)
+  assert.doesNotMatch(saved, /original|replacement|not selected/)
+  await browser.keys('Escape')
+  await settle(browser)
+  assert.equal((await starts()).length, 1)
+  await browser.$('button[aria-label="Send"]').click()
+  await until(async () => (await starts()).length === 2, 'one explicit follow-up')
+  await app.terminal('completed', { expand: false })
+  const records = await starts()
+  assert.equal(records.length, 2)
+  const input = records[1].message.params.input
+  assert.equal(input.length, 1)
+  assert.match(
+    input[0].text,
+    /Check the change[\s\S]*same\.txt \(staged, section 1, \+1\)[\s\S]*Why was this changed\?[\s\S]*\+staged/
+  )
+  assert.doesNotMatch(input[0].text, /not selected|original|replacement|Remove this comment/)
+  assert.equal(await pill().isExisting(), false)
+  app.result.assertions.push(
+    'Choosing either side, canceling, adding and previewing a snapshot, refreshing and reloading made no new request. One explicit Send carried the original added line, layer, draft and comment only.'
+  )
+}

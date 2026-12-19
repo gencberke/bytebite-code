@@ -2,6 +2,7 @@ import { PanelTabsDemo } from '@/components/side-panel/panel-tabs-demo'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { PanelFrame } from '@/fixtures/panel-frame'
 import type { ChangesState } from './changes-view'
+import { DiffCommentEditor } from './diff-comment-editor'
 import { workspaceFiles as files } from './changes-samples'
 
 // The workspace's current changes (D-43), as the app shows them: the Changes tab of the side panel
@@ -52,3 +53,14 @@ export const currentNoGit = fixture({ kind: 'no-git' })
 export const currentLoading = fixture({ kind: 'loading' })
 export const currentUnavailable = fixture({ kind: 'unavailable', message: 'Workspace folder is unavailable.' })
 export const currentError = fixture({ kind: 'error', message: 'Git preview timed out. Refresh to try again.' })
+
+export const lineComment = defineFixture({
+  render: () => (
+    <DiffCommentEditor
+      file={files.find(file => file.id === 'staged:same.txt')!}
+      changed={false}
+      add={() => true}
+      close={() => undefined}
+    />
+  )
+})

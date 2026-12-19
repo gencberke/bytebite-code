@@ -124,6 +124,7 @@ export const DOMAINS = [
       'tests/app/real-work-control-source.test.mjs'
     ],
     componentTests: [
+      'apps/desktop/tests/session-search.test.tsx',
       'apps/desktop/tests/session-row-state.test.tsx',
       'apps/desktop/tests/model-labels.test.tsx',
       'apps/desktop/tests/session-screen-render.test.tsx',
@@ -721,6 +722,7 @@ export const DOMAINS = [
     appTests: ['tests/app/workspace-changes-source.test.mjs', 'tests/app/branch-switching.test.mjs'],
     componentTests: [
       'apps/desktop/tests/changed-file-counts.test.tsx',
+      'apps/desktop/tests/diff-comment-selection.test.tsx',
       'apps/desktop/tests/changed-file-diff.test.tsx',
       'apps/desktop/tests/changes-diff-mount.test.tsx',
       'apps/desktop/tests/changes-panel-states.test.tsx',
@@ -741,6 +743,12 @@ export const DOMAINS = [
       'bytebite-code-engine::session_worktrees'
     ],
     nativeCases: [
+      {
+        id: 'diff-comments',
+        args: ['--ui-parity', '--case', 'diff-comments'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Selected workspace diff comments, refresh, reload and explicit submission'
+      },
       {
         id: 'workspace-changes',
         args: ['--ui-parity', '--case', 'workspace-changes'],

@@ -158,3 +158,61 @@ test('editing an old draft preserves the others across restart and subsequent ed
   composer.close()
   assert.deepEqual(flow().read().drafts, {})
 })
+
+test('diff snapshots stay with a saved Session draft through queue edits, navigation and in-flight edits', async () => {
+  const review = {
+    path: 'code.ts',
+    layer: 'staged',
+    sectionIndex: 0,
+    label: '+1',
+    diff: '@@ -0,0 +1,1 @@\n+one',
+    comment: 'Check this'
+  }
+  /** @type {AttachmentTarget} */
+  let target = { kind: 'draft', id: 's' }
+  let resolve
+  const calls = []
+  const flow = new ComposerFlow(
+    {
+      commandId: () => 'send',
+      submit: (command) => {
+        calls.push(command)
+        return new Promise((done) => {
+          resolve = done
+        })
+      }
+    },
+    () => ({ target, beforeSend() {}, firstMessageAccepted() {} })
+  )
+  assert.equal(flow.addComment('s', review), false)
+  target = { kind: 'session', id: 's' }
+  assert.equal(flow.addComment('elsewhere', review), false)
+  assert.equal(flow.addComment('s', { ...review, path: '../private' }), false)
+  assert.equal(flow.addComment('s', review), true)
+  flow.setDraft('Read this')
+  flow.beginEdit('s', { id: 'other', text: 'Queued text' })
+  assert.equal(flow.addComment('s', review), false)
+  assert.deepEqual(flow.readComments(), [])
+  flow.removeComment(0)
+  await flow.send()
+  assert.equal(calls.length, 0)
+  flow.cancelEdit()
+  assert.deepEqual(flow.readComments(), [review])
+  const pending = flow.send()
+  assert.equal(flow.addComment('s', review), false)
+  flow.removeComment(0)
+  flow.setDraft('Changed while sending')
+  target = { kind: 'session', id: 'other' }
+  assert.deepEqual(flow.readComments(), [])
+  assert.equal(flow.addComment('s', review), false)
+  resolve(ready())
+  await pending
+  assert.equal(calls[0].sessionId, 's')
+  assert.match(calls[0].text, /^Read this\n\nReview comments/)
+  target = { kind: 'session', id: 's' }
+  assert.deepEqual(flow.readComments(), [review])
+  assert.equal(flow.readDraft(), 'Changed while sending')
+  flow.removeSession('s')
+  assert.deepEqual(flow.readComments(), [])
+  flow.close()
+})

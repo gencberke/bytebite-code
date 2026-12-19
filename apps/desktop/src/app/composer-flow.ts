@@ -1,4 +1,5 @@
-import { ComposerDraftStorage } from './composer-draft-storage.ts'
+import { ComposerDraftStorage, type ComposerDraft } from './composer-draft-storage.ts'
+import { messageWithComments, reviewComment, type ReviewComment } from './review-comments.ts'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import type {
   AttachmentDragEvent,
@@ -43,8 +44,7 @@ export type QueuedMessageEdit = {
 }
 /** The engine's refusal of an edit whose message started or was removed. */
 export const noLongerQueued = 'Queued message is no longer queued'
-/** A draft's text and the Skills chosen for it in the `/` menu (GEN-75). */
-export type ComposerDraft = { text: string; skills?: SkillSelection[] }
+export type { ComposerDraft } from './composer-draft-storage.ts'
 export type ComposerFlowState = {
   drafts: Record<string, ComposerDraft>
   /** Queued message edits, keyed like the Session's draft; they last for the app run. */
@@ -97,6 +97,57 @@ type UnconfirmedSend = {
   steerTurnId?: string
 }
 
+/** A persisted attempt can only repeat its original message action on its original target. */
+function validAttempt(key: string, pending: UnconfirmedSend) {
+  const command = pending?.command
+  const ids = (value: unknown): value is string[] =>
+    Array.isArray(value) && value.every((id) => typeof id === 'string' && id.length > 0)
+  if (
+    !command ||
+    typeof command !== 'object' ||
+    !('text' in command) ||
+    typeof pending.commandId !== 'string' ||
+    !pending.commandId ||
+    command.commandId !== pending.commandId ||
+    typeof pending.text !== 'string' ||
+    command.text !== pending.text ||
+    !ids(pending.attachmentIds) ||
+    (pending.skillNames !== undefined && !ids(pending.skillNames))
+  )
+    return false
+  const session = (id: string) => typeof id === 'string' && !!id && key === attachmentTargetKey({ kind: 'session', id })
+  const draft = key.startsWith('["draft",')
+  const count = pending.attachmentIds.length
+  if (!count && pending.consumeIds !== undefined) return false
+  if (command.kind === 'submitAttachedMessage') {
+    if (!ids(command.attachmentIds) || command.attachmentIds.length !== count) return false
+    if (
+      count &&
+      (!ids(pending.consumeIds) ||
+        pending.consumeIds.length !== count ||
+        !pending.attachmentIds.every((id, i) => pending.consumeIds?.[i] === id))
+    )
+      return false
+    const target = command.target
+    if (target?.kind === 'draft') return draft && pending.mode === 'send'
+    if (target?.kind === 'queue') return session(target.sessionId) && pending.mode === 'queue'
+    return target?.kind === 'session' && session(target.sessionId) && pending.mode === 'send'
+  }
+  if (count) return false
+  switch (command.kind) {
+    case 'startSession':
+      return draft && pending.mode === 'send'
+    case 'sendMessage':
+      return session(command.sessionId) && pending.mode === 'send'
+    case 'queueMessage':
+      return session(command.sessionId) && pending.mode === 'queue'
+    case 'steerTurn':
+      return session(command.sessionId) && pending.mode === 'steer' && command.expectedTurnId === pending.steerTurnId
+    default:
+      return false
+  }
+}
+
 type ComposerSource = Pick<
   SessionSource,
   'attachments' | 'captureAttachedDraft' | 'commandId' | 'submit' | 'workControl'
@@ -111,6 +162,7 @@ export class ComposerFlow {
   private readonly stopAttachments?: () => void
   private readonly dragOwners = new Set<() => void>()
   private readonly unconfirmed = new Map<string, Map<ComposerSendMode, UnconfirmedSend>>()
+  private readonly restoredFiles = new WeakSet<UnconfirmedSend>()
   private readonly source: ComposerSource
   private readonly context: () => ComposerContext
 
@@ -122,12 +174,26 @@ export class ComposerFlow {
       const attempts = new Map<ComposerSendMode, UnconfirmedSend>()
       if (Array.isArray(saved))
         for (const pending of saved as UnconfirmedSend[])
-          if (typeof pending?.commandId === 'string' && typeof pending.text === 'string' && pending.command)
+          if (validAttempt(key, pending)) {
             attempts.set(pending.mode, pending)
+            // The renderer loses its local file handles on reload. Only the
+            // original host command may resolve this outstanding receipt.
+            if (pending.attachmentIds.length && !this.state.attachments?.drafts[key]?.length)
+              this.restoredFiles.add(pending)
+          }
       if (attempts.size) this.unconfirmed.set(key, attempts)
     }
     this.stopAttachments = source.attachments?.subscribe(() => {
-      this.update({ attachments: source.attachments?.read() })
+      const attachments = source.attachments?.read()
+      for (const key of this.unconfirmed.keys()) {
+        const before = this.state.attachments?.drafts[key] ?? []
+        const after = attachments?.drafts[key] ?? []
+        if (before === after || (before.length === after.length && before.every((file, i) => file.id === after[i]?.id)))
+          continue
+        // An explicit file edit must stay an edit after a later reload.
+        this.forgetAll(key)
+      }
+      this.update({ attachments })
     })
   }
 
@@ -185,13 +251,61 @@ export class ComposerFlow {
     this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } })
   }
 
+  readComments = (): ReviewComment[] => {
+    const target = this.target
+    if (target.kind !== 'session' || this.editing(target)) return []
+    return this.state.drafts[attachmentTargetKey(target)]?.comments ?? []
+  }
+
+  private setComments(key: string, comments: ReviewComment[]) {
+    if (!this.storage.writeComments(key, comments)) {
+      this.patch(key, {
+        error: 'Could not save review comments. Free local storage or shorten the comment and try again.'
+      })
+      return false
+    }
+    this.forgetAll(key)
+    const draft = { ...(this.state.drafts[key] ?? { text: '' }), comments: comments.length ? comments : undefined }
+    this.update({ drafts: { ...this.state.drafts, [key]: draft } })
+    return true
+  }
+
+  addComment = (sessionId: string, value: ReviewComment): boolean => {
+    const { target, block } = this.context()
+    if (
+      this.closed ||
+      target.kind !== 'session' ||
+      !sessionId ||
+      target.id !== sessionId ||
+      block?.kind === 'archived' ||
+      block?.kind === 'sending' ||
+      this.editing(target) ||
+      this.status(target).sending
+    )
+      return false
+    const comment = reviewComment(value)
+    if (!comment) return false
+    const key = attachmentTargetKey(target)
+    return this.setComments(key, [...(this.state.drafts[key]?.comments ?? []), comment])
+  }
+
+  removeComment = (index: number) => {
+    const target = this.target
+    const comments = this.readComments()
+    if (this.closed || this.status(target).sending || !Number.isInteger(index) || !comments[index]) return
+    this.setComments(
+      attachmentTargetKey(target),
+      comments.filter((_, i) => i !== index)
+    )
+  }
+
   /** The Skills chosen for a draft, the composer in view by default. */
   readSkills = (target = this.target): SkillSelection[] => this.state.drafts[attachmentTargetKey(target)]?.skills ?? []
 
   private setSkills(key: string, skills: SkillSelection[]) {
     this.forgetAll(key)
     this.storage.writeSkills(key, skills)
-    const draft = { text: this.state.drafts[key]?.text ?? '', skills: skills.length ? skills : undefined }
+    const draft = { ...(this.state.drafts[key] ?? { text: '' }), skills: skills.length ? skills : undefined }
     this.update({ drafts: { ...this.state.drafts, [key]: draft } })
   }
 
@@ -251,6 +365,7 @@ export class ComposerFlow {
     delete edits[key]
     this.storage.write(key, '')
     this.storage.writeSkills(key, undefined)
+    this.storage.writeComments(key, undefined)
     this.update({ drafts, targets, edits })
   }
 
@@ -535,6 +650,13 @@ export class ComposerFlow {
     if (pending) return { viaAlternate: pending.viaAlternate }
   }
 
+  /** File count for a receipt retry whose original files are no longer in the renderer. */
+  restoredAttachmentCount(mode: ComposerSendMode): number {
+    if (this.editing()) return 0
+    const pending = this.retryOf(this.target, mode)
+    return pending && this.restoredFiles.has(pending) ? pending.attachmentIds.length : 0
+  }
+
   queueRetry() {
     const pending = this.retryOf(this.target, 'queue')
     if (!pending) return
@@ -555,7 +677,7 @@ export class ComposerFlow {
     const { target, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
     const key = attachmentTargetKey(target)
     // One send at a time per target; other drafts and Sessions stay usable.
-    if (this.closed || this.status(target).sending) return
+    if (this.closed || this.status(target).sending || this.editing(target)) return
     const fail = (error: string | undefined) => this.patch(key, { error })
     const targetTurnId = expectedTurnId ?? turnId
     // Capture the view that offered Queue, before preparing attachments or waiting for IPC.
@@ -578,7 +700,7 @@ export class ComposerFlow {
     const busyTurn = block?.kind === 'turn-working' || block?.kind === 'turn-finishing'
     if (block && !(busyTurn && mode !== 'send' && work)) return
     const capturedText = this.state.drafts[key]
-    const text = capturedText?.text ?? ''
+    const text = messageWithComments(capturedText?.text ?? '', capturedText?.comments)
     const native = this.native
     const attachments = native?.draft(target) ?? []
     const skills = capturedText?.skills ?? []
@@ -619,7 +741,7 @@ export class ComposerFlow {
           consumeIds,
           steerTurnId: mode === 'steer' ? targetTurnId : undefined
         }
-        this.rememberUnconfirmed(key, pending)
+        this.rememberUnconfirmed(key, pending, !!capturedText?.comments?.length)
         return pending
       }
       // Attachments and Skills ride beside the text through the same first, next and queued
@@ -702,13 +824,14 @@ export class ComposerFlow {
     }
   }
 
-  private rememberUnconfirmed(key: string, pending: UnconfirmedSend) {
-    const attempts = this.unconfirmed.get(key) ?? new Map<ComposerSendMode, UnconfirmedSend>()
+  private rememberUnconfirmed(key: string, pending: UnconfirmedSend, requireStorage = false) {
+    const attempts = new Map(this.unconfirmed.get(key))
     // Keep at most one attempt per mode in order of the user's actions.
     attempts.delete(pending.mode)
     attempts.set(pending.mode, pending)
+    if (!this.storage.writePending(key, [...attempts.values()]) && requireStorage)
+      throw new Error('Message not sent. Free local storage or remove a review comment and try again.')
     this.unconfirmed.set(key, attempts)
-    this.storage.writePending(key, [...attempts.values()])
   }
 
   private forget(key: string, pending: UnconfirmedSend) {
@@ -731,15 +854,17 @@ export class ComposerFlow {
   }
 
   private unchanged(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
+    const draft = this.state.drafts[attachmentTargetKey(target)]
     const ids = this.source.attachments?.draft(target).map((item) => item.id) ?? []
     const skills = this.readSkills(target).map((skill) => skill.name)
     const sent = unconfirmed.skillNames ?? []
     return (
-      (this.readDraft(target) ?? '') === unconfirmed.text &&
+      messageWithComments(draft?.text ?? '', draft?.comments) === unconfirmed.text &&
       skills.length === sent.length &&
       skills.every((name, index) => name === sent[index]) &&
-      ids.length === unconfirmed.attachmentIds.length &&
-      ids.every((id, index) => id === unconfirmed.attachmentIds[index])
+      ((ids.length === 0 && this.restoredFiles.has(unconfirmed)) ||
+        (ids.length === unconfirmed.attachmentIds.length &&
+          ids.every((id, index) => id === unconfirmed.attachmentIds[index])))
     )
   }
 
@@ -784,6 +909,7 @@ export class ComposerFlow {
       if (capturedText) {
         this.storage.write(key, '')
         this.storage.writeSkills(key, undefined)
+        this.storage.writeComments(key, undefined)
         this.update({ drafts: { ...current, [key]: { text: '' } } })
       }
     }

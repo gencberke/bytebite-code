@@ -16,6 +16,7 @@ import {
   queuedMessages
 } from './composer-samples'
 import { ModelOptionsPicker } from './model-options-picker'
+import { stagedComment } from '../changes-panel/changes-samples'
 import { CardComposer } from './card-composer'
 import { ProviderUpdatingNotice, ProviderVersionNotice } from '@/components/session-timeline/state-notices'
 import { sessionOptionsFixedReason, type ComposerTurnState, type SlashMenuView } from './composer-view'
@@ -499,3 +500,21 @@ export const fileMentionsLoading = mentionMenu('loading')
 export const fileMentionsFailed = mentionMenu('failed')
 export const fileMentionsPartial = mentionMenu('partial')
 export const fileMentionsUnavailable = mentionMenu('unavailable')
+
+export const withReviewComment = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <CardComposer
+        draft="Check the change"
+        onDraftChange={() => undefined}
+        comments={[stagedComment]}
+        onRemoveComment={() => undefined}
+        turn="idle"
+        sendMode="send"
+        model={<FixedModelPicker />}
+        onSend={() => undefined}
+        onStop={() => undefined}
+      />
+    </ComposerFrame>
+  )
+})

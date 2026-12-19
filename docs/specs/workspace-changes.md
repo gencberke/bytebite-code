@@ -157,3 +157,40 @@ supported light/dark/narrow states with fixtures.
 ## Acceptance
 
 Compare staged, unstaged and untracked entries against Git. Fail a read, retry and verify the panel stays bound to the selected workspace.
+
+## Diff line comments
+
+The [GEN-50](https://linear.app/gencberke/issue/GEN-50) extension is pending
+owner review. D-43 still governs which changes exist. Use a displayed patch
+in the selected Session's Changes panel. Binary, unavailable and unloaded
+patches have no selectable lines. The read-only Turn receipt stays separate.
+
+- Select a line or contiguous displayed range and use the gutter action. The
+  file heading also offers a keyboard route by section, side and line number.
+  Use the old number for removals, new for additions and context. Normalize
+  upward selection to display order. Across gaps include a hunk header for
+  each part, never unshown lines. Reject missing and ambiguous coordinates.
+- Preview the relative path, Git layer, range and selected lines. The editor
+  holds the patch it opened and warns when Changes no longer matches. Cancel
+  and Escape discard only the unadded comment. Add to draft or the platform
+  modifier with Enter appends the frozen excerpt and note to this Session.
+  Neither action sends. Do not retarget on Session change or while editing a
+  queued message. No file write or extra read supplies subsequent context.
+- Keep comments with the draft across reload. Preview and remove individually.
+  The note has a 16,000 character limit and the excerpt a 32,000 character
+  limit in UTF-16 code units. A storage refusal keeps the editor open or
+  leaves the draft intact and blocks dispatch if retry identity cannot be saved.
+- A comment alone can be sent. Send, Queue and eligible Steer include an
+  ordinary, readable fenced block per comment after the draft, in draft order.
+  The fence exceeds embedded backtick runs. Sent history and queued editing
+  show this text. Preserve existing file and Skill rules. A lost response is
+  retried only on request with the same command, target, text and attachment
+  IDs, even after renderer reload. Editing the draft invalidates the old
+  retry. Repeated Enter during focus transfer cannot submit the message.
+
+Reference at T3 Code `bbdc7dca` in `apps/web/src` includes
+`components/diffs/AnnotatableCodeView.tsx`, `DiffCommentAnnotation.tsx`,
+`commentSubmitShortcut.ts`, `reviewCommentContext.ts` and
+`lib/composerContextRecords.ts`. The proposed dialog keeps the editor outside
+virtualized rows. The proposed readable sent text and draft pill differ from
+T3's persisted inline annotations and separate context representation.

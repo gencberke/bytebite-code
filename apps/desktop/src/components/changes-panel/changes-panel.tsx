@@ -6,11 +6,19 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { ChangedFileSection } from './changed-file-section'
-import type { ChangedFileView, ChangesState } from './changes-view'
+import { deferComponent } from '@/lib/defer-component'
+import type { DiffCommentSelection } from '../session-timeline/diff-comment-selection'
+import type { ChangedFileView, ChangesState, DiffCommentView } from './changes-view'
 import { changeLayerHeadings } from './changes-wording'
 import { ScrollViewContext } from '@/lib/near-scroll-view'
 
+const CommentEditor = deferComponent(
+  () => import('./diff-comment-editor').then(({ DiffCommentEditor }) => DiffCommentEditor),
+  <PendingIcon />
+)
+
 type ChangesPanelProps = {
+  onAddComment?: (comment: DiffCommentView) => boolean
   state: ChangesState
   visible?: boolean
   branch?: string
@@ -22,8 +30,13 @@ type ChangesPanelProps = {
  * The workspace's current uncommitted files (D-43), under the side panel's tab strip, which
  * supplies the header and its actions (Refresh, Close).
  */
-export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branch }: ChangesPanelProps) {
+export function ChangesPanel({ state, onRetry, onOpenFile, onAddComment, visible = true, branch }: ChangesPanelProps) {
   const files = state.kind === 'ready' ? state.files : []
+  const [editor, setEditor] = useState<{
+    file: ChangedFileView
+    trigger: HTMLButtonElement | null
+    selection?: DiffCommentSelection
+  }>()
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [wrap, setWrap] = useState(true)
   const [scrollView, setScrollView] = useState<HTMLDivElement | null>(null)
@@ -109,6 +122,11 @@ export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branc
                   <ChangedFileSection
                     key={identity(file)}
                     file={file}
+                    onComment={
+                      onAddComment && file.layer
+                        ? (trigger, selection) => setEditor({ file, trigger, selection })
+                        : undefined
+                    }
                     wrap={wrap}
                     expanded={!collapsed.has(identity(file))}
                     onExpandedChange={(open) =>
@@ -127,6 +145,16 @@ export function ChangesPanel({ state, onRetry, onOpenFile, visible = true, branc
           )}
         </ScrollViewContext.Provider>
       </div>
+      {editor && (
+        <CommentEditor
+          file={editor.file}
+          trigger={editor.trigger}
+          selection={editor.selection}
+          changed={!files.some((file) => identity(file) === identity(editor.file) && file.patch === editor.file.patch)}
+          add={onAddComment ?? (() => false)}
+          close={() => setEditor(undefined)}
+        />
+      )}
     </div>
   )
 }

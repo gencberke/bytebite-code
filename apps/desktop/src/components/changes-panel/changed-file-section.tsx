@@ -1,4 +1,5 @@
-import { ChevronRightMdIcon, FileDocumentIcon } from '@/components/ui/icons'
+import { ChatIcon, ChevronRightMdIcon, FileDocumentIcon } from '@/components/ui/icons'
+import type { DiffCommentSelection } from '../session-timeline/diff-comment-selection'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { DeferredFileChangeDiff } from '@/components/session-timeline/deferred-file-change-diff'
 import { CopyButton } from '@/components/session-timeline/copy-button'
@@ -31,6 +32,7 @@ type ChangedFileSectionProps = {
   wrap: boolean
   onOpenFile?: () => void
   onLoadDiff?: () => void
+  onComment?: (trigger: HTMLButtonElement | null, selection?: DiffCommentSelection) => void
 }
 
 /** One file in the changes panel with a header that folds its patch. */
@@ -40,11 +42,13 @@ export function ChangedFileSection({
   onExpandedChange,
   wrap,
   onLoadDiff,
+  onComment,
   onOpenFile
 }: ChangedFileSectionProps) {
   const { name, directory } = splitPath(file.path)
   const mark = status[file.change]
   const section = useRef<HTMLElement>(null)
+  const commentButton = useRef<HTMLButtonElement>(null)
   const near = useNearScrollView(section, expanded && !!file.patch)
 
   return (
@@ -79,6 +83,18 @@ export function ChangedFileSection({
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
           {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
         </RowButton>
+        {onComment && file.patch && !file.availability && (
+          <IconButton
+            size="xs"
+            label={`Comment on a line in ${file.path} (${file.layerLabel})`}
+            tooltip="Comment on a line"
+            className="shrink-0 text-muted-foreground"
+            ref={commentButton}
+            onClick={(event) => onComment(event.currentTarget)}
+          >
+            <ChatIcon />
+          </IconButton>
+        )}
         {onOpenFile ? (
           <IconButton size="xs" label={`Open ${name}`} onClick={onOpenFile} className="shrink-0 text-muted-foreground">
             <FileDocumentIcon />
@@ -112,7 +128,11 @@ export function ChangedFileSection({
           </div>
         ) : file.patch ? (
           <DiffSlot patch={file.patch} mounted={near}>
-            <DeferredFileChangeDiff patch={file.patch} wrap={wrap} />
+            <DeferredFileChangeDiff
+              patch={file.patch}
+              wrap={wrap}
+              onComment={onComment && ((selection) => onComment(commentButton.current, selection))}
+            />
           </DiffSlot>
         ) : file.hunks.length > 0 ? (
           <DiffLines hunks={file.hunks} wrap={wrap} className="py-2" />

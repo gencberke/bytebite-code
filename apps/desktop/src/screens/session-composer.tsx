@@ -158,7 +158,10 @@ export function ComposerPane({
   const draftSkills = edit ? edit.skills : controller.composer.readSkills()
   // Keep a same-Turn retry on its own shortcut, including when Stop temporarily blocks it.
   const retrySteer = turn && controller.composer.steerRetry(turn.id)
+  const restoredAttachmentCount =
+    controller.composer.restoredAttachmentCount('queue') || controller.composer.restoredAttachmentCount('send')
   const steerShortcut =
+    !restoredAttachmentCount &&
     !attached.length &&
     !!workSource?.steerCommand &&
     ((!!retrySteer && turnState !== 'idle') || (turnState === 'working' && canSteerTurn(control, turn)))
@@ -267,6 +270,8 @@ export function ComposerPane({
         const skill = item.kind === 'skill' && commandCatalog ? skillSelection(commandCatalog, item) : undefined
         if (skill) controller.composer.addSkill(skill)
       }}
+      comments={controller.composer.readComments()}
+      onRemoveComment={!archived && !composerStatus.sending ? controller.composer.removeComment : undefined}
       skills={skillPills(draftSkills)}
       onRemoveSkill={composerStatus.sending || edit?.saving ? undefined : controller.composer.removeSkill}
       editing={
@@ -279,6 +284,7 @@ export function ComposerPane({
       }
       turn={storageError ? 'idle' : turnState}
       sendMode={sendMode}
+      restoredAttachmentCount={restoredAttachmentCount}
       alternateMode={alternateMode}
       modeDisabledReasons={{
         queue: queueReason,

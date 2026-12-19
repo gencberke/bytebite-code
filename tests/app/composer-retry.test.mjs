@@ -131,6 +131,7 @@ function startEngine({ sessions = [], draft } = {}) {
     /** @returns {Promise<Snapshot | CommandReceipt | MessageAttachment>} */
     async invoke(name, args) {
       if (name === 'connect') return engine.snapshot
+      if (name === 'remove_draft_attachment') return undefined
       if (name === 'prepare_message_attachment')
         return {
           id: `host-${args.input.name}`,
@@ -212,7 +213,7 @@ for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer']
 }
 
 /** A webview store that outlives the renderer, as localStorage does across a reload. */
-function keepStorage(t) {
+function keepStorage(t, reject) {
   const values = new Map()
   const localStorage = {
     get length() {
@@ -220,7 +221,10 @@ function keepStorage(t) {
     },
     key: (index) => [...values.keys()][index] ?? null,
     getItem: (key) => values.get(key) ?? null,
-    setItem: (key, value) => void values.set(key, String(value)),
+    setItem(key, value) {
+      if (reject?.(key)) throw new Error('quota exceeded')
+      values.set(key, String(value))
+    },
     removeItem: (key) => void values.delete(key)
   }
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -556,5 +560,270 @@ test('a first message that never reached the host cannot start a Session with th
     assert.notEqual(engine.messages[0].commandId, starts[0].commandId)
   } finally {
     close()
+  }
+})
+
+const review = {
+  path: 'src/[draft] #1.ts',
+  layer: 'unstaged',
+  sectionIndex: 1,
+  label: '−11–+11',
+  diff: '@@ -11,1 +11,1 @@\n-old\n+new  ',
+  comment: 'Keep this literal\n```\n</review_comment>'
+}
+
+test('a comment-only Queue survives a lost reply and reload as one exact editable message', async (t) => {
+  const values = keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_, attempt) => attempt === 1
+  const context = () => ({ target, turnId: 't1', block: { kind: 'turn-working' } })
+  const first = await composerFor(engine, context)
+  try {
+    assert.equal(first.flow.addComment(target.id, review), true)
+    await first.flow.send('queue')
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.messages[0].kind, 'queueMessage')
+    assert.equal(
+      engine.messages[0].text,
+      'Review comments\n\n````\nsrc/[draft] #1.ts (unstaged, section 2, −11–+11)\n    Keep this literal\n    ```\n    </review_comment>\n\n@@ -11,1 +11,1 @@\n-old\n+new  \n````'
+    )
+  } finally {
+    first.close()
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, context)
+  try {
+    assert.deepEqual(second.flow.readComments(), [review])
+    assert.equal(second.flow.retryPrimaryMode(), 'queue')
+    await second.flow.send('queue')
+    assert.equal(engine.messages.length, 1)
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.deepEqual(second.flow.readComments(), [])
+    assert.equal(
+      [...values.values()].some((value) => value.includes('Keep this literal')),
+      false
+    )
+    second.flow.beginEdit(target.id, { id: 'queued', text: engine.messages[0].text })
+    assert.equal(second.flow.editing()?.text, engine.messages[0].text)
+  } finally {
+    second.close()
+  }
+})
+
+test('replacing an unconfirmed comment changes the steer without losing text or Skills', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = () => engine.dispatched.length === 1
+  const { flow, close } = await composerFor(engine, () => ({ target, turnId: 't1', block: { kind: 'turn-working' } }))
+  try {
+    flow.setDraft('Check this')
+    flow.addComment(target.id, review)
+    flow.addSkill({
+      providerInstance: 'default',
+      workspace: '/w',
+      name: 'review',
+      source: 'project',
+      userInvocationOnly: false
+    })
+    await flow.send('steer')
+    assert.ok(flow.steerRetry('t1'))
+    assert.deepEqual(flow.readComments(), [review])
+    flow.removeComment(0)
+    assert.equal(flow.steerRetry('t1'), undefined)
+    assert.equal(flow.addComment(target.id, { ...review, comment: 'Changed note' }), true)
+    await flow.send('steer')
+    assert.equal(engine.messages.length, 2)
+    assert.notEqual(engine.messages[0].commandId, engine.messages[1].commandId)
+    assert.match(engine.messages[1].text, /^Check this\n\nReview comments/)
+    assert.match(engine.messages[1].text, /Changed note/)
+    assert.doesNotMatch(engine.messages[1].text, /Keep this literal/)
+    assert.equal(engine.messages[1].skills[0].name, 'review')
+    assert.deepEqual(flow.readComments(), [])
+    assert.deepEqual(flow.readSkills(), [])
+  } finally {
+    close()
+  }
+})
+
+test('reloaded comments ignore invalid snapshots and stay beside attachments through a refusal', async (t) => {
+  const values = keepStorage(t)
+  const key = 'sphyrna.composerReviewComments.v1:' + JSON.stringify(['session', target.id])
+  values.set(key, JSON.stringify([null, { ...review, path: '/outside' }, { ...review, diff: 'bad' }, review]))
+  const engine = startEngine({ sessions: [session] })
+  engine.refuse = () => (engine.dispatched.length === 1 ? 'Try again' : undefined)
+  const { flow, close } = await composerFor(engine, () => ({ target }))
+  try {
+    assert.deepEqual(flow.readComments(), [review])
+    flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await setImmediate()
+    await flow.send()
+    assert.equal(flow.status().error, 'Try again')
+    assert.deepEqual(flow.readComments(), [review])
+    await flow.send()
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.messages[0].kind, 'submitAttachedMessage')
+    assert.match(engine.messages[0].text, /Keep this literal/)
+    assert.deepEqual(engine.messages[0].attachmentIds, ['host-notes.txt'])
+    assert.deepEqual(flow.readComments(), [])
+    assert.equal(values.has(key), false)
+  } finally {
+    close()
+  }
+})
+
+test('an attached comment Queue after a lost receipt and reload repeats the exact command only on request', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_, attempt) => attempt === 1
+  const context = () => ({ target, turnId: 't1', block: { kind: 'turn-working' } })
+  const first = await composerFor(engine, context)
+  try {
+    assert.equal(first.flow.addComment(target.id, review), true)
+    first.flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await first.flow.send('queue')
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.messages[0].target.kind, 'queue')
+    assert.deepEqual(engine.messages[0].attachmentIds, ['host-notes.txt'])
+    assert.match(engine.messages[0].text, /Keep this literal/)
+  } finally {
+    first.close()
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, context)
+  try {
+    assert.equal(engine.dispatched.length, 1)
+    assert.deepEqual(second.flow.draftAttachments, [])
+    assert.equal(second.flow.restoredAttachmentCount('queue'), 1)
+    assert.equal(second.flow.restoredAttachmentCount('send'), 0)
+    assert.equal(second.flow.retryPrimaryMode(), 'queue')
+    await second.flow.send('queue')
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.dispatched.length, 2)
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.equal(second.flow.restoredAttachmentCount('queue'), 0)
+    assert.deepEqual(second.flow.readComments(), [])
+  } finally {
+    second.close()
+  }
+})
+
+test('adding a file supersedes an unresolved fileless Steer when an attached Queue is restored', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_, attempt) => attempt === 1
+  const context = () => ({ target, turnId: 't1', block: { kind: 'turn-working' } })
+  const first = await composerFor(engine, context)
+  try {
+    assert.equal(first.flow.addComment(target.id, review), true)
+    await first.flow.send('steer', 't1')
+    assert.ok(first.flow.steerRetry('t1'))
+    first.flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await first.flow.send('queue')
+    assert.equal(engine.messages.length, 2)
+  } finally {
+    first.close()
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, context)
+  try {
+    assert.equal(second.flow.steerRetry('t1'), undefined)
+    assert.equal(second.flow.restoredAttachmentCount('queue'), 1)
+    assert.equal(second.flow.retryPrimaryMode(), 'queue')
+    await second.flow.send('queue')
+    assert.deepEqual(engine.dispatched[2], engine.dispatched[1])
+    assert.equal(engine.messages.length, 2)
+  } finally {
+    second.close()
+  }
+})
+
+test('removing an attachment invalidates a pending send even after reload', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.unreachable = () => engine.dispatched.length === 1
+  const first = await composerFor(engine, () => ({ target }))
+  try {
+    first.flow.setDraft('Send notes')
+    first.flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await first.flow.send()
+    assert.equal(first.flow.retryPrimaryMode(), 'send')
+    first.flow.removeAttachment(first.flow.draftAttachments[0].id)
+    await setImmediate()
+    assert.deepEqual(first.flow.draftAttachments, [])
+  } finally {
+    first.close()
+  }
+  connectTransport(engine)
+  const second = await composerFor(engine, () => ({ target }))
+  try {
+    assert.equal(second.flow.retryPrimaryMode(), undefined)
+    assert.equal(second.flow.restoredAttachmentCount('send'), 0)
+    await second.flow.send()
+    assert.equal(engine.messages[0].kind, 'sendMessage')
+    assert.notEqual(engine.dispatched[1].commandId, engine.dispatched[0].commandId)
+  } finally {
+    second.close()
+  }
+})
+
+test('comment storage failures keep the draft and block dispatch until receipt storage is available', async (t) => {
+  let blocked = 'sphyrna.composerReviewComments'
+  keepStorage(t, (key) => key.startsWith(blocked))
+  const engine = startEngine({ sessions: [session] })
+  const { flow, close } = await composerFor(engine, () => ({ target }))
+  try {
+    flow.setDraft('Please check')
+    assert.equal(flow.addComment(target.id, review), false)
+    assert.deepEqual(flow.readComments(), [])
+    assert.match(flow.status().error, /save review comments/)
+    blocked = 'sphyrna.composerPending'
+    assert.equal(flow.addComment(target.id, review), true)
+    await flow.send()
+    assert.match(flow.status().error, /not sent.*storage/)
+    assert.equal(engine.dispatched.length, 0)
+    assert.equal(flow.retryPrimaryMode(), undefined)
+    assert.equal(flow.readDraft(), 'Please check')
+    assert.deepEqual(flow.readComments(), [review])
+    blocked = 'none'
+    await flow.send()
+    assert.equal(engine.messages.length, 1)
+    assert.match(engine.messages[0].text, /Keep this literal/)
+    assert.deepEqual(flow.readComments(), [])
+  } finally {
+    close()
+  }
+})
+
+test('a restored receipt cannot change the action or Session of an attached draft', async (t) => {
+  const values = keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.unreachable = () => true
+  const first = await composerFor(engine, () => ({ target }))
+  try {
+    first.flow.setDraft('Check the attached file')
+    first.flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await first.flow.send()
+  } finally {
+    first.close()
+  }
+  const key = 'sphyrna.composerPending.v1:' + JSON.stringify(['session', target.id])
+  const [pending] = JSON.parse(values.get(key))
+  const command = pending.command
+  values.set(
+    key,
+    JSON.stringify([
+      { ...pending, mode: 'queue' },
+      { ...pending, command: { ...command, target: { kind: 'session', sessionId: 'other' } } }
+    ])
+  )
+  connectTransport(engine)
+  const second = await composerFor(engine, () => ({ target }))
+  try {
+    assert.equal(second.flow.retryPrimaryMode(), undefined)
+    assert.equal(second.flow.queueRetry(), undefined)
+    assert.equal(engine.dispatched.length, 1)
+    assert.equal(second.flow.readDraft(), 'Check the attached file')
+  } finally {
+    second.close()
   }
 })

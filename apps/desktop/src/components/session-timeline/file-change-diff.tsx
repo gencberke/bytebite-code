@@ -1,6 +1,9 @@
-import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react'
-import { DEFAULT_VIRTUAL_FILE_METRICS } from '@pierre/diffs'
+import { memo, useCallback, useMemo, useState, type ComponentProps, type CSSProperties } from 'react'
+import { DEFAULT_VIRTUAL_FILE_METRICS, type SelectedLineRange } from '@pierre/diffs'
 import { FileDiff, Virtualizer, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { IconButton } from '@/components/ui/icon-button'
+import { PlusIcon } from '@/components/ui/icons'
+import { selectDiffComment, type DiffCommentSelection } from './diff-comment-selection'
 import type { DiffHunkView } from './timeline-view'
 import { diffText } from './diff-lines'
 import { parseFileChangePatch } from './file-change-patch'
@@ -87,17 +90,80 @@ const plainDiffRenderOptions = {
 }
 const virtualizerConfig = { overscrollSize: 300 }
 
+const commentSkin =
+  skin +
+  `
+  [data-column-number] { min-width: calc(var(--bytebite-code-diff-gutter) + var(--spacing-control-2xs)); }
+  [data-gutter-utility-slot] { left: 0; right: auto; justify-content: flex-start; z-index: 1; }
+  [data-selected-line] { background-image: linear-gradient(var(--selection), var(--selection)); }
+`
+
+function CommentableDiff({
+  fileDiff,
+  options,
+  metrics,
+  sectionIndex,
+  onComment
+}: Pick<ComponentProps<typeof FileDiff>, 'fileDiff' | 'options' | 'metrics'> & {
+  sectionIndex: number
+  onComment: (selection: DiffCommentSelection) => void
+}) {
+  // Never reuse coordinates when refreshed content occupies the same section.
+  const [selection, setSelection] = useState<{ file: typeof fileDiff; range: SelectedLineRange }>()
+  const selected = selection?.file === fileDiff ? selection.range : null
+  const interactive = useMemo(() => {
+    const select = (range: SelectedLineRange | null) => setSelection(range ? { file: fileDiff, range } : undefined)
+    return {
+      ...options,
+      unsafeCSS: commentSkin,
+      enableGutterUtility: true,
+      enableLineSelection: true,
+      onLineSelectionChange: select,
+      onLineSelectionEnd: select
+    }
+  }, [fileDiff, options])
+
+  return (
+    <FileDiff
+      fileDiff={fileDiff}
+      options={interactive}
+      metrics={metrics}
+      selectedLines={selected}
+      renderGutterUtility={(getHoveredLine) => (
+        <IconButton
+          label="Add comment"
+          size="2xs"
+          variant="default"
+          onClick={() => {
+            const line = getHoveredLine()
+            const range = selected ?? (line && { start: line.lineNumber, end: line.lineNumber, side: line.side })
+            if (!range) return
+            const comment = selectDiffComment(fileDiff, sectionIndex, range)
+            if (!comment) return
+            setSelection(undefined)
+            onComment(comment)
+          }}
+        >
+          <PlusIcon />
+        </IconButton>
+      )}
+    />
+  )
+}
+
 /** A file-local virtualizer; the conversation retains its own scroll ownership. */
 export const FileChangeDiff = memo(function FileChangeDiff({
   hunks = emptyHunks,
   patch,
   wrap = true,
-  surface = 'chat'
+  surface = 'chat',
+  onComment
 }: {
   hunks?: DiffHunkView[]
   patch?: string
   wrap?: boolean
   surface?: 'chat' | 'editor'
+  onComment?: (selection: DiffCommentSelection) => void
 }) {
   const [lineHeight, setLineHeight] = useState<number>()
   const measure = useCallback((node: HTMLDivElement | null) => {
@@ -166,9 +232,20 @@ export const FileChangeDiff = memo(function FileChangeDiff({
           </p>
         ) : metrics ? (
           <WorkerPoolContextProvider poolOptions={plainDiffPool} highlighterOptions={plainDiffRenderOptions}>
-            {sections.map((file, index) => (
-              <FileDiff key={index} fileDiff={file} options={displayOptions} metrics={metrics} />
-            ))}
+            {sections.map((file, index) =>
+              onComment ? (
+                <CommentableDiff
+                  key={index}
+                  fileDiff={file}
+                  sectionIndex={index}
+                  options={displayOptions}
+                  metrics={metrics}
+                  onComment={onComment}
+                />
+              ) : (
+                <FileDiff key={index} fileDiff={file} options={displayOptions} metrics={metrics} />
+              )
+            )}
           </WorkerPoolContextProvider>
         ) : null}
       </Virtualizer>

@@ -67,3 +67,12 @@ export const workspaceFiles: ChangedFileView[] = [
     patch: workspacePatch('staged', 'original')
   }
 ].map((file) => ({ ...file, id: `${file.layer}:${file.path}` })) as ChangedFileView[]
+
+export const stagedComment = {
+  path: 'same.txt',
+  layer: 'staged',
+  sectionIndex: 0,
+  label: '+1',
+  diff: '@@ -0,0 +1,1 @@\n+staged',
+  comment: 'Why was this changed?'
+}

@@ -1,10 +1,13 @@
 import type { SkillSelection } from '../generated/contracts'
+import { reviewComment, type ReviewComment } from './review-comments.ts'
 
-type Drafts = Record<string, { text: string; skills?: SkillSelection[] }>
+export type ComposerDraft = { text: string; skills?: SkillSelection[]; comments?: ReviewComment[] }
+type Drafts = Record<string, ComposerDraft>
 // Keep the original on-disk keys so upgrades preserve drafts and unconfirmed sends.
 const legacyKey = 'sphyrna.composerDrafts.v1'
 const prefix = 'sphyrna.composerDraft.v2:'
 const pendingPrefix = 'sphyrna.composerPending.v1:'
+const commentsPrefix = 'sphyrna.composerReviewComments.v1:'
 const skillsPrefix = 'sphyrna.composerSkills.v1:'
 
 const sources: SkillSelection['source'][] = ['builtIn', 'project', 'user', 'plugin', 'system', 'provider']
@@ -27,6 +30,7 @@ function storedSkill(value: unknown): value is SkillSelection {
 /** Each edit persists just its target. Existing drafts move out of the old shared value on first edit. */
 export class ComposerDraftStorage {
   private storage?: Storage
+  private denied = false
   private legacy: Record<string, string> = {}
 
   read(): Drafts {
@@ -74,8 +78,24 @@ export class ComposerDraftStorage {
         const target = key.slice(skillsPrefix.length)
         drafts[target] = { text: drafts[target]?.text ?? '', skills: valid }
       }
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index)
+        if (!key?.startsWith(commentsPrefix)) continue
+        const target = key.slice(commentsPrefix.length)
+        try {
+          const scope: unknown = JSON.parse(target)
+          if (!Array.isArray(scope) || scope[0] !== 'session' || typeof scope[1] !== 'string' || !scope[1]) continue
+          const values: unknown = JSON.parse(storage.getItem(key) ?? 'null')
+          if (!Array.isArray(values)) continue
+          const comments = values.map(reviewComment).filter((value) => value !== undefined)
+          if (comments.length) drafts[target] = { ...(drafts[target] ?? { text: '' }), comments }
+        } catch {
+          // A damaged snapshot must not hide the draft or another Session's comments.
+        }
+      }
     } catch {
-      // Drafting still works when the webview restricts storage.
+      // Keep headless, storage-free clients distinct from a webview denying access.
+      this.denied = !this.storage
     }
     return drafts
   }
@@ -112,6 +132,17 @@ export class ComposerDraftStorage {
     }
   }
 
+  writeComments(key: string, comments: ReviewComment[] | undefined) {
+    if (this.denied) return false
+    try {
+      if (!comments?.length) this.storage?.removeItem(commentsPrefix + key)
+      else this.storage?.setItem(commentsPrefix + key, JSON.stringify(comments))
+      return true
+    } catch {
+      return false
+    }
+  }
+
   /** Unconfirmed sends by draft key, saved as written: their shape belongs to the composer flow. */
   readPending(): Record<string, unknown> {
     const pending: Record<string, unknown> = {}
@@ -134,11 +165,13 @@ export class ComposerDraftStorage {
   }
 
   writePending(key: string, value: unknown) {
+    if (this.denied) return false
     try {
       if (value === undefined) this.storage?.removeItem(pendingPrefix + key)
       else this.storage?.setItem(pendingPrefix + key, JSON.stringify(value))
+      return true
     } catch {
-      // A quota failure keeps the in-memory retry identity.
+      return false
     }
   }
 

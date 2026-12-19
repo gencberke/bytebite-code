@@ -42,7 +42,7 @@ import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
-import { workspaceChanges } from './workspace-changes.mjs'
+import { diffComments, workspaceChanges } from './workspace-changes.mjs'
 import { workspaceFiles } from './workspace-files.mjs'
 import { turnChanges } from './turn-changes.mjs'
 import { backgroundTasksUi, pagedBackgroundTask } from './background-tasks-ui.mjs'
@@ -805,6 +805,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         if (file === 'session-list/session-archive' && state === 'quickArchive') {
           await openMenu(app, 'button[aria-label^="Session actions: "]')
         }
+        if (selection === 'diff-comments' && state === 'lineComment') {
+          await browser.$('input[aria-label="Line number"]').setValue('1')
+          await browser.$('textarea[aria-label="Review comment"]').setValue('Why was this changed?')
+        }
         if (selection === 'local-error-log' && state.startsWith('providerLogs')) {
           const button = browser.$('button=Open folder')
           await button.waitForExist()
@@ -994,6 +998,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
         for (const [, state] of editorFixtures) await fixture('attachments/attachments', state)
+      } else if (selection === 'diff-comments') {
+        await fixture('changes-panel/workspace-changes', 'lineComment')
+        await fixture('composer/composer', 'withReviewComment')
       } else if (selection === 'workspace-files') {
         await fixture('composer/composer', 'fileMentions')
         for (const state of ['tree', 'fileWrapped', 'fileMarkdownPreview', 'fileImage', 'fileLarge']) {
@@ -1410,6 +1417,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await localErrorLog(app, (name) => shot(app, name), settle)
       await captureFixtures(app, 'local-error-log')
       assert.deepEqual(app.result.missingPairs ?? [], [])
+    })
+  }
+  if (only === 'diff-comments') {
+    await scenario('diff-comments', 'ordinary', async (app) => {
+      await diffComments(app, (name) => shot(app, name), settle)
+      await captureFixtures(app, 'diff-comments')
     })
   }
   if (only === 'workspace-files') {

@@ -1116,6 +1116,13 @@ passes as arbitrary Markdown-size, multi-body budget/RSS or full PH acceptance.
 
 ## Current workspace Changes
 
+Run `pnpm test:native --ui-parity --case diff-comments` to open the
+mounted gutter action with a synthetic pointer event and use the file
+heading route for both sides of the same path. Remove the other layer's
+comment, refresh Git, reload and preview the original selection. The scripted
+provider must see only the original excerpt on one explicit follow-up.
+Compare the editor and draft in both themes against the pending fixtures.
+
 Run `pnpm test:native --ui-parity --case workspace-changes` for the assembled
 D-43 query/panel. It prepares disposable real Git state and drives visible
 controls through Tauri/engine: tool-list counts across staged and unstaged edits,

@@ -37,6 +37,14 @@ export function SidePanelPane({
   selected: string
   sidePanel: ReturnType<typeof useSidePanel>
 }) {
+  const draftAvailable = useSyncExternalStore(
+    controller.composer.subscribe,
+    () => !controller.composer.editing() && !controller.composerStatus.sending
+  )
+  const canComment = useSyncExternalStore(controller.composerView.subscribe, () => {
+    const view = controller.composerView.read()
+    return view.selected === selected && view.block?.kind !== 'archived'
+  })
   const workspaceChanges = controller.source.workspaceChanges
   const subscribeChanges = useCallback(
     (listener: () => void) => workspaceChanges?.subscribe(listener) ?? unsubscribe(),
@@ -171,6 +179,11 @@ export function SidePanelPane({
           branch={branch}
           state={workspaceChangesView(current)}
           onRetry={workspaceChanges.refresh}
+          onAddComment={
+            draftAvailable && canComment
+              ? (comment) => !controller.read().selectionPending && controller.composer.addComment(selected, comment)
+              : undefined
+          }
           onOpenFile={source ? (path, deleted) => sidePanel.showFile({ path, deleted }) : undefined}
         />
       )}
