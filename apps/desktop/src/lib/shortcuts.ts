@@ -4,6 +4,7 @@ import { hasModKey, isMacPlatform } from './platform-keys'
 export type ShortcutId =
   | 'new-session'
   | 'search-sessions'
+  | 'find-in-session'
   | 'toggle-sidebar'
   | 'open-settings'
   | 'toggle-changes'
@@ -29,6 +30,7 @@ type Chord = {
 export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
   'new-session': { title: 'New session', chord: { key: 'n', glyph: 'N', mod: true } },
   'search-sessions': { title: 'Search sessions', chord: { key: 'k', glyph: 'K', mod: true } },
+  'find-in-session': { title: 'Find in session', chord: { key: 'f', glyph: 'F', mod: true } },
   'toggle-sidebar': { title: 'Toggle sidebar', chord: { key: 'b', glyph: 'B', mod: true } },
   'open-settings': { title: 'Settings', chord: { key: ',', glyph: ',', mod: true } },
   'toggle-changes': { title: 'Toggle changes', chord: { key: 'd', glyph: 'D', mod: true, shift: true } },

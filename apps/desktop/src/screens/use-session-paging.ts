@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { FindNavigation } from '@/components/session-search/find-highlight'
 import type { SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import { historyEdges, historyWindowIds } from '@/app/history-window'
@@ -26,12 +27,12 @@ const zero = () => 0
 export function useSessionPaging(
   history: SessionHistoryState | undefined,
   controller: Pick<SessionController, 'setHistoryAnchor'>,
-  inspector?: TaskNavigation
+  inspector?: TaskNavigation | FindNavigation
 ) {
   const revision = useSyncExternalStore(history?.turns.subscribe ?? noSubscribe, history?.turns.version ?? zero)
   const [destination, setDestination] = useState<TurnDestination & { owner: SessionHistoryState }>()
   const task = inspector ?? (destination?.owner === history ? destination : undefined)
-  const [ready, setReady] = useState<{ target: TaskNavigation | TurnDestination; turnId: string }>()
+  const [ready, setReady] = useState<{ target: TaskNavigation | TurnDestination | FindNavigation; turnId: string }>()
   const [navigationFailed, setNavigationFailed] = useState(false)
   const read = useCallback(
     async (position: number, signal: AbortSignal) => {
@@ -191,7 +192,19 @@ export function useSessionPaging(
       if (controller.signal.aborted) return
       const turn = history.turns.entry(turnId)
       if (!turn) return task.finish()
-      if ('itemId' in task && (turn.status === 'working' || turn.status === 'stopping')) {
+      if (
+        'occurrence' in task &&
+        task.itemId !== turn.userMessage?.id &&
+        task.itemId !== turn.finalAssistantMessage?.id
+      ) {
+        const items = history.items(turn.id, 'all')
+        if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, controller.signal)
+        if (controller.signal.aborted) return
+        if (items.entry(task.itemId)?.kind === 'plan') {
+          const plans = history.items(turn.id, 'plans')
+          if (!plans.entry(task.itemId)) await plans.replaceAround(task.itemId, controller.signal)
+        }
+      } else if ('id' in task && (turn.status === 'working' || turn.status === 'stopping')) {
         const items = history.items(turn.id, 'all')
         if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, controller.signal)
       }

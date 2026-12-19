@@ -10,6 +10,8 @@ import { OpenSessionTimeline } from './open-session-timeline'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { shownBlock } from './session-composer'
 import { SenderSessions } from './message-sender'
+import { useSessionFind, type FindOpening } from '@/app/use-session-find'
+import { SessionFind } from '@/components/session-search/session-find'
 import { useSessionPaging } from './use-session-paging'
 
 /** The selected Session's timeline and docks; it renders when that Session's live record changes. */
@@ -19,6 +21,7 @@ export const OpenSession = memo(function OpenSession({
   setup,
   storageError,
   taskRequest,
+  find,
   managed,
   notices,
   modelLabelFor,
@@ -35,6 +38,7 @@ export const OpenSession = memo(function OpenSession({
   setup: DraftState | null | undefined
   storageError: string | null | undefined
   taskRequest?: TaskNavigation
+  find?: FindOpening
   managed: boolean
   notices: ReactNode
   modelLabelFor: (defaultInstance?: string) => ModelLabel
@@ -53,7 +57,8 @@ export const OpenSession = memo(function OpenSession({
   const target = providerTarget(controller, providers, selected, session, setup)
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
   const modelLabel = modelLabelFor(target.instanceId)
-  const paging = useSessionPaging(view.timeline, controller, taskRequest)
+  const search = useSessionFind(controller, view, find)
+  const paging = useSessionPaging(view.timeline, controller, taskRequest ?? search.navigation)
   // A delegated child's question shows in its parent, where the user follows the child (GEN-69).
   const questions =
     conversation?.questions.filter(
@@ -65,6 +70,8 @@ export const OpenSession = memo(function OpenSession({
       <SessionView
         key={selected}
         history={paging}
+        findBar={search.bar && <SessionFind {...search.bar} />}
+        match={search.match}
         latestRequest={view.latestRequest}
         timeline={
           <OpenSessionTimeline

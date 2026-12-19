@@ -36,14 +36,16 @@ export function RequestCardFrame({
   const titleId = useId()
 
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true })
+    if (!document.activeElement?.closest('[data-slot="session-find"], [data-slot="dialog-content"]'))
+      ref.current?.focus({ preventScroll: true })
   }, [])
 
   // The chosen option is disabled while the answer is sent; keep focus on the card, not the page.
   useEffect(() => {
     const active = document.activeElement
     const lost = !ref.current?.contains(active) || (active instanceof HTMLButtonElement && active.disabled)
-    if (busy && lost) ref.current?.focus({ preventScroll: true })
+    if (busy && lost && !active?.closest('[data-slot="session-find"], [data-slot="dialog-content"]'))
+      ref.current?.focus({ preventScroll: true })
   }, [busy])
 
   // Other content can disable or remove the focused control; the card then takes focus back,

@@ -67,6 +67,7 @@ export interface SessionConnection {
 export interface SessionSource {
   readonly backgroundTasks?: BackgroundTasksSource
   readonly historyReader: HistoryReader
+  readonly sessionSearch?: import('./session-search-source').SessionSearchSource
   readonly conversation?: ConversationSource
   readonly workspaces?: WorkspaceSource
   readonly workControl?: WorkControlSource

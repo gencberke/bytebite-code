@@ -1,3 +1,4 @@
+import { FindSelection } from '@/components/session-search/find-highlight'
 import { memo, useContext, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { HistoryItem } from '@/generated/contracts'
@@ -65,6 +66,8 @@ export const HistoryMessage = memo(function HistoryMessage({
   rowPaced?: boolean
   attachments?: ReactNode
 }) {
+  const find = useContext(FindSelection)
+  const reveal = find?.itemId === item.id && find.turnId === item.turnId
   const latestSteer = useContext(LatestSteer)
   // A compaction's notice is drawn from its state, whatever its saved words (GEN-73). A manual
   // one sits in a Turn whose line already says it works.
@@ -94,6 +97,7 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'userMessage')
             return (
               <UserMessage
+                reveal={reveal}
                 lead={item.senderSessionId ? <SenderLine id={item.senderSessionId} /> : undefined}
                 message={{
                   text,
@@ -113,7 +117,7 @@ export const HistoryMessage = memo(function HistoryMessage({
                 showControls={finalControls && ready}
               />
             )
-          if (item.kind === 'plan') return <PlanCard plan={{ text }} />
+          if (item.kind === 'plan') return <PlanCard plan={{ text }} reveal={reveal} />
           if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: reasoningLabel }} />
           const steer = steerMessage(text)
           if (steer) {

@@ -327,6 +327,98 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     app.result.assertions.push(
       'Search and Find resolved the same saved reply by Session, Turn, Item and revision after relaunch.'
     )
+    await app.browser.$('button[aria-label="Search sessions"]').click()
+    const palette = app.browser.$('[data-slot="command-input"]')
+    await palette.waitForDisplayed()
+    await palette.setValue('peer finished')
+    const hit = app.browser.$('[data-slot="command-item"]')
+    await until(
+      async () => (await hit.isExisting()) && (await hit.getText()).includes('peer finished'),
+      'matching reply in palette'
+    )
+    await app.appearance('saved-search')
+    await app.browser.keys('Enter')
+    const find = app.browser.$('[data-slot="session-find"] input')
+    await find.waitForDisplayed()
+    const highlighted = () =>
+      app.browser.execute(() => {
+        const range = CSS.highlights?.get('session-match')?.values().next().value
+        if (!range) return null
+        const scroller = document.querySelector('[data-slot="history-scroll"]').getBoundingClientRect()
+        const box = range.getBoundingClientRect()
+        return [
+          range.toString(),
+          range.startContainer.parentElement.closest('[data-item-id]')?.dataset.itemId,
+          box.top >= scroller.top && box.bottom <= scroller.bottom
+        ]
+      })
+    await until(async () => (await highlighted())?.[0] === 'peer finished', 'visible Find highlight')
+    assert.deepEqual(await highlighted(), ['peer finished', answer.id, true])
+    assert.equal(await find.isFocused(), true, 'Find owns the keyboard after opening a message')
+    assert.equal(await app.browser.$('[data-slot="session-find"] [role="status"]').getText(), '1 of 1')
+    await app.appearance('session-find')
+    await app.browser.keys('Escape')
+    await find.waitForExist({ reverse: true })
+    assert.equal(await highlighted(), null)
+    await app.browser.execute(() =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'f',
+          metaKey: /Mac/.test(navigator.platform),
+          ctrlKey: !/Mac/.test(navigator.platform),
+          bubbles: true,
+          cancelable: true
+        })
+      )
+    )
+    const reopened = app.browser.$('[data-slot="session-find"] input')
+    await reopened.waitForDisplayed()
+    await reopened.setValue('fixture')
+    const count = () => app.browser.$('[data-slot="session-find"] [role="status"]').getText()
+    await until(async () => (await count()) === '1 of 2', 'two occurrences in a single message')
+    await app.browser.keys('Enter')
+    await until(async () => (await count()) === '2 of 2', 'second occurrence')
+    await app.browser.$('button[aria-label="Next match"]').click()
+    await until(async () => (await count()) === '1 of 2', 'forward wrap')
+    await app.browser.$('button[aria-label="Previous match"]').click()
+    await until(async () => (await count()) === '2 of 2', 'backward wrap')
+    await reopened.setValue('no such reply')
+    await until(
+      async () => (await app.browser.$('[data-slot="session-find"] [role="status"]').getText()) === 'No matches',
+      'zero hits'
+    )
+    const draft = app.browser.$('textarea[aria-label="Message"]')
+    await draft.setValue('Leave this draft unsent')
+    await app.browser.execute(() =>
+      document.activeElement.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'k',
+          metaKey: /Mac/.test(navigator.platform),
+          ctrlKey: !/Mac/.test(navigator.platform),
+          bubbles: true,
+          cancelable: true
+        })
+      )
+    )
+    const sameSession = app.browser.$('[data-slot="command-input"]')
+    await sameSession.waitForDisplayed()
+    await sameSession.setValue('peer finished')
+    const row = app.browser.$('[data-slot="command-item"]')
+    await row.waitForDisplayed()
+    await row.click()
+    await until(
+      async () => (await count()) === '1 of 1' && (await reopened.isFocused()),
+      'new result focuses an already open Find'
+    )
+    await app.browser.keys('Enter')
+    await until(async () => (await count()) === '1 of 1' && (await reopened.isFocused()), 'Enter stays in Find')
+    assert.equal(await draft.getValue(), 'Leave this draft unsent')
+    await app.browser.$('button[aria-label="Close find"]').click()
+    await draft.clearValue()
+    await reopened.waitForExist({ reverse: true })
+    app.result.assertions.push(
+      'The palette opens the saved reply on Enter. Find focuses and highlights the exact text, closes on Escape, reopens on the platform shortcut and reports zero matches.'
+    )
     await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), text)
@@ -353,6 +445,20 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     assert.equal(await app.browser.$('[data-slot="request-receipt"]').getText(), receipt)
     assert.equal(await app.state(), 'completed')
     await noReplay()
+    const origin = await app.browser.getUrl()
+    for (const [state, selector] of [
+      ['find', '[data-slot="session-find"]'],
+      ['savedReply', '[data-slot="command-item"]']
+    ]) {
+      await app.browser.url(
+        new URL(
+          `/fixtures.html?file=components/session-search/session-search&state=${state}&bare=1&motion=reduced`,
+          origin
+        ).href
+      )
+      await app.browser.$(`[data-fixture-root] ${selector}`).waitForDisplayed()
+      await app.appearance(`target-${state}`)
+    }
     app.result.assertions.push(
       'Completed messages/work/settled approval receipt preserve IDs, order, text, selection and outcome after Quit/relaunch/reload without the workspace, with the installed provider recording no start, resume or answer, and after a relaunch without the CLI'
     )

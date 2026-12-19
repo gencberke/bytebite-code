@@ -4,6 +4,8 @@ import { SessionSearchPanel } from './session-search-panel'
 import type { SessionSearchResultsView } from './session-search-view'
 
 type SessionSearchPaletteProps = {
+  missing?: boolean
+  transferFocus?: () => boolean
   open: boolean
   onOpenChange: (open: boolean) => void
   query: string
@@ -13,7 +15,13 @@ type SessionSearchPaletteProps = {
 }
 
 /** Session search as a centered palette, opened by ⌘K or the sidebar search pill. */
-export function SessionSearchPalette({ open, onOpenChange, onOpen, ...panel }: SessionSearchPaletteProps) {
+export function SessionSearchPalette({
+  open,
+  onOpenChange,
+  onOpen,
+  transferFocus,
+  ...panel
+}: SessionSearchPaletteProps) {
   // A shortcut can open this controlled dialog without a DialogTrigger.
   const opener = useRef<HTMLElement | null>(null)
   return (
@@ -25,21 +33,19 @@ export function SessionSearchPalette({ open, onOpenChange, onOpen, ...panel }: S
           opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
         }}
         onCloseAutoFocus={(event) => {
+          if (transferFocus?.()) {
+            event.preventDefault()
+            return
+          }
           if (opener.current?.isConnected) {
             event.preventDefault()
-            opener.current.focus()
+            opener.current.focus({ preventScroll: true })
           }
         }}
       >
         <DialogTitle className="sr-only">Search sessions</DialogTitle>
         <DialogDescription className="sr-only">Find a session by its title or by a message in it.</DialogDescription>
-        <SessionSearchPanel
-          {...panel}
-          onOpen={(sessionId, messageId) => {
-            onOpen(sessionId, messageId)
-            onOpenChange(false)
-          }}
-        />
+        <SessionSearchPanel {...panel} onOpen={onOpen} />
       </DialogContent>
     </Dialog>
   )

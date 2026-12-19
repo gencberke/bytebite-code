@@ -1,0 +1,87 @@
+import { useSyncExternalStore } from 'react'
+import { useSessionSearch, type SearchRequest } from '@/app/use-session-search'
+import type { SidebarView } from '@/app/session-controller'
+import { activityTimeLabel } from '@/components/session-list/session-list-wording'
+import { SessionSearchPalette } from '@/components/session-search/session-search-palette'
+import type { SessionSearchResultsView } from '@/components/session-search/session-search-view'
+import type { SessionSearchResults } from '@/generated/contracts'
+import { listedSessions, sessionRow } from './session-list-mapping'
+
+function resultRows(
+  result: SessionSearchResults,
+  sidebar: SidebarView,
+  background?: ReadonlySet<string>
+): SessionSearchResultsView {
+  const summaries = new Map(listedSessions(sidebar.sessions).map((s) => [s.id, s]))
+  const projects = new Map(sidebar.projects.map((p) => [p.id, p]))
+  const now = Date.now()
+  const context = (sessionId: string) => {
+    const summary = summaries.get(sessionId)
+    if (!summary) return
+    const project = projects.get(summary.projectId ?? '') ?? {
+      id: '',
+      name: summary.workspace.split(/[/\\]/).filter(Boolean).at(-1) ?? ''
+    }
+    return { summary, project }
+  }
+  const sessions = result.sessions.flatMap(({ sessionId, title, titleMatches, recentAtMs }) => {
+    const row = context(sessionId)
+    return row
+      ? [
+          {
+            sessionId,
+            title,
+            titleMatches,
+            project: row.project,
+            state: sessionRow(row.summary, background?.has(sessionId)).state,
+            timeLabel: activityTimeLabel(recentAtMs, now)
+          }
+        ]
+      : []
+  })
+  if (!result.query.trim()) return { kind: 'recent', sessions }
+  const messages = result.messages.flatMap(({ sessionId, messageId, author, snippet, snippetMatches, createdAtMs }) => {
+    const row = context(sessionId)
+    return row
+      ? [
+          {
+            sessionId,
+            messageId,
+            author,
+            snippet,
+            snippetMatches,
+            sessionTitle: row.summary.title,
+            project: row.project,
+            timeLabel: activityTimeLabel(createdAtMs, now)
+          }
+        ]
+      : []
+  })
+  return { kind: 'results', sessions, messages }
+}
+
+export function SessionSearch(props: SearchRequest) {
+  const { controller } = props
+  const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const { query, result, missing, opening, failed, reset, open, dismiss, transfer } = useSessionSearch(props)
+  return (
+    <SessionSearchPalette
+      open
+      transferFocus={() => transfer.current}
+      onOpenChange={(shown) => {
+        if (!shown) dismiss()
+      }}
+      query={query}
+      onQueryChange={(value) => reset(Array.from(value).slice(0, 200).join(''))}
+      missing={missing}
+      onOpen={(id, messageId) => void open(id, messageId)}
+      results={
+        failed
+          ? { kind: 'error', retry: () => reset(query) }
+          : !result || opening
+            ? { kind: 'searching' }
+            : resultRows(result, sidebar, controller.source.backgroundTasks?.backgroundTaskSessions())
+      }
+    />
+  )
+}

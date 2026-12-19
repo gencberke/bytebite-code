@@ -4,7 +4,7 @@ import { IconButton } from '@/components/ui/icon-button'
 
 /**
  * Search beside the app's name at the top of the sidebar. It opens session search as a palette.
- * Without `onOpen` (search is not connected yet) it holds its place and says so, like the view
+ * Without a search source it holds its place and says so, like the view
  * toggle.
  */
 export function SidebarSearchButton({ onOpen }: { onOpen?: () => void }) {

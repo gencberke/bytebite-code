@@ -480,6 +480,15 @@ export class SessionHistoryState {
     }
   }
 
+  private readonly findListeners = new Set<() => void>()
+
+  watchFind(listener: () => void) {
+    this.findListeners.add(listener)
+    return () => {
+      this.findListeners.delete(listener)
+    }
+  }
+
   /** Caller validates connection continuity before delivering events to this view. */
   event(sequence: number, update: EngineUpdate) {
     if (this.closed) return
@@ -516,6 +525,8 @@ export class SessionHistoryState {
     }
     this.scope.event(sequence, update)
     if (this.stale || !('sessionId' in update) || update.sessionId !== this.scope.sessionId) return
+    if (update.kind === 'contentAppended' || update.kind === 'itemChanged' || update.kind === 'turnChanged')
+      for (const listener of this.findListeners) listener()
     try {
       if (update.kind !== 'contentAppended') {
         const values =

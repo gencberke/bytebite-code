@@ -250,6 +250,55 @@ export async function pagingSmoke(app) {
   await app.newSession()
   await selectSaved(app, id)
 
+  // The first prompt is no longer resident. Find must restore its Turn and reveal a
+  // text range, including when refreshing the query from the reader's new position.
+  await app.browser.execute(() =>
+    document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'f',
+        metaKey: /Mac/.test(navigator.platform),
+        ctrlKey: !/Mac/.test(navigator.platform),
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  )
+  const find = app.browser.$('[data-slot="session-find"] input')
+  await find.waitForDisplayed()
+  await find.setValue('first message')
+  await until(
+    () =>
+      app.browser.execute(() => {
+        const range = CSS.highlights?.get('session-match')?.values().next().value
+        const screen = document.querySelector('[data-slot="history-scroll"]').getBoundingClientRect()
+        const box = range?.getBoundingClientRect()
+        return range?.toString() === 'first message' && box.top >= screen.top && box.bottom <= screen.bottom
+      }),
+    'Find highlights the previously unloaded first prompt'
+  )
+  await find.setValue('Paging')
+  const count = () => app.browser.$('[data-slot="session-find"] [role="status"]').getText()
+  await until(async () => (await count()) === '1 of 4', 'Find starts at the reading position')
+  await app.browser.$('button[aria-label="Previous match"]').click()
+  await until(
+    async () =>
+      (await count()) === '4 of 4' &&
+      (await app.browser.execute(() =>
+        CSS.highlights
+          ?.get('session-match')
+          ?.values()
+          .next()
+          .value?.startContainer.parentElement.closest('[data-slot="user-message"]')
+          ?.textContent.includes('fourth message')
+      )),
+    'Find wraps backward to the fourth prompt'
+  )
+  await app.browser.keys('Escape')
+  await find.waitForExist({ reverse: true })
+  app.result.assertions.push('Find reveals a nonresident prompt and wraps back to the last Turn.')
+  await app.newSession()
+  await selectSaved(app, id)
+
   // Observe real input delivery and geometry without changing the scroll position or app state.
   await app.browser.execute(() => {
     const scroller = document.querySelector('[data-slot="history-scroll"]')

@@ -39,6 +39,7 @@ type Props = {
   renaming?: string
   onRenameDone: () => void
   onSelect: (id: string) => void
+  onSearch?: () => void
   onNew: (project?: Project) => void
   /** Absent while projects cannot be added. */
   onAddProject?: () => void
@@ -173,6 +174,7 @@ export function SessionSidebar({
   onRenameDone,
   onSelect,
   onNew,
+  onSearch,
   onAddProject,
   sessionActions,
   onCommand,
@@ -278,7 +280,7 @@ export function SessionSidebar({
             activityOrder={activityOrder}
             onActivityOrderChange={onActivityOrderChange}
           />
-          <SidebarSearchButton />
+          <SidebarSearchButton onOpen={onSearch} />
         </>
       }
       nav={

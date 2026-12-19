@@ -422,6 +422,12 @@ export class SessionController {
     displayed: this.state.timeline?.diagnostics(),
     replacement: this.currentHistory !== this.state.timeline ? this.currentHistory?.diagnostics() : undefined
   })
+  /** Find begins in the Item at the top of the viewport or its Turn's opening message. */
+  readingItem() {
+    const turn = this.historyAnchor ? this.state.timeline?.turns.entry(this.historyAnchor) : undefined
+    return this.historyItemAnchor ?? turn?.userMessage?.id ?? turn?.finalAssistantMessage?.id
+  }
+
   setHistoryAnchor = (id?: string, itemId?: string, entryId?: string) => {
     const changed =
       this.historyAnchor !== id || this.historyItemAnchor !== itemId || this.historyEntryAnchor !== entryId

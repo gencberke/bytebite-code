@@ -11,10 +11,12 @@ import type { UserMessageView } from './timeline-view'
  */
 export function UserMessage({
   message,
+  reveal,
   attachments,
   lead
 }: {
   message: UserMessageView
+  reveal?: boolean
   attachments?: ReactNode
   /** Pending (GEN-67): a faint line that opens the bubble, before its Skills, such as the fork it carried. */
   lead?: ReactNode
@@ -28,6 +30,7 @@ export function UserMessage({
     if (body) setOverflows(body.scrollHeight > body.clientHeight + 1)
   }, [message.text])
 
+  useLayoutEffect(() => { if (reveal) setUnfolded(true) }, [reveal])
   const folded = overflows && !unfolded
   const skillLine = message.skills?.length ? message.skills.map((name) => `/${name}`).join(' ') : ''
   const copied = [skillLine, message.text].filter(Boolean).join('\n')

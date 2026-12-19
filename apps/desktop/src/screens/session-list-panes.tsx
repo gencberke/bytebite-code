@@ -25,6 +25,7 @@ export function SidebarPane({
   onRenameDone: () => void
   onSelect: (id: string) => void
   onNew: (project?: Parameters<SessionController['openDraft']>[0]) => void
+  onSearch?: () => void
   onAddProject: () => void
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
@@ -69,6 +70,7 @@ export function SidebarPane({
       onRenameDone={props.onRenameDone}
       onSelect={props.onSelect}
       onNew={props.onNew}
+      onSearch={props.onSearch}
       onAddProject={props.onAddProject}
       sessionActions={props.sessionActions}
       onCommand={controller.action}

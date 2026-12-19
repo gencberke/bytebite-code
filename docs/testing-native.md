@@ -339,7 +339,8 @@ Physical input and animation timing require evidence beyond the hidden captures.
 
 The real history/message smoke is selected with
 `pnpm test:native --ui-parity --case paging-smoke`. It creates completed Turns
-through Send, reopens the latest-three window, loads and reads older work,
+through Send, reopens the latest-three window, uses Find to reveal a nonresident
+prompt and wrap to the last match, loads and reads older work,
 returns to latest, sends a same-Session follow-up with an actual file effect,
 and verifies it after Quit/restart. `--built` reuses a matching acceptance binary.
 The existing main and interrupt cases protect adjacent behavior. Evidence and
@@ -559,7 +560,8 @@ application-local directory. C6 and C6-menu retain runtime-cleanup assertions an
 expect restored interrupted history rather than an empty relaunch.
 
 H1 checks Session search and Find against the same saved reply before
-selection and restores exact completed content/IDs/order/approval receipt after Quit,
+selection, then opens it in the palette and checks highlight, focus, wrapping,
+dismissal and the empty result. It restores the exact content, IDs, order and approval receipt after Quit,
 relaunch and renderer reload with the workspace missing, while the installed
 scripted provider records no start, resume or answer after the startup check;
 a further relaunch with the CLI missing shows the same history. H2 completes one

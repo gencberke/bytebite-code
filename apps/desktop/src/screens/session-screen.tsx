@@ -31,6 +31,8 @@ import { ProviderUpdateRequests } from '@/app/provider-update-requests'
 import { InspectedAttachment, useAttachmentInspection } from './attachment-inspection'
 import { SidePanelPane } from './side-panel-pane'
 import { modelLabels } from './model-labels'
+import { SessionSearch } from './session-search'
+import type { FindOpening } from '@/app/use-session-find'
 import { OpenSession } from './open-session'
 import type { VersionWarnings } from './provider-target'
 import { sessionMenuActions, useSessionShortcuts } from './session-commands'
@@ -79,12 +81,39 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>(() =>
     controller.source.firstRun?.readEntry() === 'provider-settings' ? 'providers' : 'general'
   )
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [find, setFind] = useState<FindOpening>()
+  const findRequest = useRef(0)
+  const picks = useRef(new Map<string, string>())
+  const search = frame.connected ? controller.source.sessionSearch : undefined
+  const showSearch = search ? () => setSearchOpen(true) : undefined
+  const closeFind = useCallback(() => {
+    setFind(undefined)
+    if (document.activeElement?.closest('[data-slot="session-find"]'))
+      document.querySelector<HTMLElement>('textarea[aria-label="Message"]')?.focus({ preventScroll: true })
+  }, [])
+  const showFind =
+    search && selected
+      ? () => {
+          const field = document.querySelector<HTMLInputElement>('[data-slot="session-find"] input')
+          if (field) {
+            field.focus({ preventScroll: true })
+            field.select()
+          } else setFind({ sessionId: selected, close: closeFind })
+        }
+      : undefined
+  useEffect(() => {
+    if (!search) setSearchOpen(false)
+    if (!search || find?.sessionId !== selected) setFind(undefined)
+  }, [search, selected, find])
   const focusReturn = useRef('button[aria-label="Settings"]')
   const openSettings = useCallback((fromShortcut = false) => {
     focusReturn.current =
-      fromShortcut && document.activeElement?.matches('textarea[aria-label="Message"]')
-        ? 'textarea[aria-label="Message"]'
-        : 'button[aria-label="Settings"]'
+      fromShortcut && document.activeElement?.closest('[data-slot="session-find"]')
+        ? '[data-slot="session-find"] input'
+        : fromShortcut && document.activeElement?.matches('textarea[aria-label="Message"]')
+          ? 'textarea[aria-label="Message"]'
+          : 'button[aria-label="Settings"]'
     setSettingsOpen(true)
   }, [])
   const openProviderSettings = useCallback(
@@ -211,7 +240,22 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const inspection = useAttachmentInspection(controller, selected, settingsOpen)
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
-  const shortcutsEnabled = !settingsOpen && !inspection.target && !archiveChoice && !deleting
+  const shortcutsEnabled = !searchOpen && !settingsOpen && !inspection.target && !archiveChoice && !deleting
+  useShortcuts({ 'search-sessions': showSearch, 'find-in-session': showFind }, shortcutsEnabled)
+  useEffect(() => {
+    if (!find || !shortcutsEnabled) return
+    // Escape closes Find before a focused composer can stop work or cancel a queue edit.
+    const close = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]'))
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      closeFind()
+    }
+    window.addEventListener('keydown', close, true)
+    return () => window.removeEventListener('keydown', close, true)
+  }, [find, shortcutsEnabled, closeFind])
   useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
   useSessionShortcuts(controller, {
     selected,
@@ -303,7 +347,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   const settingsCovered = settingsOpen && !!controller.source.providers
   const modalCovered =
-    settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
+    searchOpen || settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>
@@ -329,6 +373,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               selected={selected}
               renaming={renaming}
               onRenameDone={() => setRenaming(undefined)}
+              onSearch={showSearch}
               onSelect={selectListed}
               onNew={(project) => {
                 void openDraft(project)
@@ -415,6 +460,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
         >
           <>
+            {search && searchOpen && (
+              <SessionSearch
+                controller={controller}
+                source={search}
+                picks={picks.current}
+                onClose={() => setSearchOpen(false)}
+                onFind={(hit) =>
+                  setFind({ sessionId: hit.sessionId, hit, focusRequest: ++findRequest.current, close: closeFind })
+                }
+              />
+            )}
             {settingsOpen && controller.source.providers ? (
               <SettingsScreen
                 appUpdate={appUpdate}
@@ -461,6 +517,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               <ChatImageContext.Provider value={chatImages}>
                 <ReplyCoveredContext.Provider value={settingsCovered}>
                   <OpenSession
+                    find={find?.sessionId === selected ? find : undefined}
                     taskRequest={inspectorOpen ? taskRequest : undefined}
                     controller={controller}
                     providers={providers}

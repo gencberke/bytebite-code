@@ -1,5 +1,5 @@
 import { NotepadIcon } from '@/components/ui/icons'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { BlockHeader } from './block-header'
 import { ChatMarkdown } from './chat-markdown'
@@ -7,8 +7,9 @@ import { CopyButton } from './copy-button'
 import type { PlanView } from './timeline-view'
 
 /** A plan document from the agent, such as the result of plan mode. Long plans open on request. */
-export function PlanCard({ plan, defaultExpanded = false }: { plan: PlanView; defaultExpanded?: boolean }) {
+export function PlanCard({ plan, reveal, defaultExpanded = false }: { plan: PlanView; reveal?: boolean; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
+  useLayoutEffect(() => { if (reveal) setExpanded(true) }, [reveal])
   const long = plan.text.split('\n').length > 12
 
   return (

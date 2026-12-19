@@ -1,0 +1,118 @@
+import { useEffect, useState, useRef } from 'react'
+import type { SessionController } from './session-controller'
+import type { SessionSearchSource } from '../app-source/session-search-source'
+import type { SessionSearchResults, SessionFindResults } from '../generated/contracts'
+
+export type SearchRequest = {
+  controller: SessionController
+  source: SessionSearchSource
+  onClose(): void
+  onFind(result: SessionFindResults): void
+  picks: Map<string, string>
+}
+export function useSessionSearch({ controller, source, onClose, onFind, picks }: SearchRequest) {
+  const [query, setQuery] = useState('')
+  const [refresh, setRefresh] = useState(0)
+  const [missing, setMissing] = useState(false)
+  const [result, setResult] = useState<SessionSearchResults>()
+  const [failed, setFailed] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const generation = useRef(0)
+  const transfer = useRef(false)
+  const active = controller.read().selected
+  const epoch = controller.read().snapshot?.epoch
+  const key = query.trim().toLowerCase()
+
+  useEffect(() => {
+    const ticket = ++generation.current
+    const timer = setTimeout(
+      () => {
+        void source.search({ query, activeSessionId: active ?? null, pickedSessionId: picks.get(key) ?? null }).then(
+          (rows) => {
+            if (ticket !== generation.current) return
+            if (rows.epoch === controller.read().snapshot?.epoch) setResult(rows)
+            else setFailed(true)
+          },
+          () => {
+            if (ticket === generation.current) setFailed(true)
+          }
+        )
+      },
+      key ? 120 : 0
+    )
+    return () => {
+      clearTimeout(timer)
+      generation.current++
+    }
+  }, [controller, source, active, epoch, refresh, query, key, picks])
+
+  function reset(value: string, unavailable = false) {
+    generation.current++
+    setMissing(unavailable)
+    setResult(undefined)
+    setFailed(false)
+    setOpening(false)
+    setQuery(value)
+    setRefresh((n) => n + 1)
+  }
+  function dismiss() {
+    generation.current++
+    onClose()
+  }
+  async function open(sessionId: string, messageId?: string) {
+    if (!result || opening || failed) return
+    const ticket = ++generation.current
+    const match = result.messages.find((row) => row.sessionId === sessionId && row.messageId === messageId)
+    setOpening(true)
+    try {
+      // Validate a saved hit before leaving the current Session or displacing its draft.
+      const found = match
+        ? await source.find({
+            sessionId,
+            query: match.findQuery,
+            start: { itemId: match.messageId, occurrence: 0 },
+            expectedText: match.textRef,
+            offset: 0
+          })
+        : undefined
+      if (ticket !== generation.current) return
+      const current = controller.read()
+      if (
+        current.snapshot?.epoch !== result.epoch ||
+        current.selected !== active ||
+        !controller.sidebar
+          .read()
+          .sessions.some(
+            (s) =>
+              s.id === sessionId &&
+              (!s.delegatedBy || !current.snapshot?.sessions.some((row) => row.id === s.delegatedBy?.parentSessionId))
+          ) ||
+        (messageId && (!found?.target || found.epoch !== result.epoch))
+      )
+        return reset(query, true)
+      if (key) {
+        picks.delete(key)
+        picks.set(key, sessionId)
+        if (picks.size > 50) picks.delete(picks.keys().next().value!)
+      }
+      transfer.current = !!found
+      dismiss()
+      if (sessionId !== active || !current.timeline || current.historyRead?.error) await controller.select(sessionId)
+      if (
+        found &&
+        controller.read().selected === sessionId &&
+        controller.read().snapshot?.epoch === found.epoch &&
+        !controller.read().selectionPending
+      )
+        onFind(found)
+    } catch (error) {
+      if (ticket !== generation.current) return
+      if (String(error).includes('no longer available')) reset(query, true)
+      else {
+        setFailed(true)
+        setOpening(false)
+      }
+    }
+  }
+  return { query, result, missing, opening, failed, reset, open, dismiss, transfer }
+}

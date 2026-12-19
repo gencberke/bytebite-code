@@ -11,6 +11,7 @@ import {
   CommandList,
   CommandStatus
 } from '@/components/ui/command'
+import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import { HighlightedText } from './highlighted-text'
 import type { MessageResultView, SessionResultView, SessionSearchResultsView } from './session-search-view'
@@ -18,6 +19,7 @@ import type { MessageResultView, SessionResultView, SessionSearchResultsView } f
 type SessionSearchPanelProps = {
   query: string
   onQueryChange: (query: string) => void
+  missing?: boolean
   results: SessionSearchResultsView
   /** Opens the session; with a message, scrolls to it. */
   onOpen: (sessionId: string, messageId?: string) => void
@@ -28,15 +30,25 @@ type SessionSearchPanelProps = {
  * the panel only shows what it is given, so cmdk's own filtering is off. The search icon, the
  * group headings and every row's leading mark share one left edge.
  */
-export function SessionSearchPanel({ query, onQueryChange, results, onOpen }: SessionSearchPanelProps) {
+export function SessionSearchPanel({ query, onQueryChange, results, missing, onOpen }: SessionSearchPanelProps) {
   return (
     <Command shouldFilter={false} loop className="bg-transparent">
-      <CommandInput size="lg" value={query} onValueChange={onQueryChange} placeholder="Search sessions and messages" />
+      <CommandInput aria-label="Search sessions and messages" size="lg" value={query} onValueChange={onQueryChange} placeholder="Search sessions and messages" />
+      {missing && <p className="px-4 pt-2 text-xs text-muted-foreground" role="alert">That result is no longer available. Choose another result.</p>}
+      {results.kind === 'error' && (
+        <div role="alert" className="flex items-center justify-center gap-2 p-3 text-row text-muted-foreground">
+          Could not search sessions.
+          <Button variant="ghost" size="xs" onClick={(event) => {
+            event.currentTarget.closest('[cmdk-root]')?.querySelector<HTMLInputElement>('input')?.focus()
+            results.retry()
+          }}>Retry</Button>
+        </div>
+      )}
       <CommandList className="max-h-96 p-2">
         {results.kind === 'searching' ? <CommandStatus>Searching…</CommandStatus> : null}
         {results.kind === 'recent' ? (
           results.sessions.length === 0 ? (
-            <CommandStatus>No sessions yet.</CommandStatus>
+            <CommandStatus>No other sessions yet.</CommandStatus>
           ) : (
             <CommandGroup heading="Recent">
               {results.sessions.map((session) => (
@@ -58,7 +70,7 @@ export function SessionSearchPanel({ query, onQueryChange, results, onOpen }: Se
             {results.messages.length > 0 ? (
               <CommandGroup heading="Messages">
                 {results.messages.map((message) => (
-                  <MessageResultRow key={message.messageId} message={message} onOpen={onOpen} />
+                  <MessageResultRow key={JSON.stringify([message.sessionId, message.messageId])} message={message} onOpen={onOpen} />
                 ))}
               </CommandGroup>
             ) : null}
@@ -95,7 +107,7 @@ function SessionResultRow({ session, onOpen }: { session: SessionResultView; onO
         <HighlightedText text={session.title} matches={session.titleMatches} />
       </span>
       <SessionStateIcon state={session.state} />
-      <span className="shrink-0 text-xs text-muted-foreground">{session.project.name}</span>
+      <span className="max-w-1/3 truncate text-xs text-muted-foreground">{session.project.name}</span>
       <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{session.timeLabel}</span>
     </CommandItem>
   )
@@ -104,7 +116,7 @@ function SessionResultRow({ session, onOpen }: { session: SessionResultView; onO
 function MessageResultRow({ message, onOpen }: { message: MessageResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
   const Icon = message.author === 'user' ? UserIcon : ChatIcon
   return (
-    <CommandItem value={`message:${message.messageId}`} onSelect={() => onOpen(message.sessionId, message.messageId)} className="items-start gap-2 py-2">
+    <CommandItem value={JSON.stringify([message.sessionId, message.messageId])} onSelect={() => onOpen(message.sessionId, message.messageId)} className="items-start gap-2 py-2">
       <span className="flex size-5 shrink-0 items-center justify-center">
         <Icon className="size-3.5" aria-label={message.author === 'user' ? 'Your message' : 'Agent reply'} />
       </span>

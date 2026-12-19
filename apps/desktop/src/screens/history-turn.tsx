@@ -1,3 +1,4 @@
+import { FindSelection } from '@/components/session-search/find-highlight'
 import { useContext, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { TurnOverview } from '@/generated/contracts'
@@ -76,6 +77,7 @@ export function HistoryTurn({
   creatingWorktree?: boolean
   onOpenChanges?: () => void
 }) {
+  const match = useContext(FindSelection)
   const subagents = useContext(SessionSubagentIds)
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
   const { status } = turn
@@ -120,6 +122,11 @@ export function HistoryTurn({
         data-turn-origin={turn.origin}
       >
         <SessionTurn
+          revealWork={
+            match?.turnId === turn.id && match.itemId !== turn.userMessage?.id && match.itemId !== final?.id
+              ? match.itemId
+              : undefined
+          }
           user={
             turn.userMessage?.childRequest && turn.userMessage.senderSessionId ? (
               // A delegated child's Request notice is not the user's message (GEN-69).

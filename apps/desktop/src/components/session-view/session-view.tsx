@@ -10,6 +10,12 @@ import {
   type WheelEvent,
   type ReactNode
 } from 'react'
+import {
+  FindSelection,
+  useFindHighlight,
+  type FindMatch,
+  type FindNavigation
+} from '@/components/session-search/find-highlight'
 import { HistoryScrollbar, historyProgress, updateHistoryScrollbar } from './history-scrollbar'
 import { useHistoryOpening } from './use-history-opening'
 import { motionReduced } from '@/lib/motion-preference'
@@ -45,7 +51,7 @@ export type TurnDestination = {
   finish(row?: HTMLElement): void
 }
 type HistoryNavigation = HistoryEdgeView & {
-  task?: TaskNavigation | TurnDestination
+  task?: TaskNavigation | TurnDestination | FindNavigation
   readyTurnId?: string
   navigator?: TurnNavigatorView & { cancel(): void; failed: boolean }
   hasNewer?: boolean
@@ -59,6 +65,8 @@ type HistoryNavigation = HistoryEdgeView & {
   onViewport?(view: HistoryViewport): void
 }
 type SessionViewProps = {
+  findBar?: ReactNode
+  match?: FindMatch
   timeline: ReactNode
   dock?: ReactNode
   composer: ReactNode
@@ -82,7 +90,7 @@ function scrollGeometry(element: HTMLElement) {
 }
 
 /** Shared conversation scroll: live following and stable anchors are independent of page residency. */
-export function SessionView({ timeline, dock, composer, history, latestRequest }: SessionViewProps) {
+export function SessionView({ timeline, dock, composer, history, latestRequest, findBar, match }: SessionViewProps) {
   const scrollId = useId()
   const track = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -475,10 +483,34 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     }),
     [settleLayout, keepEntry, awayFromEnd]
   )
+  const centerMatch = useCallback(
+    (range: Range) => {
+      const element = scroller.current
+      if (!element) return
+      following.current = false
+      jump.current = undefined
+      chosen.current = undefined
+      insertion.current = undefined
+      const box = range.getBoundingClientRect()
+      const viewport = element.getBoundingClientRect()
+      element.scrollTop +=
+        box.top - viewport.top - (element.clientHeight - Math.min(box.height, element.clientHeight)) / 2
+      previousTop.current = automaticTop.current = element.scrollTop
+      rememberAnchor()
+      setAwayFromEnd(scrollGeometry(element).maximum - element.scrollTop > FOLLOW_THRESHOLD)
+    },
+    [rememberAnchor]
+  )
+  useFindHighlight(
+    scroller,
+    match,
+    history?.readyTurnId && history.task && 'occurrence' in history.task ? history.task : undefined,
+    centerMatch
+  )
   useLayoutEffect(() => {
     const element = scroller.current
     const task = history?.task
-    if (!element || !task) return
+    if (!element || !task || 'occurrence' in task) return
     insertion.current = undefined
     if (!history.readyTurnId) return
     const row =
@@ -607,6 +639,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   return (
     <HistoryLayout.Provider value={layout}>
       <div data-slot="session-view" className="@container relative flex min-h-0 flex-1 flex-col text-chat-foreground">
+        {findBar}
         {navigator && (
           <TurnNavigator
             view={navigator}
@@ -632,7 +665,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}
-            {timeline}
+            <FindSelection.Provider value={match}>{timeline}</FindSelection.Provider>
             {history?.newerLoading || history?.newerError ? (
               <HistoryContent
                 view={{ pending: !!history.newerLoading, error: history.newerError }}

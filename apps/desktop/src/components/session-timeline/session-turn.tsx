@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { TurnLine } from './turn-line'
 import type { TurnBarView } from './timeline-view'
 
@@ -17,6 +17,7 @@ type SessionTurnProps = {
   /** Work outcomes shown below the answer and changes, even when folded. */
   footer?: ReactNode
   defaultExpanded?: boolean
+  revealWork?: string
 }
 
 /** One Turn in the timeline. A running turn shows all its work; a settled one folds it. */
@@ -28,9 +29,13 @@ export function SessionTurn({
   answer,
   changes,
   footer,
+  revealWork,
   defaultExpanded = false
 }: SessionTurnProps) {
   const [expanded, setExpanded] = useState(defaultExpanded)
+  useEffect(() => {
+    if (revealWork) setExpanded(true)
+  }, [revealWork])
   const live = bar.status === 'working' || bar.status === 'stopping'
   const showWork = live || expanded
 

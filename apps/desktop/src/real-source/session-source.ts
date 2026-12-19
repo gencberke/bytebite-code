@@ -194,6 +194,10 @@ export function createRealSessionSource(): SessionSource & {
     notifications: notificationSettings,
     sessionArchive,
     historyReader: realHistoryReader,
+    sessionSearch: {
+      search: (query) => invoke('search_sessions', { query }),
+      find: (query) => invoke('find_in_session', { query })
+    },
     providers,
     conversation,
     workControl,

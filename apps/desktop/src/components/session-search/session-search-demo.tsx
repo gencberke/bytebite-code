@@ -32,7 +32,7 @@ export function SessionSearchPaletteDemo() {
         Search sessions
         <ShortcutHint id="search-sessions" />
       </Button>
-      <SessionSearchPalette open={open} onOpenChange={setOpen} query={query} onQueryChange={setQuery} results={searchSamples(query)} onOpen={() => undefined} />
+      <SessionSearchPalette open={open} onOpenChange={setOpen} query={query} onQueryChange={setQuery} results={searchSamples(query)} onOpen={() => setOpen(false)} />
     </>
   )
 }
