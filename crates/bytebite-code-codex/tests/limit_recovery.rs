@@ -3,7 +3,7 @@
 
 use bytebite_code_codex::CodexProvider;
 use bytebite_code_contracts::{Command, SessionControl, TurnStatus};
-use bytebite_code_engine::Engine;
+use bytebite_code_engine::{Engine, ProviderRegistry};
 use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use std::{
     path::{Path, PathBuf},
@@ -25,9 +25,9 @@ fn fixture(root: &Path, scenario: &str) -> (Engine, PathBuf) {
         .stage(&control, "codex");
     // Every Turn after the limited one completes without waiting.
     std::fs::write(control.join("continue"), "").unwrap();
-    let engine = Engine::open(
+    let engine = Engine::open_with_managed_workspaces(
         workspace,
-        Arc::new(CodexProvider::new(executable)),
+        ProviderRegistry::new("default", Arc::new(CodexProvider::new(executable))).unwrap(),
         root.join("store"),
     );
     engine.start_provider_checks();
@@ -152,7 +152,7 @@ async fn a_usage_limit_without_a_reported_reset_offers_resume_only() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rate_limit_codex_retries_is_not_a_usage_limit() {
     let root = TempDir::new().unwrap();
-    let (engine, _) = fixture(root.path(), "rate-limit-retry");
+    let (engine, peer) = fixture(root.path(), "rate-limit-retry");
     let session = start(&engine).await;
     let control = settled(&engine, &session, 1).await;
     let turn = control.latest_turn.unwrap();
@@ -160,6 +160,17 @@ async fn a_rate_limit_codex_retries_is_not_a_usage_limit() {
     assert_eq!(turn.limit, None);
     assert_eq!(control.summary.limit, None);
     engine.shutdown().await;
+    assert_eq!(sent(&peer, "turn/start"), 1);
+    let folder = engine.provider_log_directory().unwrap();
+    let log = std::fs::read_to_string(folder.join("events.jsonl")).unwrap();
+    let received: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter_map(|row| row["event"]["received"].as_str().map(str::to_owned))
+        .collect();
+    assert!(received.iter().any(|event| event == "retrying"));
+    assert!(!received.iter().any(|event| event == "failed"));
+    assert!(received.iter().any(|event| event == "completed"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

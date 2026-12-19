@@ -128,6 +128,7 @@ function SettingsDiagnostics({ source }: { source: DiagnosticsSource }) {
   if (!view) return null
   return (
     <LocalErrorLog
+      onOpenProviderLogs={source.openProviderLogs}
       view={view}
       onOpen={() => source.openLog()}
       onClose={() => source.closeLog()}

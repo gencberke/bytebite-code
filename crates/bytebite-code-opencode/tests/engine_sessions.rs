@@ -75,16 +75,16 @@ impl Fixture {
     /// The engine as the desktop opens it, which can make worktrees, with
     /// no initial target.
     fn open_with_worktrees(&self) -> Engine {
+        self.open_desktop(PathBuf::new())
+    }
+
+    fn open_desktop(&self, workspace: PathBuf) -> Engine {
         let registry = ProviderRegistry::new(
             "opencode",
             Arc::new(OpenCodeProvider::new(self.executable.clone())),
         )
         .unwrap();
-        Engine::open_with_managed_workspaces(
-            PathBuf::new(),
-            registry,
-            self.root.path().join("store"),
-        )
+        Engine::open_with_managed_workspaces(workspace, registry, self.root.path().join("store"))
     }
 
     /// The folder each `opencode acp` process was started in, in order.
@@ -249,6 +249,50 @@ fn assert_completed(engine: &Engine, session: &str, position: usize) {
         "{:?}",
         saved.turns[position].error
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unavailable_diagnostics_do_not_resend_concurrent_prompts_or_lose_turns() {
+    let fixture = Fixture::new("text");
+    let engine = fixture.open_desktop(fixture.workspace.clone());
+    configured(&engine, &fixture.workspace).await;
+    let a = start(&engine);
+    wait_turn(&engine, &a, 1).await;
+    let b = start_with(&engine, "other", "another private message");
+    wait_turn(&engine, &b, 1).await;
+    let folder = engine.provider_log_directory().unwrap();
+    let path = folder.join("events.jsonl");
+    let held = folder.join("held");
+    if path.exists() {
+        fs::rename(&path, &held).unwrap();
+    }
+    fs::create_dir(&path).unwrap();
+    follow(&engine, &a, "concurrent-a");
+    follow(&engine, &b, "concurrent-b");
+    for session in [&a, &b] {
+        wait_turn(&engine, session, 2).await;
+        assert_completed(&engine, session, 1);
+    }
+    assert!(engine.flush_provider_log().is_err());
+    fs::remove_dir(&path).unwrap();
+    follow(&engine, &a, "after-repair");
+    wait_turn(&engine, &a, 3).await;
+    assert_completed(&engine, &a, 2);
+    engine.shutdown().await;
+    engine.flush_provider_log().unwrap();
+    assert_eq!(
+        fixture
+            .methods()
+            .iter()
+            .filter(|m| *m == "session/prompt")
+            .count(),
+        5
+    );
+    let log = fs::read_to_string(path).unwrap();
+    assert!(!log.contains("follow-up message"));
+    assert!(log.contains("\"dropped\""));
+    assert_eq!(log.matches("\"queued\":\"prompt\"").count(), 1);
+    assert!(log.contains("\"received\":\"completed\""));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

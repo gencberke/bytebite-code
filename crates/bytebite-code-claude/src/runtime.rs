@@ -1,9 +1,11 @@
 use crate::{background_task::TaskFrames, subagent::Subagents};
+use bytebite_code_provider::diagnostics::{Agent, Event};
 use bytebite_code_provider::{
     AGENT_SERVER, ProviderControl, RuntimeRegistry,
     background_task::BackgroundChannel,
     execution::{PromptReadiness, RuntimeActivity},
 };
+use bytebite_code_runtime::communication::Communication;
 use bytebite_code_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RuntimeOutput, encode_jsonl_line,
 };
@@ -23,6 +25,7 @@ pub enum SettingResponse {
 }
 
 pub struct Runtime {
+    communication: Communication,
     pub job: Job,
     input: Option<Input>,
     /// What a dropped write left unwritten, sent before anything else, so
@@ -52,6 +55,7 @@ impl Runtime {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         home_environment: Option<(&str, &Path)>,
     ) -> Result<Self, String> {
+        let mut communication = Communication::new(registry.as_deref(), Agent::Claude);
         let (job, input, output) = Job::spawn_with_policy(
             executable,
             workspace,
@@ -60,8 +64,11 @@ impl Runtime {
             home_environment,
             crate::process_policy::POLICY,
         )
-        .await?;
+        .await
+        .inspect_err(|_| communication.record(Event::LaunchFailed))?;
+        communication.record(Event::Opened);
         Ok(Self {
+            communication,
             job,
             input: Some(input),
             unsent: PendingLines::default(),
@@ -86,10 +93,12 @@ impl Runtime {
         value: &Value,
         guard: Option<&bytebite_code_provider::execution::PromptGuard>,
     ) -> Result<PromptReadiness, String> {
-        let line = encode_jsonl_line(value).map_err(|failure| match failure {
-            JsonlWriteFailure::Encode(error) => error,
-            _ => "Claude request exceeds 8 MiB".into(),
-        })?;
+        let line = encode_jsonl_line(value)
+            .inspect_err(|failure| self.communication.write_failure(failure))
+            .map_err(|failure| match failure {
+                JsonlWriteFailure::Encode(error) => error,
+                _ => "Claude request exceeds 8 MiB".into(),
+            })?;
         if self.input.is_none() {
             return Err("Claude stdin closed".into());
         }
@@ -101,6 +110,7 @@ impl Runtime {
         // Queued before the first await: once this write starts, its line
         // reaches Claude whole even if the caller is dropped.
         self.unsent.push(&line);
+        self.communication.frame(value, Event::Queued);
         self.flush().await.map(|()| PromptReadiness::Ready)
     }
 
@@ -108,6 +118,7 @@ impl Runtime {
     pub async fn flush(&mut self) -> Result<(), String> {
         let input = self.input.as_mut().ok_or("Claude stdin closed")?;
         self.unsent.write_to(input).await.map_err(|failure| {
+            self.communication.write_failure(&failure);
             self.transport_failed = true;
             match failure {
                 JsonlWriteFailure::Io(e) => format!("Claude pipe write: {e}"),
@@ -129,8 +140,9 @@ impl Runtime {
                     // given (its `mcp_status` reply does); nothing past here
                     // may see it (GEN-300).
                     let bytes = bytebite_code_provider::redact_agent_credential_bytes(&bytes);
-                    let frame: Value = serde_json::from_slice(&bytes)
+                    let frame: Value = serde_json::from_slice(&bytes).inspect_err(|_| self.communication.record(Event::InvalidFrame))
                         .map_err(|e| format!("Claude protocol: invalid JSON: {e}"))?;
+                    self.communication.frame(&frame, Event::Received);
                     observe_subagent_task(&mut self.subagents, &self.tasks, &frame);
                     if self.tasks.observe(&frame, self.task_origin_active && (!old || self.playing_wake)) {
                         continue;
@@ -147,6 +159,7 @@ impl Runtime {
         }
     }
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
+        self.communication.read_failure(&failure);
         match failure {
             JsonlReadFailure::Io(e) => {
                 self.transport_failed = true;
@@ -174,6 +187,7 @@ impl Runtime {
                         &bytebite_code_provider::redact_agent_credential_bytes(bytes),
                     ) {
                         Ok(frame) => {
+                            self.communication.frame(&frame, Event::Received);
                             observe_subagent_task(subagents, tasks, &frame);
                             if tasks.observe(&frame, false) {
                                 return false;
@@ -190,6 +204,7 @@ impl Runtime {
                             false
                         }
                         Err(error) => {
+                            self.communication.record(Event::InvalidFrame);
                             invalid = Some(error);
                             true
                         }
@@ -408,6 +423,7 @@ impl Runtime {
     }
     pub async fn failure_detail(&mut self) -> Option<String> {
         if self.transport_failed || self.job.root_exited() {
+            self.communication.record(Event::TransportFailed);
             self.job.failure_detail().await
         } else {
             None

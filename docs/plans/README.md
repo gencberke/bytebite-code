@@ -16,6 +16,7 @@ link for who is working, what is next and what waits for acceptance.
 
 | Plan | Purpose |
 | --- | --- |
+| [Provider diagnostics](provider-diagnostics.md) | Bounded local provider communication records and access ([GEN-81](https://linear.app/gencberke/issue/GEN-81)). |
 | [Session search](session-search.md) | Ranked saved conversations, opening a message and Find in one Session ([GEN-49](https://linear.app/gencberke/issue/GEN-49)). |
 | [M2 stabilization](m2-stabilization.md) | Combined December 13 candidate, delivery safety, measurements and review ([GEN-310](https://linear.app/gencberke/issue/GEN-310)). |
 | [Delivery recovery](delivery-recovery.md) | Provider receipts, queued attempts and lost wait replies ([GEN-313](https://linear.app/gencberke/issue/GEN-313)). |

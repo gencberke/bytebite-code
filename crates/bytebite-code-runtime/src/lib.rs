@@ -1,6 +1,7 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+pub mod communication;
 mod connection_owner;
 mod executable_search;
 mod jsonl_transport;

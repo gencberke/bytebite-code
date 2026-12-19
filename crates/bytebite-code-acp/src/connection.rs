@@ -1,8 +1,10 @@
+use bytebite_code_provider::diagnostics::{Agent, Event};
 use bytebite_code_provider::{
     RootProcess, RuntimeRegistry,
     execution::{PromptGuard, PromptReadiness},
     redact_agent_credential_bytes,
 };
+use bytebite_code_runtime::communication::Communication;
 use bytebite_code_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RuntimeOutput, encode_jsonl_line,
 };
@@ -63,6 +65,7 @@ impl CallFailure {
 /// messages, such as "Antigravity".
 pub struct Connection {
     agent: String,
+    communication: Communication,
     job: Job,
     input: Option<Input>,
     /// What a dropped write left unwritten, sent before anything else.
@@ -78,6 +81,17 @@ pub struct Connection {
     idle_monitor: Interval,
 }
 
+fn communication(agent: &str, registry: Option<&dyn RuntimeRegistry>) -> Communication {
+    Communication::new(
+        registry,
+        match agent {
+            "Antigravity" => Agent::Antigravity,
+            "OpenCode" => Agent::OpenCode,
+            _ => Agent::OtherAcp,
+        },
+    )
+}
+
 impl Connection {
     pub async fn spawn(
         agent: &str,
@@ -87,9 +101,13 @@ impl Connection {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         home_environment: Option<(&str, &Path)>,
     ) -> Result<Self, String> {
+        let mut communication = communication(agent, registry.as_deref());
         let (job, input, output) =
-            Job::spawn(executable, workspace, arguments, registry, home_environment).await?;
-        Ok(Self::attached(agent, job, input, output))
+            Job::spawn(executable, workspace, arguments, registry, home_environment)
+                .await
+                .inspect_err(|_| communication.record(Event::LaunchFailed))?;
+        communication.record(Event::Opened);
+        Ok(Self::attached(agent, job, input, output, communication))
     }
 
     /// Like `spawn`, and also set each of `values` in the agent's environment,
@@ -103,10 +121,13 @@ impl Connection {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         values: &[(&str, &str)],
     ) -> Result<Self, String> {
+        let mut communication = communication(agent, registry.as_deref());
         let (job, input, output) =
             Job::spawn_with_environment(executable, workspace, arguments, registry, None, values)
-                .await?;
-        Ok(Self::attached(agent, job, input, output))
+                .await
+                .inspect_err(|_| communication.record(Event::LaunchFailed))?;
+        communication.record(Event::Opened);
+        Ok(Self::attached(agent, job, input, output, communication))
     }
 
     fn attached(
@@ -114,9 +135,11 @@ impl Connection {
         job: Job,
         input: Input,
         output: bytebite_code_runtime::Output,
+        communication: Communication,
     ) -> Self {
         Self {
             agent: agent.into(),
+            communication,
             job,
             input: Some(input),
             unsent: PendingLines::default(),
@@ -216,7 +239,7 @@ impl Connection {
                 Ok(bytes) => bytes,
                 Err(failure) => return Err(self.read_error(failure)),
             };
-            if let Some(incoming) = decode(&self.agent, &bytes)? {
+            if let Some(incoming) = decode(&self.agent, &bytes, &mut self.communication)? {
                 return Ok(incoming);
             }
         }
@@ -305,14 +328,18 @@ impl Connection {
         let agent = &self.agent;
         let fenced = self
             .output
-            .before_prompt(|bytes| match decode(agent, bytes) {
-                Ok(Some(Incoming::Request { id, .. })) => requests.push(id),
-                Ok(Some(Incoming::Notification { method, params })) => notified(&method, &params),
-                Ok(_) => {}
-                Err(error) => {
-                    invalid.get_or_insert(error);
-                }
-            })
+            .before_prompt(
+                |bytes| match decode(agent, bytes, &mut self.communication) {
+                    Ok(Some(Incoming::Request { id, .. })) => requests.push(id),
+                    Ok(Some(Incoming::Notification { method, params })) => {
+                        notified(&method, &params)
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        invalid.get_or_insert(error);
+                    }
+                },
+            )
             .await;
         if let Err(failure) = fenced {
             return Err(self.read_error(failure));
@@ -372,7 +399,7 @@ impl Connection {
                     });
                 }
             };
-            if let Some(incoming) = decode(&self.agent, &bytes)? {
+            if let Some(incoming) = decode(&self.agent, &bytes, &mut self.communication)? {
                 return Ok(incoming);
             }
         }
@@ -395,6 +422,7 @@ impl Connection {
     /// The agent's last stderr line once the connection has failed.
     pub async fn failure_detail(&mut self) -> Option<String> {
         if self.transport_failed || self.job.root_exited() {
+            self.communication.record(Event::TransportFailed);
             self.job.failure_detail().await
         } else {
             None
@@ -440,10 +468,12 @@ impl Connection {
         guard: Option<&PromptGuard>,
     ) -> Result<PromptReadiness, String> {
         let agent = &self.agent;
-        let line = encode_jsonl_line(message).map_err(|failure| match failure {
-            JsonlWriteFailure::Encode(error) => error,
-            _ => format!("{agent} request exceeds 8 MiB"),
-        })?;
+        let line = encode_jsonl_line(message)
+            .inspect_err(|failure| self.communication.write_failure(failure))
+            .map_err(|failure| match failure {
+                JsonlWriteFailure::Encode(error) => error,
+                _ => format!("{agent} request exceeds 8 MiB"),
+            })?;
         if self.input.is_none() {
             return Err(format!("{agent} stdin closed"));
         }
@@ -455,6 +485,7 @@ impl Connection {
         // Queued before the first await: once this write starts, its line
         // reaches the agent whole even if the caller is dropped.
         self.unsent.push(&line);
+        self.communication.frame(message, Event::Queued);
         Ok(PromptReadiness::Ready)
     }
 
@@ -466,7 +497,12 @@ impl Connection {
             .input
             .as_mut()
             .ok_or_else(|| format!("{agent} stdin closed"))?;
-        match self.unsent.write_to(input).await {
+        match self
+            .unsent
+            .write_to(input)
+            .await
+            .inspect_err(|failure| self.communication.write_failure(failure))
+        {
             Ok(()) => Ok(()),
             Err(JsonlWriteFailure::Io(error)) => {
                 self.transport_failed = true;
@@ -482,6 +518,7 @@ impl Connection {
     }
 
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
+        self.communication.read_failure(&failure);
         let agent = &self.agent;
         match failure {
             JsonlReadFailure::Io(error) => {
@@ -501,14 +538,24 @@ impl Connection {
 /// Classify one line. A blank line carries nothing. An agent endpoint
 /// credential the agent echoes is scrubbed first, so none reaches history,
 /// failure detail or a log (GEN-300).
-fn decode(agent: &str, bytes: &[u8]) -> Result<Option<Incoming>, String> {
+fn decode(
+    agent: &str,
+    bytes: &[u8],
+    communication: &mut Communication,
+) -> Result<Option<Incoming>, String> {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(None);
     }
     let bytes = &*redact_agent_credential_bytes(bytes);
-    let protocol = |problem: &str| format!("{agent} protocol: {problem}");
-    let frame: Value = serde_json::from_slice(bytes)
-        .map_err(|error| protocol(&format!("invalid JSON: {error}")))?;
+    let frame: Value = serde_json::from_slice(bytes).map_err(|error| {
+        communication.record(Event::InvalidFrame);
+        format!("{agent} protocol: invalid JSON: {error}")
+    })?;
+    let class = communication.classify(&frame);
+    let mut protocol = |problem: &str| {
+        communication.record(Event::InvalidFrame);
+        format!("{agent} protocol: {problem}")
+    };
     let Value::Object(mut frame) = frame else {
         return Err(protocol("frame is not an object"));
     };
@@ -545,6 +592,9 @@ fn decode(agent: &str, bytes: &[u8]) -> Result<Option<Incoming>, String> {
             ));
         }
     };
+    if let Some(class) = class {
+        communication.record(Event::Received(class));
+    }
     Ok(Some(incoming))
 }
 
@@ -553,7 +603,11 @@ mod tests {
     use super::*;
 
     fn frame(text: &str) -> Result<Option<Incoming>, String> {
-        decode("Agent", text.as_bytes())
+        decode(
+            "Agent",
+            text.as_bytes(),
+            &mut Communication::new(None, Agent::OtherAcp),
+        )
     }
 
     #[test]

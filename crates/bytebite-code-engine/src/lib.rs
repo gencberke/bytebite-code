@@ -48,6 +48,7 @@ mod organization;
 mod provider_checks;
 mod provider_continuation;
 mod provider_ingest;
+mod provider_log;
 mod provider_maintenance;
 mod provider_profiles;
 mod provider_registry;
@@ -565,6 +566,7 @@ struct Inner {
     /// Where profiles added without a configuration directory get one: beside the store.
     provider_home_root: Option<PathBuf>,
     error_log: Option<ErrorLog>,
+    provider_log: Option<provider_log::ProviderLog>,
 }
 impl Inner {
     /// Lock engine state, or refuse once a panic under the lock has poisoned it.
@@ -713,6 +715,10 @@ impl StoreRuntimeRegistry {
     }
 }
 impl RuntimeRegistry for StoreRuntimeRegistry {
+    fn diagnostic_sink(&self) -> Option<bytebite_code_provider::diagnostics::Sink> {
+        Some(self.inner.upgrade()?.provider_log.as_ref()?.sink.clone())
+    }
+
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
         let coalition = bytebite_code_runtime::process_usage::recorded_coalition(token);
         self.update(true, |state| {
@@ -1089,7 +1095,13 @@ impl Engine {
                 .filter(|_| state.storage.is_some())
                 .and_then(|store| store.path.parent()),
         );
+        let provider_log = managed_workspace_root
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|_| state.store.is_some())
+            .and_then(provider_log::ProviderLog::start);
         let engine = Self(Arc::new(Inner {
+            provider_log,
             search_index: Default::default(),
             find_counts: Default::default(),
             workspace_reads: workspace_files::WorkspaceReads::default(),

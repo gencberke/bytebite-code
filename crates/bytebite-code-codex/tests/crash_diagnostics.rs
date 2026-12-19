@@ -114,6 +114,46 @@ async fn process_stderr_stays_with_failed_turn_and_owned_children_are_reaped() {
             );
         }
         engine.shutdown().await;
+        let logs = engine.provider_log_directory().unwrap();
+        assert_eq!(logs, store.join("diagnostics/provider"));
+        let raw = fs::read_to_string(logs.join("events.jsonl")).unwrap();
+        for excluded in [
+            EXCERPT,
+            "Run fixture",
+            session.as_str(),
+            root.path().to_str().unwrap(),
+        ] {
+            assert!(!raw.contains(excluded), "{name} leaked private data");
+        }
+        let rows: Vec<serde_json::Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let prompt = rows
+            .iter()
+            .position(|row| {
+                row["agent"] == name
+                    && (row["event"]["queued"] == "prompt" || row["event"]["written"] == "prompt")
+            })
+            .expect("the provider received a prompt attempt");
+        let connection = &rows[prompt]["connection"];
+        let mut events = rows[prompt + 1..]
+            .iter()
+            .filter(|row| row["connection"] == *connection);
+        if crash {
+            assert!(
+                events.any(|row| matches!(
+                    row["event"].as_str(),
+                    Some("outputClosed" | "readFailed" | "transportFailed")
+                )),
+                "{name} failed without a diagnostic"
+            );
+        } else {
+            assert!(
+                events.any(|row| row["event"]["received"] == "completed"),
+                "{name} did not record completion"
+            );
+        }
         log.flush().unwrap();
         let record = log.read().unwrap();
         assert_eq!(

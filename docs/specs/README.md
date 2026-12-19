@@ -55,6 +55,7 @@ For a change that crosses boundaries, follow links to the owning rules.
 - [Paged history contract](paged-history-contract.md)
 - [Session search and find](session-search.md)
 - [Settings storage](settings-storage.md)
+- [Provider communication logs](provider-diagnostics.md)
 - [Local error log](local-error-log.md)
 
 ### Usage and resources

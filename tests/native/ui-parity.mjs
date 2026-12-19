@@ -805,7 +805,15 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         if (file === 'session-list/session-archive' && state === 'quickArchive') {
           await openMenu(app, 'button[aria-label^="Session actions: "]')
         }
-        if (selection === 'local-error-log') {
+        if (selection === 'local-error-log' && state.startsWith('providerLogs')) {
+          const button = browser.$('button=Open folder')
+          await button.waitForExist()
+          await button.scrollIntoView({ block: 'center' })
+          if (state === 'providerLogsFailed') {
+            await button.click()
+            await browser.$('button=Try again').waitForDisplayed()
+          }
+        } else if (selection === 'local-error-log') {
           const expected = {
             connectedLogEmpty: 'No errors recorded.',
             connectedLogWarning: 'Some stored entries could not be read.',
@@ -1399,7 +1407,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
   if (only === 'local-error-log') {
     await scenario('local-error-log', 'ordinary', async (app) => {
-      await localErrorLog(app, (name) => shot(app, name))
+      await localErrorLog(app, (name) => shot(app, name), settle)
       await captureFixtures(app, 'local-error-log')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
@@ -1715,7 +1723,11 @@ const logStates = [
   ['local-log-failed', 'connectedLogFailed']
 ]
 const logComparison = {
-  fixtures: logStates.map(([, state]) => [settingsFixture, state]),
+  fixtures: [
+    ...logStates.map(([, state]) => [settingsFixture, state]),
+    [settingsFixture, 'providerLogs'],
+    [settingsFixture, 'providerLogsFailed']
+  ],
   pairs: logStates.map(([id, state]) => ({
     id,
     design: [shotName(settingsFixture, state), 'logDialog'],

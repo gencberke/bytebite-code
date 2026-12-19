@@ -271,6 +271,16 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     const before = await saveStore(app, 'completed-store')
     assert.equal(before.history.sessions[0].requests[0].status, 'resolved')
     await app.close()
+    const log = await readFile(join(app.dataDir, 'diagnostics', 'provider', 'events.jsonl'), 'utf8')
+    const events = log
+      .trimEnd()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.equal(events.filter((row) => row.agent === 'codex' && row.event?.written === 'prompt').length, 1)
+    assert.ok(events.some((row) => row.event?.received === 'completed'))
+    for (const privateValue of [identity.session, identity.turn, app.workspace, 'fixture.txt']) {
+      assert.ok(!log.includes(privateValue), 'provider diagnostics exclude private data')
+    }
     // The restored projection must stand alone without its workspace. The scripted provider stays
     // installed and journaling, so a start, resume or answer replay while reading history is seen.
     await rm(app.workspace, { recursive: true })

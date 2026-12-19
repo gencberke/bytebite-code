@@ -380,13 +380,11 @@ impl TurnConnection {
         match &mut self.transport {
             Transport::Dedicated(runtime) => {
                 runtime
-                    .drain_before_prompt(|bytes| {
-                        if let Ok(frame) = serde_json::from_slice::<Value>(bytes) {
-                            if frame["method"] == crate::usage_limits::UPDATED_METHOD {
-                                crate::usage_limits::record_snapshot(rate_limits, &frame["params"]);
-                            }
-                            tasks.observe(&frame);
+                    .drain_before_prompt(|frame| {
+                        if frame["method"] == crate::usage_limits::UPDATED_METHOD {
+                            crate::usage_limits::record_snapshot(rate_limits, &frame["params"]);
                         }
+                        tasks.observe(frame);
                     })
                     .await
             }

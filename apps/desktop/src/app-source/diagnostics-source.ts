@@ -10,6 +10,7 @@ export type DiagnosticsState = {
 export interface DiagnosticsSource {
   read(): DiagnosticsState
   subscribe(listener: () => void): () => void
+  openProviderLogs?(): Promise<void>
   openLog(): void
   closeLog(): void
   retryLog(): void

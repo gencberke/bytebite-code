@@ -57,6 +57,7 @@ mod keep_awake;
 mod measurement;
 mod named_provider;
 mod notifications;
+mod provider_logs;
 mod renderer_events;
 mod window_appearance;
 mod window_close;
@@ -731,6 +732,7 @@ fn main() {
             find_in_session,
             read_archived_sessions,
             read_local_error_log,
+            provider_logs::open_provider_logs,
             read_usage_history,
             open_editor,
             #[cfg(windows)]
@@ -811,6 +813,10 @@ fn main() {
                     if let Some(log) = errors {
                         let _ = tauri::async_runtime::spawn_blocking(move || log.flush()).await;
                     }
+                    let engine = app.state::<Engine>().inner().clone();
+                    let _ =
+                        tauri::async_runtime::spawn_blocking(move || engine.flush_provider_log())
+                            .await;
                     let restart = app_updates::finish(&app, clean).await;
                     app.state::<window_close::Lifetime>().cleaned_up();
                     if restart {

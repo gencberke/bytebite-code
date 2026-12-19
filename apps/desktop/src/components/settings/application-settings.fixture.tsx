@@ -14,11 +14,13 @@ import { SettingsWindow } from './settings-window'
 function Sample({
   page = 'general',
   view = applicationSettings,
+  providerLogs,
   logView,
   notice
 }: {
   page?: 'general' | 'sessions'
   view?: ApplicationSettingsView
+  providerLogs?: () => Promise<void>
   logView?: ErrorLogView
   notice?: ReactNode
 }) {
@@ -37,6 +39,7 @@ function Sample({
           <>
             <GeneralSettings view={view} onSidebar={() => {}} onEditor={() => {}} onFileLinkTarget={() => {}} />
             <LocalErrorLog
+              onOpenProviderLogs={providerLogs}
               view={logView ?? { status: 'closed', path: '', content: '' }}
               onOpen={() => {}}
               onClose={() => {}}
@@ -219,6 +222,10 @@ export const titleEndpointUnavailable = defineFixture({
     />
   )
 })
+// GEN-81 pending. The separate row never opens a real directory in the gallery.
+export const providerLogs = defineFixture({render: () => <Sample providerLogs={async () => undefined} />})
+export const providerLogsFailed = defineFixture({render: () => <Sample providerLogs={async () => {throw new Error('Unavailable')}} />})
+
 export const log = defineFixture({ render: () => <Sample logView={errorLog} /> })
 export const logFailed = defineFixture({
   render: () => <Sample logView={{ ...errorLog, status: 'error', error: 'The local error log could not be read.' }} />

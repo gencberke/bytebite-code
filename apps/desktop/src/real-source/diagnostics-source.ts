@@ -11,7 +11,10 @@ export class RealDiagnostics implements DiagnosticsSource {
   private generation = 0
   private closed = false
 
-  constructor(readLog: () => Promise<LocalErrorLogSnapshot>) {
+  readonly openProviderLogs?: () => Promise<void>
+
+  constructor(readLog: () => Promise<LocalErrorLogSnapshot>, openProviderLogs?: () => Promise<void>) {
+    this.openProviderLogs = openProviderLogs
     this.readLog = readLog
   }
 

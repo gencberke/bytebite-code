@@ -1,4 +1,5 @@
-import { ExclamationMarkCircleIcon, FileDocumentIcon } from '@/components/ui/icons'
+import { useState } from 'react'
+import { ExclamationMarkCircleIcon, FileDocumentIcon, FolderOpenIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import {
@@ -14,10 +15,12 @@ import type { ErrorLogView } from './application-settings-view'
 
 export function LocalErrorLog({
   view,
+  onOpenProviderLogs,
   onOpen,
   onClose,
   onRetry
 }: {
+  onOpenProviderLogs?: () => Promise<void>
   view: ErrorLogView
   onOpen(): void
   onClose(): void
@@ -34,6 +37,7 @@ export function LocalErrorLog({
             </Button>
           </DialogTrigger>
         </SettingsRow>
+        {onOpenProviderLogs && <ProviderLogs open={onOpenProviderLogs} />}
       </SettingsGroup>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
@@ -75,5 +79,51 @@ export function LocalErrorLog({
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function ProviderLogs({ open }: { open: () => Promise<void> }) {
+  const [state, setState] = useState<'idle' | 'opening' | 'error'>('idle')
+  const busy = state === 'opening'
+  async function reveal() {
+    if (busy) return
+    setState('opening')
+    try {
+      await open()
+      setState('idle')
+    } catch {
+      setState('error')
+    }
+  }
+  return (
+    <SettingsRow
+      label="Provider communication logs"
+      description={
+        <>
+          Local connection events and failures. Message content is excluded.
+          {state === 'error' && (
+            <span className="block text-destructive" role="alert">
+              Could not open the folder. Check access and try again.
+            </span>
+          )}
+        </>
+      }
+    >
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={
+          state === 'error'
+            ? 'Try again to open provider communication logs'
+            : 'Open folder for provider communication logs'
+        }
+        aria-disabled={busy}
+        aria-busy={busy}
+        onClick={() => void reveal()}
+      >
+        <FolderOpenIcon />
+        {state === 'error' ? 'Try again' : 'Open folder'}
+      </Button>
+    </SettingsRow>
   )
 }

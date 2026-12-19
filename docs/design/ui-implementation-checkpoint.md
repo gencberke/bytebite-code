@@ -8,6 +8,10 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Provider logs ([GEN-81](https://linear.app/gencberke/issue/GEN-81)).**
+The folder action in General → Diagnostics is pending owner review.
+See `settings/application-settings:providerLogs` and `providerLogsFailed`.
+
 **Composer file mentions ([GEN-48](https://linear.app/gencberke/issue/GEN-48)).**
 The file list reuses the command and Skill picker. Compare
 `composer/composer:fileMentions` to the `workspace-files` captures.

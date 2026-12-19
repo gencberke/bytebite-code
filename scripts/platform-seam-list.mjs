@@ -88,13 +88,19 @@ export const SEAMS = [
       'crates/bytebite-code-opencode/src/usage_limits.rs',
       'crates/bytebite-code-opencode/src/usage_limits/windows.rs',
       'crates/bytebite-code-engine/src/local_errors.rs',
+      'crates/bytebite-code-engine/src/provider_log.rs',
+      'crates/bytebite-code-engine/src/provider_log/directory.rs',
       'crates/bytebite-code-engine/src/provider_profiles.rs',
       'crates/bytebite-code-engine/src/session_title.rs'
     ]
   },
   {
-    seam: 'Open a link or an editor',
-    files: ['apps/desktop/src-tauri/src/editor.rs', 'apps/desktop/src-tauri/src/external_link.rs']
+    seam: 'Open a link, folder or editor',
+    files: [
+      'apps/desktop/src-tauri/src/editor.rs',
+      'apps/desktop/src-tauri/src/external_link.rs',
+      'apps/desktop/src-tauri/src/provider_logs.rs'
+    ]
   },
   {
     seam: 'Notifications and badge',

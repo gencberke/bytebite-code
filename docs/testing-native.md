@@ -167,6 +167,8 @@ real log from General, records a typed provider check failure, and checks
 warning and Retry through the actual host and disposable log files. The test
 verifies privacy and focuses Open log after Escape. Light and dark comparisons
 cover empty, warning and failed reads against the pending viewer fixtures.
+The same run redirects the disposable provider logs directory, checks
+the failure state and opens the repaired folder in the system file manager.
 
 ## Editor links
 
@@ -559,7 +561,9 @@ selector exists only in acceptance builds. The normal host resolves its own
 application-local directory. C6 and C6-menu retain runtime-cleanup assertions and
 expect restored interrupted history rather than an empty relaunch.
 
-H1 checks Session search and Find against the same saved reply before
+H1 checks the private provider log after Quit for one prompt write and
+a terminal result without message content, paths or Session and Turn IDs.
+It checks Session search and Find against the same saved reply before
 selection, then opens it in the palette and checks highlight, focus, wrapping,
 dismissal and the empty result. It restores the exact content, IDs, order and approval receipt after Quit,
 relaunch and renderer reload with the workspace missing, while the installed

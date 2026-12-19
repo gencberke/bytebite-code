@@ -3,6 +3,8 @@ use crate::runtime_job::{
     write_jsonl_line,
 };
 use bytebite_code_provider::RuntimeRegistry;
+use bytebite_code_provider::diagnostics::{Agent, Event};
+use bytebite_code_runtime::communication::Communication;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::{
@@ -15,6 +17,7 @@ use std::{
 use tokio::time::timeout;
 
 pub(crate) struct Runtime {
+    communication: Communication,
     job: Job,
     root_pid: u32,
     trace_output: Option<TraceOutput>,
@@ -37,6 +40,7 @@ impl Runtime {
     ) -> Result<Self, String> {
         let sandbox_config = format!("sandbox_mode=\"{sandbox}\"");
         let approval_config = format!("approval_policy=\"{approval}\"");
+        let mut communication = Communication::new(registry.as_deref(), Agent::Codex);
         let (job, input, output) = Job::spawn(
             executable,
             workspace,
@@ -53,13 +57,16 @@ impl Runtime {
             registry,
             home_environment,
         )
-        .await?;
+        .await
+        .inspect_err(|_| communication.record(Event::LaunchFailed))?;
+        communication.record(Event::Opened);
         let root_pid = job.root.pid;
         let runtime = Self {
             root_pid,
             trace_output,
             input,
             output: RuntimeOutput::new(output),
+            communication,
             job,
             transport_failed: false,
             stdout_closed: false,
@@ -81,18 +88,21 @@ impl Runtime {
             Ok(line) => write_jsonl_line(&mut self.input, &line).await,
             Err(failure) => Err(failure),
         };
-        result.map_err(|failure| match failure {
-            JsonlWriteFailure::Encode(error) => error,
-            JsonlWriteFailure::Oversized => "Codex request exceeds 8 MiB".into(),
-            JsonlWriteFailure::TimedOut => {
-                self.transport_failed = true;
-                "Codex pipe write timed out".into()
-            }
-            JsonlWriteFailure::Io(e) => {
-                self.transport_failed = true;
-                format!("Codex pipe write: {e}")
-            }
-        })?;
+        result
+            .inspect_err(|failure| self.communication.write_failure(failure))
+            .map_err(|failure| match failure {
+                JsonlWriteFailure::Encode(error) => error,
+                JsonlWriteFailure::Oversized => "Codex request exceeds 8 MiB".into(),
+                JsonlWriteFailure::TimedOut => {
+                    self.transport_failed = true;
+                    "Codex pipe write timed out".into()
+                }
+                JsonlWriteFailure::Io(e) => {
+                    self.transport_failed = true;
+                    format!("Codex pipe write: {e}")
+                }
+            })?;
+        self.communication.frame(message, Event::Written);
         self.trace("out", message);
         Ok(())
     }
@@ -115,7 +125,9 @@ impl Runtime {
         // example in an MCP connection error; nothing past here may see it.
         let bytes = bytebite_code_provider::redact_agent_credential_bytes(&bytes);
         let message = serde_json::from_slice(&bytes)
+            .inspect_err(|_| self.communication.record(Event::InvalidFrame))
             .map_err(|error| format!("Codex protocol: invalid JSON: {error}"))?;
+        self.communication.frame(&message, Event::Received);
         self.trace("in", &message);
         Ok((message, bytes.len(), old))
     }
@@ -128,6 +140,7 @@ impl Runtime {
         self.stdout_closed
     }
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
+        self.communication.read_failure(&failure);
         match failure {
             JsonlReadFailure::Io(e) => {
                 self.transport_failed = true;
@@ -143,13 +156,19 @@ impl Runtime {
     }
     pub async fn drain_before_prompt(
         &mut self,
-        mut observe: impl FnMut(&[u8]),
+        mut observe: impl FnMut(&Value),
     ) -> Result<(), String> {
         self.output
             .before_prompt(|bytes| {
-                observe(&bytebite_code_provider::redact_agent_credential_bytes(
-                    bytes,
-                ))
+                match serde_json::from_slice(
+                    &bytebite_code_provider::redact_agent_credential_bytes(bytes),
+                ) {
+                    Ok(frame) => {
+                        self.communication.frame(&frame, Event::Received);
+                        observe(&frame);
+                    }
+                    Err(_) => self.communication.record(Event::InvalidFrame),
+                }
             })
             .await
             .map_err(|error| self.read_error(error))
@@ -217,6 +236,7 @@ impl Runtime {
     }
     pub async fn failure_detail(&mut self) -> Option<String> {
         if self.transport_failed || self.job.root_exited() {
+            self.communication.record(Event::TransportFailed);
             self.job.failure_detail().await
         } else {
             None

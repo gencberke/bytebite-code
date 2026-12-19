@@ -130,7 +130,10 @@ export function createRealSessionSource(): SessionSource & {
     settingsStore.sidePanels,
     settingsStore.markdownMode
   )
-  const diagnostics = new RealDiagnostics(() => invoke('read_local_error_log'))
+  const diagnostics = new RealDiagnostics(
+    () => invoke('read_local_error_log'),
+    () => invoke('open_provider_logs')
+  )
   const backgroundTasks = new RealBackgroundTasks(
     (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
     (sessionId, taskId) => invoke('read_background_task_output', { sessionId, taskId }),

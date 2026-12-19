@@ -396,7 +396,7 @@ impl LogFiles {
     }
 }
 
-fn private(metadata: &fs::Metadata) -> bool {
+pub(super) fn private(metadata: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};

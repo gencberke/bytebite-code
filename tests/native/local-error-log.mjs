@@ -5,7 +5,7 @@ import { until } from './codex-app.mjs'
 import { overSettings } from './provider-profiles.mjs'
 
 /** The real Settings viewer reads only the host's own filtered diagnostic snapshot. */
-export async function localErrorLog(app, capture) {
+export async function localErrorLog(app, capture, settle) {
   const { browser } = app
   const view = () => browser.$(overSettings)
   const contents = () => browser.$('[aria-label="Error log contents"]')
@@ -13,11 +13,14 @@ export async function localErrorLog(app, capture) {
   const groups = () => browser.$('aside[aria-label="Settings pages"]')
   const open = async () => {
     await trigger().click()
+    await view().waitForExist()
+    await settle(browser)
     await view().waitForDisplayed()
     assert.match(await view().getText(), /Local error log/)
   }
   const close = async () => {
     await browser.keys('Escape')
+    await settle(browser)
     await view().waitForExist({ reverse: true })
     await until(
       () => browser.execute(() => document.activeElement?.textContent?.trim() === 'Open log'),
@@ -95,7 +98,38 @@ export async function localErrorLog(app, capture) {
   assert.match(await view().getText(), /Some stored entries could not be read/)
   assert.deepEqual(await readFile(file), original)
   await close()
+
+  const folder = join(app.dataDir, 'diagnostics', 'provider')
+  const openFolder = () => browser.$('button=Open folder')
+  await openFolder().scrollIntoView({ block: 'center' })
+  await capture('provider-logs')
+  const held = `${folder}.acceptance`
+  await rename(folder, held)
+  try {
+    await symlink(app.workspace, folder, process.platform === 'win32' ? 'junction' : 'dir')
+    await browser.execute((button) => button.focus(), await openFolder())
+    await openFolder().click()
+    const retryFolder = browser.$('button[aria-label="Try again to open provider communication logs"]')
+    await retryFolder.waitForDisplayed()
+    assert.ok(await browser.execute((button) => document.activeElement === button, await retryFolder))
+    assert.equal(
+      await browser.$('span[role="alert"]').getText(),
+      'Could not open the folder. Check access and try again.'
+    )
+    await assert.rejects(readFile(join(app.workspace, 'events.jsonl')), { code: 'ENOENT' })
+    await capture('provider-logs-failed')
+  } finally {
+    await rm(folder, { force: true })
+    await rename(held, folder)
+  }
+  await browser.$('button=Try again').click()
+  await until(
+    async () => (await openFolder().isExisting()) && (await openFolder().getAttribute('aria-busy')) === 'false',
+    'the system file manager accepted the repaired provider log folder'
+  )
+  assert.equal(await browser.$('button=Try again').isExisting(), false)
   app.result.assertions.push(
-    'General opened the empty local log. A failed real provider check supplied a typed entry. The host skipped malformed data, refused a redirected file, and recovered on Retry after repair with no log writes from the viewer.'
+    'General opened the empty local log. A failed real provider check supplied a typed entry. The host skipped malformed data, refused a redirected file, and recovered on Retry after repair with no log writes from the viewer.',
+    'The provider log action refused a redirected folder and opened the verified directory after repair.'
   )
 }

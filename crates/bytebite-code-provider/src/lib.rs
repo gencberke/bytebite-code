@@ -4,6 +4,7 @@ pub mod background_task;
 pub mod catalog_cancel;
 pub mod catalog_reports;
 pub mod compatibility;
+pub mod diagnostics;
 pub mod maintenance;
 pub mod protocol;
 pub mod sign_in;
@@ -36,6 +37,10 @@ pub use execution::{
 
 /// Durable store-owned records fence runtime launch and recovery.
 pub trait RuntimeRegistry: Send + Sync {
+    /// Optional nonblocking observer. It never receives a raw frame or provider identifier.
+    fn diagnostic_sink(&self) -> Option<diagnostics::Sink> {
+        None
+    }
     fn store(&self, id: &str, token: &str) -> Result<(), String>;
     fn remove(&self, id: &str) -> Result<(), String>;
     /// Authorize a ready launcher with a single nonblocking signal. All launch

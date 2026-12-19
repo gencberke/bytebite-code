@@ -64,7 +64,7 @@ async fn open_web_address(_url: &Url) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-mod shell {
+pub(crate) mod shell {
     use windows_sys::Win32::{
         System::Com::{
             COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
@@ -72,9 +72,9 @@ mod shell {
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     };
 
-    /// `address` is a validated web address, NUL-terminated. ShellExecute may hand it to a shell
+    /// `address` is a validated web address or the fixed provider log folder, NUL-terminated. ShellExecute may hand it to a shell
     /// extension through COM, so this thread joins an apartment for the call.
-    pub(super) fn open(address: &[u16]) -> Result<(), String> {
+    pub(crate) fn open(address: &[u16]) -> Result<(), String> {
         let verb: Vec<u16> = "open".encode_utf16().chain([0]).collect();
         // SAFETY: both strings are NUL-terminated and outlive the call; no window owns it.
         let joined = unsafe {
