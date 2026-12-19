@@ -18,11 +18,13 @@ export function useFindHighlight(
     if (!root || !match) return
     const selector = `[data-turn-id="${CSS.escape(match.turnId)}"] [data-item-id="${CSS.escape(match.itemId)}"] [data-slot="chat-markdown"]`
     let frame: number | undefined
+    let hiddenPaint: ReturnType<typeof setTimeout> | undefined
     let visible = false
     let rendered: HTMLElement | null | undefined
     let stopped = false
     function paint() {
       frame = undefined
+      hiddenPaint = undefined
       const markdown = root?.querySelector<HTMLElement>(selector)
       rendered = markdown
       const range = markdown && findRange(markdown, match!.query, match!.occurrence)
@@ -38,7 +40,16 @@ export function useFindHighlight(
       }
     }
     function schedule() {
-      if (frame === undefined && !stopped) frame = requestAnimationFrame(paint)
+      if (stopped || frame !== undefined || hiddenPaint !== undefined) return
+      // WebKit suspends animation frames for an occluded window. An explicit
+      // jump must still resolve before the missing-target deadline.
+      if (document.hidden) hiddenPaint = setTimeout(paint, 0)
+      else frame = requestAnimationFrame(paint)
+    }
+    function visibilityChanged() {
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      frame = undefined
+      schedule()
     }
     const observer = new MutationObserver((changes) => {
       // Most mutations during a live Turn are unrelated to a settled search hit.
@@ -53,6 +64,7 @@ export function useFindHighlight(
         schedule()
     })
     observer.observe(root, { childList: true, subtree: true, characterData: true })
+    document.addEventListener('visibilitychange', visibilityChanged)
     schedule()
     const timeout = navigation
       ? setTimeout(() => {
@@ -61,8 +73,10 @@ export function useFindHighlight(
       : undefined
     return () => {
       stopped = true
+      document.removeEventListener('visibilitychange', visibilityChanged)
       observer.disconnect()
       clearTimeout(timeout)
+      clearTimeout(hiddenPaint)
       if (frame !== undefined) cancelAnimationFrame(frame)
       CSS.highlights?.delete('session-match')
     }

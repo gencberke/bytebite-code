@@ -58,6 +58,7 @@ impl Engine {
     /// The cache mutex is never taken by the writer or the event path.
     pub fn find_in_session(&self, input: SessionFindQuery) -> Result<SessionFindResults, String> {
         let query: String = input.query.trim().chars().take(200).collect();
+        let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         let needle = literal(&query);
         let mut counts = self.0.find_counts.0.lock().map_err(|_| READ_ERROR)?;
         let session = &input.session_id;
@@ -88,6 +89,13 @@ impl Engine {
                         };
                         if item.text.text_ref != entry.text {
                             return Err(MISSING.into());
+                        }
+                        // A queued child Request can open as a UserMessage.
+                        // HistoryTurn replaces its body with a notice line.
+                        if item.compaction.is_some()
+                            || (item.child_request.is_some() && item.sender_session_id.is_some())
+                        {
+                            continue;
                         }
                         self.saved_search_text(&item)?
                     };

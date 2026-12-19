@@ -130,6 +130,7 @@ async function mountScreen(setup: (engine: InstanceType<Harness['ScriptedEngine'
     ['DocumentFragment', window.DocumentFragment],
     ['CustomEvent', window.CustomEvent],
     ['NodeFilter', window.NodeFilter],
+    ['CSS', { escape: (id: string) => id }],
     ['MouseEvent', window.MouseEvent],
     ['FocusEvent', window.FocusEvent],
     ['Element', window.Element],
@@ -513,6 +514,102 @@ test('an agent message names its sender, follows renames and opens the sending S
     await flush()
     assert.equal(app.controller.read().selected, 'sender')
     assert.equal(from(), null)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('typing during a slow search skips stale scans and a rejected selection keeps the palette usable', async () => {
+  const queries: string[] = []
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const screen = await mountScreen((engine) => {
+    engine.addSession('saved')
+    engine.handlers.set('search_sessions', async ({ query }) => {
+      const value = (query as { query: string }).query
+      queries.push(value)
+      if (value === '') await pending
+      return {
+        epoch: engine.snapshot.epoch,
+        sequence: 0,
+        query: value,
+        messages: [],
+        sessions: [{ sessionId: 'saved', title: 'Saved Session', titleMatches: [], recentAtMs: 1 }]
+      }
+    })
+  })
+  const { React, window, engine, flush } = screen
+  try {
+    await React.act(async () =>
+      document.querySelector<HTMLButtonElement>('button[aria-label="Search sessions"]')!.click()
+    )
+    const settle = () => React.act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
+    await settle()
+    const field = document.querySelector<HTMLInputElement>('[data-slot="command-input"]')!
+    for (const value of ['sav', 'saved']) {
+      await React.act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+        field.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      await settle()
+    }
+    await React.act(async () => release())
+    await flush()
+    assert.deepEqual(queries, ['', 'saved'])
+    engine.handlers.set('dispatch', () => ({ accepted: false, error: 'Selection was rejected' }))
+    await React.act(async () => document.querySelector<HTMLElement>('[data-slot="command-item"]')!.click())
+    await flush()
+    assert.ok(field.isConnected)
+    assert.equal(field.value, 'saved')
+    assert.match(field.closest('[role="dialog"]')!.textContent!, /Retry/)
+  } finally {
+    release()
+    await screen.close()
+  }
+})
+
+test('replacing history preserves the current Find occurrence without applying Next twice', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('saved')
+    engine.handlers.set('find_in_session', ({ query }) => {
+      const { start, offset } = query as { start?: { occurrence: number }; offset: number }
+      const occurrence = ((start?.occurrence ?? 0) + offset + 3) % 3
+      return {
+        epoch: engine.snapshot.epoch,
+        sessionId: 'saved',
+        query: 'match',
+        totalMatches: 3,
+        target: { turnId: 'saved-t1', position: { itemId: 'saved-t1-user', occurrence }, index: occurrence }
+      }
+    })
+  })
+  const { React, app, window, flush } = screen
+  try {
+    await React.act(async () => app.controller.select('saved'))
+    await flush()
+    await React.act(async () => {
+      document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }))
+    })
+    const input = document.querySelector<HTMLInputElement>('[data-slot="session-find"] input')!
+    const count = () => document.querySelector('[data-slot="session-find"] [role="status"]')?.textContent
+    const settle = () => React.act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, 'match')
+      input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await settle()
+    assert.equal(count(), '1 of 3')
+    await React.act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!.click())
+    await settle()
+    assert.equal(count(), '2 of 3')
+    const before = app.controller.read().timeline
+    await React.act(async () => app.controller.reloadHistory())
+    await flush()
+    assert.notEqual(app.controller.read().timeline, before)
+    await settle()
+    assert.equal(count(), '2 of 3')
   } finally {
     await screen.close()
   }

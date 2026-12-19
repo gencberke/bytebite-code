@@ -5,10 +5,11 @@ export function findRange(markdown: HTMLElement, query: string, occurrence: numb
   const pattern = query
     .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     .replace(/['‘’]/g, "['‘’]")
-    .replace(/ +/g, '\\s+')
+    .replace(/ +/g, '[^\\S\\r\\n]+')
   const search = new RegExp(pattern, 'giu')
   const document = markdown.ownerDocument
-  const walker = document.createTreeWalker(markdown, document.defaultView!.NodeFilter.SHOW_TEXT)
+  const filter = document.defaultView!.NodeFilter
+  const walker = document.createTreeWalker(markdown, filter.SHOW_ELEMENT | filter.SHOW_TEXT)
   let owner: Element | null = null
   let text = ''
   let nodes: { node: Text; start: number }[] = []
@@ -25,9 +26,19 @@ export function findRange(markdown: HTMLElement, query: string, occurrence: numb
     }
   }
   for (let child = walker.nextNode(); child; child = walker.nextNode()) {
+    if (child.nodeType === 1) {
+      if ((child as Element).matches('br,hr,[data-slot="chat-image"],[data-slot="chat-image-fallback"]')) owner = null
+      continue
+    }
     const node = child as Text
     const parent = node.parentElement
-    if (!parent || !node.length || parent.closest('button,[aria-hidden="true"]')) continue
+    if (
+      !parent ||
+      !node.length ||
+      parent.closest('button:not([data-slot="chat-file-link"]),[aria-hidden="true"],[data-slot="chat-image-fallback"]')
+    )
+      continue
+    if (parent.closest('[data-slot="chat-code-block"]') && !parent.closest('pre')) continue
     const block = parent.closest('p,pre,li,h1,h2,h3,h4,h5,h6,td,th,blockquote') ?? markdown
     if (block !== owner) {
       const range = match()
@@ -37,7 +48,9 @@ export function findRange(markdown: HTMLElement, query: string, occurrence: numb
       nodes = []
     }
     nodes.push({ node, start: text.length })
-    text += node.data
+    // Soft breaks in prose render as spaces. Code line endings stay hard
+    // boundaries. One-for-one replacement preserves DOM range offsets.
+    text += block.tagName === 'PRE' ? node.data : node.data.replace(/[\r\n]/g, ' ')
   }
   return match()
 }

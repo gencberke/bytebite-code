@@ -313,7 +313,6 @@ fn title_matches<'a>(
     recent: bool,
 ) -> (Vec<SessionTitleMatch>, HashSet<&'a String>) {
     let mut titles = Vec::new();
-    let mut matched = HashSet::new();
     for (id, session) in sessions {
         let quality = if recent {
             0
@@ -321,7 +320,6 @@ fn title_matches<'a>(
             let Some(hit) = terms.score(&fold(&session.title), true) else {
                 continue;
             };
-            matched.insert(id);
             hit.quality
         };
         titles.push((quality, id, session));
@@ -338,9 +336,10 @@ fn title_matches<'a>(
             .then_with(|| b.recent.total_cmp(&a.recent))
             .then(ia.cmp(ib))
     });
+    titles.truncate(if recent { 12 } else { 20 });
+    let matched = titles.iter().map(|(_, id, _)| *id).collect();
     let titles = titles
         .into_iter()
-        .take(if recent { 12 } else { 20 })
         .map(|(_, id, s)| SessionTitleMatch {
             session_id: id.clone(),
             title: s.title.clone(),

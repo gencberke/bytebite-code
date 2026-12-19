@@ -26,7 +26,8 @@ Respect [archive](session-archive.md) and [delegated child visibility](session-d
 
 For a nonempty query, the engine ranks results across eligible Sessions,
 including the open one. Show up to 20 title matches followed by up to 10
-message matches. Show a Session only once, preferring its title result.
+message matches. Show a Session only once, preferring its displayed title
+result. A title outside the visible limit does not suppress a message hit.
 Give exact titles and phrases priority over loose title matches. Use the
 current Project, title, Session state and time for context.
 
@@ -60,7 +61,11 @@ Honor focused controls that own the shortcut. Search the trimmed literal
 text in visible user messages, assistant replies and plans throughout
 the Session, including older pages. Ignore case, treat curly and straight
 apostrophes alike and preserve accents. Inline formatting does not split
-a phrase. Separate blocks do. Exclude unsent input and canceled queue rows.
+a phrase. Collapse whitespace within a line, including soft breaks in prose.
+Code newlines, hard breaks, list items and separate blocks split a phrase.
+File link labels remain searchable. Exclude workspace thumbnails and their
+temporary fallback labels, code controls and language labels, rendered
+request notices, unsent input and canceled queue rows.
 
 Start at the reading position unless a message result supplies the target.
 Count non-overlapping occurrences in conversation order. Show the current
@@ -78,7 +83,8 @@ closes it. A temporary Settings overlay preserves it.
   text window without transferring the entire conversation to the UI.
 - Count and position describe one history snapshot. Preserve the selected
   Item and occurrence when refreshing streamed text. Discard stale responses
-  after a query, Session or engine change.
+  after a query, Session or engine change. If a scan is still running,
+  start only the latest pending query when it finishes.
 
 ## Failure modes
 

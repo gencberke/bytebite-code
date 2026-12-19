@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import type { SessionController } from './session-controller'
 import type { SessionSearchSource } from '../app-source/session-search-source'
 import type { SessionSearchResults, SessionFindResults } from '../generated/contracts'
+import { readSearch } from './session-search-read'
 
 export type SearchRequest = {
   controller: SessionController
@@ -24,12 +25,16 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
   const key = query.trim().toLowerCase()
 
   useEffect(() => {
+    if (opening || failed) return
     const ticket = ++generation.current
+    const current = () => ticket === generation.current
     const timer = setTimeout(
       () => {
-        void source.search({ query, activeSessionId: active ?? null, pickedSessionId: picks.get(key) ?? null }).then(
+        void readSearch(source.search, current, () =>
+          source.search({ query, activeSessionId: active ?? null, pickedSessionId: picks.get(key) ?? null })
+        ).then(
           (rows) => {
-            if (ticket !== generation.current) return
+            if (!current() || !rows) return
             if (rows.epoch === controller.read().snapshot?.epoch) setResult(rows)
             else setFailed(true)
           },
@@ -42,9 +47,16 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
     )
     return () => {
       clearTimeout(timer)
-      generation.current++
+      if (current()) generation.current++
     }
-  }, [controller, source, active, epoch, refresh, query, key, picks])
+  }, [controller, source, active, epoch, refresh, query, key, picks, opening, failed])
+
+  useEffect(
+    () => () => {
+      generation.current++
+    },
+    []
+  )
 
   function reset(value: string, unavailable = false) {
     generation.current++
@@ -67,13 +79,18 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
     try {
       // Validate a saved hit before leaving the current Session or displacing its draft.
       const found = match
-        ? await source.find({
-            sessionId,
-            query: match.findQuery,
-            start: { itemId: match.messageId, occurrence: 0 },
-            expectedText: match.textRef,
-            offset: 0
-          })
+        ? await readSearch(
+            source.find,
+            () => ticket === generation.current,
+            () =>
+              source.find({
+                sessionId,
+                query: match.findQuery,
+                start: { itemId: match.messageId, occurrence: 0 },
+                expectedText: match.textRef,
+                offset: 0
+              })
+          )
         : undefined
       if (ticket !== generation.current) return
       const current = controller.read()
@@ -90,6 +107,16 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
         (messageId && (!found?.target || found.epoch !== result.epoch))
       )
         return reset(query, true)
+      // Leave focus in the palette until the selection receipt arrives.
+      // A refusal must leave a retryable control instead of a closed dialog.
+      if (sessionId !== active || !current.timeline || current.historyRead?.error) await controller.select(sessionId)
+      if (ticket !== generation.current) return
+      const selected = controller.read()
+      if (selected.selected !== sessionId || selected.snapshot?.epoch !== result.epoch || selected.selectionPending) {
+        setFailed(true)
+        setOpening(false)
+        return
+      }
       if (key) {
         picks.delete(key)
         picks.set(key, sessionId)
@@ -97,14 +124,7 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
       }
       transfer.current = !!found
       dismiss()
-      if (sessionId !== active || !current.timeline || current.historyRead?.error) await controller.select(sessionId)
-      if (
-        found &&
-        controller.read().selected === sessionId &&
-        controller.read().snapshot?.epoch === found.epoch &&
-        !controller.read().selectionPending
-      )
-        onFind(found)
+      if (found) onFind(found)
     } catch (error) {
       if (ticket !== generation.current) return
       if (String(error).includes('no longer available')) reset(query, true)

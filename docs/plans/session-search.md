@@ -24,6 +24,6 @@ result for [O19](../specs/session-search.md). External import is separate.
 
 ## Implementation review
 
-- **State:** not reviewed
-- **Last review:** none
-- **Open findings:** not assessed
+- **State:** no blocking findings
+- **Last review:** December 19, 2026. Independent OpenCode Go (DeepSeek V4.1 Flash, Max) and Antigravity (Gemini Neon, High) reviews of the production diff `18dcdbb4..ca60da10` for GEN-49 and GEN-48 covered bugs, latency and continuity. Both raised a duplicate Item ID scenario excluded by the global primary key in `history_index.rs`. Independent Codex QA (GPT-6.3 Astra, reliability) checked tree `d144cf13` and its follow-up `e4b9e447` on `aceae955`. The follow-up confirms one navigation per action across history replacement, shared scan scheduling and GFM checkbox handling.
+- **Open findings:** none. The cold engine probe is synthetic. It makes no release-build latency claim.

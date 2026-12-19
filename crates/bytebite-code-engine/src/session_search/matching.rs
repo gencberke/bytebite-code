@@ -1,17 +1,45 @@
 //! The index and scorer see the same visible spelling. Map highlights back to
 //! the original string only for the short excerpt or title sent to the client.
 use bytebite_code_contracts::SearchRange;
-use pulldown_cmark::{Event, Options, Parser, TagEnd};
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
+// A workspace thumbnail has no text node. Its temporary fallback cannot
+// provide a stable Find target either. Remote and linked images show labels.
+fn workspace_image(url: &str) -> bool {
+    let url = url.trim_start();
+    !url.is_empty()
+        && !url.starts_with('#')
+        && !matches!(url.as_bytes(), [b'/' | b'\\', b'/' | b'\\', ..])
+        && !url.split_once(':').is_some_and(|(scheme, _)| {
+            scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        })
+}
+
 pub(super) fn visible(markdown: &str) -> String {
     let mut text = String::new();
+    let mut linked = false;
+    let mut hidden_images = 0;
     for event in Parser::new_ext(
         markdown,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
     ) {
         match event {
+            Event::Start(Tag::Image { dest_url, .. })
+                if hidden_images > 0 || (!linked && workspace_image(&dest_url)) =>
+            {
+                text.push('\n');
+                hidden_images += 1;
+            }
+            Event::End(TagEnd::Image) if hidden_images > 0 => hidden_images -= 1,
+            _ if hidden_images > 0 => {}
+            Event::Start(Tag::Link { .. }) => linked = true,
+            Event::End(TagEnd::Link) => linked = false,
+            Event::Start(Tag::Item) => text.push('\n'),
             Event::Text(s) | Event::Code(s) => text.push_str(&s),
             Event::SoftBreak => text.push(' '),
             Event::HardBreak | Event::Rule => text.push('\n'),

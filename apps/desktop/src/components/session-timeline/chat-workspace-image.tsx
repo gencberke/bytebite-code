@@ -38,7 +38,7 @@ export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string })
     if (path) source?.load(path)
   }, [path, source])
 
-  if (!image) return <span>{label}</span>
+  if (!image) return <span data-slot={path ? 'chat-image-fallback' : undefined}>{label}</span>
   const view = { ...image, alt: alt || fileNameOf(image.name) || label }
   return (
     <>

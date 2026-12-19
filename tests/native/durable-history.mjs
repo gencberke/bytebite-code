@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { backup, DatabaseSync } from 'node:sqlite'
-import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
+import { CodexApp, until, jsonLines, alive, waitForPopoverControl } from './codex-app.mjs'
 import { inspectHistoryStore } from './history-store-inspection.mjs'
 
 // Migration cases share the expected version of a freshly opened app store.
@@ -339,7 +339,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     )
     await app.browser.$('button[aria-label="Search sessions"]').click()
     const palette = app.browser.$('[data-slot="command-input"]')
-    await palette.waitForDisplayed()
+    await waitForPopoverControl(app.browser, palette)
     await palette.setValue('peer finished')
     const hit = app.browser.$('[data-slot="command-item"]')
     await until(
@@ -411,7 +411,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       )
     )
     const sameSession = app.browser.$('[data-slot="command-input"]')
-    await sameSession.waitForDisplayed()
+    await waitForPopoverControl(app.browser, sameSession)
     await sameSession.setValue('peer finished')
     const row = app.browser.$('[data-slot="command-item"]')
     await row.waitForDisplayed()

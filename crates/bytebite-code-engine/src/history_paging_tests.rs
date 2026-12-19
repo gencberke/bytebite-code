@@ -7293,3 +7293,171 @@ fn find_cycles_from_the_reading_position_and_tracks_streamed_matches() {
     assert_eq!(find("replaced", None, 0).total_matches, 1);
     assert_eq!(search(&engine, "replaced").messages.len(), 1);
 }
+
+fn search_history(dir: &tempfile::TempDir, sessions: u32, first_turns: u32) -> Engine {
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    populated(&mut store);
+    let template = store.summaries().unwrap().remove(0);
+    for number in 0..sessions {
+        let mut summary = template.clone();
+        let id = format!("migration-session-{number}");
+        summary.id = id.clone();
+        summary.title = format!("Migration {number}");
+        let mut updates = vec![EntityUpdate::SessionChanged { session: summary }];
+        let turns = if number == 0 { first_turns } else { 2 };
+        for n in 0..turns {
+            let mut next = turn(&id, n);
+            next.id = format!("{id}-turn-{n}");
+            let mut prompt = item(
+                &id,
+                &next.id,
+                n * 2,
+                ItemKind::UserMessage,
+                format!("Review migration step {n} for schema {number}."),
+            );
+            prompt.id = format!("{id}-user-{n}");
+            prompt.created_at_ms = f64::from(number * 10000 + n);
+            let mut answer = item(
+                &id,
+                &next.id,
+                n * 2 + 1,
+                ItemKind::AssistantMessage,
+                format!(
+                    "The **schema** is ready for step {n}.\n\n- Check the transaction.\n- Verify the row count.\n\n```sql\nSELECT count(*) FROM records_{number};\n```"
+                ),
+            );
+            answer.id = format!("{id}-answer-{n}");
+            updates.push(EntityUpdate::TurnChanged {
+                session_id: id.clone(),
+                turn: next,
+            });
+            for item in [prompt, answer] {
+                updates.push(EntityUpdate::ItemChanged {
+                    session_id: id.clone(),
+                    item,
+                });
+            }
+        }
+        store.commit(number + 2, &updates, None).unwrap();
+    }
+    drop(store);
+    reopen(dir)
+}
+
+#[test]
+fn saved_search_keeps_message_matches_beyond_the_title_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = search_history(&dir, 21, 2);
+    let results = search(&engine, "migration");
+    assert_eq!(results.sessions.len(), 20);
+    assert_eq!(results.messages.len(), 1);
+    assert_eq!(results.messages[0].session_id, "migration-session-0");
+    assert!(
+        results
+            .sessions
+            .iter()
+            .all(|s| s.session_id != results.messages[0].session_id)
+    );
+}
+
+#[test]
+fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
+    use bytebite_code_contracts::{ChildRequestKind, ChildRequestNotice};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, mut reply, _) = populated(&mut store);
+    reply.text = "First\n**phrase** before![hiddenalt](./image.png)after\n\n![remotealt](https://example.invalid/a) [![linkedalt](./a.png)](https://example.invalid)\n\n- parent\n  - nested\n- [x] shipped\n\nlast\\\nline".into();
+    let mut request = item(
+        &session,
+        "turn-0",
+        0,
+        ItemKind::UserMessage,
+        "privatequestion".into(),
+    );
+    request.sender_session_id = Some("child".into());
+    request.child_request = Some(ChildRequestNotice {
+        task_title: "Child".into(),
+        kind: ChildRequestKind::Question,
+    });
+    store
+        .commit(
+            2,
+            &[request, reply].map(|item| EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item,
+            }),
+            None,
+        )
+        .unwrap();
+    drop(store);
+    let engine = reopen(&dir);
+    let count = |q: &str| {
+        engine
+            .find_in_session(SessionFindQuery {
+                session_id: session.clone(),
+                query: q.into(),
+                start: None,
+                offset: 0,
+                expected_text: None,
+            })
+            .unwrap()
+            .total_matches
+    };
+    for hidden in ["hiddenalt", "privatequestion", "[x]"] {
+        assert!(search(&engine, hidden).messages.is_empty());
+        assert_eq!(count(hidden), 0);
+    }
+    for visible in ["remotealt", "linkedalt", "first  \tphrase"] {
+        assert_eq!(search(&engine, visible).messages.len(), 1);
+        assert_eq!(count(visible), 1);
+    }
+    for split in [
+        "beforeafter",
+        "before after",
+        "parentnested",
+        "parent nested",
+        "last line",
+    ] {
+        assert_eq!(count(split), 0);
+    }
+}
+
+#[test]
+#[ignore = "manual Session palette and Find timing on synthetic history"]
+fn saved_search_cold_and_warm_measurement() {
+    use std::time::Instant;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = search_history(&dir, 501, 1000);
+    // Blank queries isolate the Session catalog (including cold last-write
+    // lookups) from the first full-text index build. OS caches are uncontrolled.
+    for query in ["", "records_0"] {
+        for pass in ["cold", "warm"] {
+            let start = Instant::now();
+            let results = search(&engine, query);
+            eprintln!("palette {query:?} {pass}: {:?}", start.elapsed());
+            if query.is_empty() {
+                assert_eq!(results.sessions.len(), 12);
+            } else {
+                assert_eq!(results.messages.len(), 1);
+            }
+        }
+    }
+    for (pass, query) in [
+        ("cold", "transaction"),
+        ("warm", "transaction"),
+        ("edited", "transact"),
+    ] {
+        let start = Instant::now();
+        let result = engine
+            .find_in_session(SessionFindQuery {
+                session_id: "migration-session-0".into(),
+                query: query.into(),
+                start: None,
+                offset: 0,
+                expected_text: None,
+            })
+            .unwrap();
+        eprintln!("Find {pass}: {:?}", start.elapsed());
+        assert_eq!(result.total_matches, 1000);
+    }
+}

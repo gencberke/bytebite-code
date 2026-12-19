@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionController, SelectedSessionView } from '@/app/session-controller'
 import type { SessionFindResults } from '@/generated/contracts'
+import { readSearch } from './session-search-read'
 
 type FindState =
   { kind: 'idle' | 'searching' | 'error' | 'missing' } | { kind: 'ready'; current: number; total: number }
@@ -17,6 +18,7 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
   const [match, setMatch] = useState<FindMatch>()
   const [navigation, setNavigation] = useState<FindNavigation>()
   const [request, setRequest] = useState<{ offset: number; hit?: SessionFindResults }>({ offset: 0 })
+  const consumed = useRef<typeof request | undefined>(undefined)
   const selected = useRef<SessionFindResults['target']>(null)
   const ticket = useRef(0)
   const lastOpening = useRef<FindOpening | undefined>(undefined)
@@ -57,14 +59,21 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
       dirty = false
       const previous = selected.current
       try {
-        const rows = await source!.find({
-          sessionId,
-          query,
-          start: previous?.position ?? origin?.position ?? (start ? { itemId: start, occurrence: 0 } : null),
-          offset: refresh ? 0 : request.offset,
-          expectedText: !refresh && origin ? origin.textRef : null
-        })
-        if (!current() || rows.epoch !== history!.scope.epoch || rows.sessionId !== sessionId) return
+        const rows = await readSearch(source!.find, current, () =>
+          source!.find({
+            sessionId,
+            query,
+            start: previous?.position ?? origin?.position ?? (start ? { itemId: start, occurrence: 0 } : null),
+            offset: refresh || consumed.current === request ? 0 : request.offset,
+            expectedText: !refresh && consumed.current !== request && origin ? origin.textRef : null
+          })
+        )
+        if (!current() || !rows) return
+        if (rows.epoch !== history!.scope.epoch || rows.sessionId !== sessionId) {
+          setStatus({ kind: 'error' })
+          return
+        }
+        consumed.current = request
         const target = rows.target
         selected.current = target
         setStatus({ kind: 'ready', current: target ? target.index + 1 : 0, total: rows.totalMatches })

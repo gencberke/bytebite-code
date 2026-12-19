@@ -128,6 +128,7 @@ function FileLink({ reference, children }: { reference: FileReference; children:
     // ui-check-ignore raw-button: a link inside a sentence; it wraps with the text, which no control shape does
     <button
       type="button"
+      data-slot="chat-file-link"
       title={title ?? label}
       aria-label={openFile ? title : undefined}
       disabled={!openFile}
