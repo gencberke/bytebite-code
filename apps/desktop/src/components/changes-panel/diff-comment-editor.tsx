@@ -18,6 +18,7 @@ import type { ChangedFileView, DiffCommentView } from './changes-view'
 type Props = {
   file: ChangedFileView
   trigger?: HTMLButtonElement | null
+  draftAvailable?: boolean
   selection?: DiffCommentSelection
   changed: boolean
   add: (comment: DiffCommentView) => boolean
@@ -26,7 +27,7 @@ type Props = {
 
 /** Hold one immutable patch from the time the editor opens. Refreshing
  * Changes cannot move an in-progress comment onto replacement lines. */
-export function DiffCommentEditor({ file, trigger, selection, changed, add, close }: Props) {
+export function DiffCommentEditor({ file, trigger, draftAvailable = true, selection, changed, add, close }: Props) {
   const [body, setBody] = useState('')
   const [line, setLine] = useState('')
   const [section, setSection] = useState(0)
@@ -42,7 +43,7 @@ export function DiffCommentEditor({ file, trigger, selection, changed, add, clos
     return selectDiffComment(patch, section, { start: number, end: number, side })
   }, [line, side, section, sections, selection])
   const tooLarge = selected && selected.diff.length > 32000
-  const canAdd = selected && !tooLarge && body.trim().length > 0 && body.length <= 16000
+  const canAdd = draftAvailable && selected && !tooLarge && body.trim().length > 0 && body.length <= 16000
   function submit() {
     if (!canAdd || !selected || !file.layer || accepted.current) return
     const { label, diff, sectionIndex } = selected
@@ -151,6 +152,11 @@ export function DiffCommentEditor({ file, trigger, selection, changed, add, clos
             }
           }}
         />
+        {!draftAvailable && (
+          <p role="status" className="text-row text-muted-foreground">
+            Finish sending or editing the queued message before adding this comment.
+          </p>
+        )}
         {failed && (
           <p role="alert" className="text-row text-destructive">
             Could not add this comment to the current draft. Check the Session and try again.

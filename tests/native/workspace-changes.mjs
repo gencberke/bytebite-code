@@ -613,8 +613,14 @@ export async function diffComments(app, capture, settle) {
   await browser.keys('Escape')
   await settle(browser)
   assert.equal((await starts()).length, 1)
+  await showChanges(browser)
+  await until(async () => (await rows(app, 'same.txt', 'staged')).includes('replacement'), 'refreshed diff mounted')
+  // An unchanged patch should keep its scroll and selection when the composer turns busy.
+  const diff = '[data-change-layer="staged"][data-change-path="same.txt"] diffs-container'
+  await browser.execute((selector) => document.querySelector(selector).setAttribute('data-before-send', ''), diff)
   await browser.$('button[aria-label="Send"]').click()
   await until(async () => (await starts()).length === 2, 'one explicit follow-up')
+  assert.ok(await browser.$(diff + '[data-before-send]').isExisting(), 'sending keeps the open diff mounted')
   await app.terminal('completed', { expand: false })
   const records = await starts()
   assert.equal(records.length, 2)

@@ -17,9 +17,9 @@ test('a comment distinguishes a removed line from its replacement and rejects am
   const old = selectDiffComment(file, 0, { start: 11, end: 11, side: 'deletions' })
   const next = selectDiffComment(file, 0, { start: 11, end: 11, side: 'additions' })
   assert.equal(old?.label, '−11')
-  assert.equal(old?.diff, '@@ -11,1 +0,0 @@\n-old')
+  assert.equal(old?.diff, '@@ -11,1 +10,0 @@\n-old')
   assert.equal(next?.label, '+11')
-  assert.equal(next?.diff, '@@ -0,0 +11,1 @@\n+new')
+  assert.equal(next?.diff, '@@ -10,0 +11,1 @@\n+new')
 })
 
 test('reverse gutter drags keep unified row order and only the selected literal lines', () => {
@@ -43,7 +43,7 @@ test('context uses new coordinates and a gap never contributes hidden lines', ()
   assert.equal(context?.label, '13')
   assert.equal(context?.diff, '@@ -12,1 +13,1 @@\n after')
   const span = selectDiffComment(file, 0, { start: 13, side: 'additions', end: 40, endSide: 'deletions' })
-  assert.equal(span?.diff, '@@ -12,1 +13,1 @@\n after\n@@ -40,1 +0,0 @@\n-other old')
+  assert.equal(span?.diff, '@@ -12,1 +13,1 @@\n after\n@@ -40,1 +40,0 @@\n-other old')
 })
 
 test('a type change keeps each comment in its displayed section, including a final line without newline', () => {
@@ -59,4 +59,12 @@ test('a type change keeps each comment in its displayed section, including a fin
   const comment = selectDiffComment(added, 1, row)
   assert.equal(comment?.sectionIndex, 1)
   assert.equal(comment?.diff, '@@ -0,0 +1,1 @@\n+target')
+})
+
+test('an insertion or deletion without context retains the adjacent location on the empty side', () => {
+  const [insert] = parseFileChangePatch(header + '--- a/private.txt\n+++ b/private.txt\n@@ -51,0 +52 @@\n+new\n')
+  const [remove] = parseFileChangePatch(header + '--- a/private.txt\n+++ b/private.txt\n@@ -52 +51,0 @@\n-old\n')
+  assert.ok(insert && remove)
+  assert.equal(selectDiffComment(insert, 0, { start: 52, end: 52, side: 'additions' })?.diff, '@@ -51,0 +52,1 @@\n+new')
+  assert.equal(selectDiffComment(remove, 0, { start: 52, end: 52, side: 'deletions' })?.diff, '@@ -52,1 +51,0 @@\n-old')
 })

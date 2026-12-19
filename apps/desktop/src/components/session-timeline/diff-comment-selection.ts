@@ -14,6 +14,7 @@ type Row = {
   hunk: number
   old?: number
   next?: number
+  anchor?: number
   text: string | undefined
 }
 
@@ -29,11 +30,15 @@ function* unifiedRows(file: FileDiffMetadata): Generator<Row> {
           yield { hunk, old: old++, next: next++, text: file.additionLines[part.additionLineIndex + i] }
         }
       } else {
+        // The empty side of a one-sided excerpt names the line before
+        // this edit. Zero-count hunks already store that coordinate.
+        const oldAnchor = old - (block.deletionCount ? 1 : 0)
+        const newAnchor = next - (block.additionCount ? 1 : 0)
         for (let i = 0; i < part.deletions; i++) {
-          yield { hunk, old: old++, text: file.deletionLines[part.deletionLineIndex + i] }
+          yield { hunk, old: old++, anchor: newAnchor, text: file.deletionLines[part.deletionLineIndex + i] }
         }
         for (let i = 0; i < part.additions; i++) {
-          yield { hunk, next: next++, text: file.additionLines[part.additionLineIndex + i] }
+          yield { hunk, next: next++, anchor: oldAnchor, text: file.additionLines[part.additionLineIndex + i] }
         }
       }
     }
@@ -55,8 +60,8 @@ function excerpt(rows: Row[]) {
   while (start < rows.length) {
     const header = lines.length
     lines.push('')
-    let old = 0
-    let next = 0
+    let old = rows[start]!.anchor ?? 0
+    let next = rows[start]!.anchor ?? 0
     let oldCount = 0
     let newCount = 0
     const hunk = rows[start]!.hunk

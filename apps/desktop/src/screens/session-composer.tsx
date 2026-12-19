@@ -158,10 +158,11 @@ export function ComposerPane({
   const draftSkills = edit ? edit.skills : controller.composer.readSkills()
   // Keep a same-Turn retry on its own shortcut, including when Stop temporarily blocks it.
   const retrySteer = turn && controller.composer.steerRetry(turn.id)
-  const restoredAttachmentCount =
-    controller.composer.restoredAttachmentCount('queue') || controller.composer.restoredAttachmentCount('send')
+  const restoredQueue = controller.composer.restoredAttachmentCount('queue')
+  const restoredSend = controller.composer.restoredAttachmentCount('send')
+  const restoredMode = restoredQueue ? 'queue' : restoredSend ? 'send' : undefined
   const steerShortcut =
-    !restoredAttachmentCount &&
+    !restoredMode &&
     !attached.length &&
     !!workSource?.steerCommand &&
     ((!!retrySteer && turnState !== 'idle') || (turnState === 'working' && canSteerTurn(control, turn)))
@@ -176,11 +177,11 @@ export function ComposerPane({
       : undefined
   // Resolve receipt retries before applying the reasons a new action cannot start.
   const primaryRetry = retrySteer && !retrySteer.viaAlternate ? 'steer' : controller.composer.retryPrimaryMode()
-  const sendMode = edit ? 'save' : (primaryRetry ?? followUpKeys.sendMode)
+  const sendMode = edit ? 'save' : (restoredMode ?? primaryRetry ?? followUpKeys.sendMode)
   const alternate = retrySteer?.viaAlternate
     ? 'steer'
     : (followUpKeys.alternateMode ?? (queueRetry?.viaAlternate ? 'queue' : undefined))
-  const alternateMode = !edit && alternate !== sendMode ? alternate : undefined
+  const alternateMode = !edit && !restoredMode && alternate !== sendMode ? alternate : undefined
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
   const archived = restoreBeforeSending(block)
@@ -284,7 +285,7 @@ export function ComposerPane({
       }
       turn={storageError ? 'idle' : turnState}
       sendMode={sendMode}
-      restoredAttachmentCount={restoredAttachmentCount}
+      restoredAttachmentCount={sendMode === 'queue' ? restoredQueue : sendMode === 'send' ? restoredSend : 0}
       alternateMode={alternateMode}
       modeDisabledReasons={{
         queue: queueReason,

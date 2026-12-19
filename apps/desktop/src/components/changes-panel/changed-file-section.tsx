@@ -9,7 +9,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { PendingIcon } from '@/components/ui/pending-icon'
 import { cn } from '@/lib/class-names'
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChangedFileView } from './changes-view'
 import { useNearScrollView } from '@/lib/near-scroll-view'
 
@@ -32,7 +32,7 @@ type ChangedFileSectionProps = {
   wrap: boolean
   onOpenFile?: () => void
   onLoadDiff?: () => void
-  onComment?: (trigger: HTMLButtonElement | null, selection?: DiffCommentSelection) => void
+  onComment?: (file: ChangedFileView, trigger: HTMLButtonElement | null, selection?: DiffCommentSelection) => void
 }
 
 /** One file in the changes panel with a header that folds its patch. */
@@ -49,6 +49,10 @@ export function ChangedFileSection({
   const mark = status[file.change]
   const section = useRef<HTMLElement>(null)
   const commentButton = useRef<HTMLButtonElement>(null)
+  const commentOnSelection = useCallback(
+    (selection: DiffCommentSelection) => onComment?.(file, commentButton.current, selection),
+    [file, onComment]
+  )
   const near = useNearScrollView(section, expanded && !!file.patch)
 
   return (
@@ -90,7 +94,7 @@ export function ChangedFileSection({
             tooltip="Comment on a line"
             className="shrink-0 text-muted-foreground"
             ref={commentButton}
-            onClick={(event) => onComment(event.currentTarget)}
+            onClick={(event) => onComment(file, event.currentTarget)}
           >
             <ChatIcon />
           </IconButton>
@@ -128,11 +132,7 @@ export function ChangedFileSection({
           </div>
         ) : file.patch ? (
           <DiffSlot patch={file.patch} mounted={near}>
-            <DeferredFileChangeDiff
-              patch={file.patch}
-              wrap={wrap}
-              onComment={onComment && ((selection) => onComment(commentButton.current, selection))}
-            />
+            <DeferredFileChangeDiff patch={file.patch} wrap={wrap} onComment={onComment && commentOnSelection} />
           </DiffSlot>
         ) : file.hunks.length > 0 ? (
           <DiffLines hunks={file.hunks} wrap={wrap} className="py-2" />

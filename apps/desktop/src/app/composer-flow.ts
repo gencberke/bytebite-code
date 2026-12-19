@@ -684,6 +684,10 @@ export class ComposerFlow {
     const stoppingTurnId = mode === 'queue' && stopping ? targetTurnId : undefined
     const unconfirmed = this.retryOf(target, mode, targetTurnId)
     if (unconfirmed) return this.resend(unconfirmed, context)
+    if (this.restoredAttachmentCount('queue') || this.restoredAttachmentCount('send')) {
+      fail('Retry the previous action to include the original attachments, or edit the draft first.')
+      return
+    }
     // Another action gets a new id. Keep this draft's earlier retry information if the
     // new action is refused, so it still resolves to the original command when repeated.
     const selected = target.kind === 'session' ? target.id : undefined

@@ -52,6 +52,7 @@ export function SidePanelPane({
   )
   const changes = useSyncExternalStore(subscribeChanges, () => workspaceChanges?.read())
   const current = changes?.sessionId === selected ? changes : undefined
+  const changesView = useMemo(() => workspaceChangesView(current), [current])
   const source = controller.source.workspaceFiles
   const active = sidePanel.tabs.find((tab) => tab.id === sidePanel.activeTabId)
   useWorkspaceFiles(
@@ -177,10 +178,11 @@ export function SidePanelPane({
           key={selected}
           visible={showingChanges}
           branch={branch}
-          state={workspaceChangesView(current)}
+          state={changesView}
+          draftAvailable={draftAvailable}
           onRetry={workspaceChanges.refresh}
           onAddComment={
-            draftAvailable && canComment
+            canComment
               ? (comment) => !controller.read().selectionPending && controller.composer.addComment(selected, comment)
               : undefined
           }

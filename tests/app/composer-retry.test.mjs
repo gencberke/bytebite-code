@@ -689,13 +689,17 @@ test('an attached comment Queue after a lost receipt and reload repeats the exac
     first.close()
   }
   connectTransport(engine)
-  const second = await composerFor(engine, context)
+  const second = await composerFor(engine, () => ({ target }))
   try {
     assert.equal(engine.dispatched.length, 1)
     assert.deepEqual(second.flow.draftAttachments, [])
     assert.equal(second.flow.restoredAttachmentCount('queue'), 1)
     assert.equal(second.flow.restoredAttachmentCount('send'), 0)
     assert.equal(second.flow.retryPrimaryMode(), 'queue')
+    // A stale shortcut delivered after the Turn ended must never drop the files.
+    await second.flow.send('send')
+    assert.equal(engine.dispatched.length, 1)
+    assert.match(second.flow.status().error, /original attachments/)
     await second.flow.send('queue')
     assert.equal(engine.messages.length, 1)
     assert.equal(engine.dispatched.length, 2)
