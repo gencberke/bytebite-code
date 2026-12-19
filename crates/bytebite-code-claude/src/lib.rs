@@ -3,6 +3,7 @@ mod background_task;
 mod command_catalog;
 mod compaction;
 mod compatibility;
+mod external_history;
 mod hosted_tool;
 mod mcp_approval;
 mod model_name;
@@ -520,6 +521,11 @@ impl Provider for ClaudeProvider {
         request: bytebite_code_provider::title::TitleRequest,
     ) -> Result<String, String> {
         self.title(request).await
+    }
+    fn external_history_reader(
+        &self,
+    ) -> Option<bytebite_code_provider::external_history::HistoryReader> {
+        Some(external_history::read)
     }
     fn usage_history(&self) -> Option<bytebite_code_provider::usage_history::UsageHistorySource> {
         // Relative homes resolve against the user's home, not any one project.

@@ -12,6 +12,7 @@ mod question;
 pub use bytebite_code_runtime::ExecutableSearch;
 mod command_action;
 mod compatibility;
+mod external_history;
 mod runtime;
 mod shared_host;
 mod steering;
@@ -474,6 +475,11 @@ impl Provider for CodexProvider {
         request: bytebite_code_provider::title::TitleRequest,
     ) -> Result<String, String> {
         self.title(request).await
+    }
+    fn external_history_reader(
+        &self,
+    ) -> Option<bytebite_code_provider::external_history::HistoryReader> {
+        Some(external_history::read)
     }
     fn usage_history(&self) -> Option<bytebite_code_provider::usage_history::UsageHistorySource> {
         // Relative homes resolve against the user's home, not any one project.

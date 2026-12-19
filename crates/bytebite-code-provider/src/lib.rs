@@ -5,6 +5,7 @@ pub mod catalog_cancel;
 pub mod catalog_reports;
 pub mod compatibility;
 pub mod diagnostics;
+pub mod external_history;
 pub mod maintenance;
 pub mod protocol;
 pub mod sign_in;
@@ -327,6 +328,10 @@ pub trait Provider: Send + Sync + 'static {
     /// compaction but cannot report its outcome to the engine.
     fn is_user_compaction_command(&self, text: &str, only_text: bool) -> bool {
         self.is_compaction(text, only_text)
+    }
+    /// Input-only decoder for an external conversation, where supported.
+    fn external_history_reader(&self) -> Option<external_history::HistoryReader> {
+        None
     }
     /// Where this instance's provider keeps native session history on this
     /// machine and how to read its token use. Reading performs no provider I/O
