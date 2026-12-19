@@ -8,6 +8,11 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**External Sessions ([GEN-79](https://linear.app/gencberke/issue/GEN-79)).**
+Pending synthetic proposal in `session-list/external-sessions` with
+`review`, `partial`, `empty`, `unavailable` and `confirmation`. Selection
+and confirmation use sample conversations. No connected import or approved parity.
+
 **Window capture ([GEN-83](https://linear.app/gencberke/issue/GEN-83)).**
 Pending synthetic proposal in `attachments/window-capture` with `review`,
 `inspectText`, `textTruncated`, `textUnavailable`, `windowUnavailable`, `sessionChanged`,

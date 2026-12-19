@@ -1,0 +1,51 @@
+use super::*;
+use bytebite_code_provider::external_history::{ExternalHistory, TranscriptLayout};
+use std::fs;
+
+#[test]
+fn oversized_recent_history_does_not_hide_an_older_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("sessions/2026/01/01");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("rollout-older.jsonl"), b"small").unwrap();
+    let recent = directory.join("rollout-recent.jsonl");
+    fs::write(&recent, b"too large").unwrap();
+    let modified = fs::metadata(&recent).unwrap().modified().unwrap();
+    fs::File::options()
+        .write(true)
+        .open(directory.join("rollout-older.jsonl"))
+        .unwrap()
+        .set_modified(modified - Duration::from_secs(10))
+        .unwrap();
+    let reader = HistoryReader {
+        layout: TranscriptLayout::Codex,
+        workspace: |_| Ok(Some("project".into())),
+        decode: |source| {
+            let mut title = String::new();
+            source.input.read_to_string(&mut title).unwrap();
+            Ok(ExternalHistory {
+                conversation_id: source.file_stem.to_owned(),
+                title: Some(title),
+                workspace: "project".into(),
+                messages: vec![],
+                model: None,
+                omitted: 0,
+            })
+        },
+    };
+    let home = OpenWorkspace::open(&temp.path().canonicalize().unwrap()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let found = discovery::discover(&home, reader.layout, now() as u64, deadline).unwrap();
+    let mut budget = Budget {
+        headers: HEADER_LIMIT,
+        records: 10,
+        files: 1,
+        remaining: 5,
+        deadline,
+    };
+    let preview = budget.summarize(&home, Path::new("project"), &reader, found);
+    assert_eq!(preview.entries.len(), 1);
+    assert_eq!(preview.entries[0].title, "small");
+    assert_eq!(preview.skipped, 1);
+    assert!(!preview.partial);
+}

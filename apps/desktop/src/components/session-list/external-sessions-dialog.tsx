@@ -1,0 +1,266 @@
+import { useEffect, useId, useRef, type ReactElement } from 'react'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger
+} from '@/components/ui/dialog'
+import { ChatIcon, FolderIcon, InfoIcon, WarningIcon } from '@/components/ui/icons'
+import type { ExternalConversation, ExternalSessionsPreviewStep, ExternalSessionsView } from './external-sessions-view'
+import { ProviderMark } from './provider-mark'
+
+/** Pending design proposal. The confirmation states describe sample selections only. */
+export function ExternalSessionsDialog({
+  view,
+  open,
+  trigger,
+  step,
+  selection,
+  onOpenChange,
+  onSelectionChange,
+  onStepChange
+}: {
+  view: ExternalSessionsView
+  open: boolean
+  trigger: ReactElement
+  step: ExternalSessionsPreviewStep
+  selection: readonly string[]
+  onOpenChange(open: boolean): void
+  onSelectionChange(selection: string[]): void
+  onStepChange(step: ExternalSessionsPreviewStep): void
+}) {
+  const dialog = useRef<HTMLDivElement>(null)
+  const listHeadingId = useId()
+  const history = view.history
+  const conversations = history.kind === 'recent' ? history.conversations : []
+  const selected = conversations.filter((item) => item.availability === 'available' && selection.includes(item.id))
+  const available = conversations.some((item) => item.availability === 'available')
+  const reviewing = step === 'review'
+  const confirming = step === 'confirm'
+  const skippedCount = history.kind === 'recent' ? (history.skippedCount ?? 0) : 0
+  const updateSelection = (id: string, checked: boolean) => {
+    const remainingIds = selected.filter((item) => item.id !== id).map((item) => item.id)
+    onSelectionChange(checked ? [...remainingIds, id] : remainingIds)
+  }
+
+  useEffect(() => {
+    if (open) dialog.current?.focus()
+  }, [open, step])
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      <DialogContent
+        ref={dialog}
+        showCloseButton={false}
+        className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-y-auto"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          dialog.current?.focus()
+        }}
+      >
+        <DialogHeader className="shrink-0">
+          <DialogTitle>
+            {reviewing
+              ? 'Import external sessions'
+              : confirming
+                ? 'Review sample selection'
+                : 'Sample selection confirmed'}
+          </DialogTitle>
+          <DialogDescription>
+            {reviewing
+              ? 'Choose conversations from local history to add to this project.'
+              : confirming
+                ? 'Confirm which conversations this sample would import.'
+                : 'This preview recorded your selection. Your project and local history were untouched.'}
+          </DialogDescription>
+          {reviewing && <p className="text-xs text-muted-foreground">Design preview · Sample data only</p>}
+        </DialogHeader>
+
+        <div className="grid min-h-0 grid-cols-1 gap-4 overflow-y-auto">
+          <dl className="surface-inset grid min-w-0 grid-cols-1 gap-3 p-3 text-row sm:grid-cols-2">
+            <div className="min-w-0 space-y-1">
+              <dt className="text-xs text-muted-foreground">Destination project</dt>
+              <dd className="flex items-start gap-2 font-medium">
+                <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 wrap-anywhere">{view.project}</span>
+              </dd>
+            </div>
+            <div className="min-w-0 space-y-1">
+              <dt className="text-xs text-muted-foreground">Source profile</dt>
+              <dd className="flex items-start gap-2 font-medium">
+                <span aria-hidden="true" className="mt-0.5 text-muted-foreground">
+                  <ProviderMark provider={view.provider} />
+                </span>
+                <span className="min-w-0 wrap-anywhere">
+                  {view.provider.name} · {view.profile}
+                </span>
+              </dd>
+            </div>
+          </dl>
+
+          {reviewing && history.kind !== 'recent' ? (
+            <div className="surface-inset flex items-start gap-3 p-3">
+              {history.kind === 'empty' ? (
+                <ChatIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              ) : (
+                <WarningIcon aria-hidden="true" className="size-4 shrink-0 text-chat-warning" />
+              )}
+              <div className="min-w-0 space-y-1">
+                <p className="text-row font-medium">
+                  {history.kind === 'empty' ? 'No recent conversations' : 'Local history unavailable'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {history.kind === 'empty'
+                    ? 'This profile has no matching conversations for this project in the last 30 days.'
+                    : history.reason}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <section aria-labelledby={listHeadingId} className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <h2 id={listHeadingId} className="text-label">
+                  {reviewing ? 'Recent conversations' : 'Selected conversations'}
+                </h2>
+                {reviewing && <span className="text-xs text-muted-foreground">Last 30 days</span>}
+              </div>
+              <ul className="surface-inset flex flex-col gap-1 p-1">
+                {(reviewing ? conversations : selected).map((conversation) => (
+                  <ConversationRow
+                    key={conversation.id}
+                    conversation={conversation}
+                    onCheckedChange={
+                      reviewing && conversation.availability === 'available'
+                        ? (checked) => updateSelection(conversation.id, checked)
+                        : undefined
+                    }
+                    checked={selection.includes(conversation.id)}
+                  />
+                ))}
+              </ul>
+              {reviewing && skippedCount > 0 && (
+                <p className="px-1 text-xs text-muted-foreground">
+                  {skippedCount} more {skippedCount === 1 ? 'conversation was' : 'conversations were'} skipped because
+                  the history couldn’t be read or used.
+                </p>
+              )}
+            </section>
+          )}
+
+          {step !== 'confirmed' && (available || confirming) && (
+            <div className="flex items-start gap-2 text-xs text-muted-foreground">
+              <InfoIcon aria-hidden="true" className="size-4 shrink-0" />
+              <div className="space-y-1">
+                {(reviewing ? conversations : selected).some((item) => item.omittedCount) && (
+                  <p>Long conversations keep the first request and the latest 199 messages.</p>
+                )}
+                <p>Import reads local history without changing it or running the provider.</p>
+                <p>
+                  A later Send continues the original conversation. Leave it idle in its original client before sending.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          {available && reviewing ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              {selected.length ? `${selected.length} selected` : 'Select a conversation to continue.'}
+            </p>
+          ) : (
+            <span />
+          )}
+          <DialogFooter className="flex-row justify-end">
+            {reviewing ? (
+              <>
+                <Button variant="ghost" onClick={() => onOpenChange(false)}>
+                  {available ? 'Cancel' : 'Close'}
+                </Button>
+                {available && (
+                  <Button disabled={!selected.length} onClick={() => onStepChange('confirm')}>
+                    Preview import
+                  </Button>
+                )}
+              </>
+            ) : confirming ? (
+              <>
+                <Button variant="ghost" onClick={() => onStepChange('review')}>
+                  Back
+                </Button>
+                <Button
+                  disabled={!selected.length || selected.length !== selection.length}
+                  onClick={() => onStepChange('confirmed')}
+                >
+                  Confirm sample
+                </Button>
+              </>
+            ) : (
+              <Button onClick={() => onOpenChange(false)}>Done</Button>
+            )}
+          </DialogFooter>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function ConversationRow({
+  conversation,
+  checked,
+  onCheckedChange
+}: {
+  conversation: ExternalConversation
+  checked: boolean
+  onCheckedChange?: (checked: boolean) => void
+}) {
+  const titleId = useId()
+  const detailsId = useId()
+  const details = (
+    <span className="flex min-w-0 flex-col gap-1">
+      <span id={titleId} className="font-medium wrap-anywhere">
+        {conversation.title}
+      </span>
+      <span id={detailsId} className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span>
+          {conversation.age} ·{' '}
+          {conversation.omittedCount ? `${conversation.messageCount - conversation.omittedCount} of ` : ''}
+          {conversation.messageCount} {conversation.messageCount === 1 ? 'message' : 'messages'}
+        </span>
+      </span>
+      {conversation.availability === 'duplicate' && (
+        <span className="text-xs text-muted-foreground">Already imported</span>
+      )}
+      {conversation.availability === 'changed' && (
+        <span className="text-xs text-chat-warning">Skipped · History changed</span>
+      )}
+    </span>
+  )
+
+  return (
+    <li className="text-row">
+      {onCheckedChange ? (
+        <label className="flex cursor-pointer items-start gap-3 rounded-md px-3 py-2 hover:bg-accent has-data-[state=checked]:bg-accent">
+          <Checkbox
+            className="mt-0.5 border-muted-foreground"
+            checked={checked}
+            aria-labelledby={titleId}
+            aria-describedby={detailsId}
+            onCheckedChange={(value) => onCheckedChange(value === true)}
+          />
+          {details}
+        </label>
+      ) : (
+        <div className="flex items-start gap-3 px-3 py-2">
+          <ChatIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          {details}
+        </div>
+      )}
+    </li>
+  )
+}

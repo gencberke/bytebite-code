@@ -31,6 +31,25 @@ struct Message {
     content: MessageText,
 }
 
+pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Location {
+        cwd: Option<String>,
+        is_sidechain: Option<bool>,
+        is_meta: Option<bool>,
+        is_compact_summary: Option<bool>,
+    }
+    let location: Location = serde_json::from_slice(line).map_err(|_| HistoryError::Malformed)?;
+    if location.is_sidechain == Some(true)
+        || location.is_meta == Some(true)
+        || location.is_compact_summary == Some(true)
+    {
+        return Ok(None);
+    }
+    Ok(location.cwd)
+}
+
 pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryError> {
     let id = Uuid::parse_str(source.file_stem).map_err(|_| HistoryError::Malformed)?;
     if id.is_nil() || !id.to_string().eq_ignore_ascii_case(source.file_stem) {
@@ -104,7 +123,7 @@ mod tests {
     fn decode(stem: &str, data: &str) -> Result<ExternalHistory, HistoryError> {
         let provider = crate::ClaudeProvider::new("unused".into());
         let reader = provider.external_history_reader().unwrap();
-        reader(Transcript {
+        (reader.decode)(Transcript {
             input: &mut data.as_bytes(),
             file_stem: stem,
             modified_ms: 42,

@@ -132,6 +132,33 @@ impl UserBatch {
     }
 }
 
+/// Keep the probe independent of message and tool payloads.
+pub(super) fn workspace(line: &[u8]) -> Result<Option<String>, HistoryError> {
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(rename = "type")]
+        kind: String,
+        cwd: Option<String>,
+        payload: Option<Location>,
+    }
+    #[derive(Deserialize)]
+    struct Location {
+        cwd: Option<String>,
+        source: Option<SessionSource>,
+    }
+    let record: Header = serde_json::from_slice(line).map_err(|_| HistoryError::Malformed)?;
+    if !matches!(record.kind.as_str(), "session_meta" | "turn_context") {
+        return Ok(None);
+    }
+    let Some(location) = record.payload else {
+        return Ok(None);
+    };
+    if location.source.is_some_and(|source| source.0) {
+        return Err(HistoryError::Unsupported);
+    }
+    Ok(location.cwd.or(record.cwd))
+}
+
 pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryError> {
     let mut history = History::default();
     let mut users = UserBatch::default();
@@ -234,7 +261,7 @@ mod tests {
     fn decode(data: &str) -> Result<ExternalHistory, HistoryError> {
         let provider = crate::CodexProvider::new("unused".into());
         let reader = provider.external_history_reader().unwrap();
-        reader(Transcript {
+        (reader.decode)(Transcript {
             input: &mut data.as_bytes(),
             file_stem: "rollout-not-the-id",
             modified_ms: 42,

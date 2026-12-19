@@ -146,6 +146,7 @@ export const DOMAINS = [
     toolingTests: [],
     engineSuites: [
       'bytebite-code-engine::bytebite_code_engine',
+      'bytebite-code-codex::external_sessions',
       'bytebite-code-engine::admission_races',
       'bytebite-code-engine::process_lifecycle',
       'bytebite-code-engine::restart_continuation',

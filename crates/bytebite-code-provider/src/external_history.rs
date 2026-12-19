@@ -53,7 +53,18 @@ pub struct ExternalHistory {
     pub omitted: usize,
 }
 
-pub type HistoryReader = fn(Transcript<'_>) -> Result<ExternalHistory, HistoryError>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TranscriptLayout {
+    Codex,
+    Claude,
+}
+
+pub struct HistoryReader {
+    pub layout: TranscriptLayout,
+    /// Inspect a single metadata record without decoding any user content.
+    pub workspace: fn(&[u8]) -> Result<Option<String>, HistoryError>,
+    pub decode: fn(Transcript<'_>) -> Result<ExternalHistory, HistoryError>,
+}
 
 /// Bound the read before allocation, including a final line without a newline.
 /// The caller projects only fields belonging to its provider's record format.

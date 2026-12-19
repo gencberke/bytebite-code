@@ -170,7 +170,8 @@ have delivery records. Pre-M2 hardening (D-62,
 [GEN-245](https://linear.app/gencberke/issue/GEN-245)) took on provider background
 work (O15, [GEN-71](https://linear.app/gencberke/issue/GEN-71)) and Project
 file browsing (X17, [GEN-85](https://linear.app/gencberke/issue/GEN-85)). File
-mentions and Session-created files remain separate M3 capabilities.
+mentions remain in M3. Session-created files moved to Later after the R5
+reliability check.
 
 The [hardening record](archive/structure-revision.md) preserves the sizing,
 release checks and remaining technical gaps. [GEN-245](https://linear.app/gencberke/issue/GEN-245)

@@ -45,10 +45,30 @@ and 32 MiB extracted history ceilings. The initial reader also rejects a
 single record above 32 MiB and inherited rollouts requiring another file.
 A refused read has no side effects and no partial continuation.
 
+## Read-only preview
+
+Pin the Project and configuration directory before discovery. For named
+profiles, check the saved directory before resolving the adapter home and
+again before publishing results. Reject a redirected profile. Match Codex
+workspaces from session metadata or turn context. Recheck each file after
+reading it. Return only the native ID, a short title, modification time,
+retained and omitted counts, plus aggregate skips and duplicates.
+
+Allow at most 20,000 directory listings and transcript metadata lookups
+and retain the newest 5,000 candidates. Probe at most 1 MiB and 1,000
+records per file, with 64 MiB and 100,000 records across probes. Fully
+decode at most 100 matching files and 4 GiB across them. Skip a file too
+large for the remaining budget and continue with smaller files. Mark
+incomplete scans as partial. The eight-second deadline is cooperative
+and cannot interrupt a blocked filesystem call.
+
 ## Admission and recovery
 
 Proposed integration for review. Show the source, destination, summary and
-omissions before importing. Recheck the profile, workspace, identity,
+omissions before importing. Start with nothing selected. Bind confirmation
+to the reviewed profile, Project and source revisions. A change requires
+fresh review, including when a selected conversation disappears.
+Recheck the profile, workspace, identity,
 freshness and duplicate state at admission. Save the receipt, native
 reference, binding and settled local messages in one transaction. An import
 must not run a provider, replay messages, queue work, generate titles or
@@ -65,7 +85,9 @@ Verify restart, duplicate imports, archive, refusal,
 provider failure and one follow-up using disposable histories and scripted
 peers. Confirm how to handle a conversation still open or changed in its
 original client before enabling writes. The recommendation is to refuse
-continuation on a detected conflict, keeping the import readable.
+continuation on a detected conflict or when safe continuation cannot be
+established, keeping the import readable. See the
+[selection and continuation decision](https://linear.app/gencberke/issue/GEN-346).
 
 ## Reference
 

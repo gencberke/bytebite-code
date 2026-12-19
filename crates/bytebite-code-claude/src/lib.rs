@@ -525,7 +525,12 @@ impl Provider for ClaudeProvider {
     fn external_history_reader(
         &self,
     ) -> Option<bytebite_code_provider::external_history::HistoryReader> {
-        Some(external_history::read)
+        use bytebite_code_provider::external_history::{HistoryReader, TranscriptLayout};
+        Some(HistoryReader {
+            layout: TranscriptLayout::Claude,
+            workspace: external_history::workspace,
+            decode: external_history::read,
+        })
     }
     fn usage_history(&self) -> Option<bytebite_code_provider::usage_history::UsageHistorySource> {
         // Relative homes resolve against the user's home, not any one project.
