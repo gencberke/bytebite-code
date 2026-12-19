@@ -42,7 +42,10 @@ impl Engine {
                         None => OpenWorkspace::open(path),
                     }
                     .ok()?;
-                    collect(&root, deadline).ok()
+                    // Leave time for Git process cleanup, the workspace identity
+                    // check and the reply before workspace_read stops waiting.
+                    let until = deadline.checked_sub(Duration::from_millis(250))?;
+                    collect(&root, until, Instant::now).ok()
                 },
             )
             .await
@@ -60,6 +63,7 @@ impl Engine {
 fn collect(
     root: &OpenWorkspace,
     deadline: Instant,
+    mut now: impl FnMut() -> Instant,
 ) -> Result<WorkspaceMentionIndex, WorkspaceEntryError> {
     const MAX_PATHS: usize = 50_000;
     const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -69,20 +73,31 @@ fn collect(
     let mut count = 0;
     let git = root.entry(Path::new(""), true)?.has_child(".git")?;
     while !level.is_empty() {
+        let at_root = level[0].is_empty();
         let mut children = Vec::new();
         for folder in level.drain(..) {
-            if Instant::now() >= deadline {
-                return Err(WorkspaceEntryError::TimedOut);
+            if now() >= deadline {
+                if at_root {
+                    return Err(WorkspaceEntryError::TimedOut);
+                }
+                result.partial = true;
+                break;
             }
             let path = Path::new(&folder);
             let directory = match root.entry(path, true) {
                 Ok(entry) => entry,
-                Err(error) if folder.is_empty() => return Err(error),
+                Err(error) if at_root => return Err(error),
                 Err(_) => {
                     result.partial = true;
                     continue;
                 }
             };
+            // Ignore decisions from the outer repository do not apply inside
+            // another worktree. Keep its folder, never suggest its contents.
+            if !at_root && !matches!(directory.has_child(".git"), Ok(false)) {
+                result.partial = true;
+                continue;
+            }
             let start = children.len();
             let walked = walk_directory(&directory, deadline, |name, kind| {
                 if !matches!(kind, Kind::Directory | Kind::File) || name.contains(['\r', '\n']) {
@@ -101,7 +116,10 @@ fn collect(
                 children.push((child, kind == Kind::Directory));
                 Ok(())
             });
-            if root.verify_entry(path, true, &directory).is_err() {
+            if let Err(error) = root.verify_entry(path, true, &directory) {
+                if at_root {
+                    return Err(error);
+                }
                 children.truncate(start);
                 result.partial = true;
             }
@@ -111,16 +129,34 @@ fn collect(
                     result.partial = true;
                     break;
                 }
-                Err(error) if folder.is_empty() => return Err(error),
+                Err(error) if at_root => return Err(error),
+                Err(WorkspaceEntryError::TimedOut) => {
+                    result.partial = true;
+                    break;
+                }
                 Err(_) => result.partial = true,
             }
         }
+        if git && !at_root && now() >= deadline {
+            result.partial = true;
+            break;
+        }
         children.sort_unstable();
         let ignored = if git {
-            root.git_marks("", children.iter().cloned(), deadline)
+            // Each depth is one ignore batch. On expiry keep only earlier,
+            // classified batches. A failed root check never yields a list.
+            let marks = root
+                .git_marks("", children.iter().cloned(), deadline)
                 .ok()
-                .and_then(|marks| marks.ignored)
-                .ok_or(WorkspaceEntryError::Io)?
+                .and_then(|marks| marks.ignored);
+            match marks {
+                Some(ignored) => ignored,
+                None if !at_root && now() >= deadline => {
+                    result.partial = true;
+                    break;
+                }
+                None => return Err(WorkspaceEntryError::Io),
+            }
         } else {
             Default::default()
         };
@@ -141,4 +177,47 @@ fn collect(
     }
     root.verify()?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn mention_timeout_preserves_only_verified_git_batches() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
+        assert!(
+            Command::new("git")
+                .current_dir(&path)
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(path.join(".gitignore"), "*.tmp\n").unwrap();
+        fs::write(path.join("visible"), "").unwrap();
+        fs::write(path.join("hidden.tmp"), "").unwrap();
+        fs::create_dir(path.join("src")).unwrap();
+        fs::write(path.join("src/pending"), "").unwrap();
+        let root = OpenWorkspace::open(&path).unwrap();
+
+        // Expire at the first subtree without relying on filesystem speed.
+        let start = Instant::now();
+        let deadline = start + DEADLINE;
+        let mut clock = std::iter::once(start);
+        let index = collect(&root, deadline, || clock.next().unwrap_or(deadline)).unwrap();
+        assert!(index.partial);
+        assert_eq!(index.files, [".gitignore", "visible"]);
+        assert_eq!(index.folders, ["src"]);
+        assert!(matches!(
+            collect(&root, deadline, || deadline),
+            Err(WorkspaceEntryError::TimedOut)
+        ));
+
+        // Unclassified names must never be offered, even at the root.
+        fs::remove_file(path.join(".git/config")).unwrap();
+        assert!(collect(&root, Instant::now() + DEADLINE, Instant::now).is_err());
+    }
 }

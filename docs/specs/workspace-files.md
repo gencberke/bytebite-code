@@ -88,9 +88,13 @@ change during a read. Discard previous results immediately on target change.
 Read names only under the same guarded, time-limited workspace access as Files.
 Skip links, special files, Git metadata, names containing line breaks and
 paths ignored by repository-local Git rules. Refuse the list when the Git
-root's ignore classification fails. The names snapshot lasts for one menu
-opening. Bound traversal to 50,000 entries and 4 MiB of paths. Expose partial
-coverage when a subtree is unreadable or the size budget runs out.
+root's ignore classification fails. Detect Git at the bound workspace root
+only. Never walk up to a parent repository for rules. Offer a nested repository
+as a folder and skip its contents because the outer rules do not cover it.
+The names snapshot lasts for one menu opening. Bound traversal to 50,000
+entries and 4 MiB of paths. Expose partial coverage for skipped or unreadable
+subtrees, size limits and later timeouts. A timed-out Git batch contributes
+no names. Earlier verified batches can still be returned within the deadline.
 
 ### Side panel
 

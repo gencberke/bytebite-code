@@ -913,5 +913,22 @@ async fn workspace_mentions_use_only_the_saved_target_and_never_follow_links() {
     assert!(!paths.partial);
     assert_eq!(paths.folders, ["docs"]);
     assert_eq!(paths.files, [".gitignore", "docs/My [draft] #1.md"]);
+
+    // The outer Git repository cannot classify ignored paths in an embedded one.
+    let inner = root.join("nested");
+    fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q"]);
+    fs::write(inner.join(".gitignore"), "private.env\n").unwrap();
+    fs::write(inner.join("private.env"), "ignored").unwrap();
+    let nested = session
+        .engine
+        .read_workspace_mentions(
+            Some(session.id.clone()),
+            session.root.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
+    assert!(nested.partial);
+    assert!(!nested.files.iter().any(|file| file.starts_with("nested/")));
     session.engine.shutdown().await;
 }

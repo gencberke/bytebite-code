@@ -376,6 +376,13 @@ test('file mentions replace the caret query, preserve literal names and ignore l
       await type('literal @a/')
       await React.act(async () => container.querySelector<HTMLElement>('[role=option]')!.click())
       assert.equal(field.value, 'literal [My.md](a/My.md) ')
+      await type('compare @a/ and @MY', 11)
+      const beforeChoice = attempts
+      await key('Tab')
+      assert.equal(field.value, 'compare [My.md](a/My.md) and @MY')
+      assert.equal(field.selectionStart, 'compare [My.md](a/My.md) '.length)
+      assert.deepEqual(rows(), [])
+      assert.equal(attempts, beforeChoice)
     } finally {
       await React.act(async () => root.unmount())
     }
