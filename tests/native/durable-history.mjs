@@ -307,7 +307,26 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       match.snippetMatches.map(({ start, end }) => match.snippet.slice(start, end)),
       ['peer', 'finished']
     )
-    app.result.assertions.push('The search command found the saved reply by Session, Turn and Item after relaunch.')
+    const [found] = await app.browser.execute(
+      async (hit) => [
+        await window.__TAURI_INTERNALS__.invoke('find_in_session', {
+          query: {
+            sessionId: hit.sessionId,
+            query: hit.findQuery,
+            start: { itemId: hit.messageId, occurrence: 0 },
+            expectedText: hit.textRef,
+            offset: 0
+          }
+        })
+      ],
+      match
+    )
+    assert.equal(found.totalMatches, 1)
+    assert.equal(found.target.position.itemId, answer.id)
+    assert.deepEqual(found.target.textRef, match.textRef)
+    app.result.assertions.push(
+      'Search and Find resolved the same saved reply by Session, Turn, Item and revision after relaunch.'
+    )
     await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), text)

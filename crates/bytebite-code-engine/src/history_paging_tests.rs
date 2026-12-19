@@ -7050,6 +7050,22 @@ fn saved_search_ranks_visible_sessions_and_opens_the_message_after_restart() {
     assert!(around.entries.iter().any(|t| t.id == hit.turn_id));
     assert_eq!(search(&engine, "number134").messages[0].turn_id, "turn-134");
     assert_eq!(hit.find_query, "Café build");
+    let selected = engine
+        .find_in_session(SessionFindQuery {
+            session_id: hit.session_id.clone(),
+            query: hit.find_query.clone(),
+            start: Some(SessionFindPosition {
+                item_id: hit.message_id.clone(),
+                occurrence: 0,
+            }),
+            expected_text: Some(hit.text_ref.clone()),
+            offset: 0,
+        })
+        .unwrap();
+    assert_eq!(selected.total_matches, 1);
+    let selected = selected.target.unwrap();
+    assert_eq!(selected.position.item_id, hit.message_id);
+    assert_eq!(selected.text_ref, hit.text_ref);
     assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
     assert!(hit.snippet.chars().count() <= 240);
     let utf16: Vec<_> = hit.snippet.encode_utf16().collect();
@@ -7107,11 +7123,23 @@ fn saved_search_refreshes_changed_messages_and_drops_removed_targets() {
         ));
     };
     update("Replacing the answer in Ankara’s park");
-    assert_eq!(
-        search(&engine, "Ankara's").messages[0].find_query,
-        "Ankara’s"
-    );
+    let old = search(&engine, "Ankara's").messages.remove(0);
+    assert_eq!(old.find_query, "Ankara’s");
     update("An updated message");
+    assert!(
+        engine
+            .find_in_session(SessionFindQuery {
+                session_id: old.session_id,
+                query: old.find_query,
+                start: Some(SessionFindPosition {
+                    item_id: old.message_id,
+                    occurrence: 0
+                }),
+                expected_text: Some(old.text_ref),
+                offset: 0,
+            })
+            .is_err()
+    );
     assert!(search(&engine, "ankara").messages.is_empty());
     assert_eq!(search(&engine, "updated").messages[0].message_id, "item-5");
     let mut state = engine.0.state.lock().unwrap();
@@ -7195,4 +7223,73 @@ fn saved_search_bounds_results_and_recovers_from_a_failed_read() {
     assert_eq!(results.messages[0].session_id, "older-35");
     assert_eq!(results.messages[0].find_query, "İstanbul");
     assert!(search(&engine, "unmatched").messages.is_empty());
+}
+
+#[test]
+fn find_cycles_from_the_reading_position_and_tracks_streamed_matches() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let find = |query: &str, start: Option<SessionFindPosition>, offset: i32| {
+        engine
+            .find_in_session(SessionFindQuery {
+                session_id: session.clone(),
+                query: query.into(),
+                start,
+                offset,
+                expected_text: None,
+            })
+            .unwrap()
+    };
+    let page = find(
+        "USER",
+        Some(SessionFindPosition {
+            item_id: "item-3".into(),
+            occurrence: 0,
+        }),
+        0,
+    );
+    assert_eq!(page.total_matches, 5);
+    let selected = page.target.unwrap();
+    assert_eq!(selected.index, 3);
+    let first = find("user", Some(selected.position), 2).target.unwrap();
+    assert_eq!(first.position.item_id, "item-0");
+    let last = find("user", Some(first.position), -1).target.unwrap();
+    assert_eq!(last.position.item_id, "item-4");
+    assert_eq!(find("🙂a", None, 0).total_matches, 40_000);
+    assert!(find("work", None, 0).target.is_none());
+    let prose = "Café **test**. Café test.\n\nDifferent paragraph.";
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text { text: prose.into() },
+    );
+    let live = find("café test", None, 1);
+    assert_eq!(live.total_matches, 2);
+    let selected = live.target.unwrap();
+    assert_eq!(selected.position.occurrence, 1);
+    assert_eq!(selected.turn_id, turn_id);
+    assert_eq!(find("test. different", None, 0).total_matches, 0);
+    assert_eq!(find("cafe", None, 0).total_matches, 0);
+    assert!(search(&engine, "different").messages.is_empty());
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text {
+            text: " Café test.".into(),
+        },
+    );
+    let refresh = find("café test", Some(selected.position.clone()), 0);
+    assert_eq!(refresh.total_matches, 3);
+    let refreshed = refresh.target.unwrap();
+    assert_eq!(refreshed.position, selected.position);
+    assert_ne!(refreshed.text_ref, selected.text_ref);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted {
+            text: "Now replaced.".into(),
+        },
+    );
+    assert_eq!(find("café test", None, 0).total_matches, 0);
+    assert_eq!(find("replaced", None, 0).total_matches, 1);
+    assert_eq!(search(&engine, "replaced").messages.len(), 1);
 }

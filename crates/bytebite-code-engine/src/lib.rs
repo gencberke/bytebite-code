@@ -529,6 +529,7 @@ const COMMAND_FAILED: &str = "An internal error stopped this command; try it aga
 const FOLDER_READ_ATTEMPTS: usize = 3;
 struct Inner {
     search_index: session_search::MessageIndex,
+    find_counts: session_search::FindCounts,
     workspace_reads: workspace_files::WorkspaceReads,
     workspace_readers: Arc<workspace_readers::WorkspaceReaders>,
     /// Agent endpoint credentials, behind their own lock (GEN-300).
@@ -1090,6 +1091,7 @@ impl Engine {
         );
         let engine = Self(Arc::new(Inner {
             search_index: Default::default(),
+            find_counts: Default::default(),
             workspace_reads: workspace_files::WorkspaceReads::default(),
             workspace_readers: Arc::default(),
             agent_credentials: Arc::default(),

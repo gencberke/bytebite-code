@@ -111,6 +111,7 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 | Recent sessions | For an empty query. | `search_sessions` takes the window's active Session id. Resolve Project and live state from the connected Session list. |
 | Results | Sessions whose title matches, with match ranges; messages that match, with message id, author, a short snippet cut around the match and its ranges. | [Session search](../specs/session-search.md) returns ranked rows. The UI does no filtering. It supplies the last pick for this query when known. |
 | Open at a message | Opening a message result scrolls the session to that message. | The result carries Session, Turn, Item, text revision and the literal Find query. Reveal through paged history. |
+| Find in one Session | Total count, active index and occurrence within a specific Item. | `find_in_session` takes a reading position and relative offset. Pass the result's expected text revision on a palette jump. Ignore superseded responses. |
 
 ## Status bar
 

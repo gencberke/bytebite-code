@@ -13,23 +13,31 @@ pub(super) fn visible(markdown: &str) -> String {
     ) {
         match event {
             Event::Text(s) | Event::Code(s) => text.push_str(&s),
-            Event::SoftBreak | Event::HardBreak | Event::Rule => text.push(' '),
+            Event::SoftBreak => text.push(' '),
+            Event::HardBreak | Event::Rule => text.push('\n'),
             Event::End(
                 TagEnd::Paragraph
                 | TagEnd::Heading(_)
                 | TagEnd::Item
                 | TagEnd::CodeBlock
                 | TagEnd::TableCell,
-            ) => text.push(' '),
+            ) => text.push('\n'),
             _ => {}
         }
     }
     let mut collapsed = String::with_capacity(text.len());
-    for word in text.split_whitespace() {
-        if !collapsed.is_empty() {
-            collapsed.push(' ');
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        if let Some(first) = words.next() {
+            if !collapsed.is_empty() {
+                collapsed.push('\n');
+            }
+            collapsed.push_str(first);
+            for word in words {
+                collapsed.push(' ');
+                collapsed.push_str(word);
+            }
         }
-        collapsed.push_str(word);
     }
     collapsed
 }
@@ -262,6 +270,6 @@ impl Hit {
             snippet.pop();
             snippet.push('…');
         }
-        (snippet, literal.into())
+        (snippet.replace('\n', " "), literal.into())
     }
 }

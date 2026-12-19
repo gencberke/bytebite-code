@@ -62,3 +62,45 @@ pub struct SessionSearchResults {
     pub sessions: Vec<SessionTitleMatch>,
     pub messages: Vec<SessionMessageMatch>,
 }
+
+/// Occurrences are zero-based within a history Item, even across text chunks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFindPosition {
+    pub item_id: String,
+    pub occurrence: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFindQuery {
+    pub session_id: String,
+    pub query: String,
+    /// Reading position, previous selection or the palette's message.
+    pub start: Option<SessionFindPosition>,
+    /// Set for a palette jump. An obsolete match must not select another Item.
+    pub expected_text: Option<HistoryTextRef>,
+    /// Relative movement, with wraparound. Zero selects or refreshes.
+    pub offset: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFindTarget {
+    pub turn_id: String,
+    pub position: SessionFindPosition,
+    pub text_ref: HistoryTextRef,
+    /// Zero-based across all matching Items.
+    pub index: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionFindResults {
+    pub epoch: String,
+    pub sequence: u32,
+    pub session_id: String,
+    pub query: String,
+    pub total_matches: u32,
+    pub target: Option<SessionFindTarget>,
+}

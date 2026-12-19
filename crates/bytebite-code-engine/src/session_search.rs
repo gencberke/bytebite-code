@@ -1,4 +1,5 @@
 //! Saved Session palette. Resolving a hit is read-only and starts no provider.
+mod find;
 mod index;
 mod matching;
 
@@ -7,6 +8,7 @@ use bytebite_code_contracts::{
     EntityUpdate, ItemKind, MessageAuthor, SessionMessageMatch, SessionSearchQuery,
     SessionSearchResults, SessionSummary, SessionTitleMatch,
 };
+pub(super) use find::FindCounts;
 pub(super) use index::MessageIndex;
 use matching::{Terms, fold};
 use rusqlite::OptionalExtension;

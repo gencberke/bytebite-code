@@ -686,6 +686,30 @@ findQuery: string, };
 
 export type SessionSearchResults = { epoch: string, sequence: number, query: string, sessions: Array<SessionTitleMatch>, messages: Array<SessionMessageMatch>, };
 
+export type SessionFindPosition = { itemId: string, occurrence: number, };
+
+export type SessionFindQuery = { sessionId: string, query: string,
+/**
+ * Reading position, previous selection or the palette's message.
+ */
+start: SessionFindPosition | null,
+/**
+ * Set for a palette jump. An obsolete match must not select another Item.
+ */
+expectedText: HistoryTextRef | null,
+/**
+ * Relative movement, with wraparound. Zero selects or refreshes.
+ */
+offset: number, };
+
+export type SessionFindTarget = { turnId: string, position: SessionFindPosition, textRef: HistoryTextRef,
+/**
+ * Zero-based across all matching Items.
+ */
+index: number, };
+
+export type SessionFindResults = { epoch: string, sequence: number, sessionId: string, query: string, totalMatches: number, target: SessionFindTarget | null, };
+
 export type DelegatedBy = { parentSessionId: string, taskId: string, };
 
 export type ChildRequests = {

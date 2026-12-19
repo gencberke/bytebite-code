@@ -184,9 +184,13 @@ impl Engine {
         {
             return Ok(None);
         }
+        let text = self.saved_search_text(&item)?;
+        Ok(Some((item, text)))
+    }
+
+    pub(super) fn saved_search_text(&self, item: &HistoryItem) -> Result<String, String> {
         if item.text.complete {
-            let text = matching::visible(&item.text.preview);
-            return Ok(Some((item, text)));
+            return Ok(matching::visible(&item.text.preview));
         }
         // Each read releases the engine lock before the next part. A revision
         // change during paging fails this read rather than splicing versions.
@@ -212,6 +216,6 @@ impl Engine {
                 cursor: chunk.after_cursor.ok_or(HISTORY_ERROR)?,
             };
         }
-        Ok(Some((item, matching::visible(&body))))
+        Ok(matching::visible(&body))
     }
 }
