@@ -30,6 +30,8 @@ lopdf = { version = "0.47", default-features = false }
 quick-xml = "0.42"
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
+unicode-normalization = "0.1"
+pulldown-cmark = { version = "0.13", default-features = false }
 
 # Startup reclaim of interrupted attachment writes, bound to one directory.
 [target.'cfg(unix)'.dependencies]

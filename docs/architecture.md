@@ -429,6 +429,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `subagents` | A provider's own subagents as `subagent` Items under the launching Turn, with a live index from the adapter's child reference per runtime generation (GEN-68); delegated children reuse the entry | sessions, store, closing | the Session's live child index |
 | `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation, limit continuation, queue head or an agent's start does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
+| `session_search` | [Saved Session search](specs/session-search.md), ranking and message targets. A lazy, disposable SQLite trigram index stores postings without message bodies. Search workers serialize index updates outside the engine lock. | Session summaries, committed message headers and versioned text pages | per-run visits, recent user timestamps, pending Item ids and the disposable index |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, deletion reservations, recovery state | nothing; proposes changes |
 | `message_input` | Validating and preparing user message text and attachments for first sends, follow-ups and queued edits | nothing | nothing |
@@ -501,6 +502,7 @@ its public entry and the modules listed after it.
 | `path_spelling` | Canonical on-disk path spelling shared across engine, checkpoint and runtime |
 | `provider_commands` | Slash-menu command and Skill catalog entries |
 | `session_archive` | A Session's archive state, its reason and the inactivity period |
+| `session_search` | Palette queries, title and message results, UTF-16 highlights and versioned message targets |
 | `history` | Bounded read-only projections of saved Session history |
 | `turn_progress` | Turn tasks and provider-reported usage |
 | `usage_limits` | Provider plan usage windows and their snapshot entry |

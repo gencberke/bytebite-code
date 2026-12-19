@@ -108,9 +108,9 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Recent sessions | For an empty query. | |
-| Results | Sessions whose title matches, with match ranges; messages that match, with message id, author, a short snippet cut around the match and its ranges. | The UI does no filtering. |
-| Open at a message | Opening a message result scrolls the session to that message. | |
+| Recent sessions | For an empty query. | `search_sessions` takes the window's active Session id. Resolve Project and live state from the connected Session list. |
+| Results | Sessions whose title matches, with match ranges; messages that match, with message id, author, a short snippet cut around the match and its ranges. | [Session search](../specs/session-search.md) returns ranked rows. The UI does no filtering. It supplies the last pick for this query when known. |
+| Open at a message | Opening a message result scrolls the session to that message. | The result carries Session, Turn, Item, text revision and the literal Find query. Reveal through paged history. |
 
 ## Status bar
 

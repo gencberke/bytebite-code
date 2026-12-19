@@ -558,7 +558,8 @@ selector exists only in acceptance builds. The normal host resolves its own
 application-local directory. C6 and C6-menu retain runtime-cleanup assertions and
 expect restored interrupted history rather than an empty relaunch.
 
-H1 restores exact completed content/IDs/order/approval receipt after Quit,
+H1 checks the Session search command against the saved reply before
+selection and restores exact completed content/IDs/order/approval receipt after Quit,
 relaunch and renderer reload with the workspace missing, while the installed
 scripted provider records no start, resume or answer after the startup check;
 a further relaunch with the CLI missing shows the same history. H2 completes one

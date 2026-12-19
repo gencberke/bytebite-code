@@ -658,6 +658,34 @@ export type ArchivedSessionPage = { sessions: Array<ArchivedSession>,
  */
 nextCursor: string | null, };
 
+export type SessionSearchQuery = { query: string,
+/**
+ * The Session shown in this window, omitted only from Recent.
+ */
+activeSessionId: string | null,
+/**
+ * Previous choice for this query in the palette, if any.
+ */
+pickedSessionId: string | null, };
+
+export type SearchRange = { start: number, end: number, };
+
+export type SessionTitleMatch = { sessionId: string, title: string, titleMatches: Array<SearchRange>, recentAtMs: number, };
+
+export type MessageAuthor = "user" | "assistant";
+
+export type SessionMessageMatch = { sessionId: string, turnId: string,
+/**
+ * The history Item id, scoped by Session and Turn.
+ */
+messageId: string, textRef: HistoryTextRef, author: MessageAuthor, createdAtMs: number, snippet: string, snippetMatches: Array<SearchRange>,
+/**
+ * Literal text for Find at this message, preserving displayed spelling.
+ */
+findQuery: string, };
+
+export type SessionSearchResults = { epoch: string, sequence: number, query: string, sessions: Array<SessionTitleMatch>, messages: Array<SessionMessageMatch>, };
+
 export type DelegatedBy = { parentSessionId: string, taskId: string, };
 
 export type ChildRequests = {

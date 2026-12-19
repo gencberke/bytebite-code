@@ -61,6 +61,7 @@ mod restart_continuation;
 mod session_archive;
 mod session_live;
 mod session_preview;
+mod session_search;
 mod session_state;
 mod session_title;
 mod session_worktrees;
@@ -217,6 +218,7 @@ struct State {
     draft_model: Option<String>,
     draft_effort: Option<String>,
     selected_session: Option<String>,
+    search: session_search::SearchState,
     runtime_recovery_error: Option<RuntimeRecovery>,
     startup_checks_started: bool,
     restart_ready: bool,
@@ -363,6 +365,7 @@ impl State {
     /// Apply one change to memory. A change for a missing Session or Item is
     /// refused, never indexed, so inconsistent state cannot panic under the lock.
     fn apply(&mut self, update: &EntityUpdate) -> Result<(), String> {
+        self.search.changed(update, &self.sessions, self.sequence);
         match update {
             EntityUpdate::ProviderProfilesChanged {
                 profiles: active,
@@ -525,6 +528,7 @@ const COMMAND_FAILED: &str = "An internal error stopped this command; try it aga
 /// Rereads allowed when a command's folders change while they are read.
 const FOLDER_READ_ATTEMPTS: usize = 3;
 struct Inner {
+    search_index: session_search::MessageIndex,
     workspace_reads: workspace_files::WorkspaceReads,
     workspace_readers: Arc<workspace_readers::WorkspaceReaders>,
     /// Agent endpoint credentials, behind their own lock (GEN-300).
@@ -987,6 +991,7 @@ impl Engine {
             startup_checks_started: false,
             startup_check_waiter: None,
             selected_session: None,
+            search: Default::default(),
             order: vec![],
             draft,
             draft_model: None,
@@ -1084,6 +1089,7 @@ impl Engine {
                 .and_then(|store| store.path.parent()),
         );
         let engine = Self(Arc::new(Inner {
+            search_index: Default::default(),
             workspace_reads: workspace_files::WorkspaceReads::default(),
             workspace_readers: Arc::default(),
             agent_credentials: Arc::default(),
@@ -3600,6 +3606,11 @@ impl Engine {
             workspace.keep();
         }
         if let Some(selected) = next_selection {
+            if selected != state.selected_session
+                && let Some(id) = selected.as_deref()
+            {
+                state.search.opened(id);
+            }
             state.selected_session = selected;
         }
         if state.auto_continue() != was_auto_continue {

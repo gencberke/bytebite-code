@@ -6913,3 +6913,286 @@ fn background_task_lookup_reads_an_ended_task_outside_the_roster() {
         vec![oldest]
     );
 }
+
+fn search(engine: &Engine, query: &str) -> SessionSearchResults {
+    engine
+        .search_sessions(SessionSearchQuery {
+            query: query.into(),
+            active_session_id: Some("session-1".into()),
+            picked_session_id: None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn saved_search_ranks_visible_sessions_and_opens_the_message_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, mut reply, _) = populated(&mut store);
+    // A link label spans the first 64 KiB part boundary. Its URL is private
+    // markup and the target is far past the Item preview.
+    reply.text = format!(
+        "{} 🙂 [**Café** build](https://hidden.invalid) {}",
+        "a".repeat(65_526),
+        "z".repeat(340)
+    );
+    let mut updates = vec![EntityUpdate::ItemChanged {
+        session_id: session.clone(),
+        item: reply.clone(),
+    }];
+    // Push the reply out of the initial Turn window and put the last user
+    // message beyond the first index batch.
+    for position in 5..135 {
+        let next = turn(&session, position);
+        let prompt = item(
+            &session,
+            &next.id,
+            position + 121,
+            ItemKind::UserMessage,
+            format!("Follow-up number{position}"),
+        );
+        updates.push(EntityUpdate::TurnChanged {
+            session_id: session.clone(),
+            turn: next,
+        });
+        updates.push(EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: prompt,
+        });
+    }
+    let template = store.summaries().unwrap().remove(0);
+    for (i, (id, title, text)) in [
+        ("title", "Café build", "Cafe build"),
+        ("loose", "Build the cafe", "Cafe build"),
+        ("words", "Discussion", "build release at cafe"),
+        ("prefix", "Another", "Cafe building"),
+        ("archive", "Cafe build archived", "Cafe build"),
+        ("child", "Cafe build child", "Cafe build"),
+        ("other", "Unrelated", "東京の本"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut summary = template.clone();
+        summary.id = id.into();
+        summary.title = title.into();
+        if id == "archive" {
+            summary.archive = Some(SessionArchive {
+                archived_at_ms: 10.,
+                reason: ArchiveReason::Manual,
+            });
+        }
+        if id == "child" {
+            summary.delegated_by = Some(DelegatedBy {
+                parent_session_id: session.clone(),
+                task_id: "task".into(),
+            });
+        }
+        let mut first = turn(id, 0);
+        first.id = format!("{id}-turn");
+        updates.push(EntityUpdate::SessionChanged { session: summary });
+        updates.push(EntityUpdate::TurnChanged {
+            session_id: id.into(),
+            turn: first.clone(),
+        });
+        for (n, kind) in [ItemKind::UserMessage, ItemKind::AssistantMessage]
+            .into_iter()
+            .enumerate()
+        {
+            let mut message = item(id, &first.id, n as u32, kind, text.into());
+            message.id = format!("{id}-{n}");
+            message.created_at_ms = (i * 10 + n) as f64;
+            updates.push(EntityUpdate::ItemChanged {
+                session_id: id.into(),
+                item: message,
+            });
+        }
+    }
+    store.commit(2, &updates, None).unwrap();
+    drop(store);
+    let engine = reopen(&dir);
+    let recent = search(&engine, "   ");
+    assert_eq!(recent.sessions.len(), 5);
+    assert_eq!(recent.sessions[0].session_id, "other");
+    assert!(recent.messages.is_empty());
+    let results = search(&engine, "cafe build");
+    assert_eq!(
+        results
+            .sessions
+            .iter()
+            .map(|r| r.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["title", "loose"]
+    );
+    assert_eq!(
+        results
+            .messages
+            .iter()
+            .map(|r| r.session_id.as_str())
+            .collect::<Vec<_>>(),
+        ["session-1", "words", "prefix"]
+    );
+    assert_eq!(results.messages[1].author, MessageAuthor::User);
+    let hit = &results.messages[0];
+    assert_eq!(hit.message_id, reply.id);
+    let latest = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert!(latest.entries.iter().all(|t| t.id != hit.turn_id));
+    let around = engine
+        .read_session_history(
+            &session,
+            HistoryWindow::Around {
+                anchor_id: hit.turn_id.clone(),
+            },
+        )
+        .unwrap();
+    assert!(around.entries.iter().any(|t| t.id == hit.turn_id));
+    assert_eq!(search(&engine, "number134").messages[0].turn_id, "turn-134");
+    assert_eq!(hit.find_query, "Café build");
+    assert!(hit.snippet.starts_with('…') && hit.snippet.ends_with('…'));
+    assert!(hit.snippet.chars().count() <= 240);
+    let utf16: Vec<_> = hit.snippet.encode_utf16().collect();
+    assert_eq!(
+        hit.snippet_matches
+            .iter()
+            .map(|m| String::from_utf16(&utf16[m.start as usize..m.end as usize]).unwrap())
+            .collect::<Vec<_>>(),
+        ["Café", "build"]
+    );
+    let page = engine
+        .read_turn_items(
+            &hit.session_id,
+            &hit.turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Around {
+                anchor_id: hit.message_id.clone(),
+            },
+        )
+        .unwrap();
+    let target = page
+        .entries
+        .iter()
+        .find(|row| row.id == hit.message_id)
+        .unwrap();
+    assert_eq!(hit.text_ref, target.text.text_ref);
+    assert!(!target.text.complete);
+    assert!(search(&engine, "hidden.invalid").messages.is_empty());
+    assert!(search(&engine, "work").messages.is_empty());
+    assert!(search(&engine, "bu").messages.is_empty());
+    assert_eq!(search(&engine, "東京").messages[0].session_id, "other");
+    assert_eq!(search(&engine, "cafe build").sequence, results.sequence);
+}
+
+#[test]
+fn saved_search_refreshes_changed_messages_and_drops_removed_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, mut reply, _) = populated(&mut store);
+    drop(store);
+    let engine = reopen(&dir);
+    let original = search(&engine, "user");
+    assert_eq!(original.messages[0].message_id, "item-4");
+    let mut update = |text: &str| {
+        reply.text = text.into();
+        let mut state = engine.0.state.lock().unwrap();
+        assert!(engine.transition(
+            &mut state,
+            vec![EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: reply.clone()
+            }],
+            None,
+            true
+        ));
+    };
+    update("Replacing the answer in Ankara’s park");
+    assert_eq!(
+        search(&engine, "Ankara's").messages[0].find_query,
+        "Ankara’s"
+    );
+    update("An updated message");
+    assert!(search(&engine, "ankara").messages.is_empty());
+    assert_eq!(search(&engine, "updated").messages[0].message_id, "item-5");
+    let mut state = engine.0.state.lock().unwrap();
+    assert!(engine.transition(
+        &mut state,
+        vec![EntityUpdate::SessionRemoved {
+            session_id: session.clone()
+        }],
+        None,
+        true
+    ));
+    drop(state);
+    assert!(search(&engine, "updated").messages.is_empty());
+}
+
+#[test]
+fn saved_search_bounds_results_and_recovers_from_a_failed_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    let template = store.summaries().unwrap().remove(0);
+    let mut updates = Vec::new();
+    for n in 0..36 {
+        let id = format!("older-{n}");
+        let mut s = template.clone();
+        s.id = id.clone();
+        s.title = if n < 24 {
+            format!("İstanbul {n}")
+        } else {
+            id.clone()
+        };
+        let mut t = turn(&id, 0);
+        t.id = format!("turn-{id}");
+        let mut user = item(&id, &t.id, 0, ItemKind::UserMessage, "İstanbul".into());
+        user.id = format!("message-{id}");
+        user.created_at_ms = f64::from(n);
+        updates.extend([
+            EntityUpdate::SessionChanged { session: s },
+            EntityUpdate::TurnChanged {
+                session_id: id.clone(),
+                turn: t,
+            },
+            EntityUpdate::ItemChanged {
+                session_id: id,
+                item: user,
+            },
+        ]);
+    }
+    store.commit(2, &updates, None).unwrap();
+    drop(store);
+    let engine = reopen(&dir);
+    assert_eq!(search(&engine, "").sessions.len(), 12);
+    // A missing cold text part must fail the search, not silently leave
+    // the first page of a partially constructed index as the only results.
+    let change = |position: i64| {
+        let state = engine.0.state.lock().unwrap();
+        let db = &state.store.as_ref().unwrap().connection;
+        assert_eq!(db.execute("UPDATE paging_text_parts SET start_byte=?1 WHERE position=0 AND text_id IN
+            (SELECT id FROM paging_texts WHERE session_id=?2 AND owner_id='item-5' AND field='text')",
+            params![position,session]).unwrap(),1);
+    };
+    change(1);
+    assert!(
+        engine
+            .search_sessions(SessionSearchQuery {
+                query: "istanbul".into(),
+                active_session_id: None,
+                picked_session_id: None
+            })
+            .is_err()
+    );
+    change(0);
+    let results = search(&engine, "istanbul");
+    assert_eq!(results.sessions.len(), 20);
+    assert_eq!(results.messages.len(), 10);
+    assert_eq!(results.sessions[0].title, "İstanbul 23");
+    assert_eq!(
+        results.sessions[0].title_matches,
+        [SearchRange { start: 0, end: 8 }]
+    );
+    assert_eq!(results.messages[0].session_id, "older-35");
+    assert_eq!(results.messages[0].find_query, "İstanbul");
+    assert!(search(&engine, "unmatched").messages.is_empty());
+}

@@ -18,6 +18,7 @@ mod local_errors;
 mod provider_commands;
 mod resource_usage;
 mod session_archive;
+mod session_search;
 mod session_view;
 mod turn_progress;
 mod usage_history;
@@ -36,6 +37,7 @@ pub use local_errors::*;
 pub use provider_commands::*;
 pub use resource_usage::*;
 pub use session_archive::*;
+pub use session_search::*;
 pub use session_view::*;
 pub use turn_progress::*;
 pub use usage_history::*;
@@ -2106,6 +2108,12 @@ pub fn typescript() -> String {
         ArchivedSession::decl(&config),
         ArchivedSessionQuery::decl(&config),
         ArchivedSessionPage::decl(&config),
+        SessionSearchQuery::decl(&config),
+        SearchRange::decl(&config),
+        SessionTitleMatch::decl(&config),
+        MessageAuthor::decl(&config),
+        SessionMessageMatch::decl(&config),
+        SessionSearchResults::decl(&config),
         DelegatedBy::decl(&config),
         ChildRequests::decl(&config),
         SessionSummary::decl(&config),

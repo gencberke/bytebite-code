@@ -290,6 +290,24 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     const prior = await app.records()
     await app.open()
     const records = await passiveStartup(app, prior)
+    const [results] = await app.browser.execute(async () => [
+      await window.__TAURI_INTERNALS__.invoke('search_sessions', {
+        query: { query: 'peer finished', activeSessionId: null, pickedSessionId: null }
+      })
+    ])
+    const savedSession = before.history.sessions[0]
+    const answer = savedSession.items.find((item) => item.kind === 'assistantMessage' && item.completed)
+    assert.equal(results.messages.length, 1)
+    const [match] = results.messages
+    assert.equal(match.sessionId, savedSession.id)
+    assert.equal(match.turnId, answer.turnId)
+    assert.equal(match.messageId, answer.id)
+    assert.equal(match.author, 'assistant')
+    assert.deepEqual(
+      match.snippetMatches.map(({ start, end }) => match.snippet.slice(start, end)),
+      ['peer', 'finished']
+    )
+    app.result.assertions.push('The search command found the saved reply by Session, Turn and Item after relaunch.')
     await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), text)

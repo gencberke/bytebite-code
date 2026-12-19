@@ -16,7 +16,8 @@ use bytebite_code_contracts::{
     HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
     HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
     HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, LocalErrorLogSnapshot,
-    SessionControl, SettingsSnapshot, Snapshot, TurnOverview, UsageHistory, UsageHistoryQuery,
+    SessionControl, SessionSearchQuery, SessionSearchResults, SettingsSnapshot, Snapshot,
+    TurnOverview, UsageHistory, UsageHistoryQuery,
 };
 use bytebite_code_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
@@ -459,6 +460,18 @@ async fn read_settings(engine: State<'_, Engine>) -> Result<SettingsSnapshot, St
     background_worker::run("Settings reader failed", move || engine.read_settings()).await?
 }
 
+#[tauri::command]
+async fn search_sessions(
+    engine: State<'_, Engine>,
+    query: SessionSearchQuery,
+) -> Result<SessionSearchResults, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Session search failed", move || {
+        engine.search_sessions(query)
+    })
+    .await?
+}
+
 /// Archived Sessions, newest archived first, one page at a time.
 #[tauri::command]
 async fn read_archived_sessions(
@@ -695,6 +708,7 @@ fn main() {
             read_item_changes,
             read_history_text,
             read_settings,
+            search_sessions,
             read_archived_sessions,
             read_local_error_log,
             read_usage_history,
