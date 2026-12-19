@@ -1842,3 +1842,114 @@ async fn a_failed_request_notice_stays_queued_while_the_child_still_asks() {
             .any(|(_, text)| text.starts_with(NOTICE))
     );
 }
+
+#[tokio::test]
+async fn deleting_a_parent_removes_only_its_delegated_sessions_atomically() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (other, _) = fixture.session("other").await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let child = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    fixture.accept(Command::PauseQueue {
+        command_id: id(),
+        session_id: parent.clone(),
+    });
+    let delete = || fixture.engine.dispatch_delete(id(), parent.clone(), false);
+    assert!(!delete().await.accepted);
+    for session in [&parent, &child.session_id] {
+        assert!(fixture.engine.read_session_control(session).is_ok());
+    }
+    fixture.script.release("hold:child");
+    fixture
+        .until_delivery(&parent, &child.task_id, DeliveryState::Queued)
+        .await;
+    let receipt = delete().await;
+    assert!(receipt.accepted, "{receipt:?}");
+    let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+    for session in [&parent, &child.session_id] {
+        assert!(
+            fixture.engine.read_session_control(session).is_err(),
+            "{session}"
+        );
+    }
+    assert!(fixture.engine.read_session_control(&other).is_ok());
+    fixture.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn archive_expiry_removes_the_parents_unarchived_children() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (parent, children) = fixture
+        .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
+        .await;
+    assert!(
+        fixture
+            .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
+            .accepted
+    );
+    fixture.script.release("hold:a");
+    fixture.script.release("hold:b");
+    until(|| fixture.archived(&parent)).await;
+    let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+    for child in &children {
+        assert!(!fixture.archived(&child.session_id));
+    }
+    let child = &children[0].session_id;
+    fixture.accept(Command::PauseQueue {
+        command_id: id(),
+        session_id: child.clone(),
+    });
+    fixture.accept(Command::QueueMessage {
+        command_id: id(),
+        session_id: child.clone(),
+        text: "pending work".into(),
+        stopping_turn_id: None,
+        model_selection: fixture.engine.detail(child).unwrap().session.turns[0]
+            .model_selection
+            .clone(),
+    });
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .archive_clock_offset_ms = 4.0 * 86_400_000.0;
+    fixture.accept(Command::SaveSetting {
+        command_id: id(),
+        setting: Setting {
+            key: ARCHIVE_RETENTION_SETTING_KEY.into(),
+            value: 3.into(),
+        },
+    });
+    assert!(fixture.archived(&parent));
+    assert!(!fixture.archived(&children[1].session_id));
+    fixture.accept(Command::RemoveQueuedMessage {
+        command_id: id(),
+        session_id: child.clone(),
+        message_id: fixture.queue_of(child).entries[0].id.clone(),
+    });
+    fixture
+        .engine
+        .sweep_inactive(&mut fixture.engine.0.lock_state().unwrap());
+    assert!(fixture.engine.read_session_control(&parent).is_err());
+    for child in children {
+        assert!(
+            fixture
+                .engine
+                .read_session_control(&child.session_id)
+                .is_err()
+        );
+    }
+    fixture.engine.shutdown().await;
+}

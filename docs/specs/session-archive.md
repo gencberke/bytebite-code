@@ -90,7 +90,9 @@ archiving again starts a new period. Enabling or shortening retention applies
 to existing archives immediately. Off leaves them in place.
 
 The engine checks committed state under the same lock as Restore and skips
-work and cleanup blockers. It uses the ordinary durable Session deletion
+work and cleanup blockers across the entire delegated tree. Expiry removes
+all descendant Sessions with their parent, even if their own archive timer
+has not started or expired. Archiving alone leaves children in place. It uses the ordinary durable Session deletion
 transaction and publishes `sessionRemoved` only on success. The local history,
 draft and managed attachments follow normal deletion. An aborted transaction
 keeps the archive and its attachments for retry after recovery.

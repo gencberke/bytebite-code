@@ -790,6 +790,12 @@ impl Engine {
                 // The ordinary durable deletion path removes history and owned
                 // attachments. Worktree removal requires a separate user action.
                 self.delete_session(state, &mut receipt, &mut changes, id.clone());
+                // Expiry must never discard pending work in a descendant.
+                if changes.iter().any(|change| matches!(change,
+                    EntityUpdate::SessionRemoved { session_id } if state.archive_blocker(session_id).is_some()
+                )) {
+                    continue;
+                }
             } else {
                 self.archive_session(
                     state,

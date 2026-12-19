@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
@@ -513,6 +514,13 @@ export async function delegationArchiveStates(app, { shot, openMenu }) {
   await until(async () => (await sidebarRows(app)).includes(second.parent), 'restored parent is listed')
   assert.deepEqual(await archivedIds(app), [first.parent])
   assert.equal((await deliveries(app)).length, 0, 'restoring does not start a result delivery')
+  const receipt = await invoke(app, 'dispatch', {
+    command: { kind: 'deleteSession', commandId: randomUUID(), sessionId: first.parent, removeWorktree: false }
+  })
+  assert.ok(receipt.accepted, receipt.error)
+  await until(async () => !(await sidebarRows(app)).includes(first.child), 'deleting the archive removes its child')
+  assert.deepEqual(await archivedIds(app), [])
+  assert.ok((await sidebarRows(app)).includes(second.parent), 'the restored family stays')
 }
 
 const pending = ['Pending fixture', 'Test app']

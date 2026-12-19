@@ -1838,6 +1838,11 @@ impl Engine {
                             return false;
                         }
                     }
+                    for session_id in removed {
+                        self.remove_restart(state, &session_id);
+                        self.end_archive_request(state, &session_id);
+                        state.cancel_title(&session_id);
+                    }
                     for (session_id, was_waiting) in queue_waiting_before {
                         self.publish_queue_waiting_change(state, session_id, was_waiting);
                     }
@@ -3665,7 +3670,6 @@ impl Engine {
         if receipt.accepted {
             match operation.as_ref() {
                 Command::SendMessage { session_id, .. }
-                | Command::DeleteSession { session_id, .. }
                 | Command::QueueMessage { session_id, .. } => {
                     self.remove_restart(&mut state, session_id);
                     // New work in the Session ends a request to archive it.
@@ -3678,8 +3682,7 @@ impl Engine {
                 _ => {}
             }
             match operation.as_ref() {
-                Command::RenameSession { session_id, .. }
-                | Command::DeleteSession { session_id, .. } => {
+                Command::RenameSession { session_id, .. } => {
                     state.cancel_title(session_id);
                 }
                 Command::PauseQueue { session_id, .. } => {

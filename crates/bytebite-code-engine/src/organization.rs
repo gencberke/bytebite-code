@@ -13,6 +13,62 @@ pub(super) enum SessionChange {
 }
 
 impl State {
+    /// Task rows survive deletion, so an old missing intermediate Session
+    /// must not hide a surviving descendant. UNION bounds even a cycle.
+    fn deletion_tree(&self, root: &str) -> Result<Vec<String>, String> {
+        if !self.sessions.contains_key(root) {
+            return Err("Session not found".into());
+        }
+        if let Some(error) = &self.runtime_recovery_error {
+            return Err(format!(
+                "Cannot delete while provider cleanup is incomplete: {error}"
+            ));
+        }
+        let connection = &self
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .connection;
+        let mut statement = connection
+            .prepare(
+                "WITH RECURSIVE tree(id) AS (
+                SELECT ?1 UNION
+                SELECT child_session_id FROM delegated_tasks JOIN tree ON parent_session_id=tree.id
+             ) SELECT id FROM tree",
+            )
+            .map_err(|error| error.to_string())?;
+        let mut ids = Vec::new();
+        for row in statement
+            .query_map([root], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?
+        {
+            let id = row.map_err(|error| error.to_string())?;
+            let Some(session) = self.sessions.get(&id) else {
+                continue;
+            };
+            if session.summary.latest_turn_status.is_active()
+                || self.runtime_turn(&id).is_some()
+                || self.subagent_working(&id)
+                || self.task_pinned(&id)
+                || self.running_tasks.of_child(&id)
+            {
+                return Err(if id == root {
+                    "Stop the active Turn and wait for cleanup before deleting this Session".into()
+                } else {
+                    format!(
+                        "Stop work in subagent Session “{}” before deleting this Session",
+                        session.summary.title
+                    )
+                });
+            }
+            if self.recovering_worktrees.contains(&id) {
+                return Err(super::session_worktrees::CLEANING_UP_WORKTREE.into());
+            }
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
     pub(super) fn ordered_projects(&self) -> Vec<Project> {
         let mut projects: Vec<_> = self.projects.values().cloned().collect();
         projects
@@ -231,38 +287,40 @@ impl Engine {
                     .store
                     .as_ref()
                     .is_some_and(|store| matches!(store.receipt(&command_id), Ok(Some(_))))
-                || state
-                    .sessions
-                    .get(&session_id)
-                    .is_none_or(|session| session.summary.latest_turn_status.is_active())
             {
                 None
-            } else if state.deleting_sessions.contains(&session_id) {
-                return Self::refused(command_id, "This Session is already being deleted");
-            } else if let Some(finished) = state
-                .runtime(&session_id)
-                .and_then(|runtime| runtime.attachment.as_ref())
-                .map(|attachment| attachment.finished.clone())
-            {
-                state.deleting_sessions.insert(session_id.clone());
-                state.turn_changes.abandon_session_captures(&session_id);
-                self.close_attachment(&mut state, &session_id);
-                Some((
-                    DeletingSession {
-                        engine: self.clone(),
-                        id: session_id,
-                    },
-                    finished,
-                ))
+            } else if let Ok(ids) = state.deletion_tree(&session_id) {
+                if ids.iter().any(|id| state.deleting_sessions.contains(id)) {
+                    return Self::refused(command_id, "This Session is already being deleted");
+                }
+                let finished: Vec<_> = ids
+                    .iter()
+                    .filter_map(|id| Some(state.runtime(id)?.attachment.as_ref()?.finished.clone()))
+                    .collect();
+                let mut reservations = Vec::new();
+                if !finished.is_empty() {
+                    for id in ids {
+                        state.deleting_sessions.insert(id.clone());
+                        state.turn_changes.abandon_session_captures(&id);
+                        self.close_attachment(&mut state, &id);
+                        reservations.push(DeletingSession {
+                            engine: self.clone(),
+                            id,
+                        });
+                    }
+                }
+                Some((reservations, finished))
             } else {
                 None
             }
         };
-        let _reservation = if let Some((reservation, mut finished)) = wait {
-            while !*finished.borrow_and_update() && finished.changed().await.is_ok() {}
-            Some(reservation)
+        let _reservations = if let Some((reservations, waits)) = wait {
+            for mut finished in waits {
+                while !*finished.borrow_and_update() && finished.changed().await.is_ok() {}
+            }
+            reservations
         } else {
-            None
+            Vec::new()
         };
         self.dispatch(command)
     }
@@ -275,27 +333,23 @@ impl Engine {
         session_id: String,
     ) {
         receipt.session_id = Some(session_id.clone());
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
+        let ids = match state.deletion_tree(&session_id) {
+            Ok(ids) => ids,
+            Err(error) => {
+                receipt.error = Some(error);
+                return;
+            }
         };
-        if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(format!(
-                "Cannot delete while provider cleanup is incomplete: {error}"
-            ));
-            return;
-        }
-        if session.summary.latest_turn_status.is_active() || state.has_runtime(&session_id) {
+        if ids.iter().any(|id| state.has_runtime(id)) {
             receipt.error = Some(
                 "Stop the active Turn and wait for cleanup before deleting this Session".into(),
             );
             return;
         }
-        if state.recovering_worktrees.contains(&session_id) {
-            receipt.error = Some(super::session_worktrees::CLEANING_UP_WORKTREE.into());
-            return;
-        }
-        changes.push(EntityUpdate::SessionRemoved { session_id });
+        changes.extend(
+            ids.into_iter()
+                .map(|session_id| EntityUpdate::SessionRemoved { session_id }),
+        );
         receipt.accepted = true;
     }
 }

@@ -809,7 +809,7 @@ New error codes: `session_archived`, `not_steerable`, `task_not_found`,
 | running | Quit | Shutdown interrupts the child's Turn as any Turn. At the next launch, recovery settles the task interrupted and queues its delivery in the parent's queue, held as Quit holds every queue. |
 | running | Unexpected restart | Recovery interrupts the child's Turn and, before any work is admitted, settles the task interrupted and queues its delivery held, as after Quit; nothing else alerts ([answer 6](#open-questions)). |
 | running | The child's runtime is lost | The Turn ends interrupted through the existing lifecycle; the task settles interrupted and its outcome is delivered. |
-| any | The parent is deleted | Deliveries still owed are disposed (T3 `ThreadDeletion`). The child stays an ordinary Session whose `delegated_by` names a parent that no longer exists; a running child goes on. |
+| any | The parent is deleted | Manual deletion and archive expiry remove all delegated descendants in one transaction, including unarchived children. Active work blocks deletion of the whole tree. Deliveries still owed are disposed. |
 | settled | The child is deleted | Allowed when no Turn is active (built rule). The child entry keeps its brief and result; Open Session says the Session was deleted. Inferred; T3 Code was not traced for this case. |
 
 As built (GEN-69 slice 5; `Engine::stop_delegated_tasks` and
@@ -1351,7 +1351,7 @@ GEN-301's rules are those of `send_message` above. In addition:
 | Unexpected restart | As Quit: running children settle interrupted at the next launch and their deliveries wait held ([answer 6](#open-questions)). | Committed messages and receipts survive; a steer whose acknowledgement was lost is uncertain. |
 | Archive of the parent | Refused while its tasks run, naming them; archive after they end, or stop them and archive ([answer 4](#open-questions)). Results are not delivered either way. | — |
 | Archive of a child | Allowed only when the child is not working (built rule); its task is then settled. | An archived Session refuses messages (`session_archived`). |
-| Delete of the parent | Deliveries disposed; children stay ordinary Sessions. | Receipts of its calls go with it (built). |
+| Delete of the parent | Deliveries disposed. Delete the entire delegated tree, or none while work is active. | Receipts of its calls go with it (built). |
 | Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
 
 Archive of a parent with running tasks, as built (GEN-69 slice 9;

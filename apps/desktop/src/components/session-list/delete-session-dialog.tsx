@@ -77,7 +77,7 @@ export function DeleteSessionDialog({
         <DialogHeader>
           <DialogTitle>Delete “{title}”?</DialogTitle>
           <DialogDescription>
-            The session and its history will be permanently removed from ByteBite Code.{' '}
+            This session, its subagent sessions and their history will be permanently deleted from ByteBite Code.{' '}
             {worktree === undefined
               ? 'Workspace files and the provider conversation will remain.'
               : 'The provider conversation will remain.'}

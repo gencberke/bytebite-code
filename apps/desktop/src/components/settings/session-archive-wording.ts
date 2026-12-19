@@ -7,9 +7,9 @@ export const sessionArchiveLabels = {
     'Applies immediately to inactive sessions. Pinned sessions and sessions with work in progress stay active.',
   deleteAfter: 'Delete archived sessions after',
   deleteDescription:
-    'Permanently deletes history and attachments without confirmation, including manually archived sessions. Older archives may be deleted immediately. Project files stay.',
+    'Permanently deletes archived sessions, their subagent sessions, history and attachments without confirmation. This includes manual archives and may happen immediately. Project files stay.',
   list: 'Archived sessions',
-  listDescription: 'Restore a session to cancel its deletion timer and send messages again.',
+  listDescription: 'Restore a session to cancel its own timer. A subagent session is still deleted with its parent.',
   loading: 'Reading archived sessions…',
   readFailed: 'Archived sessions could not be read.',
   empty: 'No archived sessions.',

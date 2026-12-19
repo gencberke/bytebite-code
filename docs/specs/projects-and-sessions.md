@@ -116,7 +116,7 @@ below. Two Projects never share a workspace root.
 | Session | Pin or unpin | A pinned Session appears in the Pinned section at the top, without its Project shown, and not in its group. |
 | Session not selected | Its Turn settles or a Request appears | It becomes unread. |
 | Session | Select it, or mark read or unread | Unread is cleared or set. |
-| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from ByteBite Code for good. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
+| Session, no active Turn | Delete, after a confirmation that says it is permanent | The Session and its delegated descendants lose their history, Requests and receipts together. Active work anywhere in the tree blocks deletion. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
 | Session, Turn active | Delete | Refused; stop the Turn first. |
 | Project | Remove, after confirmation | Only the Project record is removed. Its Sessions stay, in the same folder, as Sessions without a Project. Nothing on disk changes. |
 | Project whose folder is missing | Launch or select | Its Sessions stay listed and readable. Starting or continuing work there is refused with the folder named. |
