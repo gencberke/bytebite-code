@@ -49,7 +49,10 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 | --- | --- | --- |
 | M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P6 (update, D-54), P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level; color themes, transparency and motion, D-46, D-47), R3 (project view). |
 | M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O14, O16–O17, O20, X1, R1, G2, P18 (provider commands and Skills, D-71), O22 (Skills), CL7, X20 (window close), R3 (Activity view), R6, X16, R7, P12 (OpenCode, D-71). |
-| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P16, C2 (line comments), X8, R5. |
+| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P16, C2 (line comments), X8. |
+
+R5 moved to Later under its existing reliability condition. See the
+[Session-created files assessment](specs/workspace-files.md#session-created-files).
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers

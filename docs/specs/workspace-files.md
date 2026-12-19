@@ -38,6 +38,24 @@ migrates saved visibility and tool selection into per-Session tabs.
 [saved panel state](../../apps/desktop/src/real-source/side-panel-source.ts),
 [conversation file links](../../apps/desktop/src/components/session-timeline/chat-markdown.tsx).
 
+### Session-created files
+
+The separate list in [R5](../reference/t3code-inventory.md) is deferred
+under its reliability condition ([GEN-86](https://linear.app/gencberke/issue/GEN-86)).
+At `efce959f`, an OpenCode write without a permission diff supplies the
+new body but no prior text. [The adapter](../../crates/bytebite-code-opencode/src/turn.rs)
+sets `oldText` to null. [ACP](../../crates/bytebite-code-acp/src/tool_item.rs)
+then presents an addition even if the operation replaced an existing file.
+In the other direction a shell command can create files without any
+structured file-change rows. This affects command receipts from Codex,
+Claude Code and ACP.
+
+Even a new path in a [Turn comparison](turn-changes.md) may belong to a
+concurrent Session or an external editor. Files and Changes can show that
+path, but neither can claim that this Session created it. Revisit the list
+when the provider can identify creations separately from overwrites and
+attribute them to this Session.
+
 ## Entities
 
 | Entity | Identity, ownership and lifecycle |
