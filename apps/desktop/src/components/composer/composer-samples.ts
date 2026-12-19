@@ -2,6 +2,7 @@ import type {
   AttachmentView,
   ContextUsageView,
   EffortLevelView,
+  FileMentionsView,
   ModelView,
   QueuedMessageView,
   RuntimeModeView,
@@ -231,3 +232,17 @@ export const providerSlashMenu: SlashMenuView = {
     }
   ]
 }
+
+export const fileMentionSamples = {
+  ready: {
+    load: async () => ({
+      files: ['README.md', 'apps/desktop/README.md', 'docs/Read me (first).md'],
+      folders: ['docs/reading'],
+      partial: false
+    })
+  },
+  loading: { load: () => new Promise<never>(() => {}) },
+  unavailable: {},
+  failed: { load: async () => null },
+  partial: { load: async () => ({ files: ['README.md'], folders: [], partial: true }) }
+} satisfies Record<string, FileMentionsView>

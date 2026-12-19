@@ -8,6 +8,7 @@ import {
   codexModels,
   draftImages,
   failedThumbnailAttachments,
+  fileMentionSamples,
   imageDraft,
   mixedDraftAttachments,
   multilineDraft,
@@ -481,3 +482,20 @@ export const providerUpdating = defineFixture({
     </ComposerFrame>
   )
 })
+
+// GEN-48, pending owner review.
+const mentionMenu = (state: keyof typeof fileMentionSamples, draft = 'Compare @read') =>
+  defineFixture({
+    render: () => (
+      <ComposerFrame menuRoom>
+        <ComposerDemo draft={draft} fileMentions={fileMentionSamples[state]} />
+      </ComposerFrame>
+    )
+  })
+
+export const fileMentions = mentionMenu('ready')
+export const fileMentionsEmpty = mentionMenu('ready', 'Compare @missing')
+export const fileMentionsLoading = mentionMenu('loading')
+export const fileMentionsFailed = mentionMenu('failed')
+export const fileMentionsPartial = mentionMenu('partial')
+export const fileMentionsUnavailable = mentionMenu('unavailable')

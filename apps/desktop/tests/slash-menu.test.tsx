@@ -302,3 +302,84 @@ test('copying a sent message with a Skill copies its /name line and its text', a
     restore()
   }
 })
+
+test('file mentions replace the caret query, preserve literal names and ignore late workspace results', async () => {
+  const { window, restore } = installDom()
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { Composer } = await import('../src/components/composer/composer')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const sent: string[] = []
+    type Paths = import('../src/components/composer/composer-view').MentionPaths
+    let finish!: (value: Paths) => void
+    const old = new Promise<Paths>((resolve) => {
+      finish = resolve
+    })
+    function Harness({ load }: { load: () => Promise<Paths | null> }) {
+      const [draft, setDraft] = React.useState('mail@example.org')
+      return (
+        <TooltipProvider>
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            turn="idle"
+            sendMode="send"
+            fileMentions={{ load }}
+            onSend={() => sent.push(draft)}
+            onStop={() => {}}
+          />
+        </TooltipProvider>
+      )
+    }
+    const render = (load: () => Promise<Paths | null>) => React.act(async () => root.render(<Harness load={load} />))
+    try {
+      await render(() => old)
+      const field = container.querySelector('textarea')!
+      const type = (value: string, at = value.length) =>
+        React.act(async () => {
+          Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value)
+          field.setSelectionRange(at, at)
+          field.dispatchEvent(new window.Event('input', { bubbles: true }))
+        })
+      const key = (key: string) =>
+        React.act(async () => {
+          field.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        })
+      const rows = () => [...container.querySelectorAll('[role=option]')].map((row) => row.getAttribute('aria-label'))
+      assert.equal(field.getAttribute('aria-expanded'), 'false')
+      await type('Review @MY please', 10)
+      assert.match(container.textContent!, /Finding workspace files/)
+      const files = ['a/My.md', 'docs/My [draft] (50%)#1.md']
+      let attempts = 0
+      await render(async () => (++attempts === 1 ? null : { files, folders: [], partial: false }))
+      await React.act(async () => finish({ files: ['old/My.md'], folders: [], partial: false }))
+      assert.match(container.textContent!, /Could not list/)
+      await key('ArrowDown')
+      await key('Enter')
+      assert.deepEqual(rows(), files)
+      await key('ArrowDown')
+      await key('Tab')
+      const inserted = 'Review [My \\[draft\\] (50%)#1.md](docs/My%20%5Bdraft%5D%20%2850%25%29%231.md) '
+      assert.equal(field.value, inserted + 'please')
+      assert.equal(field.selectionStart, inserted.length)
+      assert.deepEqual(sent, [])
+      await key('Enter')
+      assert.deepEqual(sent, [inserted + 'please'])
+      await type('@')
+      await key('Escape')
+      assert.deepEqual(rows(), [])
+      await type('literal @missing')
+      assert.match(container.textContent!, /No matching files/)
+      await type('literal @a/')
+      await React.act(async () => container.querySelector<HTMLElement>('[role=option]')!.click())
+      assert.equal(field.value, 'literal [My.md](a/My.md) ')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    restore()
+  }
+})

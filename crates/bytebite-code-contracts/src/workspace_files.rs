@@ -153,3 +153,12 @@ pub enum WorkspaceImageFailure {
     PixelLimit,
     DecodeFailed,
 }
+
+/// Literal relative names only. No file bytes, absolute paths or attachment handles.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMentionIndex {
+    pub files: Vec<String>,
+    pub folders: Vec<String>,
+    pub partial: bool,
+}

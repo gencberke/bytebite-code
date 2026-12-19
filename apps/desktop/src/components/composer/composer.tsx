@@ -8,6 +8,8 @@ import { AttachmentChips } from './attachment-chips'
 import type {
   AttachmentView,
   ComposerTurnState,
+  FileMentionItem,
+  FileMentionsView,
   SendMode,
   SkillPillView,
   SlashItemView,
@@ -15,7 +17,8 @@ import type {
 } from './composer-view'
 import { SendButton } from './send-button'
 import { SkillPills } from './skill-pills'
-import { filterSlashItems, optionId, SlashMenu, slashHintId } from './slash-menu'
+import { fileMention, fileTokenAt, useFileMentions } from './file-mentions'
+import { filterSlashItems, optionId, ComposerMenu, slashHintId } from './slash-menu'
 import { useCompactRow } from './use-compact-row'
 import { useModifierHeld } from './use-modifier-held'
 
@@ -50,6 +53,7 @@ type ComposerProps = {
    * whitespace elsewhere. Without it, `/` is plain text.
    */
   slashMenu?: SlashMenuView
+  fileMentions?: FileMentionsView
   /**
    * A chosen row. The composer edits the text itself: a command replaces the `/query` with
    * `/name `; a Skill's `/query` is removed and the screen adds its pill.
@@ -110,6 +114,7 @@ export function Composer({
   onInspectAttachment,
   attachmentFeedback,
   slashMenu,
+  fileMentions,
   onChooseSlashItem,
   skills = [],
   onRemoveSkill,
@@ -158,16 +163,17 @@ export function Composer({
   // whitespace, until Esc dismisses it for that `/query`: typing on keeps it closed, while a new
   // `/` or a query that no longer extends the dismissed one reopens it.
   const menuId = useId()
-  const [dismissed, setDismissed] = useState<{ start: number; query: string }>()
+  const [dismissed, setDismissed] = useState<{ start: number; query: string; file: boolean }>()
   // The highlighted row, by id, so a list that changes under it keeps the highlight on that row.
   const [activeId, setActiveId] = useState<string>()
   // The caret belongs to the text it was read from; a draft replaced from outside puts it at the end.
   const [caret, setCaret] = useState<{ draft: string; at: number }>()
   const position = caret?.draft === draft ? caret.at : draft.length
-  const token = slashMenu ? slashTokenAt(draft, position) : undefined
+  const fileToken = fileMentions && !readOnly ? fileTokenAt(draft, position) : undefined
+  const token = fileToken ?? (slashMenu && position >= 0 ? slashTokenAt(draft, position) : undefined)
   const tokenStart = token?.start
   const tokenQuery = token?.query
-  const menuItems = slashMenu?.items
+  const menuItems = fileToken ? undefined : slashMenu?.items
   const slashItems = useMemo(
     () => (menuItems && tokenQuery !== undefined ? filterSlashItems(menuItems, tokenQuery, tokenStart === 0) : []),
     [menuItems, tokenQuery, tokenStart]
@@ -176,24 +182,33 @@ export function Composer({
   const menuDismissed =
     dismissed !== undefined &&
     dismissed.start === tokenStart &&
+    dismissed.file === !!fileToken &&
     tokenQuery !== undefined &&
     tokenQuery.startsWith(dismissed.query)
   if (dismissed !== undefined && !menuDismissed) setDismissed(undefined)
   // Elsewhere in the text the menu offers only matching Skills; a path such as `/usr` stays quiet.
+  const fileOpen = !!fileToken && !menuDismissed
+  const mentions = useFileMentions(fileMentions, fileOpen ? fileToken.query : undefined)
   const menuOpen =
-    slashMenu !== undefined && token !== undefined && !menuDismissed && (token.start === 0 || slashItems.length > 0)
-  const retry = menuOpen && slashMenu.onRetry !== undefined
-  const optionCount = slashItems.length + (retry ? 1 : 0)
-  const optionIds = retry ? [...slashItems.map((item) => item.id), retryOption] : slashItems.map((item) => item.id)
+    fileOpen ||
+    (slashMenu !== undefined && token !== undefined && !menuDismissed && (token.start === 0 || slashItems.length > 0))
+  const items = fileOpen ? mentions.items : slashItems
+  const onRetry = fileOpen ? mentions.onRetry : slashMenu?.onRetry
+  const retry = menuOpen && onRetry !== undefined
+  const optionCount = items.length + (retry ? 1 : 0)
+  const optionIds = items.map((item) => item.id)
+  if (retry) optionIds.push(retryOption)
   // The first row is highlighted unless Retry is the only one: then Enter sends the draft and the
   // arrow keys reach Retry.
   const found = optionIds.indexOf(activeId ?? '')
-  const active = found >= 0 ? found : slashItems.length > 0 ? 0 : -1
+  const active = found >= 0 ? found : items.length > 0 ? 0 : -1
   const highlight = (index: number) => setActiveId(optionIds[index])
-  const menuStatus = slashMenu?.status ?? (slashItems.length ? undefined : 'No command or Skill matches.')
+  const menuStatus = fileOpen
+    ? mentions.status
+    : (slashMenu?.status ?? (slashItems.length ? undefined : 'No command or Skill matches.'))
   // A `/query` anywhere asks for the list once, also before it has a matching Skill to show, and
   // again when the list it shows belongs to another target.
-  const querying = slashMenu !== undefined && token !== undefined && !menuDismissed
+  const querying = !fileToken && slashMenu !== undefined && token !== undefined && !menuDismissed
   const menuTarget = slashMenu?.target
   const onMenuOpen = useRef(slashMenu?.onOpen)
   onMenuOpen.current = slashMenu?.onOpen
@@ -209,10 +224,26 @@ export function Composer({
     textarea.current?.focus()
   }
 
-  const chooseSlashItem = (item: SlashItemView) => {
+  const chooseItem = (item: SlashItemView | FileMentionItem) => {
     if (!token) return
     const before = draft.slice(0, token.start)
     const after = draft.slice(position)
+    if (item.kind === 'path') {
+      const element = textarea.current
+      if (
+        !fileOpen ||
+        element?.value !== draft ||
+        element.selectionStart !== position ||
+        element.selectionEnd !== position
+      )
+        return
+      const inserted = fileMention(item.path)
+      nextCaret.current = before.length + inserted.length
+      onDraftChange(before + inserted + after.replace(/^ /, ''))
+      setActiveId(undefined)
+      element.focus()
+      return
+    }
     onChooseSlashItem?.(item)
     if (item.kind === 'command') {
       const inserted = `${item.token} `
@@ -263,18 +294,18 @@ export function Composer({
           highlight(active < 0 ? (step > 0 ? 0 : optionCount - 1) : (active + step + optionCount) % optionCount)
         return
       }
-      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
-        const item = slashItems[active]
-        if (item || (retry && active === slashItems.length)) {
+      if ((event.key === 'Enter' && !event.shiftKey) || (event.key === 'Tab' && (!fileOpen || !event.shiftKey))) {
+        const item = items[active]
+        if (item || (retry && active === items.length)) {
           event.preventDefault()
-          if (item) chooseSlashItem(item)
-          else slashMenu.onRetry?.()
+          if (item) chooseItem(item)
+          else onRetry?.()
           return
         }
       }
       if (event.key === 'Escape') {
         event.preventDefault()
-        if (token) setDismissed({ start: token.start, query: token.query })
+        if (token) setDismissed({ start: token.start, query: token.query, file: fileOpen })
         return
       }
     }
@@ -373,34 +404,25 @@ export function Composer({
         autoCorrect="off"
         autoCapitalize="off"
         placeholder={readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode))}
-        role={slashMenu ? 'combobox' : undefined}
-        aria-autocomplete={slashMenu ? 'list' : undefined}
-        aria-expanded={slashMenu ? menuOpen : undefined}
+        role={slashMenu || fileMentions ? 'combobox' : undefined}
+        aria-autocomplete={slashMenu || fileMentions ? 'list' : undefined}
+        aria-expanded={slashMenu || fileMentions ? menuOpen : undefined}
         aria-controls={menuOpen ? menuId : undefined}
         aria-activedescendant={menuOpen && active >= 0 ? optionId(menuId, active) : undefined}
         aria-describedby={menuOpen && slashItems[active]?.hint ? slashHintId(menuId) : undefined}
         onChange={(event) => {
           setActiveId(undefined)
-          // Only a `/query` needs the caret: kept when one is at the caret, was at it, or would be
-          // read at the end where an unkept caret falls. Other text keeps the box's renders down.
           const { value, selectionStart: at } = event.target
-          if (
-            slashMenu &&
-            value.includes('/') &&
-            (token !== undefined ||
-              slashTokenAt(value, at) !== undefined ||
-              slashTokenAt(value, value.length) !== undefined)
-          )
+          if ((fileMentions && value.includes('@')) || (slashMenu && value.includes('/')))
             setCaret({ draft: value, at })
           onDraftChange(value)
         }}
         onSelect={(event) => {
           const element = event.currentTarget
-          if (!slashMenu || !element.value.includes('/')) return
-          // Moving the caret matters only into, within or out of a `/query`.
-          if (token === undefined && slashTokenAt(element.value, element.selectionStart) === undefined) return
-          if (element.selectionStart !== position || caret?.draft !== element.value)
-            setCaret({ draft: element.value, at: element.selectionStart })
+          const { value, selectionStart, selectionEnd } = element
+          if (!(fileMentions && value.includes('@')) && !(slashMenu && value.includes('/'))) return
+          const at = selectionStart === selectionEnd ? selectionStart : -1
+          if (at !== position || caret?.draft !== value) setCaret({ draft: value, at })
         }}
         onKeyDown={handleKeyDown}
         // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
@@ -455,15 +477,16 @@ export function Composer({
         className="flex min-w-0 flex-col rounded-composer bg-popover p-2 surface-glass transition-control focus-field-within not-focus-within:shadow-none before:hidden"
       >
         {menuOpen ? (
-          <SlashMenu
+          <ComposerMenu
+            files={fileOpen}
             id={menuId}
-            items={slashItems}
+            items={items}
             status={menuStatus}
             retry={retry}
             activeIndex={active}
             onActiveIndexChange={highlight}
-            onChoose={chooseSlashItem}
-            onRetry={slashMenu.onRetry}
+            onChoose={chooseItem}
+            onRetry={onRetry}
           />
         ) : null}
         {draftColumn}

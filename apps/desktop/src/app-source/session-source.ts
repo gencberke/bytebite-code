@@ -73,6 +73,10 @@ export interface SessionSource {
   readonly workControl?: WorkControlSource
   readonly appUpdates?: import('./app-updates').AppUpdateSource
   readonly providers?: ProviderSource
+  readWorkspaceMentions?(
+    sessionId: string | null,
+    workspace: string
+  ): Promise<import('../generated/contracts').WorkspaceMentionIndex | null>
   readonly workspaceFiles?: WorkspaceFilesSource
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource

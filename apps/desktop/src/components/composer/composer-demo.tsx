@@ -10,6 +10,7 @@ import { codexModels, runtimeModes, sessionOptions, slashMenu } from './composer
 import {
   sessionOptionsFixedReason,
   type AttachmentView,
+  type FileMentionsView,
   type ComposerTurnState,
   type QueuedMessageView,
   type SessionOptionView,
@@ -45,6 +46,7 @@ export type ComposerDemoProps = {
   open?: 'modes' | 'models' | 'effort'
   /** The `/` menu's rows and state, when not the samples. */
   slashMenu?: SlashMenuView
+  fileMentions?: FileMentionsView
   /** Pending (GEN-74, variant C): the workspace picker in the foot. */
   place?: ReactNode
   /** Pending (GEN-67): what opens the draft's column (`Composer`'s `draftLead`). */
@@ -109,6 +111,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
         attachments={attachments}
         onAttach={() => undefined}
         onRemoveAttachment={(id) => setAttachments((current) => current.filter((attachment) => attachment.id !== id))}
+        fileMentions={props.fileMentions}
         slashMenu={props.slashMenu ?? slashMenu}
         onChooseSlashItem={(item) => {
           if (item.kind === 'skill')

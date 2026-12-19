@@ -10,6 +10,7 @@ use std::{
 
 mod directory;
 mod file;
+mod mentions;
 use bytebite_code_checkpoint::workspace_tree::{
     EntryRevision, OpenWorkspace, WorkspaceEntryError, WorkspaceIdentity,
 };

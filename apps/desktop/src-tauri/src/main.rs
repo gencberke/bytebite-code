@@ -23,7 +23,7 @@ use bytebite_code_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
     ReadWorkspaceFileRequest, SessionDeletionPreview, SwitchBranchRequest,
     WorkspaceChangesSnapshot, WorkspaceCheckoutEntry, WorkspaceDirectoryPage, WorkspaceFileRead,
-    WorktreeList,
+    WorkspaceMentionIndex, WorktreeList,
 };
 use bytebite_code_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use bytebite_code_opencode::ExecutableSearch as OpenCodeExecutableSearch;
@@ -129,6 +129,15 @@ async fn open_editor(
         log.record(LocalError::EditorOpen);
     }
     result
+}
+
+#[tauri::command]
+async fn read_workspace_mentions(
+    engine: State<'_, Engine>,
+    session_id: Option<String>,
+    workspace: String,
+) -> Result<Option<WorkspaceMentionIndex>, String> {
+    Ok(engine.read_workspace_mentions(session_id, workspace).await)
 }
 
 #[tauri::command]
@@ -702,6 +711,7 @@ fn main() {
             preview_session_deletion,
             switch_branch,
             read_workspace_changes,
+            read_workspace_mentions,
             read_workspace_directory,
             read_workspace_file,
             read_session_control,

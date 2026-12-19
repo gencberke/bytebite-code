@@ -18,10 +18,14 @@ const png = Buffer.from(
 )
 
 async function prepareWorkspace(workspace) {
-  for (const path of [dirname(codePath), dirname(linkPath), 'docs', 'assets'])
+  for (const path of [dirname(codePath), dirname(linkPath), 'docs/reading', 'apps/desktop', 'assets'])
     await mkdir(join(workspace, path), { recursive: true })
   const write = (path, content) => writeFile(join(workspace, path), content)
   await Promise.all([
+    write('README.md', 'Private root body'),
+    write('apps/desktop/README.md', 'Private nested body'),
+    write('docs/Read me (first).md', 'Private document body'),
+    write('docs/reading/index.md', 'Reading index'),
     write(codePath, codeLines.join('\n')),
     write(positionedCodePath, codeLines.join('\n')),
     write(
@@ -81,12 +85,72 @@ async function exerciseWorkspaceFiles(app, capture) {
   const { browser, workspace } = app
   await prepareWorkspace(workspace)
   await app.setup()
-  await app.send('Show the positioned workspace file references')
+  const message = () => browser.$('textarea[aria-label="Message"]')
+  const options = () => browser.$$('[role="option"][aria-label]')
+  await message().setValue('Compare @read')
+  const option = (path) => browser.$(`[role="option"][aria-label="${path}"]`)
+  await option('apps/desktop/README.md').waitForDisplayed()
+  assert.equal(await message().isFocused(), true)
+  await capture('workspace-mentions')
+  const nested = option('apps/desktop/README.md')
+  const count = (await options()).length
+  for (let step = 0; step < count && (await nested.getAttribute('aria-selected')) !== 'true'; step++) {
+    await browser.keys('ArrowDown')
+  }
+  assert.equal(await nested.getAttribute('aria-selected'), 'true')
+  await browser.keys('Enter')
+  assert.equal(await message().getValue(), 'Compare [README.md](apps/desktop/README.md) ')
+  assert.equal((await options()).length, 0)
+  assert.equal(
+    (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length,
+    0
+  )
+  await message().setValue('Show the positioned workspace file references @field')
+  const picked = option(linkPath)
+  await picked.waitForDisplayed()
+  await picked.click()
+  const prompt = `Show the positioned workspace file references [${basename(linkPath)}](${encodeURIComponent(linkPath).replace('%2F', '/')}) `
+  assert.equal(await message().getValue(), prompt)
+  await browser.$('button[aria-label="Send"]').click()
   await app.approval()
   await app.choose('Run once')
   await app.gate('resolution')
   await app.terminal('completed', { expand: false })
   const { session } = await app.identity()
+  const starts = (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start')
+  assert.equal(starts.length, 1)
+  const input = starts[0].message.params.input
+  assert.equal(input.length, 1)
+  assert.equal(input[0].type, 'text')
+  assert.equal(input[0].text.trim(), prompt.trim())
+  await message().setValue('Compare @read')
+  await option('docs/Read me (first).md').waitForDisplayed()
+  await capture('session-mentions')
+  await browser.execute(() =>
+    document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'f',
+        metaKey: /Mac/.test(navigator.platform),
+        ctrlKey: !/Mac/.test(navigator.platform),
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  )
+  const find = browser.$('[data-slot="session-find"] input')
+  await find.waitForDisplayed()
+  await browser.keys('Escape')
+  await find.waitForExist({ reverse: true })
+  assert.equal(await message().getValue(), 'Compare @read')
+  assert.equal(await message().isFocused(), true, 'Escape returns from Find to the draft')
+  await option('docs/Read me (first).md').waitForDisplayed()
+  await browser.keys('Escape')
+  await until(async () => (await options()).length === 0, 'Escape dismisses the file list')
+  assert.equal(await message().getValue(), 'Compare @read')
+  await message().clearValue()
+  app.result.assertions.push(
+    'New and saved Sessions list real workspace files. Arrow/Enter and pointer choices preserve relative links. Send delivered a single text input, no attachment or file body.'
+  )
 
   await browser.$('button[aria-label="Show side panel"]').click()
   const chooser = browser.$('[data-slot="panel-open-page"]')

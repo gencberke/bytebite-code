@@ -987,6 +987,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       } else if (selection === 'editor-links') {
         for (const [, state] of editorFixtures) await fixture('attachments/attachments', state)
       } else if (selection === 'workspace-files') {
+        await fixture('composer/composer', 'fileMentions')
         for (const state of ['tree', 'fileWrapped', 'fileMarkdownPreview', 'fileImage', 'fileLarge']) {
           await fixture('files-panel/files', state)
         }
@@ -1405,7 +1406,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   }
   if (only === 'workspace-files') {
     await scenario('workspace-files', 'workspace-preview', async (app) => {
-      await workspaceFiles(app, (name) => shot(app, name))
+      await workspaceFiles(app, (name) => shot(app, name, { keepFocus: name.endsWith('-mentions') }))
       await captureFixtures(app, 'workspace-files')
     })
   }

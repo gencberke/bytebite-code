@@ -883,3 +883,35 @@ async fn git_listing_does_not_read_a_symlinked_index() {
     assert!(page.entries.iter().all(|entry| entry.kind != Kind::Deleted));
     session.engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn workspace_mentions_use_only_the_saved_target_and_never_follow_links() {
+    let (_temp, root, control) = sandbox();
+    git(&root, &["init", "-q"]);
+    fs::create_dir(root.join("docs")).unwrap();
+    fs::write(root.join("docs/My [draft] #1.md"), "private contents").unwrap();
+    fs::write(root.join("docs/hidden.tmp"), "ignored").unwrap();
+    fs::write(root.join(".gitignore"), "*.tmp\nbuild/\n").unwrap();
+    fs::create_dir(root.join("build")).unwrap();
+    fs::write(root.join("build/generated"), "ignored").unwrap();
+    fs::write(control.join("secret"), "outside").unwrap();
+    folder_link(&control, &root.join("linked"));
+    let session = Session::new(&root, &control, false);
+    let owner = Some(session.id.clone());
+    assert!(
+        session
+            .engine
+            .read_workspace_mentions(owner.clone(), control.to_string_lossy().into_owned())
+            .await
+            .is_none()
+    );
+    let paths = session
+        .engine
+        .read_workspace_mentions(owner, session.root.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    assert!(!paths.partial);
+    assert_eq!(paths.folders, ["docs"]);
+    assert_eq!(paths.files, [".gitignore", "docs/My [draft] #1.md"]);
+    session.engine.shutdown().await;
+}

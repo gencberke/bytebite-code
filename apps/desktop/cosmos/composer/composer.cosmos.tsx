@@ -17,5 +17,11 @@ export default galleryFixtures(fixtures, [
   'frozenModelOptions',
   'slashMenuOpen',
   'slashMenuFiltered',
+  'fileMentions',
+  'fileMentionsEmpty',
+  'fileMentionsLoading',
+  'fileMentionsFailed',
+  'fileMentionsPartial',
+  'fileMentionsUnavailable',
   'skillPills'
 ])

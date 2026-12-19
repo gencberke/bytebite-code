@@ -139,3 +139,16 @@ export type SkillPillView = { id: string; label: string }
 
 /** Why a started session's model and options cannot change (they are fixed at its start). */
 export const sessionOptionsFixedReason = 'Set when the session starts.'
+
+export type MentionPaths = { files: string[]; folders: string[]; partial: boolean }
+export type FileMentionsView = { load?: () => Promise<MentionPaths | null> }
+export type FileMentionItem = {
+  kind: 'path'
+  id: string
+  path: string
+  folder: boolean
+  token: string
+  description: string
+  hint?: never
+  scope?: never
+}

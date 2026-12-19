@@ -1016,6 +1016,8 @@ message: string | null, };
 
 export type ListWorkspaceDirectoryRequest = { sessionId: string, path: string, cursor: string | null, };
 
+export type WorkspaceMentionIndex = { files: Array<string>, folders: Array<string>, partial: boolean, };
+
 export type WorkspaceDirectoryPage = { sessionId: string, workspaceBinding: string | null, path: string, revision: string | null, entries: Array<WorkspaceDirectoryEntry>, nextCursor: string | null, totalKnown: number | null, outcome: WorkspaceDirectoryOutcome, };
 
 export type WorkspaceDirectoryOutcome = "ready" | "sessionUnavailable" | "workspaceUnavailable" | "missing" | "notDirectory" | "outsideWorkspace" | "folderLimit" | "staleCursor" | "timedOut" | "ioError";

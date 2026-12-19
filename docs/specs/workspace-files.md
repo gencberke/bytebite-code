@@ -26,8 +26,9 @@ tracks verification of the large-preview limits and installed editor positioning
 Browse and read files beside the conversation in a saved Session. Changes,
 Files and each opened file can have their own tab. A conversation file link
 opens at its position in the side panel by default, and the user can send the
-file to their chosen external editor. File editing, workspace search, composer
-file mentions, watching and the Background tasks tab are outside this scope.
+file to their chosen external editor. The composer also offers relative file and folder links in an editable draft
+([GEN-48](https://linear.app/gencberke/issue/GEN-48)). File editing, standalone
+workspace search, richer inline references and watching remain outside this scope.
 
 Slice 1 wired Changes and the Open page into the tabbed side panel; later
 slices route a conversation file link to the side panel unless the File links
@@ -48,6 +49,48 @@ migrates saved visibility and tool selection into per-Session tabs.
 | File-link destination | A committed General setting, independent of the editor choice. **Open file links in** defaults to **Side panel**; the other option is **Preferred editor**, paired with a separate **Preferred editor** selector. |
 
 ## States and transitions
+
+### Composer file mentions
+
+The reference at the revision above is T3 Code's `apps/web/src/composer-logic.ts`,
+`apps/web/src/components/chat/{ChatComposer.tsx,useComposerMenuItems.ts}`,
+`apps/web/src/state/queries.ts`, `packages/shared/src/composerTrigger.ts`
+and `apps/server/src/workspace/WorkspaceEntries.test.ts`. The
+[composer fixtures](../../apps/desktop/src/components/composer/composer.fixture.tsx)
+named `fileMentions*` are pending design review.
+
+- At the start of the message or after whitespace, `@` opens the workspace
+  list. Query up to the caret. An email address and a text selection do not
+  open it. Show the basename with its parent folder to distinguish duplicates.
+  Offer up to 80 case-insensitive matches, preferring an exact name or path,
+  then a name prefix, then other name and relative path matches.
+- Keep focus in the message. Up and Down wrap. Click, Enter or Tab chooses
+  the highlighted row. Escape dismisses before cancelling an edit or stopping
+  work. Shift+Enter still inserts a line break. Without a selected row Enter
+  keeps its ordinary meaning. No workspace, loading, no matches, partial
+  results and a failed read are distinct. On failure the arrow keys reach
+  Retry. Leaving and re-entering the trigger requests a fresh list.
+- Replace only the trigger through the caret and one immediately following
+  space if present. Insert a Markdown link plus one space. The label is the
+  basename with brackets and backslashes escaped. The destination is the
+  literal workspace-relative path, encoded once, including spaces, percent
+  signs, parentheses, hash signs, question marks and literal colons. For
+  example, `docs/My #1.md` has label `My #1.md` and destination `docs/My%20%231.md`.
+  The caret lands after the space. The user can edit the result normally.
+- Only the chosen text enters the existing draft, queue, history and provider
+  prompt. No file bytes, extra attachment, provider request or permission
+  grant accompanies selection. A later rename does not rewrite the prompt.
+
+The engine resolves a saved Session's own workspace or New session's current
+launch folder (otherwise the draft workspace). The expected folder only
+checks that binding. Reject another folder, an unavailable target or a binding
+change during a read. Discard previous results immediately on target change.
+Read names only under the same guarded, time-limited workspace access as Files.
+Skip links, special files, Git metadata, names containing line breaks and
+paths ignored by repository-local Git rules. Refuse the list when the Git
+root's ignore classification fails. The names snapshot lasts for one menu
+opening. Bound traversal to 50,000 entries and 4 MiB of paths. Expose partial
+coverage when a subtree is unreadable or the size budget runs out.
 
 ### Side panel
 
@@ -211,7 +254,9 @@ request. Markdown in the file viewer remains inert.
 
 ## Commands and events
 
-Two request/response reads suffice. The names describe the operation. Both
+The composer uses `read_workspace_mentions` with an optional Session ID and
+the expected workspace. It returns a bounded `WorkspaceMentionIndex` or null
+when unavailable. The side panel uses two request/response reads. The names describe the operation. Both
 take a saved Session ID and a path, and return the binding under which the
 read was made so late responses can be discarded. They run off the state
 lock under a deadline. There is no new sequenced event for content. Existing

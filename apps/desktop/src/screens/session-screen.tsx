@@ -247,7 +247,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
     // Escape closes Find before a focused composer can stop work or cancel a queue edit.
     const close = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
-      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]'))
+      const inFind = event.target instanceof Element && event.target.closest('[data-slot="session-find"]')
+      if (
+        !inFind &&
+        document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"]')
+      )
         return
       event.preventDefault()
       event.stopPropagation()

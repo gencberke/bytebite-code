@@ -208,6 +208,7 @@ export function createRealSessionSource(): SessionSource & {
       }
     },
     workspaceChanges,
+    readWorkspaceMentions: (sessionId, workspace) => invoke('read_workspace_mentions', { sessionId, workspace }),
     workspaceFiles,
     commandId: () => crypto.randomUUID(),
     submit,

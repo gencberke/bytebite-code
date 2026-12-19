@@ -1177,7 +1177,9 @@ and `queueInsteadOfSteer`. The latter uses Claude for its example, while the
 scripted peer exercises a saved Codex Plan Session.
 Run `pnpm test:native --ui-parity --case queue-recovery` for Stop, paused queue
 persistence, the Resume hint, passive-only restart, provider failure and explicit Resume.
-The `workspace-files` case filters loaded paths and opens a match by keyboard
+The `workspace-files` case selects real workspace mentions in the initial and saved
+Session composers, checks one provider text input with the encoded relative path,
+filters loaded paths and opens a match by keyboard
 from New tab. The `delegation-archive` case also opens an archived parent from
 the fixed sidebar section and restores it without triggering result delivery.
 

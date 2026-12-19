@@ -2163,6 +2163,7 @@ pub fn typescript() -> String {
         WorktreeDeletionPreview::decl(&config),
         WorktreeRemovalOutcome::decl(&config),
         ListWorkspaceDirectoryRequest::decl(&config),
+        WorkspaceMentionIndex::decl(&config),
         WorkspaceDirectoryPage::decl(&config),
         WorkspaceDirectoryOutcome::decl(&config),
         WorkspaceDirectoryEntry::decl(&config),

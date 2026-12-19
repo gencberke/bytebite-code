@@ -112,6 +112,12 @@ export function ComposerPane({
   const providerSource = controller.source.providers
   // In an existing worktree, New session lists the worktree folder's own commands and Skills.
   const workspace = selected ? session?.workspace : (setup?.launchWorkspace ?? setup?.workspace)
+  const readMentions = controller.source.readWorkspaceMentions
+  const fileMentions = useMemo(
+    () =>
+      readMentions ? { load: workspace ? () => readMentions(selected ?? null, workspace) : undefined } : undefined,
+    [readMentions, selected, workspace]
+  )
   // Only this composer's own catalog: another folder's list changing renders nothing here.
   const readOwnCatalog = useCallback(
     () =>
@@ -255,6 +261,7 @@ export function ComposerPane({
         ) : undefined
       }
       onDraftChange={edit ? controller.composer.setEditText : setDraft}
+      fileMentions={archived ? undefined : fileMentions}
       slashMenu={archived ? undefined : slashMenu}
       onChooseSlashItem={(item) => {
         const skill = item.kind === 'skill' && commandCatalog ? skillSelection(commandCatalog, item) : undefined

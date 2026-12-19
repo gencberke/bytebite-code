@@ -8,6 +8,11 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Composer file mentions ([GEN-48](https://linear.app/gencberke/issue/GEN-48)).**
+The file list reuses the command and Skill picker. Compare
+`composer/composer:fileMentions` to the `workspace-files` captures.
+The file results, waiting, partial and failure states are pending review.
+
 **Session search ([GEN-49](https://linear.app/gencberke/issue/GEN-49)).**
 The palette uses the existing Session search design. The single-message
 example, read failure and Find bar are pending review. Compare
