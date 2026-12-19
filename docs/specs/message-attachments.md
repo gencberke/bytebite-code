@@ -142,3 +142,57 @@ reopening a saved message without its source file. Inspect the scripted
 provider process inputs for the native image and extracted text blocks.
 Native acceptance also needs real file selection, drop and paste, plus
 preview and removal through the renderer.
+
+## Window capture proposal
+
+[GEN-83](https://linear.app/gencberke/issue/GEN-83) is a design proposal for
+X8. No system capture permission follows from opening the design. The
+proposed review states are in the [design checkpoint](../design/ui-implementation-checkpoint.md).
+
+### Capture and permission
+
+Start disabled. Explain access before setup and request it only from the
+user's action. Bind the foreground window before raising the app. Record its
+identity, owning application, title, capture time and the intended draft.
+Recheck the same window when collecting optional text. Never substitute the
+desktop, another window or the newly focused app. An unavailable, protected
+or closed window, a stale destination or a failed image decode disables Add.
+Turning capture off releases its shortcut. Denial or revocation leaves ordinary
+file attachments available. No background polling or automatic retry.
+
+- macOS needs Screen Recording for a window image. Ask separately for
+  Accessibility only if the user enables collection of app text.
+- Windows needs a verified single-window implementation and a refusal path
+  for protected or unavailable windows. Do not promise permission parity.
+- Linux setup depends on the desktop's Wayland portal or helper. Leave
+  unsupported sessions unavailable. Do not install helpers automatically.
+
+### Proposed privacy choice
+
+Require review for each capture. Show the entire window, app, title, time
+and destination. Offer app text only from the same window and only if
+collection was enabled. Exclude protected controls. Bound the text to 32,000
+characters and label truncation. Treat it as inert data, with coordinates
+mapped to the prepared image if present. A slow or unavailable accessibility
+read leaves an image-only choice. Show text reveals exactly what could be
+included. Inclusion starts off even when text is available.
+
+Discard or Escape drops the pending preview. Discard an unconfirmed capture
+on restart. Add to draft requires the original target to still match and
+prepares one removable attachment with only the confirmed metadata. Apply
+the existing preparation, claim, queue, storage and recovery rules above.
+Inspection shows only included data. Removing the attachment removes its
+metadata. Send or Queue is separate. Text-only Steer cannot take the image.
+
+### Reference and acceptance
+
+T3 Code `bbdc7dca`, `docs/user/snap-shot.md`,
+`apps/web/src/components/desktop/SnapShotCoordinator.tsx` and
+`packages/contracts/src/{chatAttachment,settings}.ts` use a global shortcut,
+automatic attachment, optional accessibility context enabled by default and
+durable pending captures. Confirming before attachment, opting into text and
+dropping unconfirmed captures on restart are proposed departures. They need
+an owner decision before system integration. Verify a disposable foreground
+window, refusal, slow text, target changes, cancellation, relaunch, removal,
+and one explicit scripted Send with and without app text on each supported
+platform. A synthetic fixture cannot establish any system capture capability.

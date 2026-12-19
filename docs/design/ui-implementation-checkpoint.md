@@ -8,6 +8,11 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Window capture ([GEN-83](https://linear.app/gencberke/issue/GEN-83)).**
+Pending synthetic proposal in `attachments/window-capture` with `review`,
+`inspectText`, `textUnavailable`, `windowUnavailable`, `sessionChanged`,
+`inDraft` and `inDraftWithText`. No connected capture or approved parity.
+
 **Diff comments ([GEN-50](https://linear.app/gencberke/issue/GEN-50)).**
 The line editor and removable comment are pending owner review. Compare
 `changes-panel/workspace-changes:lineComment` and
