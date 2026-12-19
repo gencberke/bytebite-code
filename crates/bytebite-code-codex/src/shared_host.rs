@@ -261,6 +261,10 @@ impl Host {
 
 #[async_trait]
 impl SharedProviderRuntime for Host {
+    fn is_closed(&self) -> bool {
+        self.commands.is_closed()
+    }
+
     async fn open_attachment(
         &self,
         launch: RuntimeLaunch,

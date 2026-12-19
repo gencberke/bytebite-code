@@ -157,6 +157,33 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         'The compatible follow-up keeps its provider process. A changed version resumes the same conversation on a new process after the old one closes.'
       )
       await app.capture('three-turns')
+
+      // Lose only this test's idle provider. The next Send must retain the
+      // conversation without relying on a version change or an app restart.
+      const idlePid = starts[2].pid
+      assert.ok(Number.isInteger(idlePid) && idlePid > 1 && alive(idlePid))
+      process.kill(idlePid, 'SIGKILL')
+      await until(() => !alive(idlePid), 'idle scripted Codex exited')
+      const text = 'Continue after idle process loss'
+      await follow(app, text, 4)
+      await lastState(app, 'completed')
+      const fresh = (await journal(app)).slice(log.length)
+      const resumed = fresh.filter((r) => r.stage === 'conversation-resume')
+      assert.deepEqual(
+        resumed.map((r) => r.value.id),
+        [original.providerConversationReference]
+      )
+      assert.notEqual(resumed[0].pid, idlePid)
+      assert.deepEqual(
+        fresh.filter((r) => r.stage === 'turn-started').map((r) => r.pid),
+        [resumed[0].pid]
+      )
+      const recovered = inspect(app).history.sessions[0]
+      assert.equal(recovered.id, original.id)
+      assert.equal(recovered.items.filter((i) => i.kind === 'userMessage' && i.text === text).length, 1)
+      app.result.assertions.push(
+        'After idle Codex loss, one new process resumed the original conversation and received one Turn.'
+      )
     })
     await scenario('T2', 'approval-command', async (app) => {
       await app.setup()

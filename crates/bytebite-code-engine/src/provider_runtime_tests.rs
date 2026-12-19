@@ -27,6 +27,7 @@ struct Script {
     hold_close: AtomicBool,
     release_close: Notify,
     exits: Mutex<HashMap<RuntimeGeneration, Arc<Notify>>>,
+    hosts: Mutex<Vec<Arc<AtomicBool>>>,
     /// A Turn with the text `held settings` waits after its settings until
     /// the test releases it.
     settings_reached: Notify,
@@ -570,7 +571,9 @@ impl Provider for SharedPeer {
         launch: bytebite_code_provider::execution::SharedRuntimeLaunch,
     ) -> Result<Arc<dyn bytebite_code_provider::execution::SharedProviderRuntime>, String> {
         self.0.record(Wire::Launch(launch.generation));
-        Ok(Arc::new(Host(launch.generation, self.0.clone())))
+        let exited = Arc::new(AtomicBool::new(false));
+        self.0.hosts.lock().unwrap().push(exited.clone());
+        Ok(Arc::new(Host(launch.generation, self.0.clone(), exited)))
     }
 
     async fn open_runtime(
@@ -582,10 +585,14 @@ impl Provider for SharedPeer {
     }
 }
 
-struct Host(RuntimeGeneration, Arc<Script>);
+struct Host(RuntimeGeneration, Arc<Script>, Arc<AtomicBool>);
 
 #[async_trait]
 impl bytebite_code_provider::execution::SharedProviderRuntime for Host {
+    fn is_closed(&self) -> bool {
+        self.2.load(Ordering::SeqCst)
+    }
+
     async fn open_attachment(
         &self,
         launch: RuntimeLaunch,
@@ -606,6 +613,7 @@ impl bytebite_code_provider::execution::SharedProviderRuntime for Host {
     }
 
     async fn wait_for_exit(&self) {
+        // Delay the exit notification even after the host stops accepting work.
         pending().await
     }
 
@@ -613,6 +621,77 @@ impl bytebite_code_provider::execution::SharedProviderRuntime for Host {
         self.1.record(Wire::Closed(self.0));
         Ok(())
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_followup_after_shared_process_loss_does_not_wait_for_the_idle_reader() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = Engine::new(
+        workspace.path().into(),
+        Arc::new(SharedPeer(script.clone())),
+    );
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let sibling = start(&engine, "sibling");
+    completed(&engine, &sibling, 0).await;
+    let first = script.generation("first");
+    let other = script.generation("sibling");
+    let reference = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .provider_conversation_reference;
+
+    // Neither idle reader has seen EOF. Stop one follow-up during cleanup.
+    script.hold_close.store(true, Ordering::SeqCst);
+    script.hosts.lock().unwrap()[0].store(true, Ordering::SeqCst);
+    follow(&engine, &session, "second");
+    follow(&engine, &sibling, "cancelled");
+    until(|| script.saw(Wire::Closing(first)) && script.saw(Wire::Closing(other))).await;
+    let turn = engine
+        .read_session_control(&sibling)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: sibling.clone(),
+        turn_id: turn.id,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    script.hold_close.store(false, Ordering::SeqCst);
+    script.release_close.notify_waiters();
+    completed(&engine, &session, 1).await;
+    until(|| {
+        engine
+            .read_session_control(&sibling)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .status
+            == TurnStatus::Interrupted
+    })
+    .await;
+    let second = script.generation("second");
+    assert_ne!(
+        first, second,
+        "the dead attachment must not get another prompt"
+    );
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.provider_conversation_reference, reference);
+    assert_eq!(detail.turns.len(), 2);
+    engine.shutdown().await;
+    let wire = script.wire.lock().unwrap();
+    assert_eq!(script.hosts.lock().unwrap().len(), 2);
+    let prompts: Vec<_> = wire
+        .iter()
+        .filter_map(|event| match event {
+            Wire::Prompt(_, text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts, ["first", "sibling", "second"]);
 }
 
 #[tokio::test(start_paused = true)]

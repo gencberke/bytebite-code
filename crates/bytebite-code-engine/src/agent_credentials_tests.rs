@@ -168,6 +168,10 @@ struct Host(Arc<Script>);
 
 #[async_trait]
 impl bytebite_code_provider::execution::SharedProviderRuntime for Host {
+    fn is_closed(&self) -> bool {
+        false
+    }
+
     async fn open_attachment(
         &self,
         launch: RuntimeLaunch,

@@ -55,6 +55,10 @@ pub struct SharedRuntimeLaunch {
 /// One owned launch can accept independently fenced Session attachments.
 #[async_trait]
 pub trait SharedProviderRuntime: Send + Sync {
+    /// Whether the host has stopped accepting work, even if its attachments
+    /// have yet to observe EOF. Must be nonblocking under the engine lock.
+    fn is_closed(&self) -> bool;
+
     async fn open_attachment(
         &self,
         launch: RuntimeLaunch,

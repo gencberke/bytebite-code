@@ -36,6 +36,18 @@ and [limit recovery](../specs/limit-recovery.md).
 
 ## Implementation review
 
+- **State:** no blocking findings for [GEN-344](https://linear.app/gencberke/issue/GEN-344).
+- **Last review:** independent Codex QA agent `qa` (GPT-6.3 Astra), December 19,
+  on `5d7d47f2` plus `git diff HEAD -- crates/` SHA-256
+  `7b303731c40d48d8fb41e60443f07bc3304dc8710ce8a91564f15eed4175f74e`.
+  Reviewed shared Codex exit, pending input, sibling Stop and the scripted
+  evidence. Only a Turn still waiting for dispatch moves to a new process.
+- **Open findings:** none for this fix. Active Turns can still fail on process
+  loss. See GEN-344 for platform coverage and [D-80](../decisions.md#d-80-stabilize-m2-before-starting-m3)
+  for the performance decision.
+
+## December 16 review
+
 - **State:** the private macOS arm64 install is 0.2.21 (`c8515aa3`).
   It includes the 0.2.20 baseline, GEN-334, GEN-335, GEN-306 and the
   December 16 review fixes (`6bd7a923`). GEN-70 links the checks to each build.

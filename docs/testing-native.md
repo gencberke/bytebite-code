@@ -904,8 +904,10 @@ separate version-probe journal. T5 observes an unrelated sentinel and another
 store's live runtime surviving cleanup, then counts one fresh runtime, one resume
 of the original conversation and one provider Turn. T7 checks work after dismissing the older-version warning, handshake failure and
 continuation on a newer version after relaunch. T1 changes the version after
-setup and checks that the saved conversation can continue. Direct negative commands supplement the
-ordinary UI send path; the tests do not alter the UI's read-only state.
+setup and checks that the saved conversation can continue. It then ends the idle
+scripted Codex process and verifies one follow-up on the original conversation
+in a fresh process. Direct negative commands supplement the ordinary UI send
+path. The tests do not alter the UI's read-only state.
 T4 sends the follow-up with Enter as soon as the composer offers Send after a
 visible failure, and verifies one message on the original conversation.
 

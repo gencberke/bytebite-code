@@ -1865,6 +1865,11 @@ agreements. The [roadmap](roadmap.md#stabilization-before-m3) defines the
 boundary. Individual backlog items, new designs and release actions still
 need their own scope.
 
+Owner, 2026-12-19. Keep the large-output memory target
+([GEN-35](https://linear.app/gencberke/issue/GEN-35)) and Settings dismissal
+target ([GEN-225](https://linear.app/gencberke/issue/GEN-225)) open for
+follow-up. Neither is a prerequisite for starting M3.
+
 ## D-81: Delegate in small batches and review the whole experience
 
 Status: accepted

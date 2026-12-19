@@ -329,6 +329,11 @@ thread route. Workspace and Turn settings belong to that route. The server
 can run several native Turns concurrently, including in the same folder.
 Inspection, title and usage probes still have separate bounded ownership.
 
+The shared host can stop accepting work before a Session observes the process
+exit. A follow-up still waiting on that attachment keeps its Turn and controls
+through cleanup. It resumes the saved conversation once on a fresh host unless
+stopped. This handoff never replays a prompt that might have reached Codex.
+
 The connection assigns a unique wire id to each client RPC and addresses
 incoming requests by thread, Turn and server id. Response permits are claimed
 at the shared writer. A completely addressed late command frame can update a

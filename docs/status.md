@@ -1,7 +1,9 @@
 # Status
 
-Updated 2026-12-17. See the [combined candidate plan](plans/m2-stabilization.md). **ByteBite Code has shipped M2. The current focus is
-[stabilization before M3](roadmap.md#stabilization-before-m3).**
+Updated 2026-12-19. **ByteBite Code has shipped M2. Work can proceed on
+[M3](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30).**
+See the [stabilization review](plans/m2-stabilization.md#implementation-review)
+and the [performance decision](decisions.md#d-80-stabilize-m2-before-starting-m3).
 For the first candidate, [section 1 of the Linear guide](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
 groups the reviews. For one issue go straight to its [handoff](workflows/tracking.md#resuming-work).
 
@@ -41,7 +43,13 @@ December 16 review fixes (`6bd7a923`). Visual/physical acceptance and
 live provider checks remain open on GEN-306, GEN-328, GEN-329, GEN-334
 and GEN-335.
 
-The source tree is now at `0.2.22` (separate from the installed `0.2.21` Mac baseline) and adds signed Stable/Beta desktop updates from GitHub Releases, the public two-platform release-draft workflow (`pnpm release` + [release.md](workflows/release.md)), the Akıntı hammerhead app icon and sent-image previews. Visual/physical acceptance and live provider checks remain open on GEN-306, GEN-328, GEN-329, GEN-334 and GEN-335.
+The Mac installation checked on December 19 is `0.2.22`. Stable `0.2.24`
+was published at `3f35b869` with known engine check failures
+([GEN-338](https://linear.app/gencberke/issue/GEN-338)). Stable includes the
+Akıntı hammerhead icon and sent-image previews. Local main also contains
+the [Codex idle exit fix](https://linear.app/gencberke/issue/GEN-344),
+which is absent from both builds. See the [release workflow](workflows/release.md)
+for signed Stable and Beta updates.
 
 The installed build guards against repeated agent messages and quota
 retries without progress, handles uncertain Steer receipts and withdraws
@@ -49,7 +57,6 @@ stale provider readiness. Usage includes complete local Antigravity and
 OpenCode prompt reports. Settings → Archive offers independent archive
 and deletion presets (both Off by default). See the
 [review and limits](plans/m2-stabilization.md#implementation-review).
-M3 readiness remains open, including large-output memory and Settings dismissal latency.
 Use the [development app with its own store](README.md#development-commands)
 for isolated testing.
 See [GEN-70](https://linear.app/gencberke/issue/GEN-70) for the candidate

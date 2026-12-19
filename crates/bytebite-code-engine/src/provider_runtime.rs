@@ -642,6 +642,13 @@ impl Engine {
                         }
                         let next = engine.upgrade().and_then(|inner| {
                             let mut state = inner.lock_state().ok()?;
+                            // A shared host can close before this idle reader sees EOF.
+                            // Leave the unsent Turn in place for attachment_ended.
+                            if lease.as_ref().is_some_and(|lease| lease.host_exited(&state)) {
+                                drop(state);
+                                Self(inner).mark_attachment_closing(&session_id, generation, true);
+                                return None;
+                            }
                             let current = state.runtime_mut(&session_id)?;
                             if current.generation != generation || current.shutdown.is_none() {
                                 return None;

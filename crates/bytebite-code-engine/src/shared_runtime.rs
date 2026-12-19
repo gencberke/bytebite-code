@@ -35,6 +35,14 @@ pub(super) struct SharedRuntime {
 }
 
 impl SharedRuntime {
+    fn host_exited(&self) -> bool {
+        match &*self.status.borrow() {
+            Status::Opening => false,
+            Status::Ready(host) => host.is_closed(),
+            Status::Ended(_) => true,
+        }
+    }
+
     fn request_close(&mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
@@ -85,6 +93,13 @@ pub(super) struct SharedLease {
 }
 
 impl SharedLease {
+    pub(super) fn host_exited(&self, state: &State) -> bool {
+        state
+            .shared_runtimes
+            .get(&self.instance)
+            .is_none_or(|runtime| runtime.generation != self.generation || runtime.host_exited())
+    }
+
     pub(super) async fn release(mut self) {
         if let Some(finished) = self.release_slot() {
             wait_finished(finished).await;
@@ -174,6 +189,10 @@ pub(super) async fn acquire(
                 if runtime.attachments == 0 {
                     runtime.request_close();
                 }
+            }
+            // The exit monitor may still be waiting to take the engine lock.
+            if runtime.host_exited() {
+                runtime.request_close();
             }
             if runtime.stale || runtime.shutdown.is_none() {
                 (Err(runtime.finished.clone()), runtime.status.clone())
