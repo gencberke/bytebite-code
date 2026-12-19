@@ -140,7 +140,11 @@ impl Runtime {
         self.stdout_closed
     }
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
-        self.communication.read_failure(&failure);
+        // The shared host drains once more after a transport failure. An
+        // already disconnected output reports EOF again on that final read.
+        if !self.stdout_closed || !matches!(failure, JsonlReadFailure::Closed) {
+            self.communication.read_failure(&failure);
+        }
         match failure {
             JsonlReadFailure::Io(e) => {
                 self.transport_failed = true;

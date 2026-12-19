@@ -142,6 +142,14 @@ async fn process_stderr_stays_with_failed_turn_and_owned_children_are_reaped() {
             .filter(|row| row["connection"] == *connection);
         if crash {
             assert!(
+                events
+                    .clone()
+                    .filter(|row| row["event"] == "outputClosed")
+                    .count()
+                    <= 1,
+                "{name} logged a closed output twice for one connection"
+            );
+            assert!(
                 events.any(|row| matches!(
                     row["event"].as_str(),
                     Some("outputClosed" | "readFailed" | "transportFailed")
