@@ -53,6 +53,7 @@ For a change that crosses boundaries, follow links to the owning rules.
 - [Durable history](durable-history.md)
 - [Paged history](paged-history.md)
 - [Paged history contract](paged-history-contract.md)
+- [Session search and find](session-search.md)
 - [Settings storage](settings-storage.md)
 - [Local error log](local-error-log.md)
 
