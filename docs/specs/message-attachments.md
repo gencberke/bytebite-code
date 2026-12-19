@@ -179,7 +179,9 @@ included. Inclusion starts off even when text is available.
 
 Discard or Escape drops the pending preview. Discard an unconfirmed capture
 on restart. Add to draft requires the original target to still match and
-prepares one removable attachment with only the confirmed metadata. Apply
+prepares one removable attachment. The proposed provider input includes
+the image, application name, window title and any explicitly included text.
+The destination identity and capture time stay local. Apply
 the existing preparation, claim, queue, storage and recovery rules above.
 Inspection shows only included data. Removing the attachment removes its
 metadata. Send or Queue is separate. Text-only Steer cannot take the image.

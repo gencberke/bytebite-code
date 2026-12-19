@@ -57,7 +57,7 @@ function CaptureDemo({
           capture && (
             <p role="status" className="px-1 py-1 text-xs text-muted-foreground">
               {capture.app} · {capture.title} · {capture.timeLabel} ·{' '}
-              {capture.appText ? 'Image and app text' : 'Image only'}
+              {capture.appText ? 'Image and app text' : 'App text excluded'}
             </p>
           )
         }
@@ -84,6 +84,9 @@ function CaptureDemo({
 
 export const review = defineFixture({ render: () => <CaptureDemo /> })
 export const inspectText = defineFixture({ render: () => <CaptureDemo showText /> })
+export const textTruncated = defineFixture({
+  render: () => <CaptureDemo showText view={{ ...chartWindow, appTextTruncated: true }} />
+})
 export const textUnavailable = defineFixture({
   render: () => <CaptureDemo view={{ ...chartWindow, appText: undefined }} />
 })

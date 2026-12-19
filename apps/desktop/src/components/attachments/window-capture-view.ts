@@ -9,6 +9,7 @@ export type WindowCaptureView = {
   session: CaptureSession
   imageUrl?: string
   appText?: string
+  appTextTruncated?: boolean
 }
 
 export type DraftWindowCapture = WindowCaptureView & { imageUrl: string }
