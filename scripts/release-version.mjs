@@ -235,15 +235,22 @@ function main(argv) {
     return
   }
 
-  writeFileSync(FILES.cargo, nextCargo)
-  writeFileSync(FILES.desktop, nextDesktop)
-  writeFileSync(FILES.tauri, nextTauri)
-
-  const lock = runTool('cargo', ['metadata', '--format-version', '1', '--offline'], {
-    stdio: ['ignore', 'ignore', 'inherit']
-  })
-  if (lock.status !== 0) {
-    throw new Error(`cargo metadata exited with ${lock.status ?? lock.error}; Cargo.lock was not refreshed.`)
+  const previousLock = readFileSync('Cargo.lock')
+  try {
+    writeFileSync(FILES.cargo, nextCargo)
+    // Resolve the workspace lock without fetching sources for unrelated targets.
+    const lock = runTool('cargo', ['tree', '--workspace', '--depth', '0', '--offline'], {
+      stdio: ['ignore', 'ignore', 'inherit']
+    })
+    if (lock.status !== 0) throw new Error(`cargo tree failed (${lock.status ?? lock.error}).`)
+    writeFileSync(FILES.desktop, nextDesktop)
+    writeFileSync(FILES.tauri, nextTauri)
+  } catch (error) {
+    writeFileSync(FILES.cargo, cargoText)
+    writeFileSync('Cargo.lock', previousLock)
+    writeFileSync(FILES.desktop, desktopText)
+    writeFileSync(FILES.tauri, tauriText)
+    throw error
   }
 
   console.log('Updated Cargo.toml, apps/desktop/package.json, apps/desktop/src-tauri/tauri.conf.json and Cargo.lock.')

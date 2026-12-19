@@ -1,9 +1,8 @@
 # Releasing ByteBite Code
 
-**Both channels are manual.** A commit or push never bumps a version or triggers
-a release. The maintainer prepares a version with `pnpm release`, starts a build
-with **Run workflow**, and separately chooses **Publish release** after review.
-Users cannot see a draft in the app.
+**Start from either macOS or Windows.** Both channels require an explicit
+request. Ordinary pushes never start a release. Only **Publish release** after
+review makes a draft visible to users.
 
 | Version format | Channel | GitHub release | Who gets the update |
 | --- | --- | --- | --- |
@@ -19,6 +18,35 @@ Beta users upgrade cleanly, and new Stable installs keep the Stable default
 channel. Changing the prerelease checkbox on an old Beta release is not used.
 
 ## Manual release checklist
+
+Use a clean `main` synced with GitHub, an authenticated GitHub CLI with
+write access, and the usual development tools (including the Cargo dependencies
+for the offline lock refresh). Review changes and target gaps since each
+[platform baseline](platform-maintenance.md#catch-up-before-a-release) first.
+
+1. Preview with `pnpm release:prepare stable` or `pnpm release:prepare beta`.
+2. With push approval, run **`pnpm release:prepare stable --push`** (or
+   `beta --push`). It stages only the version files, checks and commits them,
+   pushes and requests a draft for that exact commit. No local signing keys
+   or second machine are needed. If interrupted, inspect the local diff,
+   commit, remote main, Actions runs and drafts before retrying. If already
+   pushed but never dispatched, use **Run workflow** for that commit.
+3. Wait for **all** [Actions jobs](https://github.com/gencberke/bytebite-code/actions/workflows/desktop-release.yml).
+   Both operating systems run the non-window checks and updater selection
+   tests separately from packaging. The verification job downloads the six
+   files and checks the channel, commit, hashes, pinned update keys and signed
+   versions. A draft may exist even if a check failed. Hold it on any failure.
+4. On the candidate commit, `pnpm release:verify --draft` repeats the download
+   check if needed. Complete the [remaining package checks](#verify-each-package),
+   review notes and wait for publication approval.
+5. After [publication](#publish-and-record), run `pnpm release:verify --public`
+   from the same commit. It checks the anonymous app catalog, tag and downloads.
+   Test **Update & restart** on an older signed installation of each OS.
+   On a first release a signed earlier Beta can receive Stable. A local-only
+   install needs a one-time manual install. Record the before/after versions,
+   channel, restart and retained history. Download checks do not exercise installation.
+
+### Individual steps for a custom version
 
 1. [Select the candidate](#select-the-candidate). Run `pnpm release beta` or
    `pnpm release stable` (with an optional `patch`, `minor`, `major` or explicit
@@ -87,7 +115,7 @@ storage or caching. Keep the public-only guard and standard runners.
    reads the synced desktop version, derives `beta` (`X.Y.Z-beta.N`) or `stable`
    (`X.Y.Z`), reserves a draft and builds both targets. It never bumps the
    version, publishes the release or requires a separate tag push.
-3. Wait for the draft job and both package jobs to pass. Open the draft in
+3. Wait for the draft, checks, package and verification jobs to pass. Open the draft in
    [Releases](https://github.com/gencberke/bytebite-code/releases). Compare
    the candidate SHA with the workflow run and the intended commit. For a
    read-only check from an authenticated terminal, substitute the actual tag.
@@ -116,7 +144,8 @@ matching `.sig` file and the listed checksum file. Keep the exact filenames.
 
 The workflow checks package contents. Record these additional checks separately.
 
-- Run `pnpm check --quick --all` on the candidate for each selected target.
+- Use the workflow's `pnpm check --quick --all` results for each selected target,
+  or run that command locally for a target without matching CI evidence.
   Reuse matching [catch-up evidence](platform-maintenance.md#catch-up-before-a-release).
   Record any omitted suites and cover the affected release behavior explicitly.
 - With installation authorized, use disposable data to test a clean install

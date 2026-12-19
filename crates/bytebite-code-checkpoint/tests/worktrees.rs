@@ -344,7 +344,7 @@ fn removing_a_gone_worktree_keeps_the_records_of_other_gone_ones() {
         .into_iter()
         .map(|worktree| worktree.path)
         .collect();
-    assert_eq!(kept, [away.folder.clone()]);
+    assert_eq!(kept, std::slice::from_ref(&away.folder));
     assert_eq!(
         remove_worktree(&repository.common_dir, &away.folder).unwrap(),
         Removal::Pruned

@@ -110,6 +110,13 @@ impl Fixture {
         git(&self.repo, &["commit", "--quiet", "-m", "slow"]);
     }
 
+    /// Git writes this tracked file before reaching the slow smudge filter.
+    /// A fixed delay can expire before Git even creates the branch on Windows.
+    async fn wait_for_checkout(&self, session: &SessionSummary) {
+        let folder = &session.worktree.as_ref().unwrap().path;
+        wait(|| Path::new(folder).join(".gitattributes").is_file()).await;
+    }
+
     /// Makes the slow filter instant again.
     fn quick_checkout(&self) {
         git(&self.repo, &["config", "filter.slow.smudge", "cat"]);
@@ -694,7 +701,7 @@ async fn stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothi
     );
     assert_eq!(started.latest_turn_status, TurnStatus::Working);
     let branch = branch_of(&started);
-    sleep(Duration::from_millis(300)).await;
+    fixture.wait_for_checkout(&started).await;
     assert!(
         engine
             .dispatch(Command::Interrupt {
@@ -744,8 +751,7 @@ async fn stop_app_while_creating_in(
         started.worktree.as_ref().unwrap().state,
         SessionWorktreeState::Provisioning
     );
-    // Git is inside its checkout.
-    sleep(Duration::from_millis(300)).await;
+    fixture.wait_for_checkout(&started).await;
     engine.shutdown().await;
     drop(engine);
     // Quit only stopped Git: the launch's branch is still there for startup.
@@ -1027,7 +1033,7 @@ async fn a_message_waits_to_be_queued_until_the_worktree_exists() {
     );
     assert!(summary_of(&engine, &session_id).queue.entries.is_empty());
     // Creation stops: the Session is not left with a message it cannot send.
-    sleep(Duration::from_millis(300)).await;
+    fixture.wait_for_checkout(&started).await;
     assert!(
         engine
             .dispatch(Command::Interrupt {
