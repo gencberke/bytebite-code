@@ -549,3 +549,34 @@ test('closing fences a pending command receipt and later Request events', async 
     f.close()
   }
 })
+
+test('a search target removed during selection keeps the current question answerable', async () => {
+  const parent = sessionControl('s1', 10, [questionRequest('q1')])
+  parent.summary.childRequests = [{ sessionId: 'child', itemId: 'task', requests: 1, questions: 1 }]
+  const f = fixture(snapshot(10, [parent.summary, summary('s2'), summary('child', 1)]), {
+    s1: parent,
+    child: sessionControl('child', 10, [questionRequest('child-q')]),
+    s2: sessionControl('s2', 10, [])
+  })
+  try {
+    await tick()
+    await f.controller.select('s1')
+    await tick()
+    assert.equal(question(f, 'child-q')?.parentSessionId, 's1')
+    f.controller.setQuestionDraft('q1', savedDraft)
+    const select = f.controller.connection.select
+    f.controller.connection.select = async (id) => {
+      await select(id)
+      if (id === 's2') f.transport.emit(11, { kind: 'sessionRemoved', sessionId: 's2' })
+    }
+    assert.equal(await f.controller.selectSearchResult('s2'), false)
+    await tick()
+    assert.equal(f.controller.read().selected, 's1')
+    assert.equal(f.source.conversation.read().questions[0]?.id, 'q1')
+    assert.equal(question(f, 'child-q')?.parentSessionId, 's1')
+    assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
+    assert.equal(f.commands.filter((command) => command.kind === 'selectSession').at(-1)?.sessionId, 's1')
+  } finally {
+    f.close()
+  }
+})

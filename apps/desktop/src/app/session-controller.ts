@@ -233,6 +233,7 @@ export class SessionController {
   private historyItemAnchor?: string
   private historyEntryAnchor?: string
   private awaitingHistorySnapshot = false
+  private draftCheck?: AbortController
   private historyResyncs = 0
   private retainedHistoryBudget = new HistoryCacheBudget()
   get historyBudget() {
@@ -297,6 +298,7 @@ export class SessionController {
             sessions.some((row, index) => row.id !== this.sessionIds[index]))
         )
           this.sessionIds = sessions.map((row) => row.id)
+        const initial = !this.state.snapshot
         const replaceHistory =
           this.awaitingHistorySnapshot ||
           (this.state.snapshot !== undefined && this.state.snapshot.epoch !== snapshot.epoch)
@@ -350,6 +352,13 @@ export class SessionController {
           this.currentHistory?.disconnect()
           this.awaitingHistorySnapshot = false
           this.childHistories.reset()
+        }
+        if (initial || replaceHistory) {
+          this.draftCheck?.abort()
+          this.draftCheck = new AbortController()
+          void this.reconcileSavedDrafts(snapshot, this.draftCheck.signal)
+        }
+        if (replaceHistory) {
           const selected = this.state.selected
           if (
             selected &&
@@ -996,15 +1005,29 @@ export class SessionController {
     if (!this.closed && !selectionPending && selected) this.source.editor?.retry(selected)
   }
 
+  /** A missed removal may belong to an off-screen Session. Check one at
+   * a time, sharing the history read budget with interactive navigation. */
+  private async reconcileSavedDrafts(snapshot: Snapshot, signal: AbortSignal) {
+    const ids = this.composer.savedSessionIds()
+    if (!ids.length) return
+    const active = new Set(snapshot.sessions.map((row) => row.id))
+    for (const id of ids) {
+      if (signal.aborted || this.closed || this.awaitingHistorySnapshot) return
+      if (!active.has(id) && id !== this.state.selected) await this.reconcileMissingSession(id, snapshot.epoch, signal)
+    }
+  }
+
   /** Archived Sessions also disappear from the active list. Their control remains readable. */
-  private async reconcileMissingSession(id: string, epoch: string) {
+  private async reconcileMissingSession(id: string, epoch: string, signal?: AbortSignal) {
     let release
     try {
-      release = this.historyReads.acquire()
+      release = signal ? await this.historyReads.wait(signal) : this.historyReads.acquire()
+      if (!release || signal?.aborted) return
       await this.source.historyReader.control(id)
     } catch (error) {
       // An unavailable read is not evidence of deletion. Prefer keeping the unsent draft.
       if (
+        !signal?.aborted &&
         missingSession(error, id) &&
         !this.closed &&
         !this.awaitingHistorySnapshot &&
@@ -1037,7 +1060,11 @@ export class SessionController {
     void this.connection.select()
   }
 
-  select = (id?: string) => this.selectSession(id)
+  select = async (id?: string) => {
+    await this.selectSession(id)
+  }
+
+  selectSearchResult = (id: string) => this.selectSession(id)
 
   private submitSelection(id?: string) {
     return this.source.submit({ kind: 'selectSession', commandId: this.commandId(), sessionId: id ?? null })
@@ -1066,8 +1093,10 @@ export class SessionController {
     })
   }
 
-  private selectSession(id?: string, fromArchive = false): Promise<void> {
-    if (this.closed) return Promise.resolve()
+  private selectSession(id?: string, fromArchive = false): Promise<boolean> {
+    if (this.closed) return Promise.resolve(false)
+    let opened = false
+    let accepted = false
     const request = { id, fromArchive }
     this.pendingSelections.add(request)
     const generation = ++this.selectionGeneration
@@ -1077,30 +1106,40 @@ export class SessionController {
       .then(async () => {
         if (this.closed || !this.pendingSelections.has(request)) return
         const receipt = await this.submitSelection(id)
+        accepted = receipt.accepted
         if (this.closed || !this.pendingSelections.has(request)) return
         if (!receipt.accepted) {
           if (generation === this.selectionGeneration) this.setError(receipt.error ?? 'Selection was rejected')
           return
         }
+        await this.connection.select(id)
+        if (this.closed || !this.pendingSelections.has(request)) return
         if (fromArchive || id !== this.archivedSelection)
           this.archivedSelection =
             fromArchive && !this.state.snapshot?.sessions.some((session) => session.id === id) ? id : undefined
         this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
-        await this.connection.select(id)
         this.historyResyncs = 0
         // A renewal still in flight stays pending: its snapshot rereads this
         // Session's control, which may report Requests this read missed.
         this.openHistory()
+        opened = true
       })
       .catch((error: unknown) => {
         if (generation === this.selectionGeneration) this.setError(String(error))
       })
       .finally(() => {
         this.pendingSelections.delete(request)
+        // An archive or deletion can invalidate the target after the engine
+        // switched and the connection cleared the previous question projection.
+        if (accepted && !opened && !this.closed) {
+          this.connection.control?.(this.state.control)
+          this.publishChildRequests()
+          this.restoreEngineSelection()
+        }
         if (generation !== this.selectionGeneration) return
         this.update({ selectionPending: false })
       })
-    return this.selectionQueue
+    return this.selectionQueue.then(() => opened && !this.closed && generation === this.selectionGeneration)
   }
 
   /**
@@ -1128,7 +1167,9 @@ export class SessionController {
   }
 
   /** Opens an archived Session to read its history; sending waits for a restore. */
-  openArchived = (id: string) => this.selectSession(id, true)
+  openArchived = async (id: string) => {
+    await this.selectSession(id, true)
+  }
 
   /** Restores the open archived Session; a refusal shows where its composer is. */
   restoreSelected = () => {
@@ -1320,6 +1361,7 @@ export class SessionController {
       draftRevision: selected ? undefined : (this.state.snapshot?.draft?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
       block: this.block,
+      archived: !!control?.summary.archive,
       beforeSend: (mode: ComposerSendMode) => {
         // Sending acts on the errors in view; they stay with no other target.
         this.setActionError(target)
@@ -1582,6 +1624,7 @@ export class SessionController {
     for (const { timer } of this.stopRequests.values()) clearTimeout(timer)
     this.stopRequests.clear()
     this.clearHistory()
+    this.draftCheck?.abort()
     this.composer.close()
     this.childRequests.close()
     this.childHistories.reset()

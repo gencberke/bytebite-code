@@ -11,12 +11,13 @@ export type ReviewComment = {
 export function reviewComment(value: unknown): ReviewComment | undefined {
   if (!value || typeof value !== 'object') return
   const { path, layer, sectionIndex, label, diff, comment } = value as Partial<ReviewComment>
+  // Git uses slash-delimited relative paths. A backslash can be part of a POSIX file name.
   if (
     typeof path !== 'string' ||
     !path ||
     path.length > 2048 ||
-    /[\r\n\0]|^(?:[\\/]|[a-z]:[\\/])/i.test(path) ||
-    path.split(/[\\/]/).some((part) => !part || part === '.' || part === '..') ||
+    /[\r\n\0]/.test(path) ||
+    path.split('/').some((part) => !part || part === '.' || part === '..') ||
     typeof layer !== 'string' ||
     !['staged', 'unstaged', 'untracked', 'conflict'].includes(layer) ||
     typeof sectionIndex !== 'number' ||

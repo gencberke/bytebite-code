@@ -30,7 +30,6 @@ function storedSkill(value: unknown): value is SkillSelection {
 /** Each edit persists just its target. Existing drafts move out of the old shared value on first edit. */
 export class ComposerDraftStorage {
   private storage?: Storage
-  private denied = false
   private legacy: Record<string, string> = {}
 
   read(): Drafts {
@@ -94,8 +93,7 @@ export class ComposerDraftStorage {
         }
       }
     } catch {
-      // Keep headless, storage-free clients distinct from a webview denying access.
-      this.denied = !this.storage
+      // Keep the drafts already read if the webview denies further access.
     }
     return drafts
   }
@@ -133,10 +131,11 @@ export class ComposerDraftStorage {
   }
 
   writeComments(key: string, comments: ReviewComment[] | undefined) {
-    if (this.denied) return false
+    // Headless clients have no webview draft to restore.
+    if (!this.storage) return typeof window === 'undefined'
     try {
-      if (!comments?.length) this.storage?.removeItem(commentsPrefix + key)
-      else this.storage?.setItem(commentsPrefix + key, JSON.stringify(comments))
+      if (!comments?.length) this.storage.removeItem(commentsPrefix + key)
+      else this.storage.setItem(commentsPrefix + key, JSON.stringify(comments))
       return true
     } catch {
       return false
@@ -165,10 +164,11 @@ export class ComposerDraftStorage {
   }
 
   writePending(key: string, value: unknown) {
-    if (this.denied) return false
+    // Headless clients have no webview draft to restore.
+    if (!this.storage) return typeof window === 'undefined'
     try {
-      if (value === undefined) this.storage?.removeItem(pendingPrefix + key)
-      else this.storage?.setItem(pendingPrefix + key, JSON.stringify(value))
+      if (value === undefined) this.storage.removeItem(pendingPrefix + key)
+      else this.storage.setItem(pendingPrefix + key, JSON.stringify(value))
       return true
     } catch {
       return false

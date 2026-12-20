@@ -110,6 +110,7 @@ function CommentableDiff({
 }) {
   // Never reuse coordinates when refreshed content occupies the same section.
   const [selection, setSelection] = useState<{ file: typeof fileDiff; range: SelectedLineRange }>()
+  if (selection && selection.file !== fileDiff) setSelection(undefined)
   const selected = selection?.file === fileDiff ? selection.range : null
   const interactive = useMemo(() => {
     const select = (range: SelectedLineRange | null) => setSelection(range ? { file: fileDiff, range } : undefined)

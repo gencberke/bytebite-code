@@ -161,7 +161,7 @@ test('editing an old draft preserves the others across restart and subsequent ed
 
 test('diff snapshots stay with a saved Session draft through queue edits, navigation and in-flight edits', async () => {
   const review = {
-    path: 'code.ts',
+    path: 'src/notes\\..\\code.ts',
     layer: 'staged',
     sectionIndex: 0,
     label: '+1',
@@ -171,6 +171,7 @@ test('diff snapshots stay with a saved Session draft through queue edits, naviga
   /** @type {AttachmentTarget} */
   let target = { kind: 'draft', id: 's' }
   let resolve
+  let archived = false
   const calls = []
   const flow = new ComposerFlow(
     {
@@ -182,13 +183,19 @@ test('diff snapshots stay with a saved Session draft through queue edits, naviga
         })
       }
     },
-    () => ({ target, beforeSend() {}, firstMessageAccepted() {} })
+    () => ({ target, archived, beforeSend() {}, firstMessageAccepted() {} })
   )
   assert.equal(flow.addComment('s', review), false)
   target = { kind: 'session', id: 's' }
   assert.equal(flow.addComment('elsewhere', review), false)
   assert.equal(flow.addComment('s', { ...review, path: '../private' }), false)
   assert.equal(flow.addComment('s', review), true)
+  assert.deepEqual(flow.savedSessionIds(), ['s'])
+  archived = true
+  assert.equal(flow.addComment('s', review), false)
+  flow.removeComment(0)
+  assert.deepEqual(flow.readComments(), [review])
+  archived = false
   flow.setDraft('Read this')
   flow.beginEdit('s', { id: 'other', text: 'Queued text' })
   assert.equal(flow.addComment('s', review), false)
@@ -214,5 +221,6 @@ test('diff snapshots stay with a saved Session draft through queue edits, naviga
   assert.equal(flow.readDraft(), 'Changed while sending')
   flow.removeSession('s')
   assert.deepEqual(flow.readComments(), [])
+  assert.deepEqual(flow.savedSessionIds(), [])
   flow.close()
 })

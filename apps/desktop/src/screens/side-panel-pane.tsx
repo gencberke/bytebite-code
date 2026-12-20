@@ -43,7 +43,7 @@ export function SidePanelPane({
   )
   const canComment = useSyncExternalStore(controller.composerView.subscribe, () => {
     const view = controller.composerView.read()
-    return view.selected === selected && view.block?.kind !== 'archived'
+    return view.selected === selected && !view.session?.archive && view.block?.kind !== 'archived'
   })
   const workspaceChanges = controller.source.workspaceChanges
   const subscribeChanges = useCallback(

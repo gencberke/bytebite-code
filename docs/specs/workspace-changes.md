@@ -185,8 +185,12 @@ patches have no selectable lines. The read-only Turn receipt stays separate.
   The fence exceeds embedded backtick runs. Sent history and queued editing
   show this text. Preserve existing file and Skill rules. A lost response is
   retried only on request with the same command, target, text and attachment
-  IDs, even after renderer reload. Editing the draft invalidates the old
-  retry. Repeated Enter during focus transfer cannot submit the message.
+  IDs, even after renderer reload. A restart may have reclaimed unsent files.
+  If a restored attempt is refused, retain its attachment intent and show
+  how to reattach or edit. Block repeat submission until the draft changes,
+  even across reload. Never silently omit those files.
+  Editing the draft invalidates the old retry. Do not add attachments during
+  dispatch. Repeated Enter during focus transfer cannot submit the message.
 
 Reference at T3 Code `bbdc7dca` in `apps/web/src` includes
 `components/diffs/AnnotatableCodeView.tsx`, `DiffCommentAnnotation.tsx`,

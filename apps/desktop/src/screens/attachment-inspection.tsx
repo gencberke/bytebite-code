@@ -91,6 +91,8 @@ export function InspectedAttachment({
   onClose: () => void
 }) {
   useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  const composer = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
+  const archived = composer.session?.archive || composer.block?.kind === 'archived'
   const store = controller.selectedSession
   const work = useSyncExternalStore(store.subscribe, () => store.read().work)
   const native = controller.composer.native!
@@ -111,7 +113,7 @@ export function InspectedAttachment({
       target={target}
       detail={inspectedDraft ? attachmentDetail(inspectedDraft) : durableAttachmentDetail(inspectedQueue!, 'queue')}
       onClose={onClose}
-      onRetry={inspectedDraft ? () => controller.retryAttachment(inspectedDraft.id) : undefined}
+      onRetry={inspectedDraft && !archived ? () => controller.retryAttachment(inspectedDraft.id) : undefined}
     />
   ) : null
 }

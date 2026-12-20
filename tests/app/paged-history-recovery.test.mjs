@@ -583,3 +583,32 @@ test('resync can replace a frozen history window near the entry limit', async ()
     f.close()
   }
 })
+
+test('resync removes only confirmed missing off-screen drafts, preserving archived drafts', async () => {
+  const engine = new ScriptedEngine()
+  for (const id of ['gone', 'archived', 'current']) engine.addSession(id)
+  const f = await openRealController(engine)
+  try {
+    for (const id of ['gone', 'archived', 'current']) {
+      await f.controller.select(id)
+      await settle()
+      f.controller.setDraft(id)
+    }
+    await f.source.sessionArchive.archive('archived')
+    await settle()
+    engine.snapshot = {
+      ...engine.snapshot,
+      sequence: engine.snapshot.sequence + 3,
+      sessions: engine.snapshot.sessions.filter((session) => session.id !== 'gone')
+    }
+    engine.turns.delete('gone')
+    engine.resync()
+    await settle()
+    const draft = (id) => f.controller.composer.readDraft({ kind: 'session', id })
+    assert.equal(draft('gone'), undefined)
+    assert.equal(draft('archived'), 'archived')
+    assert.equal(draft('current'), 'current')
+  } finally {
+    f.close()
+  }
+})

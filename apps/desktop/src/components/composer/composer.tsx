@@ -47,6 +47,7 @@ type ComposerProps = {
   attachments?: AttachmentView[]
   allowPendingAttachments?: boolean
   onAttach?: () => void
+  attachDisabled?: boolean
   onRemoveAttachment?: (id: string) => void
   onInspectAttachment?: (id: string) => void
   attachmentFeedback?: ReactNode
@@ -115,6 +116,7 @@ export function Composer({
   attachments = [],
   allowPendingAttachments = false,
   onAttach,
+  attachDisabled,
   onRemoveAttachment,
   onInspectAttachment,
   attachmentFeedback,
@@ -375,6 +377,7 @@ export function Composer({
       size="lg"
       side="top"
       label="Attach file"
+      disabled={attachDisabled}
       className="size-control-lg rounded-full bg-accent p-0 hover:bg-accent-pressed"
       onClick={onAttach}
     >
@@ -402,8 +405,8 @@ export function Composer({
       {draftLead}
       {restoredAttachmentCount > 0 && (
         <p role="status" className="px-1 py-1 text-xs text-muted-foreground">
-          Retrying includes {restoredAttachmentCount} original{' '}
-          {restoredAttachmentCount === 1 ? 'attachment' : 'attachments'}.
+          Retry checks the previous message with {restoredAttachmentCount} original{' '}
+          {restoredAttachmentCount === 1 ? 'attachment' : 'attachments'}. Unsent files may need to be reattached.
         </p>
       )}
       <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />

@@ -161,6 +161,7 @@ export function ComposerPane({
   const restoredQueue = controller.composer.restoredAttachmentCount('queue')
   const restoredSend = controller.composer.restoredAttachmentCount('send')
   const restoredMode = restoredQueue ? 'queue' : restoredSend ? 'send' : undefined
+  const attachmentRefusal = restoredMode ? undefined : controller.composer.restoredAttachmentRefusal()
   const steerShortcut =
     !restoredMode &&
     !attached.length &&
@@ -184,7 +185,7 @@ export function ComposerPane({
   const alternateMode = !edit && !restoredMode && alternate !== sendMode ? alternate : undefined
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
-  const archived = restoreBeforeSending(block)
+  const archived = !!session?.archive || restoreBeforeSending(block)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
   const selectedModel = catalog.find((model) => model.id === selection?.model)
@@ -236,14 +237,17 @@ export function ComposerPane({
       }
       allowPendingAttachments={!!native}
       onAttach={native && !archived && !edit ? () => void controller.composer.pick() : undefined}
+      attachDisabled={composerStatus.sending}
       onRemoveAttachment={
-        edit
-          ? edit.saving
-            ? undefined
-            : controller.composer.removeEditAttachment
-          : attachmentSource && !composerStatus.sending && !archived
-            ? controller.removeAttachment
-            : undefined
+        archived
+          ? undefined
+          : edit
+            ? edit.saving
+              ? undefined
+              : controller.composer.removeEditAttachment
+            : attachmentSource && !composerStatus.sending
+              ? controller.removeAttachment
+              : undefined
       }
       onInspectAttachment={
         native
@@ -256,10 +260,10 @@ export function ComposerPane({
           : undefined
       }
       attachmentFeedback={
-        attachmentSource && !edit ? (
+        !edit && !archived && (attachmentSource || attachmentRefusal) ? (
           <AttachmentFeedback
             items={attached.map(attachmentDetail)}
-            reason={attachmentReason}
+            reason={composerStatus.error ? attachmentReason : (attachmentRefusal ?? attachmentReason)}
             onRetry={controller.retryAttachment}
           />
         ) : undefined
@@ -274,7 +278,7 @@ export function ComposerPane({
       comments={controller.composer.readComments()}
       onRemoveComment={!archived && !composerStatus.sending ? controller.composer.removeComment : undefined}
       skills={skillPills(draftSkills)}
-      onRemoveSkill={composerStatus.sending || edit?.saving ? undefined : controller.composer.removeSkill}
+      onRemoveSkill={archived || composerStatus.sending || edit?.saving ? undefined : controller.composer.removeSkill}
       editing={
         edit
           ? {
@@ -300,9 +304,9 @@ export function ComposerPane({
               ? composerBlockText(block)
               : edit
                 ? undefined
-                : attachmentReason
+                : (attachmentRefusal ?? attachmentReason)
       }
-      readOnly={composerReadOnly(block)}
+      readOnly={archived || composerReadOnly(block)}
       pending={edit?.saving || composerWaiting(block)}
       onStartNewSession={
         cannotContinue(block)

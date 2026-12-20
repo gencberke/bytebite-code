@@ -57,6 +57,10 @@ export type ComposerFlowState = {
 }
 const idle: ComposerTargetStatus = Object.freeze({})
 const PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES = 100 * 1024
+const commentStorageError = 'Could not save review comments. Free local storage or shorten the comment and try again.'
+const pendingStorageError = 'Message not sent. Free local storage or remove a review comment and try again.'
+const attachmentWhileSending = 'Wait for this message to finish before adding attachments.'
+const restoredAttachmentRefusal = 'Reattach the original files or edit the draft before sending again.'
 
 type ComposerContext = {
   target: AttachmentTarget
@@ -64,6 +68,7 @@ type ComposerContext = {
   draftRevision?: string | null
   turnId?: string
   block?: SendBlock
+  archived?: boolean
   isCurrent?: () => boolean
   canSubmitDraft?: () => boolean
   /**
@@ -76,9 +81,13 @@ type ComposerContext = {
   firstMessageAccepted(sessionId: string): void
 }
 
+function archivedTarget({ archived, block }: ComposerContext) {
+  return archived || block?.kind === 'archived'
+}
+
 /**
- * A send whose receipt has not arrived. It is saved with the draft before dispatch, so
- * sending the same draft again, also after the renderer reloads, repeats its command id.
+ * A send saved with the draft before dispatch. An uncertain receipt can be retried unchanged.
+ * A refused restored attachment send stays only to guard against sending without its files.
  */
 type UnconfirmedSend = {
   commandId: string
@@ -93,6 +102,7 @@ type UnconfirmedSend = {
   /** The Skills sent, by name; a changed selection is another message. */
   skillNames?: string[]
   consumeIds?: string[]
+  restoredRefused?: true
   /** The Turn a steer was written for. */
   steerTurnId?: string
 }
@@ -119,6 +129,7 @@ function validAttempt(key: string, pending: UnconfirmedSend) {
   const draft = key.startsWith('["draft",')
   const count = pending.attachmentIds.length
   if (!count && pending.consumeIds !== undefined) return false
+  if (pending.restoredRefused !== undefined && (pending.restoredRefused !== true || !count)) return false
   if (command.kind === 'submitAttachedMessage') {
     if (!ids(command.attachmentIds) || command.attachmentIds.length !== count) return false
     if (
@@ -243,9 +254,33 @@ export class ComposerFlow {
 
   readDraft = (target = this.target) => this.state.drafts[attachmentTargetKey(target)]?.text
 
+  /** Session drafts to reconcile against the engine's authoritative saved Sessions. */
+  savedSessionIds(): string[] {
+    const keys = new Set(this.unconfirmed.keys())
+    for (const [key, draft] of Object.entries(this.state.drafts)) {
+      if (draft.text || draft.skills?.length || draft.comments?.length) keys.add(key)
+    }
+    for (const [key, files] of Object.entries(this.state.attachments?.drafts ?? {})) {
+      if (files.length) keys.add(key)
+    }
+    const ids: string[] = []
+    for (const key of keys) {
+      if (!key.startsWith('["session",')) continue
+      try {
+        const target: unknown = JSON.parse(key)
+        if (Array.isArray(target) && target.length === 2 && typeof target[1] === 'string' && target[1])
+          ids.push(target[1])
+      } catch {
+        // An invalid saved key does not name a Session.
+      }
+    }
+    return ids
+  }
+
   setDraft = (value: string) => {
-    const key = attachmentTargetKey(this.target)
-    if (this.closed || (this.state.drafts[key]?.text ?? '') === value) return
+    const context = this.context()
+    const key = attachmentTargetKey(context.target)
+    if (this.closed || archivedTarget(context) || (this.state.drafts[key]?.text ?? '') === value) return
     this.forgetAll(key)
     this.storage.write(key, value)
     this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } })
@@ -259,24 +294,25 @@ export class ComposerFlow {
 
   private setComments(key: string, comments: ReviewComment[]) {
     if (!this.storage.writeComments(key, comments)) {
-      this.patch(key, {
-        error: 'Could not save review comments. Free local storage or shorten the comment and try again.'
-      })
+      this.patch(key, { error: commentStorageError })
       return false
     }
     this.forgetAll(key)
     const draft = { ...(this.state.drafts[key] ?? { text: '' }), comments: comments.length ? comments : undefined }
     this.update({ drafts: { ...this.state.drafts, [key]: draft } })
+    const error = this.state.targets[key]?.error
+    if (error === commentStorageError || error === pendingStorageError) this.patch(key, { error: undefined })
     return true
   }
 
   addComment = (sessionId: string, value: ReviewComment): boolean => {
-    const { target, block } = this.context()
+    const { target, block, archived } = this.context()
     if (
       this.closed ||
       target.kind !== 'session' ||
       !sessionId ||
       target.id !== sessionId ||
+      archived ||
       block?.kind === 'archived' ||
       block?.kind === 'sending' ||
       this.editing(target) ||
@@ -290,9 +326,17 @@ export class ComposerFlow {
   }
 
   removeComment = (index: number) => {
-    const target = this.target
+    const { target, block, archived } = this.context()
     const comments = this.readComments()
-    if (this.closed || this.status(target).sending || !Number.isInteger(index) || !comments[index]) return
+    if (
+      this.closed ||
+      archived ||
+      block?.kind === 'archived' ||
+      this.status(target).sending ||
+      !Number.isInteger(index) ||
+      !comments[index]
+    )
+      return
     this.setComments(
       attachmentTargetKey(target),
       comments.filter((_, i) => i !== index)
@@ -311,20 +355,26 @@ export class ComposerFlow {
 
   /** Adds a Skill pill after the others; one already chosen is not added twice. */
   addSkill = (skill: SkillSelection) => {
-    const key = attachmentTargetKey(this.target)
+    const context = this.context()
+    const { target } = context
+    if (this.closed || archivedTarget(context) || this.status(target).sending) return
+    const key = attachmentTargetKey(target)
     const edit = this.state.edits[key]
     if (edit) {
       if (!edit.saving && !edit.skills.some((chosen) => sameSkill(chosen, skill)))
         this.setEdit(key, { ...edit, skills: [...edit.skills, skill], changedSkills: true })
       return
     }
-    const skills = this.readSkills()
-    if (this.closed || this.status().sending || skills.some((chosen) => sameSkill(chosen, skill))) return
+    const skills = this.readSkills(target)
+    if (skills.some((chosen) => sameSkill(chosen, skill))) return
     this.setSkills(key, [...skills, skill])
   }
 
   removeSkill = (name: string) => {
-    const key = attachmentTargetKey(this.target)
+    const context = this.context()
+    const { target } = context
+    if (this.closed || archivedTarget(context) || this.status(target).sending) return
+    const key = attachmentTargetKey(target)
     const edit = this.state.edits[key]
     if (edit) {
       if (!edit.saving && edit.skills.some((skill) => skill.name === name))
@@ -335,8 +385,8 @@ export class ComposerFlow {
         })
       return
     }
-    const skills = this.readSkills()
-    if (this.closed || this.status().sending || !skills.some((skill) => skill.name === name)) return
+    const skills = this.readSkills(target)
+    if (!skills.some((skill) => skill.name === name)) return
     this.setSkills(
       key,
       skills.filter((skill) => skill.name !== name)
@@ -374,10 +424,15 @@ export class ComposerFlow {
   }
 
   pick = async () => {
-    const { target, isCurrent = () => true } = this.context()
+    const context = this.context()
+    const { target, isCurrent = () => true } = context
+    if (archivedTarget(context) || this.status(target).sending) return
     try {
       if (this.native && !this.closed) {
-        const result = await this.native.pick(target, isCurrent)
+        const result = await this.native.pick(
+          target,
+          () => isCurrent() && !archivedTarget(this.context()) && !this.status(target).sending
+        )
         if (isCurrent() && (result.ids.length || result.reason)) this.showIntake(target, result)
       }
     } catch (error) {
@@ -386,17 +441,25 @@ export class ComposerFlow {
   }
 
   files = (origin: 'drop' | 'paste', files: File[]) => {
-    const target = this.target
-    if (this.editing(target)) {
-      this.patch(attachmentTargetKey(target), { error: editAttachmentReason })
+    const { target, block, archived } = this.context()
+    if (this.closed || archived || block?.kind === 'archived') return
+    const reason = this.status(target).sending
+      ? attachmentWhileSending
+      : this.editing(target)
+        ? editAttachmentReason
+        : undefined
+    if (reason) {
+      this.patch(attachmentTargetKey(target), { error: reason })
       return
     }
-    if (this.native && !this.closed) this.showIntake(target, this.native.files(target, origin, files))
+    if (this.native) this.showIntake(target, this.native.files(target, origin, files))
   }
 
   pasteText = (text: string) => {
     if (
       !this.native ||
+      archivedTarget(this.context()) ||
+      this.status().sending ||
       this.editing() ||
       !text ||
       (text.length < PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES &&
@@ -430,14 +493,20 @@ export class ComposerFlow {
       if (event.kind === 'enter') {
         end()
         if (!accepts()) return
-        const { target, isCurrent = () => true } = this.context()
+        const context = this.context()
+        if (archivedTarget(context)) return
+        const { target, isCurrent = () => true } = context
         drop = { id: event.id, target, isCurrent }
         this.patch(attachmentTargetKey(target), { dragging: true })
       } else if (drop?.id === event.id) {
         const { target, isCurrent } = drop
         end()
-        if (event.kind === 'drop' && accepts() && isCurrent())
-          this.showIntake(target, native.paths(target, 'drop', event.paths))
+        if (event.kind === 'drop' && accepts() && isCurrent() && !archivedTarget(this.context())) {
+          const result = this.status(target).sending
+            ? { ids: [], reason: attachmentWhileSending }
+            : native.paths(target, 'drop', event.paths)
+          this.showIntake(target, result)
+        }
       }
     }
     const release = () => {
@@ -460,17 +529,20 @@ export class ComposerFlow {
   }
 
   removeAttachment = (id: string) => {
-    const target = this.target
-    if (this.closed || this.status(target).sending) return
+    const context = this.context()
+    const { target } = context
+    if (this.closed || archivedTarget(context) || this.status(target).sending) return
     const result = this.source.attachments?.remove(target, id)
     if (result) void result.catch((error: unknown) => this.patch(attachmentTargetKey(target), { error: String(error) }))
   }
 
   retryAttachment = (id: string) => {
-    if (this.closed) return
-    const { target, isCurrent = () => true } = this.context()
-    void this.source.attachments?.retry(target, id, isCurrent).catch((error: unknown) => {
-      if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
+    const context = this.context()
+    const { target, isCurrent = () => true } = context
+    if (this.closed || archivedTarget(context)) return
+    const mayRetry = () => isCurrent() && !archivedTarget(this.context())
+    void this.source.attachments?.retry(target, id, mayRetry).catch((error: unknown) => {
+      if (mayRetry()) this.patch(attachmentTargetKey(target), { error: String(error) })
     })
   }
 
@@ -494,7 +566,8 @@ export class ComposerFlow {
     sessionId: string,
     message: { id: string; text: string; attachments?: MessageAttachment[]; skills?: SkillSelection[] }
   ) => {
-    if (this.closed) return
+    const context = this.context()
+    if (this.closed || (context.target.id === sessionId && archivedTarget(context))) return
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
     if (this.state.edits[key]?.saving) return
     this.setEdit(key, {
@@ -509,14 +582,18 @@ export class ComposerFlow {
   }
 
   setEditText = (text: string) => {
-    const key = attachmentTargetKey(this.target)
+    const context = this.context()
+    if (archivedTarget(context)) return
+    const key = attachmentTargetKey(context.target)
     const edit = this.state.edits[key]
     if (!edit || edit.saving || edit.text === text) return
     this.setEdit(key, { ...edit, text })
   }
 
   removeEditAttachment = (id: string) => {
-    const key = attachmentTargetKey(this.target)
+    const context = this.context()
+    if (archivedTarget(context)) return
+    const key = attachmentTargetKey(context.target)
     const edit = this.state.edits[key]
     if (!edit || edit.saving) return
     this.setEdit(key, {
@@ -534,8 +611,9 @@ export class ComposerFlow {
 
   /** Saves the edit. A refusal because the message left the queue puts the edited text in the draft. */
   saveEdit = async () => {
-    const target = this.target
-    const key = attachmentTargetKey(target)
+    const context = this.context()
+    if (archivedTarget(context)) return
+    const key = attachmentTargetKey(context.target)
     const edit = this.state.edits[key]
     const work = this.source.workControl
     if (this.closed || !edit || edit.saving || (!edit.text.trim() && !edit.attachments.length && !edit.skills.length))
@@ -640,7 +718,13 @@ export class ComposerFlow {
     let mode: PrimarySendMode | undefined
     if (attempts)
       for (const pending of attempts.values()) {
-        if (pending.mode !== 'steer' && !pending.viaAlternate && this.unchanged(target, pending)) mode = pending.mode
+        if (
+          pending.mode !== 'steer' &&
+          !pending.restoredRefused &&
+          !pending.viaAlternate &&
+          this.unchanged(target, pending)
+        )
+          mode = pending.mode
       }
     return mode
   }
@@ -655,6 +739,16 @@ export class ComposerFlow {
     if (this.editing()) return 0
     const pending = this.retryOf(this.target, mode)
     return pending && this.restoredFiles.has(pending) ? pending.attachmentIds.length : 0
+  }
+
+  restoredAttachmentRefusal(target = this.target): string | undefined {
+    if (this.editing(target)) return
+    const attempts = this.unconfirmed.get(attachmentTargetKey(target))
+    if (
+      attempts &&
+      [...attempts.values()].some((attempt) => attempt.restoredRefused && this.unchanged(target, attempt))
+    )
+      return restoredAttachmentRefusal
   }
 
   queueRetry() {
@@ -674,18 +768,25 @@ export class ComposerFlow {
     { viaAlternate, stopping }: { viaAlternate?: boolean; stopping?: boolean } = {}
   ) => {
     const context = this.context()
-    const { target, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
+    const { target, turnId, block, archived, canSubmitDraft, beforeSend, draftRevision = null } = context
     const key = attachmentTargetKey(target)
     // One send at a time per target; other drafts and Sessions stay usable.
-    if (this.closed || this.status(target).sending || this.editing(target)) return
+    if (this.closed || archived || block?.kind === 'archived' || this.status(target).sending || this.editing(target))
+      return
     const fail = (error: string | undefined) => this.patch(key, { error })
     const targetTurnId = expectedTurnId ?? turnId
     // Capture the view that offered Queue, before preparing attachments or waiting for IPC.
     const stoppingTurnId = mode === 'queue' && stopping ? targetTurnId : undefined
     const unconfirmed = this.retryOf(target, mode, targetTurnId)
     if (unconfirmed) return this.resend(unconfirmed, context)
+    const refusal = this.restoredAttachmentRefusal(target)
+    if (refusal) {
+      const previous = this.state.targets[key]?.error
+      fail(previous?.startsWith(refusal) ? previous : refusal)
+      return
+    }
     if (this.restoredAttachmentCount('queue') || this.restoredAttachmentCount('send')) {
-      fail('Retry the previous action to include the original attachments, or edit the draft first.')
+      fail('Retry the previous action with the original attachments, or edit the draft first.')
       return
     }
     // Another action gets a new id. Keep this draft's earlier retry information if the
@@ -833,8 +934,7 @@ export class ComposerFlow {
     // Keep at most one attempt per mode in order of the user's actions.
     attempts.delete(pending.mode)
     attempts.set(pending.mode, pending)
-    if (!this.storage.writePending(key, [...attempts.values()]) && requireStorage)
-      throw new Error('Message not sent. Free local storage or remove a review comment and try again.')
+    if (!this.storage.writePending(key, [...attempts.values()]) && requireStorage) throw new Error(pendingStorageError)
     this.unconfirmed.set(key, attempts)
   }
 
@@ -848,11 +948,12 @@ export class ComposerFlow {
 
   private forgetAll(key: string) {
     if (this.unconfirmed.delete(key)) this.storage.writePending(key, undefined)
+    if (this.state.targets[key]?.error?.startsWith(restoredAttachmentRefusal)) this.patch(key, { error: undefined })
   }
 
   private retryOf(target: AttachmentTarget, mode: ComposerSendMode, steerTurnId?: string) {
     const pending = this.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
-    if (!pending || !this.unchanged(target, pending)) return undefined
+    if (!pending || pending.restoredRefused || !this.unchanged(target, pending)) return undefined
     if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId) return undefined
     return pending
   }
@@ -880,6 +981,19 @@ export class ComposerFlow {
     this.patch(key, { sending: true, error: undefined })
     try {
       const receipt = await this.source.submit(unconfirmed.command)
+      // A renderer reload loses the file chips. A full restart can also reclaim
+      // their unclaimed copies. Keep the attachment intent after a refusal so
+      // a subsequent Enter cannot create a new message without those files.
+      if (
+        !receipt.accepted &&
+        this.restoredFiles.has(unconfirmed) &&
+        this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed
+      ) {
+        unconfirmed.restoredRefused = true
+        this.rememberUnconfirmed(key, unconfirmed)
+        this.patch(key, { error: `${restoredAttachmentRefusal} ${receipt.error ?? 'Message was rejected.'}` })
+        return
+      }
       this.forget(key, unconfirmed)
       this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
     } catch (error) {
@@ -906,6 +1020,7 @@ export class ComposerFlow {
       this.patch(key, { error: receipt.error ?? 'Message was rejected' })
       return
     }
+    if (this.state.targets[key]?.error === attachmentWhileSending) this.patch(key, { error: undefined })
     if (consumeIds) this.native?.consume(target, consumeIds)
     const current = this.state.drafts
     if (current[key] === capturedText) {
@@ -934,6 +1049,7 @@ const sameSkill = (a: SkillSelection, b: SkillSelection) =>
 const editAttachmentReason = 'Attachments cannot be added while editing a queued message.'
 
 function sendErrorText(error: unknown) {
+  if (error instanceof Error && error.message === pendingStorageError) return pendingStorageError
   return error instanceof UnconfirmedCommand
     ? `The message may not have been sent (${error.message}). Repeat the same action to retry it.`
     : String(error)
