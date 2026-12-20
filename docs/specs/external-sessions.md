@@ -17,7 +17,9 @@ regular nonredirected Codex `sessions/YYYY/MM/DD/rollout-*.jsonl` or Claude
 `projects/<folder>/<id>.jsonl` files, touched in the last 30 days. Do not
 traverse arbitrary working directories supplied in history. Resolve a match
 against the selected canonical workspace, including its actual checkout.
-Keep an external checkout externally owned.
+Skip an entry with an unrepresentable name without hiding readable siblings.
+On Windows, accept an equivalent verbatim disk path only after checking the
+selected workspace. Keep an external checkout externally owned.
 
 Use provider family, resolved configuration home and native conversation
 ID as identity, including archived Sessions. A stale profile, moved folder,

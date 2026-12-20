@@ -234,32 +234,25 @@ fn status_entries(bytes: &[u8], scope: &Path, limit: usize) -> Result<(Vec<Entry
     Ok((result, truncated))
 }
 
-pub(crate) fn directory_git_marks(
-    root: &File,
-    workspace: &Path,
-    folder: &str,
-    names: impl Iterator<Item = (String, bool)>,
+pub(crate) fn tree_ignored(
+    git: &read_context::ReadContext<'_>,
+    names: impl Iterator<Item = (impl AsRef<str>, bool)>,
     deadline: Instant,
-) -> Result<WorkspaceGitMarks> {
-    let Some(dirs) = crate::tree_git_directories::TreeGitDirectories::open(workspace, root)? else {
-        return Ok(WorkspaceGitMarks::default());
-    };
-    let Prepared::Ready(git) = read_context::prepare_tree(root, &dirs, deadline)? else {
-        return Ok(WorkspaceGitMarks::default());
-    };
+) -> Result<Option<std::collections::HashSet<String>>> {
     let mut input = Vec::new();
     const IGNORE_BYTES: usize = 32 * 1024 * 1024;
-    for (mut path, directory) in names {
-        if directory {
-            path.push('/');
-        }
-        if input.len() + path.len() + 3 > IGNORE_BYTES {
+    for (path, directory) in names {
+        let path = path.as_ref();
+        if input.len() + path.len() + 3 + usize::from(directory) > IGNORE_BYTES {
             return Err(invalid("Directory ignore input exceeds its budget"));
         }
         // check-ignore does not accept Git's literal-pathspec mode.
         // Prefix ./ so even a name starting with : cannot introduce magic.
         input.extend_from_slice(b"./");
         input.extend_from_slice(path.as_bytes());
+        if directory {
+            input.push(b'/');
+        }
         input.push(0);
     }
     let ignored = if input.is_empty() {
@@ -296,6 +289,23 @@ pub(crate) fn directory_git_marks(
             )
         })
     };
+    Ok(ignored)
+}
+
+pub(crate) fn directory_git_marks(
+    root: &File,
+    workspace: &Path,
+    folder: &str,
+    names: impl Iterator<Item = (String, bool)>,
+    deadline: Instant,
+) -> Result<WorkspaceGitMarks> {
+    let Some(dirs) = crate::tree_git_directories::TreeGitDirectories::open(workspace, root)? else {
+        return Ok(WorkspaceGitMarks::default());
+    };
+    let Prepared::Ready(git) = read_context::prepare_tree(root, &dirs, deadline)? else {
+        return Ok(WorkspaceGitMarks::default());
+    };
+    let ignored = tree_ignored(&git, names, deadline)?;
     // Reuse the Changes parser, without its row cap: a mark must not depend
     // on how many other changes sort before it. Only the folder's own
     // children are asked for, and this metadata query loads no patches.

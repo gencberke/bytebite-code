@@ -383,6 +383,15 @@ test('file mentions replace the caret query, preserve literal names and ignore l
       assert.equal(field.selectionStart, 'compare [My.md](a/My.md) '.length)
       assert.deepEqual(rows(), [])
       assert.equal(attempts, beforeChoice)
+
+      const many = Array.from({ length: 90 }, (_, i) => `docs/file${i}`)
+      await render(async () => ({ files: [...many, 'İ/Docs.md', 'src/myDocs'], folders: ['Docs'], partial: false }))
+      await type('@')
+      assert.deepEqual(rows(), many.slice(0, 80))
+      await type('@DOCS')
+      assert.deepEqual(rows(), ['Docs', 'İ/Docs.md', 'src/myDocs', ...many.slice(0, 77)])
+      await type('@docs/file89')
+      assert.deepEqual(rows(), ['docs/file89'])
     } finally {
       await React.act(async () => root.unmount())
     }

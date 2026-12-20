@@ -182,13 +182,8 @@ impl OpenWorkspace {
         self.verify()
     }
 
-    pub fn git_marks(
-        &self,
-        path: &str,
-        names: impl Iterator<Item = (String, bool)>,
-        deadline: Instant,
-    ) -> crate::Result<crate::WorkspaceGitMarks> {
-        crate::working_changes::directory_git_marks(&self.root, &self.path, path, names, deadline)
+    pub(super) fn git_root(&self) -> (&Path, &File) {
+        (&self.path, &self.root)
     }
 }
 
@@ -197,43 +192,62 @@ pub fn walk_directory(
     deadline: Instant,
     mut push: impl FnMut(&str, bytebite_code_contracts::WorkspaceDirectoryEntryKind) -> Result<()>,
 ) -> Result<()> {
-    use bytebite_code_contracts::WorkspaceDirectoryEntryKind as Kind;
-    let directory = Dir::read_from(&entry.file).map_err(io)?;
-    let mut count = 0;
-    for item in directory {
-        if Instant::now() >= deadline {
-            return Err(Error::TimedOut);
+    entry.walk_directory_entries(deadline, |item| {
+        let (name, kind) = item.ok_or(Error::Io)?;
+        push(name, kind)
+    })
+}
+
+impl OpenWorkspaceEntry {
+    /// Report a non-Unicode name as None so discovery can count and skip it.
+    pub fn walk_directory_entries(
+        &self,
+        deadline: Instant,
+        mut push: impl FnMut(
+            Option<(&str, bytebite_code_contracts::WorkspaceDirectoryEntryKind)>,
+        ) -> Result<()>,
+    ) -> Result<()> {
+        use bytebite_code_contracts::WorkspaceDirectoryEntryKind as Kind;
+        let directory = Dir::read_from(&self.file).map_err(io)?;
+        let mut count = 0;
+        for item in directory {
+            if Instant::now() >= deadline {
+                return Err(Error::TimedOut);
+            }
+            let item = item.map_err(io)?;
+            let bytes = item.file_name().to_bytes();
+            if matches!(bytes, b"." | b"..") {
+                continue;
+            }
+            count += 1;
+            if count > 100_000 {
+                return Err(Error::Limit);
+            }
+            if bytes.eq_ignore_ascii_case(b".git") {
+                continue;
+            }
+            // A lossy spelling would identify a different path.
+            let Ok(name) = item.file_name().to_str() else {
+                push(None)?;
+                continue;
+            };
+            let kind = if item.file_type() == FileType::Unknown {
+                FileType::from_raw_mode(
+                    fs::statat(&self.file, item.file_name(), AtFlags::SYMLINK_NOFOLLOW)
+                        .map_err(io)?
+                        .st_mode as _,
+                )
+            } else {
+                item.file_type()
+            };
+            let kind = match kind {
+                FileType::Directory => Kind::Directory,
+                FileType::RegularFile => Kind::File,
+                FileType::Symlink => Kind::Symlink,
+                _ => Kind::Other,
+            };
+            push(Some((name, kind)))?;
         }
-        let item = item.map_err(io)?;
-        let bytes = item.file_name().to_bytes();
-        if matches!(bytes, b"." | b"..") {
-            continue;
-        }
-        count += 1;
-        if count > 100_000 {
-            return Err(Error::Limit);
-        }
-        if bytes.eq_ignore_ascii_case(b".git") {
-            continue;
-        }
-        // A lossy spelling would identify a different path.
-        let name = item.file_name().to_str().map_err(|_| Error::Io)?;
-        let kind = if item.file_type() == FileType::Unknown {
-            FileType::from_raw_mode(
-                fs::statat(&entry.file, item.file_name(), AtFlags::SYMLINK_NOFOLLOW)
-                    .map_err(io)?
-                    .st_mode as _,
-            )
-        } else {
-            item.file_type()
-        };
-        let kind = match kind {
-            FileType::Directory => Kind::Directory,
-            FileType::RegularFile => Kind::File,
-            FileType::Symlink => Kind::Symlink,
-            _ => Kind::Other,
-        };
-        push(name, kind)?;
+        Ok(())
     }
-    Ok(())
 }

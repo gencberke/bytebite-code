@@ -116,3 +116,37 @@ fn redirected_files_and_directories_never_become_candidates() {
         Err(WorkspaceEntryError::Symlink)
     ));
 }
+
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn non_unicode_names_do_not_hide_sibling_histories_or_change_workspace_listing() {
+    use bytebite_code_checkpoint::workspace_tree::walk_directory;
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    use std::os::unix::ffi::OsStringExt;
+    #[cfg(windows)]
+    use std::os::windows::ffi::OsStringExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fixture(root, CLAUDE, NOW);
+    #[cfg(unix)]
+    let invalid = OsString::from_vec(b"bad-\xff".to_vec());
+    #[cfg(windows)]
+    let invalid = OsString::from_wide(&[0xd800]);
+    fs::create_dir(root.join("projects").join(&invalid)).unwrap();
+    fs::write(root.join("projects/sample").join(invalid), []).unwrap();
+
+    let found = scan(root, TranscriptLayout::Claude).unwrap();
+    assert_eq!(found.skipped, 2);
+    assert_eq!(found.entries.len(), 1);
+    assert_eq!(found.entries[0].path, Path::new(CLAUDE));
+
+    let home = OpenWorkspace::open(&root.canonicalize().unwrap()).unwrap();
+    let directory = home.entry(Path::new("projects"), true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert!(matches!(
+        walk_directory(&directory, deadline, |_, _| Ok(())),
+        Err(WorkspaceEntryError::Io)
+    ));
+}

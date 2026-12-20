@@ -15,29 +15,44 @@ export function fileMention(path: string) {
   return `[${label}](${destination}) `
 }
 
-function matches(paths: MentionPaths, query: string) {
-  const needle = query.toLowerCase()
-  const groups: FileMentionItem[][] = [[], [], [], []]
-  for (const folder of [false, true]) {
-    for (const path of folder ? paths.folders : paths.files) {
-      const lower = path.toLowerCase()
-      if (!lower.includes(needle)) continue
-      const split = path.lastIndexOf('/') + 1
-      const name = lower.slice(lower.lastIndexOf('/') + 1)
-      const rank = name === needle || lower === needle ? 0 : name.startsWith(needle) ? 1 : name.includes(needle) ? 2 : 3
-      const group = groups[rank]!
-      if (group.length < 80)
-        group.push({
-          kind: 'path',
-          folder,
-          path,
-          id: 'path:' + path,
-          token: path.slice(split),
-          description: path.slice(0, split)
-        })
+const limit = 80
+
+function matchRank(path: string, needle: string) {
+  const start = path.lastIndexOf('/') + 1
+  if (path === needle || (path.length - start === needle.length && path.endsWith(needle))) return 0
+  if (path.startsWith(needle, start)) return 1
+  return path.includes(needle, start) ? 2 : 3
+}
+
+function matches(paths: MentionPaths, lower: string[], needle: string) {
+  // Rank by index and build only the rows that will be displayed.
+  function item(i: number): FileMentionItem {
+    const folder = i >= paths.files.length
+    const path = folder ? paths.folders[i - paths.files.length]! : paths.files[i]!
+    const split = path.lastIndexOf('/') + 1
+    return {
+      kind: 'path',
+      folder,
+      path,
+      id: 'path:' + path,
+      token: path.slice(split),
+      description: path.slice(0, split)
     }
   }
-  return groups.flat().slice(0, 80)
+
+  if (!needle) {
+    const length = Math.min(limit, paths.files.length + paths.folders.length)
+    return Array.from({ length }, (_, i) => item(i))
+  }
+  const groups: number[][] = [[], [], [], []]
+  for (let i = 0; i < lower.length; i++) {
+    const path = lower[i]!
+    if (!path.includes(needle)) continue
+    const group = groups[matchRank(path, needle)]!
+    if (group.length < limit) group.push(i)
+    if (groups[0]!.length === limit) break
+  }
+  return groups.flat().slice(0, limit).map(item)
 }
 
 // One snapshot per menu opening. Filtering is local and a target change hides
@@ -62,7 +77,17 @@ export function useFileMentions(view: FileMentionsView | undefined, query: strin
     }
   }, [load, request])
   const paths = reply?.request === request ? reply.paths : undefined
-  const items = useMemo(() => (paths && query !== undefined ? matches(paths, query) : []), [paths, query])
+  const needle = query?.toLowerCase()
+  // Build on the first nonempty query and retain it for this snapshot,
+  // including when the user backspaces to a bare @.
+  const lower = useMemo(() => {
+    let cached: string[] | undefined
+    return () => (cached ??= paths?.files.concat(paths.folders).map((path) => path.toLowerCase()) ?? [])
+  }, [paths])
+  const items = useMemo(
+    () => (paths && needle !== undefined ? matches(paths, needle ? lower() : [], needle) : []),
+    [paths, lower, needle]
+  )
   if (!load) return { items, status: 'Choose a workspace to mention files.' }
   if (paths === undefined) return { items, status: 'Finding workspace files…' }
   if (!paths) return { items, status: 'Could not list workspace files.', onRetry: () => setAttempt(attempt + 1) }

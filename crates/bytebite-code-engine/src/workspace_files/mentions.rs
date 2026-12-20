@@ -71,7 +71,10 @@ fn collect(
     let mut level = vec![String::new()];
     let mut bytes = 0;
     let mut count = 0;
-    let git = root.entry(Path::new(""), true)?.has_child(".git")?;
+    let has_git = || root.entry(Path::new(""), true)?.has_child(".git");
+    let git = has_git()?
+        .then(|| root.ignore_reader(deadline))
+        .transpose()?;
     while !level.is_empty() {
         let at_root = level[0].is_empty();
         let mut children = Vec::new();
@@ -137,21 +140,15 @@ fn collect(
                 Err(_) => result.partial = true,
             }
         }
-        if git && !at_root && now() >= deadline {
+        if git.is_some() && !at_root && now() >= deadline {
             result.partial = true;
             break;
         }
         children.sort_unstable();
-        let ignored = if git {
-            // Each depth is one ignore batch. On expiry keep only earlier,
-            // classified batches. A failed root check never yields a list.
-            let marks = root
-                .git_marks("", children.iter().cloned(), deadline)
-                .ok()
-                .and_then(|marks| marks.ignored);
-            match marks {
+        let ignored = if let Some(reader) = &git {
+            match reader.ignored(&children)? {
                 Some(ignored) => ignored,
-                None if !at_root && now() >= deadline => {
+                None if !at_root => {
                     result.partial = true;
                     break;
                 }
@@ -175,7 +172,14 @@ fn collect(
             break;
         }
     }
-    root.verify()?;
+    if let Some(reader) = git {
+        reader.verify()?;
+    } else {
+        root.verify()?;
+        if has_git()? {
+            return Err(WorkspaceEntryError::Changed);
+        }
+    }
     Ok(result)
 }
 
@@ -184,8 +188,7 @@ mod tests {
     use super::*;
     use std::{fs, process::Command};
 
-    #[test]
-    fn mention_timeout_preserves_only_verified_git_batches() {
+    fn repository() -> (tempfile::TempDir, std::path::PathBuf, OpenWorkspace) {
         let temp = tempfile::tempdir().unwrap();
         let path = bytebite_code_contracts::path_spelling::canonical(temp.path()).unwrap();
         assert!(
@@ -203,6 +206,39 @@ mod tests {
         fs::write(path.join("src/pending"), "").unwrap();
         let root = OpenWorkspace::open(&path).unwrap();
 
+        (temp, path, root)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mention_ignore_warning_discards_only_the_unclassified_batch() {
+        let (_temp, path, root) = repository();
+        // Git refuses to follow this ignore file and warns on stderr.
+        fs::create_dir(path.join("src/nested")).unwrap();
+        std::os::unix::fs::symlink("../../.gitignore", path.join("src/nested/.gitignore")).unwrap();
+        let index = collect(&root, Instant::now() + DEADLINE, Instant::now).unwrap();
+        assert!(index.partial);
+        assert_eq!(index.files, [".gitignore", "visible"]);
+        assert_eq!(index.folders, ["src"]);
+    }
+
+    #[test]
+    fn mention_git_redirect_invalidates_earlier_batches() {
+        let (_temp, path, root) = repository();
+        let mut first = true;
+        let result = collect(&root, Instant::now() + DEADLINE, || {
+            if !first {
+                fs::write(path.join(".git/commondir"), "../metadata\n").unwrap();
+            }
+            first = false;
+            Instant::now()
+        });
+        assert!(matches!(result, Err(WorkspaceEntryError::Changed)));
+    }
+
+    #[test]
+    fn mention_timeout_preserves_only_verified_git_batches() {
+        let (_temp, path, root) = repository();
         // Expire at the first subtree without relying on filesystem speed.
         let start = Instant::now();
         let deadline = start + DEADLINE;

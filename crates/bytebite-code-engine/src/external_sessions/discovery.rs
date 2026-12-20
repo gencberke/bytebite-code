@@ -1,7 +1,7 @@
 //! Discover metadata only. A later read must reopen the relative path in
 //! the same pinned home and compare revisions before using its contents.
 use bytebite_code_checkpoint::workspace_tree::{
-    EntryRevision, OpenWorkspace, OpenWorkspaceEntry, WorkspaceEntryError, walk_directory,
+    EntryRevision, OpenWorkspace, OpenWorkspaceEntry, WorkspaceEntryError,
 };
 use bytebite_code_contracts::WorkspaceDirectoryEntryKind as Kind;
 use bytebite_code_provider::external_history::TranscriptLayout;
@@ -135,7 +135,11 @@ impl Scan<'_> {
         level: Level,
     ) -> Result<(), WorkspaceEntryError> {
         let mut children = BTreeMap::new();
-        let walked = walk_directory(&directory, self.deadline, |name, kind| {
+        let walked = directory.walk_directory_entries(self.deadline, |item| {
+            let Some((name, kind)) = item else {
+                self.skipped += 1;
+                return Ok(());
+            };
             let child = level.child(name);
             if child.is_none() && !level.transcript(name) {
                 return Ok(());

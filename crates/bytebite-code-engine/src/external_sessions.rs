@@ -60,6 +60,36 @@ impl Read for TimedFile<'_> {
     }
 }
 
+// Compare only against the pinned canonical Project. Resolving a reported
+// cwd could traverse links or contact a network share.
+fn matches_project(cwd: &Path, project: &Path) -> bool {
+    if cwd == project {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+
+        // The app stores a plain path only when it round-trips to the
+        // canonical verbatim path. Accept that exact spelling from a provider.
+        let (Some(cwd), Some(plain)) = (cwd.to_str(), project.to_str()) else {
+            return false;
+        };
+        let Some(Component::Prefix(prefix)) = project.components().next() else {
+            return false;
+        };
+        match prefix.kind() {
+            Prefix::Disk(_) if project.is_absolute() => cwd.strip_prefix(r"\\?\") == Some(plain),
+            Prefix::UNC(_, _) => plain
+                .strip_prefix(r"\\")
+                .is_some_and(|share| cwd.strip_prefix(r"\\?\UNC\") == Some(share)),
+            _ => false,
+        }
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 impl Budget {
     fn probe(
         &mut self,
@@ -96,7 +126,7 @@ impl Budget {
             match (reader.workspace)(&line) {
                 Ok(Some(cwd)) => {
                     // Never follow an arbitrary path provided by a transcript.
-                    result = Ok(Path::new(&cwd) == project);
+                    result = Ok(matches_project(Path::new(&cwd), project));
                     break;
                 }
                 Ok(None) => {}
@@ -147,7 +177,7 @@ impl Budget {
             modified_ms: candidate.modified_ms,
         })
         .map_err(|_| WorkspaceEntryError::Io)?;
-        if input.into_inner().limit() != 0 || history.workspace != project {
+        if input.into_inner().limit() != 0 || !matches_project(&history.workspace, project) {
             return Err(WorkspaceEntryError::Changed);
         }
         home.verify_entry(&candidate.path, false, &entry)?;

@@ -111,8 +111,9 @@ only. Never walk up to a parent repository for rules. Offer a nested repository
 as a folder and skip its contents because the outer rules do not cover it.
 The names snapshot lasts for one menu opening. Bound traversal to 50,000
 entries and 4 MiB of paths. Expose partial coverage for skipped or unreadable
-subtrees, size limits and later timeouts. A timed-out Git batch contributes
-no names. Earlier verified batches can still be returned within the deadline.
+subtrees, size limits and later classification failures. An unverified Git
+batch contributes no names. Keep earlier verified batches only while the
+workspace and Git binding still match. No working-tree status scan is needed.
 
 ### Side panel
 

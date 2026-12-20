@@ -170,19 +170,8 @@ impl OpenWorkspace {
         self.verify()
     }
 
-    pub fn git_marks(
-        &self,
-        path: &str,
-        names: impl Iterator<Item = (String, bool)>,
-        deadline: Instant,
-    ) -> crate::Result<crate::WorkspaceGitMarks> {
-        crate::working_changes::directory_git_marks(
-            self.root.handle(),
-            &self.path,
-            path,
-            names,
-            deadline,
-        )
+    pub(super) fn git_root(&self) -> (&Path, &File) {
+        (&self.path, self.root.handle())
     }
 }
 
@@ -191,31 +180,50 @@ pub fn walk_directory(
     deadline: Instant,
     mut push: impl FnMut(&str, bytebite_code_contracts::WorkspaceDirectoryEntryKind) -> Result<()>,
 ) -> Result<()> {
-    use bytebite_code_contracts::WorkspaceDirectoryEntryKind as Kind;
-    let mut count = 0;
-    for item in pinned_folder::entries(&entry.file) {
-        if Instant::now() >= deadline {
-            return Err(Error::TimedOut);
+    entry.walk_directory_entries(deadline, |item| {
+        let (name, kind) = item.ok_or(Error::Io)?;
+        push(name, kind)
+    })
+}
+
+impl OpenWorkspaceEntry {
+    /// Report a non-Unicode name as None so discovery can count and skip it.
+    pub fn walk_directory_entries(
+        &self,
+        deadline: Instant,
+        mut push: impl FnMut(
+            Option<(&str, bytebite_code_contracts::WorkspaceDirectoryEntryKind)>,
+        ) -> Result<()>,
+    ) -> Result<()> {
+        use bytebite_code_contracts::WorkspaceDirectoryEntryKind as Kind;
+        let mut count = 0;
+        for item in pinned_folder::entries(&self.file) {
+            if Instant::now() >= deadline {
+                return Err(Error::TimedOut);
+            }
+            let item = item.map_err(|_| Error::Io)?;
+            count += 1;
+            if count > 100_000 {
+                return Err(Error::Limit);
+            }
+            if item.name.eq_ignore_ascii_case(".git") {
+                continue;
+            }
+            // A lossy spelling would identify a different path.
+            let Some(name) = item.name.to_str() else {
+                push(None)?;
+                continue;
+            };
+            let kind = match item.kind {
+                EntryKind::Directory => Kind::Directory,
+                EntryKind::File => Kind::File,
+                EntryKind::Link => Kind::Symlink,
+                EntryKind::Other => Kind::Other,
+            };
+            push(Some((name, kind)))?;
         }
-        let item = item.map_err(|_| Error::Io)?;
-        count += 1;
-        if count > 100_000 {
-            return Err(Error::Limit);
-        }
-        if item.name.eq_ignore_ascii_case(".git") {
-            continue;
-        }
-        // A lossy spelling would identify a different path.
-        let name = item.name.to_str().ok_or(Error::Io)?;
-        let kind = match item.kind {
-            EntryKind::Directory => Kind::Directory,
-            EntryKind::File => Kind::File,
-            EntryKind::Link => Kind::Symlink,
-            EntryKind::Other => Kind::Other,
-        };
-        push(name, kind)?;
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

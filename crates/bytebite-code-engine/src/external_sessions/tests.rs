@@ -49,3 +49,27 @@ fn oversized_recent_history_does_not_hide_an_older_conversation() {
     assert_eq!(preview.skipped, 1);
     assert!(!preview.partial);
 }
+
+#[cfg(windows)]
+#[test]
+fn verbatim_cwd_must_spell_the_same_canonical_project() {
+    let drive = Path::new(r"C:\Work\Repo");
+    assert!(matches_project(Path::new(r"\\?\C:\Work\Repo"), drive));
+    assert!(matches_project(
+        Path::new(r"\\?\UNC\host\share\Repo"),
+        Path::new(r"\\host\share\Repo")
+    ));
+    for cwd in [
+        r"\\?\C:\Work\repo",
+        r"\\?\C:\Work\Repo.",
+        r"\\?\C:\Work\other\..\Repo",
+        r"\\.\C:\Work\Repo",
+        r"\\?\UNC\host\share\Repo",
+    ] {
+        assert!(!matches_project(Path::new(cwd), drive));
+    }
+    assert!(!matches_project(
+        Path::new(r"C:\Work\Repo."),
+        Path::new(r"\\?\C:\Work\Repo.")
+    ));
+}
