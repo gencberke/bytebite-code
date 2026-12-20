@@ -89,6 +89,7 @@ export const HistoryMessage = memo(function HistoryMessage({
         value={item.text}
         sequence={sequence}
         completed={item.completed}
+        findTarget={reveal}
         rowPaced={rowPaced}
         live={active && !item.completed}
         livePrefix={active && !item.completed && item.kind === 'assistantMessage'}

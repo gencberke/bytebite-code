@@ -1,12 +1,15 @@
 //! Find visits the open Session in history order. Keep one count per Item,
 //! never one result per occurrence or a second copy of the conversation.
-use super::{Engine, SearchState, matching, readable};
+use super::{DISPLAYED_TEXT, Engine, SearchState, State, displays_text, matching, readable};
 use bytebite_code_contracts::{
     HistoryTextRef, ItemKind, SessionFindPosition, SessionFindQuery, SessionFindResults,
     SessionFindTarget,
 };
 use rusqlite::{OptionalExtension, params};
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+};
 
 const READ_ERROR: &str = "Could not search this Session";
 const MISSING: &str = "The selected message is no longer available. Search again.";
@@ -35,6 +38,7 @@ struct Snapshot {
     sequence: u32,
     start: Option<u32>,
     entries: Vec<Entry>,
+    changed: Option<HashSet<String>>,
 }
 
 // Find matches literal displayed spelling, including accents. In particular
@@ -57,18 +61,35 @@ impl Engine {
     /// Resolve an occurrence relative to a reading position or previous hit.
     /// The cache mutex is never taken by the writer or the event path.
     pub fn find_in_session(&self, input: SessionFindQuery) -> Result<SessionFindResults, String> {
+        let result = self.find_once(&input);
+        if result.is_err() && input.expected_text.is_some() {
+            // A row can disappear after the snapshot was captured, including
+            // while reading another Item. Report the missing palette hit
+            // consistently even when that read failed before the final fence.
+            let state = self.0.lock_state()?;
+            check_palette_target(&state, &input)?;
+        }
+        result
+    }
+
+    fn find_once(&self, input: &SessionFindQuery) -> Result<SessionFindResults, String> {
         let query: String = input.query.trim().chars().take(200).collect();
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         let needle = literal(&query);
         let mut counts = self.0.find_counts.0.lock().map_err(|_| READ_ERROR)?;
         let session = &input.session_id;
-        let snapshot = self.find_snapshot(&input, needle.is_empty())?;
-        if counts.session_id != *session || counts.query != needle {
+        let snapshot = self.find_snapshot(input, needle.is_empty())?;
+        if counts.session_id != *session || counts.query != needle || snapshot.changed.is_none() {
             *counts = Counts {
                 session_id: session.clone(),
                 query: needle,
                 ..Counts::default()
             };
+        }
+        if let Some(changed) = snapshot.changed {
+            for id in changed {
+                counts.by_item.remove(&id);
+            }
         }
         let mut total = 0u32;
         let mut start = 0u32;
@@ -90,14 +111,11 @@ impl Engine {
                         if item.text.text_ref != entry.text {
                             return Err(MISSING.into());
                         }
-                        // A queued child Request can open as a UserMessage.
-                        // HistoryTurn replaces its body with a notice line.
-                        if item.compaction.is_some()
-                            || (item.child_request.is_some() && item.sender_session_id.is_some())
-                        {
-                            continue;
+                        if displays_text(&item) {
+                            self.saved_search_text(&item)?
+                        } else {
+                            String::new()
                         }
-                        self.saved_search_text(&item)?
                     };
                     let count = u32::try_from(literal(&visible).matches(&counts.query).count())
                         .map_err(|_| READ_ERROR)?;
@@ -151,35 +169,31 @@ impl Engine {
         };
         let state = self.0.lock_state()?;
         let store = readable(&state)?;
-        let current = state.sessions.get(session).ok_or(MISSING)?;
-        if let Some(expected) = &input.expected_text {
-            // A palette hit must still be openable after the scan. A regular
-            // Find may read an already-open archive and follow a live reply.
-            let anchor = input.start.as_ref().ok_or(MISSING)?;
-            if !SearchState::visible(&state, &current.summary)
-                || !store
-                    .connection
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM paging_texts WHERE session_id=?1
-                     AND owner_id=?2 AND field='text' AND id=?3 AND ?4 || ':' || revision=?5)",
-                        params![
-                            session,
-                            anchor.item_id,
-                            expected.id,
-                            state.epoch,
-                            expected.revision
-                        ],
-                        |r| r.get::<_, bool>(0),
-                    )
-                    .map_err(|_| READ_ERROR)?
-            {
-                return Err(MISSING.into());
-            }
+        if !state.sessions.contains_key(session) {
+            return Err(MISSING.into());
+        }
+        check_palette_target(&state, input)?;
+        if let Some(target) = &target
+            && !store
+                .connection
+                .query_row(
+                    &format!(
+                        "SELECT EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1
+                     AND id=?2 AND turn_id=?3 AND child_item_id IS NULL
+                     AND kind IN ('\"userMessage\"','\"assistantMessage\"','\"plan\"')
+                     AND {DISPLAYED_TEXT})"
+                    ),
+                    params![session, target.position.item_id, target.turn_id],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|_| READ_ERROR)?
+        {
+            return Err(MISSING.into());
         }
         Ok(SessionFindResults {
             epoch: snapshot.epoch,
             sequence: snapshot.sequence,
-            session_id: input.session_id,
+            session_id: input.session_id.clone(),
             query,
             total_matches: total,
             target,
@@ -189,17 +203,16 @@ impl Engine {
     /// Capture just ordered identities, text revisions and any unsaved live
     /// reply under one fence. Read saved text by revision after releasing it.
     fn find_snapshot(&self, input: &SessionFindQuery, empty: bool) -> Result<Snapshot, String> {
-        let state = self.0.lock_state()?;
+        let mut state = self.0.lock_state()?;
         let store = readable(&state)?;
         let session = state.sessions.get(&input.session_id).ok_or(MISSING)?;
-        if input.expected_text.is_some() && !SearchState::visible(&state, &session.summary) {
-            return Err(MISSING.into());
-        }
+        check_palette_target(&state, input)?;
         let mut snapshot = Snapshot {
             epoch: state.epoch.clone(),
             sequence: state.sequence,
             start: None,
             entries: Vec::new(),
+            changed: None,
         };
         if empty {
             return Ok(snapshot);
@@ -247,6 +260,9 @@ impl Engine {
                 let Some(header) = session.live_headers.get(&id) else {
                     continue;
                 };
+                if !displays_text(header) {
+                    continue;
+                }
                 let body = session
                     .items
                     .get(&id)
@@ -269,6 +285,51 @@ impl Engine {
                 live,
             });
         }
+        drop(rows);
+        drop(stmt);
+        // Consume invalidations only after a successful read, under the
+        // snapshot fence. A writer never needs the Find worker's mutex.
+        snapshot.changed = state
+            .search
+            .find_changes
+            .replace((input.session_id.clone(), HashSet::new()))
+            .filter(|(id, _)| id == &input.session_id)
+            .map(|(_, ids)| ids);
         Ok(snapshot)
     }
+}
+
+fn check_palette_target(state: &State, input: &SessionFindQuery) -> Result<(), String> {
+    let Some(expected) = &input.expected_text else {
+        return Ok(());
+    };
+    let anchor = input.start.as_ref().ok_or(MISSING)?;
+    let current = state.sessions.get(&input.session_id).ok_or(MISSING)?;
+    if !SearchState::visible(state, &current.summary)
+        || !readable(state)?
+            .connection
+            .prepare_cached(&format!(
+                "SELECT EXISTS(SELECT 1 FROM paging_items i JOIN paging_texts t
+                  ON t.session_id=i.session_id AND t.owner_id=i.id AND t.field='text'
+             WHERE i.session_id=?1 AND i.id=?2 AND t.id=?3 AND ?4 || ':' || t.revision=?5
+               AND i.child_item_id IS NULL AND i.completed=1
+               AND i.kind IN ('\"userMessage\"','\"assistantMessage\"') AND {DISPLAYED_TEXT})"
+            ))
+            .and_then(|mut stmt| {
+                stmt.query_row(
+                    params![
+                        input.session_id,
+                        anchor.item_id,
+                        expected.id,
+                        state.epoch,
+                        expected.revision
+                    ],
+                    |r| r.get::<_, bool>(0),
+                )
+            })
+            .map_err(|_| READ_ERROR)?
+    {
+        return Err(MISSING.into());
+    }
+    Ok(())
 }

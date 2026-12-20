@@ -7379,10 +7379,18 @@ fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
         task_title: "Child".into(),
         kind: ChildRequestKind::Question,
     });
+    let mut sent = item(
+        &session,
+        "turn-1",
+        1,
+        ItemKind::UserMessage,
+        "ordinarysender".into(),
+    );
+    sent.sender_session_id = Some("parent".into());
     store
         .commit(
             2,
-            &[request, reply].map(|item| EntityUpdate::ItemChanged {
+            &[request, sent.clone(), reply].map(|item| EntityUpdate::ItemChanged {
                 session_id: session.clone(),
                 item,
             }),
@@ -7407,7 +7415,12 @@ fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
         assert!(search(&engine, hidden).messages.is_empty());
         assert_eq!(count(hidden), 0);
     }
-    for visible in ["remotealt", "linkedalt", "first  \tphrase"] {
+    for visible in [
+        "remotealt",
+        "linkedalt",
+        "first  \tphrase",
+        "ordinarysender",
+    ] {
         assert_eq!(search(&engine, visible).messages.len(), 1);
         assert_eq!(count(visible), 1);
     }
@@ -7420,6 +7433,204 @@ fn saved_search_and_find_follow_rendered_markdown_and_skip_child_requests() {
     ] {
         assert_eq!(count(split), 0);
     }
+    // A notice can replace a body without changing its text revision.
+    assert_eq!(count("ordinarysender"), 1);
+    for hidden in [true, false] {
+        sent.child_request = hidden.then(|| ChildRequestNotice {
+            task_title: "Child".into(),
+            kind: ChildRequestKind::Question,
+        });
+        let update = EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: sent.clone(),
+        };
+        assert!(engine.transition(
+            &mut engine.0.lock_state().unwrap(),
+            vec![update],
+            None,
+            true
+        ));
+        assert_eq!(count("ordinarysender"), u32::from(!hidden));
+    }
+}
+
+#[test]
+fn saved_search_requires_word_starts_for_short_titles() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = search_history(&dir, 1, 2);
+    assert_eq!(search(&engine, "mi").sessions[0].title, "Migration 0");
+    assert!(search(&engine, "igr").sessions.is_empty());
+    assert_eq!(search(&engine, "gration").sessions[0].title, "Migration 0");
+    assert_eq!(
+        search(&engine, "\"migration 0\"").sessions[0].title,
+        "Migration 0"
+    );
+    let lone_quote = search(&engine, "\"");
+    assert_eq!(lone_quote.query, "\"");
+    assert!(lone_quote.sessions.is_empty() && lone_quote.messages.is_empty());
+}
+
+#[test]
+fn saved_search_refreshes_visibility_and_reused_rows_without_rereading_other_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = search_history(&dir, 2, 2);
+    let parent_id = "migration-session-0";
+    let child_id = "migration-session-1";
+    let (mut parent, mut child) = {
+        let state = engine.0.lock_state().unwrap();
+        (
+            state.sessions[parent_id].summary.clone(),
+            state.sessions[child_id].summary.clone(),
+        )
+    };
+    child.delegated_by = Some(DelegatedBy {
+        parent_session_id: parent_id.into(),
+        task_id: "search-child".into(),
+    });
+    let change = |updates| {
+        let mut state = engine.0.lock_state().unwrap();
+        assert!(engine.transition(&mut state, updates, None, true));
+    };
+    change(vec![EntityUpdate::SessionChanged {
+        session: child.clone(),
+    }]);
+    let session_hits = |query| {
+        search(&engine, query)
+            .messages
+            .into_iter()
+            .map(|item| item.session_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(session_hits("records_0"), [parent_id]);
+    assert!(session_hits("records_1").is_empty());
+    {
+        let state = engine.0.lock_state().unwrap();
+        // This unread text part must not be touched by a visibility-only
+        // refresh. A global rebuild would fail even for an unrelated query.
+        state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE paging_text_parts SET start_byte=1 WHERE position=0 AND text_id IN
+             (SELECT id FROM paging_texts WHERE owner_id='item-5' AND field='text')",
+                [],
+            )
+            .unwrap();
+    }
+    parent.archive = Some(SessionArchive {
+        archived_at_ms: 10.,
+        reason: ArchiveReason::Manual,
+    });
+    change(vec![EntityUpdate::SessionChanged {
+        session: parent.clone(),
+    }]);
+    assert_eq!(session_hits("records_1"), [child_id]);
+    let old = search(&engine, "records_1").messages.remove(0);
+    let message_row = |id: &str| -> i64 {
+        let state = engine.0.lock_state().unwrap();
+        state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .query_row("SELECT rowid FROM paging_items WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
+    let first_child_row = message_row("migration-session-1-user-0");
+    change(vec![EntityUpdate::SessionRemoved {
+        session_id: child_id.into(),
+    }]);
+    let mut next = turn(child_id, 0);
+    next.id = "reused-row-turn".into();
+    let mut replacement = item(
+        child_id,
+        &next.id,
+        0,
+        ItemKind::UserMessage,
+        "replacementword".into(),
+    );
+    replacement.id = "reused-row-message".into();
+    change(vec![
+        EntityUpdate::SessionChanged { session: child },
+        EntityUpdate::TurnChanged {
+            session_id: child_id.into(),
+            turn: next,
+        },
+        EntityUpdate::ItemChanged {
+            session_id: child_id.into(),
+            item: replacement.clone(),
+        },
+    ]);
+    assert_eq!(message_row(&replacement.id), first_child_row);
+    assert!(session_hits("records_1").is_empty());
+    assert_eq!(session_hits("replacementword"), [child_id]);
+    let missing = engine
+        .find_in_session(SessionFindQuery {
+            session_id: old.session_id,
+            query: old.find_query,
+            start: Some(SessionFindPosition {
+                item_id: old.message_id,
+                occurrence: 0,
+            }),
+            expected_text: Some(old.text_ref),
+            offset: 0,
+        })
+        .unwrap_err();
+    assert_eq!(
+        missing,
+        "The selected message is no longer available. Search again."
+    );
+
+    parent.archive = None;
+    change(vec![EntityUpdate::SessionChanged {
+        session: parent.clone(),
+    }]);
+    assert_eq!(session_hits("records_0"), [parent_id]);
+    // The child is edited while hidden and becomes visible again between
+    // two searches. Its latest posting must be indexed when it reappears.
+    replacement.text = "hiddenupdate".into();
+    change(vec![EntityUpdate::ItemChanged {
+        session_id: child_id.into(),
+        item: replacement,
+    }]);
+    parent.archive = Some(SessionArchive {
+        archived_at_ms: 20.,
+        reason: ArchiveReason::Manual,
+    });
+    change(vec![EntityUpdate::SessionChanged { session: parent }]);
+    assert!(session_hits("replacementword").is_empty());
+    assert_eq!(session_hits("hiddenupdate"), [child_id]);
+
+    let mut child = engine.0.lock_state().unwrap().sessions[child_id]
+        .summary
+        .clone();
+    child.archive = Some(SessionArchive {
+        archived_at_ms: 30.,
+        reason: ArchiveReason::Manual,
+    });
+    change(vec![EntityUpdate::SessionChanged {
+        session: child.clone(),
+    }]);
+    let mut replacement = item(
+        child_id,
+        "reused-row-turn",
+        0,
+        ItemKind::UserMessage,
+        "restoredword".into(),
+    );
+    replacement.id = "reused-row-message".into();
+    change(vec![EntityUpdate::ItemChanged {
+        session_id: child_id.into(),
+        item: replacement,
+    }]);
+    child.archive = None;
+    change(vec![EntityUpdate::SessionChanged { session: child }]);
+    assert!(session_hits("hiddenupdate").is_empty());
+    assert_eq!(session_hits("restoredword"), [child_id]);
 }
 
 #[test]
@@ -7441,6 +7652,31 @@ fn saved_search_cold_and_warm_measurement() {
                 assert_eq!(results.messages.len(), 1);
             }
         }
+    }
+    let id = "migration-session-500";
+    let mut summary = engine.0.lock_state().unwrap().sessions[id].summary.clone();
+    for pass in ["after archive", "after restore", "after deletion"] {
+        {
+            let mut state = engine.0.lock_state().unwrap();
+            let update = if pass == "after deletion" {
+                EntityUpdate::SessionRemoved {
+                    session_id: id.into(),
+                }
+            } else {
+                summary.archive = (pass == "after archive").then_some(SessionArchive {
+                    archived_at_ms: 1.,
+                    reason: ArchiveReason::Manual,
+                });
+                EntityUpdate::SessionChanged {
+                    session: summary.clone(),
+                }
+            };
+            assert!(engine.transition(&mut state, vec![update], None, true));
+        }
+        let start = Instant::now();
+        let results = search(&engine, "records_0");
+        eprintln!("palette {pass}: {:?}", start.elapsed());
+        assert_eq!(results.messages.len(), 1);
     }
     for (pass, query) in [
         ("cold", "transaction"),

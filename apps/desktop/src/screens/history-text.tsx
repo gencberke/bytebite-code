@@ -14,6 +14,7 @@ export function HistoryText({
   rowPaced = false,
   live = false,
   livePrefix = false,
+  findTarget = false,
   children
 }: {
   history: SessionHistoryState
@@ -23,6 +24,7 @@ export function HistoryText({
   rowPaced?: boolean
   live?: boolean
   livePrefix?: boolean
+  findTarget?: boolean
   children(text: string, ready: boolean): ReactNode
 }) {
   const covered = useContext(ReplyCoveredContext)
@@ -36,7 +38,11 @@ export function HistoryText({
   const hold = useHoldReply(history, value, ready, livePrefix, covered)
   const displayed = content.text ?? (hold ? '' : undefined)
   return (
-    <HistoryContent view={content} onRetry={content.retry}>
+    <HistoryContent
+      view={content}
+      onRetry={content.retry}
+      findTarget={findTarget ? { revision: value.textRef.revision, sequence, ready } : undefined}
+    >
       {displayed === undefined ? null : children(displayed, ready)}
     </HistoryContent>
   )

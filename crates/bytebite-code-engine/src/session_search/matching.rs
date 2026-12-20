@@ -133,11 +133,7 @@ impl Word {
         self.len >= 3 || (self.len == 2 && self.cjk)
     }
 
-    fn occurrences<'a>(
-        &'a self,
-        text: &'a str,
-        title: bool,
-    ) -> impl Iterator<Item = (usize, u8)> + 'a {
+    fn occurrences<'a>(&'a self, text: &'a str) -> impl Iterator<Item = (usize, u8)> + 'a {
         text.match_indices(&self.text)
             .filter_map(move |(at, term)| {
                 let start = self.cjk
@@ -146,7 +142,7 @@ impl Word {
                 let end = !text[at + term.len()..].starts_with(char::is_alphanumeric);
                 if start {
                     Some((at, if end { 100 } else { 80 }))
-                } else if title || self.len >= 4 {
+                } else if self.len >= 4 {
                     Some((at, 30))
                 } else {
                     None
@@ -168,7 +164,7 @@ pub(super) struct Hit {
 
 impl Terms {
     pub fn new(query: &str) -> Self {
-        let phrase = fold(query.trim_matches('"'))
+        let phrase = fold(query.trim_matches(['"', '\'', '`', '“', '”', '‘', '’']))
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
@@ -210,7 +206,7 @@ impl Terms {
         let mut first = usize::MAX;
         let mut last = 0;
         for word in &self.words {
-            let mut positions = word.occurrences(text, title);
+            let mut positions = word.occurrences(text);
             let (mut at, mut quality) = positions.next()?;
             for (next, weight) in positions {
                 if quality == 100 {
@@ -255,7 +251,7 @@ impl Terms {
             .iter()
             .filter(|w| title || w.searchable())
             .flat_map(|word| {
-                word.occurrences(&folded, title)
+                word.occurrences(&folded)
                     .map(|(i, _)| i..i + word.text.len())
             })
             .collect();

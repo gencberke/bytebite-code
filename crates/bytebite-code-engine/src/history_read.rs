@@ -394,11 +394,20 @@ impl HistoryStore {
         value: &HistoryTextValue,
     ) -> Result<(), HistoryReadError> {
         let invalid = || Self::storage_error(session, Some(owner));
-        let stored: Option<(String, i64, i64, String)> = db.query_row(
-            "SELECT CASE WHEN length(CAST(revision AS BLOB))<=128 THEN revision END,byte_length,length(CAST(preview AS BLOB)),CASE WHEN length(CAST(preview AS BLOB))<=512 THEN preview END FROM paging_texts WHERE id=?1 AND session_id=?2 AND owner_id=?3 AND field=?4",
-            params![value.text_ref.id, session, owner, field],
-            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
-        ).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+        let stored: Option<(String, i64, i64, String)> = db
+            .prepare_cached(
+                "SELECT CASE WHEN length(CAST(revision AS BLOB))<=128 THEN revision END,
+                        byte_length,length(CAST(preview AS BLOB)),
+                        CASE WHEN length(CAST(preview AS BLOB))<=512 THEN preview END
+                 FROM paging_texts WHERE id=?1 AND session_id=?2 AND owner_id=?3 AND field=?4",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_row(params![value.text_ref.id, session, owner, field], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+            })
+            .optional()
+            .map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         let (revision, length, preview_length, preview) = stored.ok_or_else(invalid)?;
         if length < 0
             || !(0..=512).contains(&preview_length)
@@ -423,10 +432,10 @@ impl HistoryStore {
         if let Some(value) = value {
             return Self::verify_text(db, session, owner, field, value);
         }
-        let exists: bool = db.query_row(
+        let exists: bool = db.prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM paging_texts WHERE session_id=?1 AND owner_id=?2 AND field=?3)",
-            params![session,owner,field], |r| r.get(0),
-        ).map_err(|error| Self::sql_read_error(error, Self::storage_error(session,Some(owner))))?;
+        ).and_then(|mut stmt| stmt.query_row(params![session,owner,field], |r| r.get(0)))
+            .map_err(|error| Self::sql_read_error(error, Self::storage_error(session,Some(owner))))?;
         if exists {
             Err(Self::storage_error(session, Some(owner)))
         } else {
@@ -858,10 +867,26 @@ impl HistoryStore {
         completed: bool,
     ) -> Result<HistoryItem, HistoryReadError> {
         let invalid = || Self::storage_error(session, Some(id));
-        let (parent, position, stored_kind, stored_completed, header): (String,u32,String,bool,String) = self.connection.query_row(
-            "SELECT CASE WHEN length(CAST(turn_id AS BLOB))<=4096 THEN turn_id END,position,CASE WHEN length(CAST(kind AS BLOB))<=128 THEN kind END,completed,CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END FROM paging_items WHERE session_id=?1 AND id=?2",
-            params![session,id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
-        ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+        let (parent, position, stored_kind, stored_completed, header): (
+            String,
+            u32,
+            String,
+            bool,
+            String,
+        ) = self
+            .connection
+            .prepare_cached(
+                "SELECT CASE WHEN length(CAST(turn_id AS BLOB))<=4096 THEN turn_id END,
+                        position, CASE WHEN length(CAST(kind AS BLOB))<=128 THEN kind END,
+                        completed, CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END
+                 FROM paging_items WHERE session_id=?1 AND id=?2",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_row(params![session, id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+            })
+            .map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         if parent != turn
             || stored_kind != serde_json::to_string(&kind).map_err(|_| invalid())?
             || (completed && !stored_completed)

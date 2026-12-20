@@ -32,7 +32,11 @@ export function AssistantMessage({
 }: AssistantMessageProps) {
   const { text, coveredSource } = usePacedText(message.text, streaming, holdText)
   return (
-    <div data-slot="assistant-message" className="group/reply flex flex-col gap-1">
+    <div
+      data-slot="assistant-message"
+      data-reply-pacing={text !== message.text || undefined}
+      className="group/reply flex flex-col gap-1"
+    >
       <ChatMarkdown
         text={text}
         workspaceImages

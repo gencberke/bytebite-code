@@ -1,8 +1,7 @@
 import { createContext, useLayoutEffect } from 'react'
+import type { FindMatch, FindNavigation } from '@/lib/find-navigation'
 import { findRange } from './find-range'
 
-export type FindMatch = { turnId: string; itemId: string; query: string; occurrence: number }
-export type FindNavigation = FindMatch & { finish(found?: boolean): void }
 export const FindSelection = createContext<FindMatch | undefined>(undefined)
 
 /** The selected Item may still be paging in, unfolding, or streaming Markdown. Only
@@ -16,33 +15,46 @@ export function useFindHighlight(
   useLayoutEffect(() => {
     const root = scroller.current
     if (!root || !match) return
-    const selector = `[data-turn-id="${CSS.escape(match.turnId)}"] [data-item-id="${CSS.escape(match.itemId)}"] [data-slot="chat-markdown"]`
+    const itemSelector = `[data-turn-id="${CSS.escape(match.turnId)}"] [data-item-id="${CSS.escape(match.itemId)}"]`
     let frame: number | undefined
     let hiddenPaint: ReturnType<typeof setTimeout> | undefined
-    let visible = false
+    let finished = false
     let rendered: HTMLElement | null | undefined
     let stopped = false
     function paint() {
       frame = undefined
       hiddenPaint = undefined
-      const markdown = root?.querySelector<HTMLElement>(selector)
+      const item = root?.querySelector<HTMLElement>(itemSelector)
+      const markdown = item?.querySelector<HTMLElement>('[data-slot="chat-markdown"]')
       rendered = markdown
       const range = markdown && findRange(markdown, match!.query, match!.occurrence)
       if (!range) {
         CSS.highlights?.delete('session-match')
-        return
+      } else if (CSS.highlights) {
+        CSS.highlights.set('session-match', new Highlight(range))
       }
-      if (CSS.highlights) CSS.highlights.set('session-match', new Highlight(range))
-      if (navigation && !visible && range.getClientRects().length) {
-        visible = true
-        reveal(range)
-        navigation.finish(true)
+      if (!navigation || finished) return
+      const body = item?.querySelector<HTMLElement>('[data-find-body]')
+      const failed = body?.dataset.findBody === 'failed'
+      // The history can still hold a previous revision, or the reply can be
+      // pacing its current text. Neither is evidence that this occurrence is absent.
+      const currentBody =
+        body?.dataset.findBody === 'ready' &&
+        (body.dataset.findRevision === navigation.textRevision ||
+          Number(body.dataset.findSequence) > navigation.sequence)
+      const settled = currentBody && !item?.querySelector('[data-reply-pacing]')
+      if (failed || (!range && settled)) {
+        finished = true
+        navigation.finish(failed ? 'error' : false)
+      } else if (currentBody && range?.getClientRects().length) {
+        finished = true
+        if (navigation.finish(true) !== false) reveal(range)
       }
     }
     function schedule() {
       if (stopped || frame !== undefined || hiddenPaint !== undefined) return
       // WebKit suspends animation frames for an occluded window. An explicit
-      // jump must still resolve before the missing-target deadline.
+      // jump must still repaint when its content arrives.
       if (document.hidden) hiddenPaint = setTimeout(paint, 0)
       else frame = requestAnimationFrame(paint)
     }
@@ -56,26 +68,28 @@ export function useFindHighlight(
       if (
         changes.some(
           (change) =>
-            !rendered?.isConnected ||
-            rendered.contains(change.target) ||
-            change.target.parentElement?.closest('[data-item-id]')?.getAttribute('data-item-id') === match.itemId
+            (rendered && (!rendered.isConnected || rendered.contains(change.target))) ||
+            (change.target instanceof Element ? change.target : change.target.parentElement)?.closest(itemSelector) ||
+            [...change.addedNodes].some(
+              (node) => node instanceof Element && (node.matches(itemSelector) || node.querySelector(itemSelector))
+            )
         )
       )
         schedule()
     })
-    observer.observe(root, { childList: true, subtree: true, characterData: true })
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-find-body', 'data-find-revision', 'data-find-sequence', 'data-reply-pacing']
+    })
     document.addEventListener('visibilitychange', visibilityChanged)
     schedule()
-    const timeout = navigation
-      ? setTimeout(() => {
-          if (!visible) navigation.finish()
-        }, 5000)
-      : undefined
     return () => {
       stopped = true
       document.removeEventListener('visibilitychange', visibilityChanged)
       observer.disconnect()
-      clearTimeout(timeout)
       clearTimeout(hiddenPaint)
       if (frame !== undefined) cancelAnimationFrame(frame)
       CSS.highlights?.delete('session-match')

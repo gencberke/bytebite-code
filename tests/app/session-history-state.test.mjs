@@ -667,3 +667,47 @@ test('question replacement invalidates its nested pages, leaving other request p
   off()
   view.close()
 })
+
+test('Find invalidates on searchable Items and ignores unrelated work streams', async () => {
+  const { state } = setup()
+  await state.open()
+  let refreshes = 0
+  state.watchFind(() => refreshes++)
+  const work = workItem('session', 'turn-2', 'tool', 1)
+  const reasoning = historyItem('session', 'turn-2', 'reasoning', 2, { kind: 'reasoning', completed: false })
+  const reply = historyItem('session', 'turn-2', 'reply', 3, { kind: 'assistantMessage', completed: false })
+  /** @param {HistoryItem} item */
+  const header = (item) => ({ kind: /** @type {const} */ ('itemChanged'), sessionId: 'session', item })
+  /**
+   * @param {HistoryItem} item
+   * @param {'text' | 'output'} field
+   */
+  const append = (item, field) => {
+    const previous = field === 'output' ? item.work?.output : item.text
+    assert.ok(previous)
+    return {
+      kind: /** @type {const} */ ('contentAppended'),
+      sessionId: 'session',
+      itemId: item.id,
+      field,
+      previousRevision: previous.textRef.revision,
+      value: { ...previous, textRef: { ...previous.textRef, revision: 'r2' } },
+      fragment: '',
+      trimStartBytes: 0,
+      outputDroppedBytes: null
+    }
+  }
+  try {
+    state.event(101, header(work))
+    state.event(102, append(work, 'output'))
+    state.event(103, header(reasoning))
+    state.event(104, append(reasoning, 'text'))
+    assert.equal(refreshes, 0)
+    state.event(105, header(reply))
+    assert.equal(refreshes, 1)
+    state.event(106, append(reply, 'text'))
+    assert.equal(refreshes, 2)
+  } finally {
+    state.close()
+  }
+})

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { FindNavigation } from '@/components/session-search/find-highlight'
+import type { FindNavigation } from '@/lib/find-navigation'
 import type { SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import { historyEdges, historyWindowIds } from '@/app/history-window'
@@ -90,12 +90,7 @@ export function useSessionPaging(
   const [failure, setFailure] = useState<{ kind: 'before' | 'after' | 'latest'; message: string }>()
   const load = useCallback(
     async (window: HistoryWindow, replace = false) => {
-      if (
-        (task && (!replace || 'itemId' in task)) ||
-        !history ||
-        history.refreshing() ||
-        running.current?.view === history
-      )
+      if ((task && (!replace || 'id' in task)) || !history || history.refreshing() || running.current?.view === history)
         return
       if (latestIntent.current?.view === history && !replace) return
       const kind = window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'latest'
@@ -149,9 +144,16 @@ export function useSessionPaging(
   }, [history])
   const { first, last } = history ? historyEdges(history.turns) : {}
   const hasNewer = last?.hasNewer ?? history?.turns.hasNewerThanEmpty()
+  const cancelFind = useCallback(() => {
+    if (task && 'occurrence' in task) {
+      navigation.current?.abort()
+      task.cancel()
+    }
+  }, [task])
   /** Reads the latest page; resolves whether it was installed, so a failed read moves nothing. */
   const jumpLatest = useCallback(() => {
     if (!history) return Promise.resolve(false)
+    cancelFind()
     if (latestIntent.current?.view === history) return latestIntent.current.done
     following.current = false
     const active = running.current?.view === history ? running.current.settled : Promise.resolve()
@@ -171,12 +173,12 @@ export function useSessionPaging(
         if (held && current.current === history) applyViewport.current(held)
       })
     return intent.done
-  }, [history, load])
+  }, [history, load, cancelFind])
   useEffect(() => {
     if (!task || !history) return
     const controller = new AbortController()
-    // Only a Turn Navigator destination is cancellable; an inspector's navigation is its own.
-    if ('position' in task) navigation.current = controller
+    // An inspector owns its navigation; Find and Turn Navigator belong to the reader.
+    if (!('id' in task)) navigation.current = controller
     const locate = async () => {
       // A latest read may replace resident pages. Let it finish before fetching this window.
       await (latestIntent.current?.done ?? running.current?.settled)
@@ -200,9 +202,12 @@ export function useSessionPaging(
         const items = history.items(turn.id, 'all')
         if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, controller.signal)
         if (controller.signal.aborted) return
-        if (items.entry(task.itemId)?.kind === 'plan') {
+        const item = items.entry(task.itemId)
+        if (!item) return task.finish()
+        if (item.kind === 'plan') {
           const plans = history.items(turn.id, 'plans')
           if (!plans.entry(task.itemId)) await plans.replaceAround(task.itemId, controller.signal)
+          if (!controller.signal.aborted && !plans.entry(task.itemId)) return task.finish()
         }
       } else if ('id' in task && (turn.status === 'working' || turn.status === 'stopping')) {
         const items = history.items(turn.id, 'all')
@@ -210,8 +215,15 @@ export function useSessionPaging(
       }
       if (!controller.signal.aborted) setReady({ target: task, turnId })
     }
-    void locate().catch(() => {
-      if (!controller.signal.aborted) task.finish()
+    void locate().catch((error: unknown) => {
+      if (controller.signal.aborted) return
+      if (!('occurrence' in task)) return task.finish()
+      const missing =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        (error.code === 'entityNotFound' || error.code === 'sessionNotFound')
+      task.finish(missing ? false : 'error')
     })
     return () => {
       controller.abort()
@@ -262,6 +274,7 @@ export function useSessionPaging(
     ? {
         task,
         readyTurnId: task && ready?.target === task ? ready.turnId : undefined,
+        cancelFind,
         navigator:
           latest && history.turns.entries().length
             ? {

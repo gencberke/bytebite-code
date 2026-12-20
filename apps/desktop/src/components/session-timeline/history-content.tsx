@@ -9,39 +9,51 @@ import { useHistoryLayout } from '@/components/session-view/history-layout'
 export function HistoryContent({
   view,
   onRetry,
+  findTarget,
   children
 }: {
   view: HistoryContentView
   onRetry(): void
+  findTarget?: { revision: string; sequence: number; ready: boolean }
   children?: ReactNode
 }) {
   useHistoryLayout(children)
-  if (!view.pending && !view.error) return children
+  if (!findTarget && !view.pending && !view.error) return children
   return (
     <>
       {children}
-      <div
-        data-slot="history-content"
-        data-history-pending={(view.pending && !view.error) || undefined}
-        data-history-error={view.error ? true : undefined}
-        role="status"
-        className="flex min-h-control-sm items-center gap-2 text-xs text-chat-foreground-faint"
-      >
-        {view.error ? (
-          <>
-            {children ? <span>Showing previously loaded content.</span> : null}
-            <span>{view.error}</span>
-            <Button variant="ghost" size="xs" onClick={onRetry}>
-              Retry
-            </Button>
-          </>
-        ) : (
-          <>
-            <PendingIcon className="size-3.5" />
-            Loading content…
-          </>
-        )}
-      </div>
+      {findTarget ? (
+        <span
+          hidden
+          data-find-body={view.error ? 'failed' : findTarget.ready ? 'ready' : 'pending'}
+          data-find-revision={findTarget.revision}
+          data-find-sequence={findTarget.sequence}
+        />
+      ) : null}
+      {view.error || view.pending ? (
+        <div
+          data-slot="history-content"
+          data-history-pending={(view.pending && !view.error) || undefined}
+          data-history-error={view.error ? true : undefined}
+          role="status"
+          className="flex min-h-control-sm items-center gap-2 text-xs text-chat-foreground-faint"
+        >
+          {view.error ? (
+            <>
+              {children ? <span>Showing previously loaded content.</span> : null}
+              <span>{view.error}</span>
+              <Button variant="ghost" size="xs" onClick={onRetry}>
+                Retry
+              </Button>
+            </>
+          ) : (
+            <>
+              <PendingIcon className="size-3.5" />
+              Loading content…
+            </>
+          )}
+        </div>
+      ) : null}
     </>
   )
 }

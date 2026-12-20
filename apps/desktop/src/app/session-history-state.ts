@@ -481,6 +481,7 @@ export class SessionHistoryState {
   }
 
   private readonly findListeners = new Set<() => void>()
+  private readonly excludedLiveFindItems = new Set<string>()
 
   watchFind(listener: () => void) {
     this.findListeners.add(listener)
@@ -525,8 +526,17 @@ export class SessionHistoryState {
     }
     this.scope.event(sequence, update)
     if (this.stale || !('sessionId' in update) || update.sessionId !== this.scope.sessionId) return
-    if (update.kind === 'contentAppended' || update.kind === 'itemChanged' || update.kind === 'turnChanged')
-      for (const listener of this.findListeners) listener()
+    let findChanged = false
+    if (update.kind === 'itemChanged') {
+      const { id, kind, completed, childItemId } = update.item
+      findChanged = !childItemId && (kind === 'userMessage' || kind === 'assistantMessage' || kind === 'plan')
+      if (completed || findChanged) this.excludedLiveFindItems.delete(id)
+      else this.excludedLiveFindItems.add(id)
+    } else if (update.kind === 'contentAppended') {
+      // An Item already running when this view opened may not have delivered its header.
+      findChanged = update.field === 'text' && !this.excludedLiveFindItems.has(update.itemId)
+    }
+    if (findChanged) for (const listener of this.findListeners) listener()
     try {
       if (update.kind !== 'contentAppended') {
         const values =
@@ -580,5 +590,7 @@ export class SessionHistoryState {
     this.text.reset(this.scope.epoch, this.scope.sessionId)
     this.text.suspend()
     this.textListeners.clear()
+    this.findListeners.clear()
+    this.excludedLiveFindItems.clear()
   }
 }

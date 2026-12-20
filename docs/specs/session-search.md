@@ -34,8 +34,9 @@ current Project, title, Session state and time for context.
 - Limit the query to 200 characters. Search messages once a term reaches
   three characters, or two for CJK. All terms must occur in the same
   message. Terms shorter than four characters must start a word.
-  Short terms alone may still match a title.
-- Search finished user and assistant messages. Exclude generated notices,
+  Short terms alone can match a title at a word start.
+- Search finished user and assistant messages, including ordinary messages
+  with a sender label. Exclude generated notices, delegated Request bodies,
   attachment placeholders, tool output and answers folded into question
   cards. A link is searchable by its label. The hidden URL is excluded.
 - Prefer whole words over prefixes and prefixes over interior matches.
@@ -71,7 +72,10 @@ Start at the reading position unless a message result supplies the target.
 Count non-overlapping occurrences in conversation order. Show the current
 position and total. Enter advances and Shift+Enter goes back, wrapping at
 either end. Escape closes Find without stopping work. Switching Sessions
-closes it. A temporary Settings overlay preserves it.
+closes it. A temporary Settings overlay preserves it. Jump to latest cancels
+a pending reveal, including a late history page. Manual scrolling cancels
+pending centering. A failed read is distinct from a missing match. An unsuccessful Session
+selection keeps the palette open for retry.
 
 ## Invariants
 
@@ -82,7 +86,8 @@ closes it. A temporary Settings overlay preserves it.
   bounded rows and navigation data. Reveal the selected Turn, Item and
   text window without transferring the entire conversation to the UI.
 - Count and position describe one history snapshot. Preserve the selected
-  Item and occurrence when refreshing streamed text. Discard stale responses
+  Item and occurrence when refreshing streamed text. Refresh counts when
+  display eligibility changes even if the text stayed the same. Discard stale responses
   after a query, Session or engine change. If a scan is still running,
   start only the latest pending query when it finishes.
 

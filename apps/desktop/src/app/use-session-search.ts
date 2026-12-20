@@ -109,10 +109,16 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
         return reset(query, true)
       // Leave focus in the palette until the selection receipt arrives.
       // A refusal must leave a retryable control instead of a closed dialog.
-      if (sessionId !== active || !current.timeline || current.historyRead?.error) await controller.select(sessionId)
+      const needsSelection = sessionId !== active || !current.timeline || !!current.historyRead?.error
+      const opened = !needsSelection || (await controller.selectSearchResult(sessionId))
       if (ticket !== generation.current) return
       const selected = controller.read()
-      if (selected.selected !== sessionId || selected.snapshot?.epoch !== result.epoch || selected.selectionPending) {
+      if (
+        !opened ||
+        selected.selected !== sessionId ||
+        selected.snapshot?.epoch !== result.epoch ||
+        selected.selectionPending
+      ) {
         setFailed(true)
         setOpening(false)
         return

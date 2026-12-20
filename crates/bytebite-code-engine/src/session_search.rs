@@ -11,7 +11,6 @@ use bytebite_code_contracts::{
 pub(super) use find::FindCounts;
 pub(super) use index::MessageIndex;
 use matching::{Terms, fold};
-use rusqlite::OptionalExtension;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
@@ -19,9 +18,18 @@ pub(super) struct SearchState {
     /// Ignore unrelated progress while detecting changes to the search corpus.
     revision: u32,
     /// None until the first body query, or when the next query must rebuild.
-    pending: Option<HashSet<String>>,
+    pending: Option<IndexChanges>,
+    // Only the last Find Session has cached counts. A text revision alone
+    // cannot distinguish a rendered message from a generated notice.
+    find_changes: Option<(String, HashSet<String>)>,
     visits: HashMap<String, (f64, u32)>,
     written: HashMap<String, f64>,
+}
+
+#[derive(Default)]
+struct IndexChanges {
+    items: HashSet<String>,
+    removed_sessions: HashSet<String>,
 }
 
 impl SearchState {
@@ -31,6 +39,19 @@ impl SearchState {
         sessions: &HashMap<String, SessionState>,
         sequence: u32,
     ) {
+        if let EntityUpdate::ItemChanged { session_id, item } = update
+            && matches!(
+                item.kind,
+                ItemKind::UserMessage | ItemKind::AssistantMessage | ItemKind::Plan
+            )
+            && let Some((session, ids)) = &mut self.find_changes
+            && session == session_id
+        {
+            ids.insert(item.id.clone());
+            if ids.len() > 4096 {
+                self.find_changes = None;
+            }
+        }
         match update {
             EntityUpdate::SessionChanged { session } => {
                 let Some(current) = sessions.get(&session.id) else {
@@ -39,19 +60,28 @@ impl SearchState {
                 };
                 if current.summary.archive != session.archive
                     || current.summary.delegated_by != session.delegated_by
+                    || current.summary.title != session.title
                 {
-                    self.pending = None;
-                    self.revision = sequence;
-                } else if current.summary.title != session.title {
                     self.revision = sequence;
                 }
             }
             EntityUpdate::SessionRemoved { session_id } => {
                 self.revision = sequence;
+                if self
+                    .find_changes
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == session_id)
+                {
+                    self.find_changes = None;
+                }
                 self.visits.remove(session_id);
                 self.written.remove(session_id);
-                // SQLite may reuse the row ids of a deleted Session.
-                self.pending = None;
+                if let Some(changes) = &mut self.pending {
+                    changes.removed_sessions.insert(session_id.clone());
+                    if changes.removed_sessions.len() > 4096 {
+                        self.pending = None;
+                    }
+                }
             }
             EntityUpdate::ItemChanged { item, .. }
                 if item.completed
@@ -65,9 +95,9 @@ impl SearchState {
                 if item.kind == ItemKind::UserMessage {
                     self.written.remove(&item.session_id);
                 }
-                if let Some(ids) = &mut self.pending {
-                    ids.insert(item.id.clone());
-                    if ids.len() > 4096 {
+                if let Some(changes) = &mut self.pending {
+                    changes.items.insert(item.id.clone());
+                    if changes.items.len() > 4096 {
                         self.pending = None;
                     }
                 }
@@ -92,6 +122,20 @@ impl SearchState {
             })
     }
 }
+
+// Sender attribution is rendered alongside ordinary messages. Only the
+// delegated Request and generated notices replace the message text.
+fn displays_text(item: &bytebite_code_contracts::HistoryItem) -> bool {
+    item.compaction.is_none()
+        && item.delegated_task_ids.is_none()
+        && (item.child_request.is_none() || item.sender_session_id.is_none())
+}
+
+// The final target checks use the same predicate without hydrating a body.
+const DISPLAYED_TEXT: &str = "json_extract(header,'$.compaction') IS NULL
+    AND json_extract(header,'$.delegatedTaskIds') IS NULL
+    AND (json_extract(header,'$.childRequest') IS NULL
+         OR json_extract(header,'$.senderSessionId') IS NULL)";
 
 fn readable(state: &State) -> Result<&HistoryStore, String> {
     state
@@ -126,8 +170,15 @@ impl Engine {
         // One retry if a message settles or a Session changes visibility while
         // searching. Never claim that mixed results belong to a newer sequence.
         for _ in 0..2 {
-            if let Some(results) = self.search_once(&input, &query, &terms)? {
-                return Ok(results);
+            let revision = self.0.lock_state()?.search.revision;
+            match self.search_once(&input, &query, &terms) {
+                Ok(Some(results)) => return Ok(results),
+                Ok(None) => {}
+                Err(error) => {
+                    if self.0.lock_state()?.search.revision == revision {
+                        return Err(error);
+                    }
+                }
             }
         }
         Err("Saved messages changed during search. Try again.".into())
@@ -176,20 +227,22 @@ impl Engine {
 
     fn message_matches(
         &self,
-        candidates: Vec<i64>,
+        candidates: Vec<index::IndexedMessage>,
         sessions: &HashMap<String, SearchSession>,
         matched: &HashSet<&String>,
         terms: &Terms,
     ) -> Result<Vec<SessionMessageMatch>, String> {
         let mut best: HashMap<String, Ranked> = HashMap::new();
         let mut hits = 0;
-        for row in candidates {
-            let Some((item, text)) = self.search_message(row)? else {
-                continue;
-            };
-            if !sessions.contains_key(&item.session_id) || matched.contains(&item.session_id) {
+        for candidate in candidates {
+            if !sessions.contains_key(&candidate.session_id)
+                || matched.contains(&candidate.session_id)
+            {
                 continue;
             }
+            let Some((item, text)) = self.search_message(candidate.row, &candidate.id)? else {
+                continue;
+            };
             let Some(hit) = terms.score(&fold(&text), false) else {
                 continue;
             };
@@ -263,36 +316,58 @@ fn session_catalog(
     input: &SessionSearchQuery,
     recent: bool,
 ) -> Result<HashMap<String, SearchSession>, String> {
-    let store = state.store.as_ref().ok_or("History is unavailable")?;
-    let mut latest = store
-        .connection
-        .prepare_cached(&format!(
-            "SELECT json_extract(header,'$.createdAtMs') FROM paging_items
-                 WHERE session_id=?1 AND {MESSAGE_ITEMS} AND kind='\"userMessage\"'
-                   AND json_extract(header,'$.senderSessionId') IS NULL
-                 ORDER BY position DESC LIMIT 1"
-        ))
-        .map_err(|_| "Could not read recent Sessions")?;
+    let eligible = |s: &SessionSummary| {
+        SearchState::visible(state, s)
+            && !(recent && input.active_session_id.as_ref() == Some(&s.id))
+    };
+    let missing: Vec<_> = state
+        .sessions
+        .values()
+        .map(|row| &row.summary)
+        .filter(|s| eligible(s) && !state.search.written.contains_key(&s.id))
+        .map(|s| &s.id)
+        .collect();
+    let mut written = HashMap::new();
+    if !missing.is_empty() {
+        // One statement for all cache misses. The inner lookup can use the
+        // partial message index and stop at the latest human message.
+        const ERROR: &str = "Could not read recent Sessions";
+        let ids = serde_json::to_string(&missing).map_err(|_| ERROR)?;
+        let mut latest = readable(state)?
+            .connection
+            .prepare_cached(&format!(
+                "SELECT j.value, (
+                     SELECT json_extract(header,'$.createdAtMs') FROM paging_items
+                     WHERE session_id=j.value AND {MESSAGE_ITEMS} AND kind='\"userMessage\"'
+                       AND json_extract(header,'$.senderSessionId') IS NULL
+                     ORDER BY position DESC LIMIT 1
+                 ) FROM json_each(?1) j"
+            ))
+            .map_err(|_| ERROR)?;
+        for row in latest
+            .query_map([ids], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<f64>>(1)?))
+            })
+            .map_err(|_| ERROR)?
+        {
+            let (id, at) = row.map_err(|_| ERROR)?;
+            let at = at.unwrap_or_else(|| state.sessions[&id].summary.created_at_ms);
+            written.insert(id, at);
+        }
+    }
     let mut sessions = HashMap::new();
     for row in state.sessions.values() {
         let s = &row.summary;
-        if !SearchState::visible(state, s)
-            || (recent && input.active_session_id.as_ref() == Some(&s.id))
-        {
+        if !eligible(s) {
             continue;
         }
-        let written = match state.search.written.get(&s.id) {
-            Some(at) => *at,
-            None => {
-                let at = latest
-                    .query_row([&s.id], |row| row.get(0))
-                    .optional()
-                    .map_err(|_| "Could not read recent Sessions")?
-                    .unwrap_or(s.created_at_ms);
-                state.search.written.insert(s.id.clone(), at);
-                at
-            }
-        };
+        let written = state
+            .search
+            .written
+            .get(&s.id)
+            .or_else(|| written.get(&s.id))
+            .copied()
+            .unwrap_or(s.created_at_ms);
         let (opened, opens) = state.search.visits.get(&s.id).copied().unwrap_or_default();
         sessions.insert(
             s.id.clone(),
@@ -304,6 +379,7 @@ fn session_catalog(
             },
         );
     }
+    state.search.written.extend(written);
     Ok(sessions)
 }
 

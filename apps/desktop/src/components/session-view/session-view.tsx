@@ -10,12 +10,8 @@ import {
   type WheelEvent,
   type ReactNode
 } from 'react'
-import {
-  FindSelection,
-  useFindHighlight,
-  type FindMatch,
-  type FindNavigation
-} from '@/components/session-search/find-highlight'
+import { FindSelection, useFindHighlight } from '@/components/session-search/find-highlight'
+import type { FindMatch, FindNavigation } from '@/lib/find-navigation'
 import { HistoryScrollbar, historyProgress, updateHistoryScrollbar } from './history-scrollbar'
 import { useHistoryOpening } from './use-history-opening'
 import { motionReduced } from '@/lib/motion-preference'
@@ -53,6 +49,7 @@ export type TurnDestination = {
 type HistoryNavigation = HistoryEdgeView & {
   task?: TaskNavigation | TurnDestination | FindNavigation
   readyTurnId?: string
+  cancelFind?(): void
   navigator?: TurnNavigatorView & { cancel(): void; failed: boolean }
   hasNewer?: boolean
   newerLoading?: boolean
@@ -344,6 +341,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
       // The reader's own movement (keys, scrollbar) ends a Turn Navigator jump still reading, as
       // the wheel does; an inspector's task navigation is not the reader's to cancel this way.
       if (history?.task && 'position' in history.task) history.navigator?.cancel()
+      history?.cancelFind?.()
       automaticTop.current = undefined
       previousTop.current = top
       const distance = maximum - top
@@ -369,7 +367,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
   )
   const onScroll = useCallback(() => {
     const element = scroller.current
-    if (element) acceptScroll(scrollGeometry(element))
+    if (!element || automaticTop.current === element.scrollTop) return
+    acceptScroll(scrollGeometry(element))
   }, [acceptScroll])
   const scrollToEnd = useCallback(
     (element: HTMLElement, geometry: ReturnType<typeof scrollGeometry>, smooth = false) => {
@@ -419,7 +418,9 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
     handledRequest.current = latestRequest
     if (latestHistory.current?.task && 'position' in latestHistory.current.task)
       latestHistory.current.navigator?.cancel()
-    if (!following.current || awayFromEnd || latestHistory.current?.hasNewer) jumpToLatest()
+    const task = latestHistory.current?.task
+    if ((task && 'occurrence' in task) || !following.current || awayFromEnd || latestHistory.current?.hasNewer)
+      jumpToLatest()
   }, [latestRequest, awayFromEnd, jumpToLatest])
   const settleLayout = useCallback(() => {
     const element = scroller.current
@@ -589,6 +590,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest, 
   // At a resident edge the reader can ask for another page without moving a pixel.
   const readerIntent = (delta: number) => {
     if (history?.task && 'position' in history.task) navigator?.cancel()
+    history?.cancelFind?.()
     if (jump.current) {
       jump.current = undefined
       reportViewport()

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SessionController, SelectedSessionView } from '@/app/session-controller'
 import type { SessionFindResults } from '@/generated/contracts'
+import type { FindMatch, FindNavigation } from '@/lib/find-navigation'
 import { readSearch } from './session-search-read'
 
 type FindState =
   { kind: 'idle' | 'searching' | 'error' | 'missing' } | { kind: 'ready'; current: number; total: number }
-type FindMatch = { turnId: string; itemId: string; query: string; occurrence: number }
-type FindNavigation = FindMatch & { finish(found?: boolean): void }
 
 export type FindOpening = { sessionId: string; focusRequest?: number; hit?: SessionFindResults; close(): void }
 
@@ -17,17 +16,28 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
   const [status, setStatus] = useState<FindState>({ kind: 'idle' })
   const [match, setMatch] = useState<FindMatch>()
   const [navigation, setNavigation] = useState<FindNavigation>()
+  const display = useRef<FindMatch | undefined>(undefined)
+  const pendingNavigation = useRef<FindNavigation | undefined>(undefined)
   const [request, setRequest] = useState<{ offset: number; hit?: SessionFindResults }>({ offset: 0 })
   const consumed = useRef<typeof request | undefined>(undefined)
   const selected = useRef<SessionFindResults['target']>(null)
   const ticket = useRef(0)
   const lastOpening = useRef<FindOpening | undefined>(undefined)
 
+  function showMatch(destination: FindMatch | undefined) {
+    display.current = destination
+    setMatch(destination)
+  }
+  function navigate(destination: FindNavigation | undefined) {
+    pendingNavigation.current = destination
+    setNavigation(destination)
+  }
+
   function edit(value: string, hit?: SessionFindResults) {
     ticket.current++
     selected.current = null
-    setMatch(undefined)
-    setNavigation(undefined)
+    showMatch(undefined)
+    navigate(undefined)
     setStatus({ kind: value.trim() ? 'searching' : 'idle' })
     setQuery(value)
     setRequest({ offset: 0, hit })
@@ -76,35 +86,50 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
         consumed.current = request
         const target = rows.target
         selected.current = target
-        setStatus({ kind: 'ready', current: target ? target.index + 1 : 0, total: rows.totalMatches })
+        const position = target ? target.index + 1 : 0
+        const total = rows.totalMatches
+        setStatus((status) =>
+          status.kind === 'ready' && status.current === position && status.total === total
+            ? status
+            : { kind: 'ready', current: position, total }
+        )
         if (!target) {
-          setNavigation(undefined)
-          setMatch(undefined)
+          navigate(undefined)
+          showMatch(undefined)
           return
         }
+        const destination = { ...target.position, turnId: target.turnId, query: rows.query }
         if (
           refresh &&
-          previous?.position.itemId === target.position.itemId &&
-          previous.position.occurrence === target.position.occurrence
+          display.current?.turnId === destination.turnId &&
+          display.current.itemId === destination.itemId &&
+          display.current.occurrence === destination.occurrence &&
+          display.current.query === destination.query
         )
           return
-        const destination = { ...target.position, turnId: target.turnId, query: rows.query }
-        setMatch(destination)
-        setNavigation({
+        showMatch(destination)
+        const next: FindNavigation = {
           ...destination,
+          textRevision: target.textRef.revision,
+          sequence: rows.sequence,
+          cancel() {
+            if (pendingNavigation.current === next) navigate(undefined)
+          },
           finish(found) {
-            if (!current()) return
-            setNavigation(undefined)
-            if (!found) {
-              setMatch(undefined)
-              setStatus({ kind: 'missing' })
+            if (!current() || pendingNavigation.current !== next) return false
+            navigate(undefined)
+            if (found !== true) {
+              showMatch(undefined)
+              setStatus({ kind: found === 'error' ? 'error' : 'missing' })
             }
+            return true
           }
-        })
+        }
+        navigate(next)
       } catch (error) {
         if (current()) {
-          setNavigation(undefined)
-          setMatch(undefined)
+          navigate(undefined)
+          showMatch(undefined)
           setStatus({ kind: String(error).includes('no longer available') ? 'missing' : 'error' })
         }
       } finally {
@@ -139,7 +164,7 @@ export function useSessionFind(controller: SessionController, view: SelectedSess
         }
         if (!offset) return edit(query)
         ticket.current++
-        setNavigation(undefined)
+        navigate(undefined)
         setStatus({ kind: 'searching' })
         setRequest({ offset })
       }
