@@ -16,6 +16,7 @@ link for who is working, what is next and what waits for acceptance.
 
 | Plan | Purpose |
 | --- | --- |
+| [M3 reliability review](m3-review.md) | Cross-feature failure recovery and search measurements ([GEN-347](https://linear.app/gencberke/issue/GEN-347)). |
 | [External Sessions](external-sessions.md) | Read, select and continue existing Codex and Claude Code histories ([GEN-79](https://linear.app/gencberke/issue/GEN-79)). |
 | [Diff line comments](diff-comments.md) | Capture selected Changes in a draft and preserve explicit send and retry ([GEN-50](https://linear.app/gencberke/issue/GEN-50)). |
 | [Provider diagnostics](provider-diagnostics.md) | Bounded local provider communication records and access ([GEN-81](https://linear.app/gencberke/issue/GEN-81)). |

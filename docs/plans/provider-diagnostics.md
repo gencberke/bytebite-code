@@ -24,5 +24,5 @@ No live calls, export, raw transcript, replay or changes to the app error viewer
 ## Implementation review
 
 - **State:** no blocking findings
-- **Last review:** December 19, 2026. Independent Codex QA (GPT-6.3 Astra, reliability) reviewed the backend on `6ce53f24`, the integrated tree `9658d818` on `ca60da10` and its follow-up `0c9ff368`. The follow-up confirms terminal and direction classification, progress filtering, torn-write isolation, retry handling and shutdown order. The test for focus retention uses the embedded driver's click on a focused button.
+- **Last review:** December 19, 2026. Independent Codex QA (GPT-6.3 Astra, reliability) reviewed the backend on `6ce53f24`, the integrated tree `9658d818` on `ca60da10` and its follow-up `0c9ff368`. The follow-up confirms terminal and direction classification, progress filtering, torn-write isolation, retry handling and shutdown order. The test for focus retention uses the embedded driver's click on a focused button. See the [December 21 follow-up](m3-review.md#implementation-review).
 - **Open findings:** none. The review did not exercise Windows, physical keyboard activation or sustained queue saturation.
