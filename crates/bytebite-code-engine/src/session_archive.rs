@@ -787,15 +787,34 @@ impl Engine {
             let mut changes = Vec::new();
             let deleting = state.archived(&id);
             if deleting {
-                // The ordinary durable deletion path removes history and owned
-                // attachments. Worktree removal requires a separate user action.
-                self.delete_session(state, &mut receipt, &mut changes, id.clone());
-                // Expiry must never discard pending work in a descendant.
-                if changes.iter().any(|change| matches!(change,
-                    EntityUpdate::SessionRemoved { session_id } if state.archive_blocker(session_id).is_some()
-                )) {
+                let Ok(tree) = state.deletion_tree(&id) else {
+                    continue;
+                };
+                // Check every descendant before releasing even one idle attachment.
+                if tree
+                    .iter()
+                    .any(|child| state.archive_blocker(child).is_some())
+                {
                     continue;
                 }
+                if tree.iter().any(|child| state.has_runtime(child)) {
+                    for child in &tree {
+                        if state
+                            .runtime(child)
+                            .is_some_and(|runtime| runtime.shutdown.is_some())
+                        {
+                            self.close_attachment(state, child);
+                            // Recheck restore, work and retention under the lock
+                            // after cleanup. A stuck close keeps the usual hourly backoff.
+                            wait_ms = wait_ms.min(1_000.0);
+                        }
+                    }
+                    continue;
+                }
+                changes.extend(
+                    tree.into_iter()
+                        .map(|session_id| EntityUpdate::SessionRemoved { session_id }),
+                );
             } else {
                 self.archive_session(
                     state,

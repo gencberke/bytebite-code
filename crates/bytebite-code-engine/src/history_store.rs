@@ -221,9 +221,9 @@ fn migrate_agent_requests(tx: &Transaction<'_>) -> Result<(), String> {
 fn migrate_delegated_tasks(tx: &Transaction<'_>) -> Result<(), String> {
     // GEN-69 and GEN-301: one row per delegated task, read by its parent
     // Session (its children, owed deliveries, the parent's Stop) and by its
-    // child Session (settling it when the child's Turn ends). Neither
-    // Session's deletion removes the row: a child outlives a deleted parent,
-    // and a parent's child entry keeps a deleted child's brief and result.
+    // child Session (settling it when the child's Turn ends). Deleting
+    // only a child preserves the parent's entry, brief and result. Deleting
+    // the parent removes the task records with its entire descendant tree.
     // `record` holds the task's fixed fields and outcome as JSON. Saved
     // Sessions, Items and queued entries without lineage, sender or
     // deliveries read as before. Publishing schema 16 prevents an older
@@ -793,6 +793,24 @@ impl HistoryStore {
         }
         for task in agent.map_or(&[][..], |agent| &agent.tasks) {
             super::delegated_tasks::write(&tx, task)?;
+        }
+        // Do this after disposals, which upsert the task's complete payload.
+        // Follow old edges across missing intermediate Sessions, but keep
+        // the incoming edge of a deleted child while its parent survives.
+        for update in &updates {
+            if let EntityUpdate::SessionRemoved { session_id } = update {
+                tx.execute(
+                    "WITH RECURSIVE removed(id) AS (
+                        SELECT ?1 UNION
+                        SELECT t.child_session_id FROM delegated_tasks t
+                        JOIN removed r ON t.parent_session_id=r.id
+                        WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id=t.child_session_id)
+                    )
+                    DELETE FROM delegated_tasks WHERE parent_session_id IN removed",
+                    [session_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
         }
         tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;

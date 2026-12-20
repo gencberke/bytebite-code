@@ -1351,7 +1351,7 @@ GEN-301's rules are those of `send_message` above. In addition:
 | Unexpected restart | As Quit: running children settle interrupted at the next launch and their deliveries wait held ([answer 6](#open-questions)). | Committed messages and receipts survive; a steer whose acknowledgement was lost is uncertain. |
 | Archive of the parent | Refused while its tasks run, naming them; archive after they end, or stop them and archive ([answer 4](#open-questions)). Results are not delivered either way. | — |
 | Archive of a child | Allowed only when the child is not working (built rule); its task is then settled. | An archived Session refuses messages (`session_archived`). |
-| Delete of the parent | Deliveries disposed. Delete the entire delegated tree, or none while work is active. | Receipts of its calls go with it (built). |
+| Delete of the parent | Deliveries disposed. Delete the entire delegated tree, or none while work is active. | Remove its call receipts and owned task briefs and results in the same transaction. Deleting only a child preserves the surviving parent’s task result. |
 | Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
 
 Archive of a parent with running tasks, as built (GEN-69 slice 9;

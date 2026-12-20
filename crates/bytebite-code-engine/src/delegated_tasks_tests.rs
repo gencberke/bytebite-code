@@ -1881,6 +1881,7 @@ async fn deleting_a_parent_removes_only_its_delegated_sessions_atomically() {
         );
     }
     assert!(fixture.engine.read_session_control(&other).is_ok());
+    assert!(fixture.tasks(&parent).is_empty());
     fixture.engine.shutdown().await;
 }
 
@@ -1901,7 +1902,6 @@ async fn archive_expiry_removes_the_parents_unarchived_children() {
     fixture.script.release("hold:a");
     fixture.script.release("hold:b");
     until(|| fixture.archived(&parent)).await;
-    let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
     for child in &children {
         assert!(!fixture.archived(&child.session_id));
     }
@@ -1942,7 +1942,8 @@ async fn archive_expiry_removes_the_parents_unarchived_children() {
     fixture
         .engine
         .sweep_inactive(&mut fixture.engine.0.lock_state().unwrap());
-    assert!(fixture.engine.read_session_control(&parent).is_err());
+    until(|| fixture.engine.read_session_control(&parent).is_err()).await;
+    assert!(fixture.tasks(&parent).is_empty());
     for child in children {
         assert!(
             fixture

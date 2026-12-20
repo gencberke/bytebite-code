@@ -15,7 +15,7 @@ pub(super) enum SessionChange {
 impl State {
     /// Task rows survive deletion, so an old missing intermediate Session
     /// must not hide a surviving descendant. UNION bounds even a cycle.
-    fn deletion_tree(&self, root: &str) -> Result<Vec<String>, String> {
+    pub(super) fn deletion_tree(&self, root: &str) -> Result<Vec<String>, String> {
         if !self.sessions.contains_key(root) {
             return Err("Session not found".into());
         }
