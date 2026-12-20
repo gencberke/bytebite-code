@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -36,6 +36,7 @@ function CapturePreview(props: CaptureProps) {
   const [zoomed, setZoomed] = useState(false)
   const [includeText, setIncludeText] = useState(false)
   const [showText, setShowText] = useState(inspecting || !!props.showTextInitially)
+  const opener = useRef<HTMLElement | null>(null)
   const panel = useId()
   const help = useId()
   const available = !!view.imageUrl && image === 'ready' && !!view.appText
@@ -55,6 +56,16 @@ function CapturePreview(props: CaptureProps) {
     >
       <DialogContent
         showCloseButton={false}
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        }}
+        onCloseAutoFocus={(event) => {
+          // Capture can open without a DialogTrigger. Adding it may remove the opener.
+          if (opener.current?.isConnected && document.activeElement === document.body) {
+            event.preventDefault()
+            opener.current.focus({ preventScroll: true })
+          }
+        }}
         className="max-h-[calc(100dvh-2rem)] flex flex-col overflow-y-auto sm:max-w-2xl"
       >
         <DialogHeader className="shrink-0">

@@ -444,7 +444,7 @@ export const DOMAINS = [
     description: 'Picking, dropping, pasting, preparing, previewing, and persisting image/file message attachments.',
     tags: ['composer', 'attachments'],
     appTests: ['tests/app/attachment-send-fences.test.mjs', 'tests/app/real-attachment-source.test.mjs'],
-    componentTests: ['apps/desktop/tests/composer-drop-owner.test.tsx'],
+    componentTests: ['apps/desktop/tests/composer-drop-owner.test.tsx', 'apps/desktop/tests/window-capture.test.tsx'],
     toolingTests: [],
     engineSuites: ['bytebite-code-engine::message_attachments'],
     nativeCases: [
