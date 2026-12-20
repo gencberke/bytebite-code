@@ -40,7 +40,8 @@ charged for a request.
   output has its own category. Clean shutdown can also close output.
   A terminal classification follows the explicit provider outcome, including
   failures in Claude success envelopes. A Codex retry notice is distinct
-  from a fatal error and a new prompt. Unknown outcomes never certify completion.
+  from a fatal error and a new prompt. ACP token and turn-request limits
+  end the turn as in the adapter. Unknown outcomes never certify completion.
 - Inspect fixed fields of already decoded frames before routing, including
   idle drains. Omit streaming chunks, token and output deltas and recurring
   progress frames. Ignore unrelated process output and probes without these

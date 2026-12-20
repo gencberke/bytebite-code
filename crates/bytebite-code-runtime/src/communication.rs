@@ -119,7 +119,7 @@ impl Communication {
         ) && let Some(reason) = frame.pointer("/result/stopReason")
         {
             return Some(match reason.as_str() {
-                Some("end_turn") => Frame::Completed,
+                Some("end_turn" | "max_tokens" | "max_turn_requests") => Frame::Completed,
                 Some("cancelled") => Frame::Interrupted,
                 Some("refusal") => Frame::Refusal,
                 _ => Frame::Unknown,
@@ -145,13 +145,20 @@ impl Communication {
                         _ => Frame::Unknown,
                     }
                 }
-                "turn/diff/updated" | "thread/tokenUsage/updated" => return None,
+                "turn/diff/updated" | "turn/plan/updated" | "thread/tokenUsage/updated" => {
+                    return None;
+                }
                 "session/update"
                     if matches!(
                         frame
                             .pointer("/params/update/sessionUpdate")
                             .and_then(Value::as_str),
-                        Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call_update")
+                        Some(
+                            "agent_message_chunk"
+                                | "user_message_chunk"
+                                | "agent_thought_chunk"
+                                | "tool_call_update"
+                        )
                     ) =>
                 {
                     return None;
@@ -222,6 +229,8 @@ mod tests {
                 ("refusal", "refusal"),
                 ("cancelled", "interrupted"),
                 ("end_turn", "completed"),
+                ("max_tokens", "completed"),
+                ("max_turn_requests", "completed"),
                 ("future", "unknown"),
             ] {
                 observer.frame(
@@ -280,6 +289,11 @@ mod tests {
         for observer in [&mut disabled, &mut enabled] {
             observer.frame(&prompt, Event::Queued);
             observer.frame(&json!({"method": "session/update", "params": {"update": {"sessionUpdate": "agent_message_chunk","content":secret}}}), Event::Received);
+            observer.frame(&json!({"method": "session/update", "params": {"update": {"sessionUpdate": "user_message_chunk","content":secret}}}), Event::Received);
+            observer.frame(
+                &json!({"method": "turn/plan/updated","params":{"plan":secret}}),
+                Event::Received,
+            );
             observer.frame(&json!({"method": secret, "id": secret}), Event::Received);
             observer.frame(
                 &json!({"error":{"message":secret,"data":{"token":secret}}}),
