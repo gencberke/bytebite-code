@@ -575,7 +575,7 @@ async fn an_armed_session_refuses_archive_and_still_resumes() {
     assert_eq!(
         archived.error.as_deref(),
         Some(
-            "This Session will resume when its usage limit resets. Cancel the resume, then archive."
+            "This session will resume when its usage limit resets. Cancel the resume, then archive."
         )
     );
     wait(|| f.peer.prompts() == 1).await;

@@ -66,8 +66,8 @@ registerHooks({
 
 const parentTitle = 'Pause and resume the queue'
 const taskTitle = 'Review the queue change'
-const blockerText = `This Session has a delegated task running: ${taskTitle}. Archive it when the task ends, or stop it and archive.`
-const queuedRefusal = 'This Session has queued messages. Send or remove them, then archive.'
+const blockerText = `This session has a delegated task running: ${taskTitle}. Archive it when the task ends, or stop it and archive.`
+const queuedRefusal = 'This session has queued messages. Send or remove them, then archive.'
 
 /** The real Session screen over a scripted engine with a parent running one delegated task. */
 async function mountScreen() {
@@ -308,7 +308,7 @@ test('Archive meets running delegated tasks: the choice names them, Cancel holds
     const dialog = screen.dialog()
     assert.ok(dialog, 'the refusal opened the choice')
     assert.match(dialog.textContent ?? '', new RegExp(`Archive “${parentTitle}”\\?`))
-    assert.match(dialog.textContent ?? '', /This Session has a delegated task running\./)
+    assert.match(dialog.textContent ?? '', /This session has a delegated task running\./)
     assert.match(dialog.textContent ?? '', new RegExp(taskTitle))
     // Started 2m 15s ago; a loaded machine may take a while to get here.
     assert.match(dialog.textContent ?? '', /2m \d{1,2}s/, 'the time it has run')
@@ -375,7 +375,7 @@ test('Archive when it ends waits in the conversation, reopens as the same choice
       screen.changeParent({ latestTurnStatus: 'working', archiveWait: { ...waiting, state: { kind: 'newWork' } } })
     })
     const ended = screen.waitLine()!
-    assert.equal(ended.textContent, 'Not archived. New work started in this Session.')
+    assert.equal(ended.textContent, 'Not archived. New work started in this session.')
     const asked = document.querySelector('[data-turn-id="parent-t1"]')!
     const newer = document.querySelector('[data-turn-id="parent-t2"]')!
     assert.ok(asked.compareDocumentPosition(ended) & 4, 'after the Turn it was asked at')

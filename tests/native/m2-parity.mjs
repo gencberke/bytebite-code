@@ -129,7 +129,7 @@ export function assertM2States(observed) {
 const toggleSelector = 'button[aria-label="Activity view"]'
 const settingsPageSelector = '[data-slot="settings-page"]'
 const archivedPlaceholder = 'This session is archived. Restore it before sending.'
-const workingRefusal = 'This Session has a working Turn. Stop it or wait for it to finish, then archive.'
+const workingRefusal = 'This session has a working turn. Stop it or wait for it to finish, then archive.'
 
 export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   const observed = {

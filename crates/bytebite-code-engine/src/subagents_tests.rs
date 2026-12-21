@@ -1300,7 +1300,7 @@ fn a_background_child_still_running_refuses_archive_until_it_ends() {
     assert!(!refused.accepted);
     assert_eq!(
         refused.error.as_deref(),
-        Some("This Session has a subagent running. Wait for it to finish, then archive.")
+        Some("This session has a subagent running. Wait for it to finish, then archive.")
     );
     assert_eq!(subagents(&dir, &turn)[0].0["subagent"]["state"], "running");
 

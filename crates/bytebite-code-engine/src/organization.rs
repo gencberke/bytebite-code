@@ -53,10 +53,10 @@ impl State {
                 || self.running_tasks.of_child(&id)
             {
                 return Err(if id == root {
-                    "Stop the active Turn and wait for cleanup before deleting this Session".into()
+                    "Stop the active turn and wait for cleanup before deleting this session".into()
                 } else {
                     format!(
-                        "Stop work in subagent Session “{}” before deleting this Session",
+                        "Stop work in subagent session “{}” before deleting this session",
                         session.summary.title
                     )
                 });
@@ -249,7 +249,7 @@ impl Engine {
         match change {
             SessionChange::Rename(title) => {
                 if title.trim().is_empty() {
-                    receipt.error = Some("Enter a Session title".into());
+                    receipt.error = Some("Enter a session title".into());
                     return;
                 }
                 summary.title = title;
@@ -291,7 +291,7 @@ impl Engine {
                 None
             } else if let Ok(ids) = state.deletion_tree(&session_id) {
                 if ids.iter().any(|id| state.deleting_sessions.contains(id)) {
-                    return Self::refused(command_id, "This Session is already being deleted");
+                    return Self::refused(command_id, "This session is already being deleted");
                 }
                 let finished: Vec<_> = ids
                     .iter()
@@ -342,7 +342,7 @@ impl Engine {
         };
         if ids.iter().any(|id| state.has_runtime(id)) {
             receipt.error = Some(
-                "Stop the active Turn and wait for cleanup before deleting this Session".into(),
+                "Stop the active turn and wait for cleanup before deleting this session".into(),
             );
             return;
         }

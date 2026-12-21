@@ -167,7 +167,7 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     const current = state.sessions[sessionId]!
     const session = snapshotTarget!.sessions.find((entry) => entry.id === sessionId)!
     if (!current.canSteer || current.steerableTurnId !== expectedTurnId)
-      return { refused: refused(sessionId, commandId, 'Steering is unavailable for this Turn.') }
+      return { refused: refused(sessionId, commandId, 'Steering is unavailable for this turn.') }
     return {
       command: {
         ...input,

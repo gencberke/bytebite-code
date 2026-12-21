@@ -31,9 +31,9 @@ const DENIED: &[(&str, &str)] = &[
     ),
     (
         "clear",
-        "To start over, start a new Session from the sidebar.",
+        "To start over, start a new session from the sidebar.",
     ),
-    ("rename", "Rename the Session from the sidebar."),
+    ("rename", "Rename the session from the sidebar."),
 ];
 /// Terminal screens and the names `system/init` reports in
 /// `terminal_slash_commands`; hidden, but harmless when typed.
@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn a_hidden_name_typed_by_hand_is_refused_and_a_terminal_one_passes() {
         assert!(refusal("/model opus").unwrap().contains("model picker"));
-        assert!(refusal("  /reset").unwrap().contains("new Session"));
+        assert!(refusal("  /reset").unwrap().contains("new session"));
         assert_eq!(refusal("/color red"), None);
         assert_eq!(refusal("/context"), None);
         assert_eq!(refusal("please /model"), None);

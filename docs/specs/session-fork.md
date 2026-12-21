@@ -124,7 +124,7 @@ past it and nothing identifies the point any more.
 | Current state | Trigger | Result |
 | --- | --- | --- |
 | Fork whose latest Turn completed, source exists | Bring back to <source title> | The source must be idle with an empty queue, not archived, and hold no staged transfer from another fork. Then one saved transition stages a return transfer from the fork's base to its latest Completed Turn on the source, supersedes an earlier staged transfer from the same fork, and opens the source. |
-| Fork with no Completed Turn of its own, or its latest Turn failed or was stopped | — | Bring back is unavailable: "Complete a Turn in this fork before bringing it back." (T3 Code: only a provider-finished end point.) |
+| Fork with no Completed Turn of its own, or its latest Turn failed or was stopped | — | Bring back is unavailable: "Complete a turn in this fork before bringing it back." (T3 Code: only a provider-finished end point.) |
 | Source working or with queued messages | Bring back | Refused: "Finish or stop <source title>'s work and clear its queue before bringing a fork back." |
 | Source holds another fork's staged transfer | Bring back | Refused: "<source title> is already bringing back <other fork title>. Send a message there first." |
 | Source archived | Bring back | Refused: "Restore <source title> before bringing a fork back." An archived Session takes no messages until restored. |
@@ -159,7 +159,7 @@ than 64,000 bytes, and also never more than the source's model window minus its
 last reported context, minus the message being sent, minus the larger of
 16,000 tokens and a quarter of the window. When even the header does not fit,
 the message is refused with the draft kept: "<source title> has too little
-context left to bring this fork back. Compact it or start a new Session."
+context left to bring this fork back. Compact it or start a new session."
 Agents with the agent endpoint can read the rest with `read_session` on the
 fork's id, which the header names. The handoff is sent inline on every
 provider, never as a separate provider message.

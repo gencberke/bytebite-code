@@ -38,7 +38,7 @@ const EXIT_DRAIN: Duration = Duration::from_secs(1);
 const QUESTION_TOOL: &str = "question";
 /// OpenCode ends the prompt `cancelled` after a denial although no Stop was
 /// asked (observed); the Turn says why it ended.
-const DENIAL_NOTICE: &str = "OpenCode ended this Turn because you denied a step.";
+const DENIAL_NOTICE: &str = "OpenCode ended this turn because you denied a step.";
 
 pub(crate) async fn run_turn(
     attached: &mut AttachedRuntime,
@@ -48,7 +48,7 @@ pub(crate) async fn run_turn(
 ) -> Result<Option<TurnEnd>, String> {
     let settings = attached.settings_for(&request.model_selection, request.work_modes.as_ref())?;
     if attached.applied.as_ref() != Some(&settings) {
-        return Err("OpenCode settings were not acknowledged before this Turn".into());
+        return Err("OpenCode settings were not acknowledged before this turn".into());
     }
     let session = attached
         .session
@@ -89,7 +89,7 @@ pub(crate) async fn run_turn(
             return Ok(Some(
                 Outcome::Failed {
                     message:
-                        "The provider changed before this Turn could start. Send the message again."
+                        "The provider changed before this turn could start. Send the message again."
                             .into(),
                     detail: None,
                     limit: None,
@@ -325,14 +325,14 @@ impl Turn<'_> {
                             steering::reject(
                                 self.events,
                                 command_id,
-                                "OpenCode cannot take input into this Turn now",
+                                "OpenCode cannot take input into this turn now",
                             );
                         } else if !skills.is_empty() {
                             // This adapter sends no Skills with a prompt either.
                             steering::reject(
                                 self.events,
                                 command_id,
-                                "OpenCode cannot take a Skill into a running Turn",
+                                "OpenCode cannot take a Skill into a running turn",
                             );
                         } else {
                             self.pending_steer = steering::send(
@@ -844,7 +844,7 @@ impl Turn<'_> {
             // read as a usage limit, so Resume is never offered (decision 9).
             Err(error) => {
                 let message = match error.message.trim() {
-                    "" => format!("OpenCode failed this Turn (code {})", error.code),
+                    "" => format!("OpenCode failed this turn (code {})", error.code),
                     message => message.to_owned(),
                 };
                 return Ok(Outcome::Failed {
@@ -876,7 +876,7 @@ impl Turn<'_> {
             "end_turn" => Some("OpenCode completed without a reply.".to_owned()),
             "max_tokens" => Some("OpenCode stopped at the model's output limit.".to_owned()),
             "max_turn_requests" => {
-                Some("OpenCode stopped at its limit of model requests for one Turn.".to_owned())
+                Some("OpenCode stopped at its limit of model requests for one turn.".to_owned())
             }
             "refusal" => Some("OpenCode's model refused to continue.".to_owned()),
             other => Some(format!("OpenCode stopped: {other}")),

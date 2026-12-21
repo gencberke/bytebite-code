@@ -390,7 +390,7 @@ async fn delayed_preflight_cannot_replace_a_newer_check() {
                 });
                 if receipt.accepted
                     || receipt.error.as_deref()
-                        != Some("This Session is still working or cleaning up")
+                        != Some("This session is still working or cleaning up")
                 {
                     return receipt;
                 }
@@ -1319,7 +1319,7 @@ async fn version_change_automatically_refreshes_the_catalog() {
             }
             assert_eq!(
                 followup.error.as_deref(),
-                Some("This Session is still working or cleaning up")
+                Some("This session is still working or cleaning up")
             );
             sleep(Duration::from_millis(5)).await;
         }

@@ -159,7 +159,7 @@ export function DiffCommentEditor({ file, trigger, draftAvailable = true, select
         )}
         {failed && (
           <p role="alert" className="text-row text-destructive">
-            Could not add this comment to the current draft. Check the Session and try again.
+            Could not add this comment to the current draft. Check the session and try again.
           </p>
         )}
         <DialogFooter>

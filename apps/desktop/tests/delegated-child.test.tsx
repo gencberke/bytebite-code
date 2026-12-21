@@ -22,7 +22,7 @@ import type {
  * parent's Turn is its title with its own provider's mark and follows it, its approval is answered
  * from the parent as the child's own Request, the Subagents tab reads its own Session's history and
  * shows its model with its effort, the parent's row shows it as background work once the parent's
- * own Turn has ended, its result opens one delivery Turn, Open Session goes to it, and the sidebar
+ * own Turn has ended, its result opens one delivery Turn, Open session goes to it, and the sidebar
  * never lists it (D-77).
  */
 
@@ -445,11 +445,11 @@ test('a delegated child is followed, answered and opened from its parent, never 
   )
   assert.match(panel().textContent!, /No missed restart cases\./, 'the detail shows the result')
 
-  // Open Session goes to the child, which still is no sidebar row.
-  const open = [...panel().querySelectorAll('button')].find((button) => /Open Session/.test(button.textContent!))!
-  assert.ok(open, 'the detail offers Open Session')
+  // Open session goes to the child, which still is no sidebar row.
+  const open = [...panel().querySelectorAll('button')].find((button) => /Open session/.test(button.textContent!))!
+  assert.ok(open, 'the detail offers Open session')
   await click(open)
-  assert.equal(app.controller.read().selected, child.id, 'Open Session opens the child')
+  assert.equal(app.controller.read().selected, child.id, 'Open session opens the child')
   assert.equal(sidebarRow(child.id), null, 'and the child stays off the sidebar')
 })
 

@@ -62,7 +62,7 @@ impl PendingSteer {
                 // Asked never to start one; a new Turn the app does not
                 // track may still have taken the text.
                 Some("startedNewTurn") => SteerResult::Uncertain {
-                    reason: "OpenCode started a new Turn with the steer".into(),
+                    reason: "OpenCode started a new turn with the steer".into(),
                 },
                 Some(outcome) => SteerResult::Rejected {
                     reason: match result["reason"].as_str() {
@@ -132,7 +132,7 @@ pub(crate) async fn send(
         reject(
             events,
             command_id,
-            "The Turn stopped before the steer was sent",
+            "The turn stopped before the steer was sent",
         );
         return Ok(None);
     }

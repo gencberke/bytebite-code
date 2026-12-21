@@ -1648,7 +1648,7 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
         "Ş".repeat(64)
     );
     let logged = log.read().unwrap().content;
-    assert!(logged.contains("Codex could not generate a Session title"));
+    assert!(logged.contains("Codex could not generate a session title"));
     assert!(!logged.contains("second line"));
     engine.shutdown().await;
 }

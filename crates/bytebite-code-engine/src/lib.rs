@@ -1951,7 +1951,7 @@ impl Engine {
             if directory_identity::directory_unchanged(&check_workspace) {
                 return None;
             }
-            let reason = "The Session workspace no longer exists or has changed";
+            let reason = "The session workspace no longer exists or has changed";
             let message = if queue_head {
                 reason.into()
             } else {
@@ -2802,7 +2802,7 @@ impl Engine {
                         receipt.accepted = true;
                         receipt.turn_id = Some(turn_id);
                     } else {
-                        receipt.error = Some("No continuation is scheduled for this Turn.".into());
+                        receipt.error = Some("No continuation is scheduled for this turn.".into());
                     }
                 }
                 Command::SteerTurn {
@@ -3442,7 +3442,7 @@ impl Engine {
                 && workspace != preflight.workspace)
                 .then(|| {
                     Obstacle::SavedTargetUnavailable(format!(
-                        "The Session workspace no longer exists or has changed: {}",
+                        "The session workspace no longer exists or has changed: {}",
                         workspace.display()
                     ))
                 })
@@ -3509,7 +3509,7 @@ impl Engine {
                         summary.last_activity_at_ms = timestamp;
                         summary.queue = bytebite_code_queue::hold_waiting(
                             &summary.queue,
-                            "The previous Turn did not complete normally",
+                            "The previous turn did not complete normally",
                         );
                         if state.selected_session.as_deref() != Some(session_id.as_str()) {
                             summary.unread = true;
@@ -3905,7 +3905,7 @@ impl Engine {
             if !failed && !Self::storage_failed(&state) {
                 let changes = recovery(
                     &state,
-                    "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
+                    "Application closed during this turn. Unfinished content was not saved; work outcome is unconfirmed.",
                 );
                 match changes.and_then(|mut changes| {
                     changes.extend(background_task_store::finish_all(

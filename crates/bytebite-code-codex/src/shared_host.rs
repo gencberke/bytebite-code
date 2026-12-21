@@ -63,7 +63,7 @@ impl WritePermit {
                 PromptReadiness::Ready => Ok(true),
                 PromptReadiness::Stopped => Ok(false),
                 PromptReadiness::ProviderChanged => Err(
-                    "The provider changed before this Turn could start. Send the message again."
+                    "The provider changed before this turn could start. Send the message again."
                         .into(),
                 ),
             },

@@ -18,7 +18,7 @@ pub(super) enum FollowUp<'a> {
     },
 }
 
-const STILL_WORKING: &str = "This Session is still working or cleaning up";
+const STILL_WORKING: &str = "This session is still working or cleaning up";
 
 impl Engine {
     pub(super) fn configure_session_model(
@@ -44,10 +44,10 @@ impl Engine {
                 .descriptor(expected_provider_instance)
                 .is_none_or(|descriptor| descriptor.name != selection.provider)
         {
-            return Err("The Session's provider instance changed; choose the model again".into());
+            return Err("The session's provider instance changed; choose the model again".into());
         }
         let (availability, revision) = provider_checks::session_catalog(state, &session.summary)
-            .ok_or("The Session's provider model catalog is unavailable")?;
+            .ok_or("The session's provider model catalog is unavailable")?;
         if revision != expected_catalog_revision {
             return Err("The provider model catalog changed; choose the model again".into());
         }
@@ -143,7 +143,7 @@ impl Engine {
             Some(reference) => Some(reference.clone()),
             None if Self::not_created(&session.summary).is_some() => None,
             None => {
-                receipt.error = Some("This Session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
+                receipt.error = Some("This session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
                 return None;
             }
         };
@@ -175,7 +175,7 @@ impl Engine {
         }
         let workspace = PathBuf::from(&session.detail.workspace);
         let Some(previous) = session.detail.turns.last() else {
-            receipt.error = Some("This Session has no Turn to continue.".into());
+            receipt.error = Some("This session has no turn to continue.".into());
             return None;
         };
         let selection = session

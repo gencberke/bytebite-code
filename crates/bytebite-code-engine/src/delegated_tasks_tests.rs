@@ -859,7 +859,7 @@ async fn stopping_the_tasks_and_archiving_cancels_them_and_archives_now() {
     // The parent's own working Turn still blocks it.
     let refused = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::StopThem);
     assert!(!refused.accepted);
-    assert!(refused.error.unwrap().contains("working Turn"));
+    assert!(refused.error.unwrap().contains("working turn"));
     assert_eq!(
         fixture.task(&parent, &task.task_id).state,
         TaskState::Running

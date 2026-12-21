@@ -98,7 +98,7 @@ export class RealSessionArchive implements SessionArchiveSource {
         sessionId,
         turnId: null,
         projectId: null,
-        error: errorText(error, 'The Session could not be restored.')
+        error: errorText(error, 'The session could not be restored.')
       }
     }
     if (this.list.status !== 'closed') {
@@ -112,7 +112,7 @@ export class RealSessionArchive implements SessionArchiveSource {
           restoring,
           restoreErrors: {
             ...this.list.restoreErrors,
-            [sessionId]: receipt.error || 'The Session could not be restored.'
+            [sessionId]: receipt.error || 'The session could not be restored.'
           }
         })
     }
@@ -192,7 +192,7 @@ export class RealSessionArchive implements SessionArchiveSource {
         if (generation !== this.generation) return
         this.removedDuringPage = undefined
         this.failedRead = 'loadMore'
-        this.publish({ loadingMore: false, error: errorText(error, 'More archived Sessions could not be read.') })
+        this.publish({ loadingMore: false, error: errorText(error, 'More archived sessions could not be read.') })
       }
     )
   }

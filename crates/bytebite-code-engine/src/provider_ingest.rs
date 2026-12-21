@@ -826,7 +826,7 @@ impl Engine {
                         turn.failure_detail = detail.filter(|detail| valid_failure_detail(detail));
                         turn.limit = limit;
                         turn.error = Some(if turn.position > 0 {
-                            format!("{message} This Turn may exist only in ByteBite Code history.")
+                            format!("{message} This turn may exist only in ByteBite Code history.")
                         } else {
                             message
                         });

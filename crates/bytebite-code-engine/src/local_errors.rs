@@ -83,7 +83,7 @@ impl LocalError {
             ),
             Self::AgentEndpoint => (
                 "host.agent_endpoint",
-                "Agents in your Sessions cannot reach ByteBite Code until the app is relaunched.",
+                "Agents in your sessions cannot reach ByteBite Code until the app is relaunched.",
             ),
             Self::AgentCredentialRefused => (
                 "host.agent_credential",
@@ -136,7 +136,7 @@ impl LocalError {
                 return (
                     "provider.turn",
                     format!(
-                        "{} reported a Turn failure. Read the Turn error in the conversation before retrying.",
+                        "{} reported a turn failure. Read the turn error in the conversation before retrying.",
                         provider.label()
                     ),
                 );
@@ -145,7 +145,7 @@ impl LocalError {
                 return (
                     "provider.title",
                     format!(
-                        "{} could not generate a Session title. The first message supplied the title.",
+                        "{} could not generate a session title. The first message supplied the title.",
                         provider.label()
                     ),
                 );
@@ -156,7 +156,7 @@ impl LocalError {
             ),
             Self::WorkspaceChanges => (
                 "workspace.changes",
-                "Workspace Changes could not be read. Check access to the Session workspace and retry.",
+                "Workspace Changes could not be read. Check access to the session workspace and retry.",
             ),
         };
         (code, message.into())

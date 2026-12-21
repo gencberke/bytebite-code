@@ -375,7 +375,7 @@ async fn unsupported_and_unverifiable_requests_fail_without_answering() {
             "question-missing-item",
             "Codex question: missing or empty itemId",
         ),
-        ("question-not-live", "Codex did not confirm a live Turn"),
+        ("question-not-live", "Codex did not confirm a live turn"),
         (
             "question-fractional-id",
             "Codex request id must be an integer or string",

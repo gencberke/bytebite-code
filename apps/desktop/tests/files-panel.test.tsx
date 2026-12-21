@@ -40,7 +40,7 @@ test('the file viewer labels boundaries and distinguishes missing from a confirm
   const cases: [WorkspaceFileContent, RegExp, boolean][] = [
     [{ kind: 'binary' }, /Binary file, 42 KB/, false],
     [{ kind: 'missing' }, /could not be found/, true],
-    [{ kind: 'outsideWorkspace' }, /Outside this Session/, false],
+    [{ kind: 'outsideWorkspace' }, /Outside this session/, false],
     [{ kind: 'unsupportedEncoding' }, /supported UTF-8/, false],
     [{ kind: 'unsupportedImage', reason: 'svg' }, /SVG previews are unavailable/, false],
     [{ kind: 'unsupportedImage', reason: 'encodedLimit' }, /too large/, false],

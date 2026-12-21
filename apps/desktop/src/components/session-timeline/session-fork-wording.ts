@@ -12,7 +12,7 @@ export function forkMarkerLead(marker: ForkMarkerView) {
 
 /** The marker's sentence once the other Session was deleted. */
 export function forkMarkerDeleted(marker: ForkMarkerView) {
-  return marker.direction === 'from' ? 'Forked from a deleted Session' : 'Forked to a deleted Session'
+  return marker.direction === 'from' ? 'Forked from a deleted session' : 'Forked to a deleted session'
 }
 
 /**
@@ -23,15 +23,15 @@ export function forkMarkerDeleted(marker: ForkMarkerView) {
 export function forkMarkerBoundary(marker: ForkMarkerView) {
   if (marker.direction === 'from')
     return marker.title
-      ? `The Turns above are from ${marker.title}. This fork's own Turns start here.`
-      : "The Turns above are from the deleted Session. This fork's own Turns start here."
+      ? `The Turns above are from ${marker.title}. This fork's own turns start here.`
+      : "The Turns above are from the deleted session. This fork's own turns start here."
   return marker.title ? "The fork holds this Session's Turns up to the reply it was forked from." : undefined
 }
 
 /** The inherited Turns folded behind one line (variant B). */
 export function inheritedFoldLabel(count: number, sourceTitle?: string) {
   const turns = count === 1 ? '1 earlier Turn' : `${count} earlier Turns`
-  return sourceTitle ? `${turns} from ${sourceTitle}` : `${turns} from the deleted Session`
+  return sourceTitle ? `${turns} from ${sourceTitle}` : `${turns} from the deleted session`
 }
 
 export function carriedForkLine(carried: CarriedForkView) {

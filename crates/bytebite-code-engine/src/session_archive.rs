@@ -24,9 +24,9 @@ const RECHECK: Duration = Duration::from_secs(60 * 60);
 const DEFAULT_PAGE: usize = 50;
 const MAX_PAGE: usize = 200;
 
-pub(super) const ARCHIVED_SEND: &str = "This Session is archived. Restore it before sending.";
-const ARCHIVED_CHANGE: &str = "This Session is archived. Restore it first.";
-const TASKS_UNREADABLE: &str = "This Session's delegated tasks could not be read.";
+pub(super) const ARCHIVED_SEND: &str = "This session is archived. Restore it before sending.";
+const ARCHIVED_CHANGE: &str = "This session is archived. Restore it first.";
+const TASKS_UNREADABLE: &str = "This session's delegated tasks could not be read.";
 
 /// What `ArchiveWithDelegatedTasks` commits with the archive besides the
 /// Session: the tasks it cancels and the results it disposes, and the
@@ -183,18 +183,18 @@ impl State {
         let session = self.sessions.get(session_id)?;
         let blocker = |text: &str| Some((text.to_string(), None));
         if session.summary.pending_requests != 0 {
-            return blocker("This Session is waiting for your answer. Answer it, then archive.");
+            return blocker("This session is waiting for your answer. Answer it, then archive.");
         }
         if session.summary.latest_turn_status.is_active() || self.runtime_turn(session_id).is_some()
         {
             return blocker(
-                "This Session has a working Turn. Stop it or wait for it to finish, then archive.",
+                "This session has a working turn. Stop it or wait for it to finish, then archive.",
             );
         }
         // Archive would end the runtime a background subagent runs in.
         if self.subagent_working(session_id) {
             return blocker(
-                "This Session has a subagent running. Wait for it to finish, then archive.",
+                "This session has a subagent running. Wait for it to finish, then archive.",
             );
         }
         // Archive never interrupts work, and a task's result would be lost.
@@ -203,7 +203,7 @@ impl State {
         }
         if self.task_pinned(session_id) {
             return blocker(
-                "This Session has background tasks running. Stop them or wait for them to finish, then archive.",
+                "This session has background tasks running. Stop them or wait for them to finish, then archive.",
             );
         }
         // A delegated child's Request notice goes with the archive, as an
@@ -215,14 +215,14 @@ impl State {
             .iter()
             .any(|entry| entry.child_request_id.is_none())
         {
-            return blocker("This Session has queued messages. Send or remove them, then archive.");
+            return blocker("This session has queued messages. Send or remove them, then archive.");
         }
         if self
             .restart_offer(session_id)
             .is_some_and(|offer| offer.armed())
         {
             return blocker(
-                "This Session is about to continue its interrupted Turn. Cancel the continuation, then archive.",
+                "This session is about to continue its interrupted turn. Cancel the continuation, then archive.",
             );
         }
         // An archived Session never wakes, so archiving an armed one would drop
@@ -234,11 +234,11 @@ impl State {
             .is_some_and(|limit| limit.auto_resume_at_ms.is_some())
         {
             return blocker(
-                "This Session will resume when its usage limit resets. Cancel the resume, then archive.",
+                "This session will resume when its usage limit resets. Cancel the resume, then archive.",
             );
         }
         if self.deleting_sessions.contains(session_id) {
-            return blocker("This Session is being deleted.");
+            return blocker("This session is being deleted.");
         }
         if self.recovering_worktrees.contains(session_id) {
             return blocker(super::session_worktrees::CLEANING_UP_WORKTREE);

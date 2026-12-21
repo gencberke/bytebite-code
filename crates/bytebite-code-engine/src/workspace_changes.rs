@@ -66,7 +66,7 @@ impl Engine {
         };
         let data = if workspace.is_empty() {
             WorkspaceChangesData::Unavailable {
-                message: "This Session has no workspace folder.".into(),
+                message: "This session has no workspace folder.".into(),
             }
         } else {
             if Instant::now() >= deadline {

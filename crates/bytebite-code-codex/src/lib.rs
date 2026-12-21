@@ -971,7 +971,7 @@ impl RunState {
             };
         }
         let approval = if stopping {
-            Err("The Turn is stopping".into())
+            Err("The turn is stopping".into())
         } else if !self.turn_live
             || params["threadId"].as_str() != Some(self.thread_id.as_str())
             || params["turnId"].as_str() != Some(self.turn_id.as_str())
@@ -1799,7 +1799,7 @@ impl RunState {
                         _ if limited => limit_message(error),
                         _ => error["message"]
                             .as_str()
-                            .unwrap_or("Codex Turn failed")
+                            .unwrap_or("Codex turn failed")
                             .into(),
                     },
                 }

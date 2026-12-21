@@ -1894,5 +1894,5 @@ async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> 
         }
     })
     .await
-    .map_err(|_| "A running Turn is still starting. Retry when it is ready.".to_string())?
+    .map_err(|_| "A running turn is still starting. Retry when it is ready.".to_string())?
 }

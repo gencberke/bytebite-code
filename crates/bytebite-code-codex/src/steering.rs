@@ -46,7 +46,7 @@ impl PendingSteer {
 
     pub fn expire(self, events: &mpsc::UnboundedSender<ProviderEvent>) {
         let reason = match self.kind {
-            Kind::Note { .. } => "Codex did not confirm the note in this Turn",
+            Kind::Note { .. } => "Codex did not confirm the note in this turn",
             Kind::Steer => "Codex did not acknowledge the steer before the deadline",
         };
         report(
@@ -203,7 +203,7 @@ async fn submit(
             reject(
                 events,
                 command_id,
-                "The Turn stopped before the steer was sent",
+                "The turn stopped before the steer was sent",
             );
             return Ok(None);
         }
@@ -268,7 +268,7 @@ pub(crate) fn handle_response(
             }
         }
         _ => SteerResult::Uncertain {
-            reason: "Codex did not confirm delivery to the expected Turn".into(),
+            reason: "Codex did not confirm delivery to the expected turn".into(),
         },
     };
     report(events, pending.command_id, result);

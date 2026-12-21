@@ -114,7 +114,7 @@ impl Engine {
             || session.summary.latest_turn_status != TurnStatus::Working
             || session.summary.steerable_turn_id.as_deref() != Some(&turn_id)
         {
-            receipt.error = Some("This Turn no longer accepts steering".into());
+            receipt.error = Some("This turn no longer accepts steering".into());
             return None;
         }
         if let Err(error) = state.admit_while_updating(&provider_instance) {
@@ -204,7 +204,7 @@ impl Engine {
                     .is_some_and(|inputs| !inputs.is_empty())
                 {
                     receipt.error = Some(
-                        "This Turn accepts text steering only. The message and attachments remain queued."
+                        "This turn accepts text steering only. The message and attachments remain queued."
                             .into(),
                     );
                     return None;
@@ -383,7 +383,7 @@ impl Engine {
                 &steer.turn_id,
                 &steer.command_id,
                 SteerResult::Rejected {
-                    reason: "Stop reached the Turn before the steer was sent".into(),
+                    reason: "Stop reached the turn before the steer was sent".into(),
                 },
             );
         }
@@ -409,11 +409,11 @@ impl Engine {
             .is_some_and(SteerPermit::revoke_before_submit)
         {
             SteerResult::Rejected {
-                reason: "The Turn ended before the steer was sent".into(),
+                reason: "The turn ended before the steer was sent".into(),
             }
         } else {
             SteerResult::Uncertain {
-                reason: "The Turn ended before the provider acknowledged the steer".into(),
+                reason: "The turn ended before the provider acknowledged the steer".into(),
             }
         };
         self.settle_steer(state, session_id, turn_id, &steer.command_id, result);

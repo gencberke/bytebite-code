@@ -1615,7 +1615,7 @@ async fn an_unanswered_pushed_prompt_closes_the_runtime_at_the_stop_limit() {
     assert!(matches!(outcome(&events), Some(Outcome::Completed)));
     assert_eq!(
         notices(&events),
-        ["Antigravity stopped at its limit of model requests for one Turn."]
+        ["Antigravity stopped at its limit of model requests for one turn."]
     );
     assert_eq!(final_usage(&events), (Some(500), Some(70)));
 }

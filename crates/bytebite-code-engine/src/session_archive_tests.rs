@@ -5,7 +5,7 @@ use tokio::time::{Duration, sleep, timeout};
 
 const DAY: f64 = 86_400_000.0;
 const WORKING: &str =
-    "This Session has a working Turn. Stop it or wait for it to finish, then archive.";
+    "This session has a working turn. Stop it or wait for it to finish, then archive.";
 
 /// Completes each Turn at once, except one whose message starts with "hold":
 /// that one works until it is stopped, and one that starts with "limit": that
@@ -346,7 +346,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
     let request = engine.dispatch(archive("archive-request", &session));
     assert_eq!(
         request.error.as_deref(),
-        Some("This Session is waiting for your answer. Answer it, then archive.")
+        Some("This session is waiting for your answer. Answer it, then archive.")
     );
 
     let selection = engine.detail(&session).unwrap().session.turns[0]
@@ -370,7 +370,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
     let held = engine.dispatch(archive("archive-queued", &session));
     assert_eq!(
         held.error.as_deref(),
-        Some("This Session has queued messages. Send or remove them, then archive.")
+        Some("This session has queued messages. Send or remove them, then archive.")
     );
     // A deletion in progress is checked last, after every kind of pending work.
     let blocker_while_deleting = |engine: &Engine| {
@@ -382,7 +382,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
     };
     assert_eq!(
         blocker_while_deleting(&engine).as_deref(),
-        Some("This Session has queued messages. Send or remove them, then archive.")
+        Some("This session has queued messages. Send or remove them, then archive.")
     );
     let message_id = engine.detail(&session).unwrap().session.queue.entries[0]
         .id
@@ -398,7 +398,7 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
     );
     assert_eq!(
         blocker_while_deleting(&engine).as_deref(),
-        Some("This Session is being deleted.")
+        Some("This session is being deleted.")
     );
     // A refusal saved under its command id stays a refusal; a new attempt archives.
     assert_eq!(
@@ -760,7 +760,7 @@ async fn a_live_background_task_refuses_archive() {
     assert_eq!(
         refused.error.as_deref(),
         Some(
-            "This Session has background tasks running. Stop them or wait for them to finish, then archive."
+            "This session has background tasks running. Stop them or wait for them to finish, then archive."
         )
     );
     assert_eq!(active(&engine), vec![session]);
@@ -879,7 +879,7 @@ async fn an_armed_automatic_continuation_refuses_archive_until_cancelled() {
     assert_eq!(
         refused.error.as_deref(),
         Some(
-            "This Session is about to continue its interrupted Turn. Cancel the continuation, then archive."
+            "This session is about to continue its interrupted turn. Cancel the continuation, then archive."
         )
     );
     let cancelled = engine.dispatch(Command::CancelRestartContinuation {
@@ -927,7 +927,7 @@ async fn an_armed_usage_limit_resume_refuses_archive_and_the_sweep_skips_it() {
     assert_eq!(
         refused.error.as_deref(),
         Some(
-            "This Session will resume when its usage limit resets. Cancel the resume, then archive."
+            "This session will resume when its usage limit resets. Cancel the resume, then archive."
         )
     );
     assert!(armed(&engine).is_some());

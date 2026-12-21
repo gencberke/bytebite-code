@@ -70,7 +70,7 @@ pub(crate) async fn run_turn(
 ) -> Result<Option<TurnEnd>, String> {
     let settings = attached.settings_for(&request.model_selection, request.work_modes.as_ref())?;
     if attached.applied.as_ref() != Some(&settings) {
-        return Err("Antigravity settings were not acknowledged before this Turn".into());
+        return Err("Antigravity settings were not acknowledged before this turn".into());
     }
     let session = attached
         .session
@@ -94,7 +94,7 @@ pub(crate) async fn run_turn(
             return Ok(Some(
                 Outcome::Failed {
                     message:
-                        "The provider changed before this Turn could start. Send the message again."
+                        "The provider changed before this turn could start. Send the message again."
                             .into(),
                     detail: None,
                     limit: None,
@@ -355,7 +355,7 @@ impl Turn<'_> {
                             steering::reject(
                                 self.events,
                                 command_id,
-                                "Antigravity cannot take input into this Turn now",
+                                "Antigravity cannot take input into this turn now",
                             );
                         } else {
                             let text = crate::command_catalog::prompt_text(&text, &skills);
@@ -831,7 +831,7 @@ impl Turn<'_> {
             Err(_) if self.stopping => return Ok(Outcome::Interrupted.into()),
             Err(error) => {
                 let message = match error.message.trim() {
-                    "" => format!("Antigravity failed this Turn (code {})", error.code),
+                    "" => format!("Antigravity failed this turn (code {})", error.code),
                     message => message.to_owned(),
                 };
                 return Ok(Outcome::Failed {
@@ -867,7 +867,7 @@ impl Turn<'_> {
             "end_turn" => Some("Antigravity completed without a reply.".to_owned()),
             "max_tokens" => Some("Antigravity stopped at the model's output limit.".to_owned()),
             "max_turn_requests" => {
-                Some("Antigravity stopped at its limit of model requests for one Turn.".to_owned())
+                Some("Antigravity stopped at its limit of model requests for one turn.".to_owned())
             }
             other => Some(format!("Antigravity stopped: {other}")),
         };

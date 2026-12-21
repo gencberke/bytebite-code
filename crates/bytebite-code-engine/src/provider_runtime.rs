@@ -28,7 +28,7 @@ use tokio::{
 pub(super) const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// Why an admitted Turn that had not started yet fails after a profile change.
 pub(super) const PROFILE_CHANGED_WHILE_WAITING: &str =
-    "The Session's provider profile changed while this Turn was waiting. Send the message again.";
+    "The session's provider profile changed while this turn was waiting. Send the message again.";
 const QUIET_CAP: usize = 5;
 
 /// Everything the next generation needs if the attached runtime cannot take
@@ -708,7 +708,7 @@ impl Engine {
                                             }
                                         }
                                         PromptReadiness::ProviderChanged => engine.fail_runtime_turn(&session_id, &next.id, generation,
-                                            "The provider changed before this Turn could start. Send the message again.".into()),
+                                            "The provider changed before this turn could start. Send the message again.".into()),
                                     }
                                 }
                                 Ok(FollowupSettings::Interrupted) => {

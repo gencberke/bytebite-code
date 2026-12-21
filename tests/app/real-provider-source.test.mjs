@@ -159,7 +159,7 @@ test('a saved title choice shows its provider isolation reason while conversatio
   /** @type {SettingsValues} */
   const draft = partialWire({ titleModel: { providerInstance: 'default', model: model.id, effort: 'medium' } })
   const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
-  assert.equal(view.title.notice, `${reason} New Sessions use their first message as a title.`)
+  assert.equal(view.title.notice, `${reason} New sessions use their first message as a title.`)
   assert.equal(providers.unavailableReason('default'), undefined)
   assert.equal(providers.defaultSelection('default').model, model.id)
 })

@@ -104,7 +104,7 @@ impl Engine {
             return None;
         };
         if state.deleting_sessions.contains(&session_id) {
-            receipt.error = Some("This Session is being deleted".into());
+            receipt.error = Some("This session is being deleted".into());
             return None;
         }
         // A queued message starts only in a ready worktree; one queued while it
@@ -161,7 +161,7 @@ impl Engine {
         } = &command
             && latest.map(|turn| &turn.id) != Some(expected)
         {
-            receipt.error = Some("The active Turn changed. Queue the message again.".into());
+            receipt.error = Some("The active turn changed. Queue the message again.".into());
             return None;
         }
         let models = if let Some(next) = &session.summary.next_model_selection {
@@ -557,7 +557,7 @@ impl Engine {
                 &mut state,
                 &session_id,
                 AdmissionVerdict::Pause(
-                    "The Session workspace no longer exists or has changed".into(),
+                    "The session workspace no longer exists or has changed".into(),
                 ),
             );
             return;

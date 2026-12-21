@@ -317,7 +317,7 @@ impl Engine {
         };
         let validate = |state: &State, db: &rusqlite::Connection, attachments_dir: &Path| {
             if draft_session_id.is_some_and(|session| !state.sessions.contains_key(session)) {
-                return Err("The attachment's Session no longer exists.".into());
+                return Err("The attachment's session no longer exists.".into());
             }
             let count: u32 = db
                 .query_row(

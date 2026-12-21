@@ -211,7 +211,7 @@ impl Engine {
                 .last()
                 .filter(|turn| turn.id == turn_id),
         ) else {
-            receipt.error = Some("This Turn is no longer stopped by a usage limit.".into());
+            receipt.error = Some("This turn is no longer stopped by a usage limit.".into());
             return;
         };
         let auto_resume_at_ms = if enabled {
@@ -271,7 +271,7 @@ impl Engine {
                 })
             });
         let Some(limit) = limited else {
-            receipt.error = Some("This Turn is no longer stopped by a usage limit.".into());
+            receipt.error = Some("This turn is no longer stopped by a usage limit.".into());
             return None;
         };
         if let Some(ticket) = ticket {

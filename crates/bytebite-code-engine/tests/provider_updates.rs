@@ -2069,7 +2069,7 @@ async fn a_profile_change_fails_a_turn_parked_for_its_new_worktree() {
     assert_eq!(
         turn.error.as_deref(),
         Some(
-            "The Session's provider profile changed while this Turn was waiting. Send the message again."
+            "The session's provider profile changed while this turn was waiting. Send the message again."
         )
     );
     assert_eq!(

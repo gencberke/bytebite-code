@@ -30,7 +30,7 @@ test('archive commands, the archived list and the inactivity period travel the h
   const engine = new ScriptedEngine({ sessions: [sessionSummary('busy'), sessionSummary('quiet')] })
   engine.decide = (command) =>
     command.kind === 'archiveSession' && command.sessionId === 'busy'
-      ? 'This Session has a working Turn. Stop it or wait for it to finish, then archive.'
+      ? 'This session has a working turn. Stop it or wait for it to finish, then archive.'
       : undefined
   const row = (sessionId, archivedAtMs) => ({
     sessionId,
@@ -61,7 +61,7 @@ test('archive commands, the archived list and the inactivity period travel the h
 
     const refused = await archive.archive('busy')
     assert.equal(refused.accepted, false)
-    assert.equal(refused.error, 'This Session has a working Turn. Stop it or wait for it to finish, then archive.')
+    assert.equal(refused.error, 'This session has a working turn. Stop it or wait for it to finish, then archive.')
     assert.equal((await archive.archive('quiet')).accepted, true)
     assert.equal((await archive.restore('quiet')).accepted, true)
     assert.equal((await archive.setInactivityPeriod(7)).accepted, true)

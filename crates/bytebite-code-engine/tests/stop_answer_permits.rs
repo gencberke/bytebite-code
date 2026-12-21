@@ -328,12 +328,12 @@ async fn stop_refuses_an_accepted_steer_the_provider_has_not_sent() {
     assert_eq!(steer.status, SteerStatus::Rejected);
     assert_eq!(
         steer.reason.as_deref(),
-        Some("Stop reached the Turn before the steer was sent")
+        Some("Stop reached the turn before the steer was sent")
     );
     assert_eq!(fx.turn_status(), TurnStatus::Stopping);
     fx.assert_refused(
         fx.steer("late-steer"),
-        "This Turn no longer accepts steering",
+        "This turn no longer accepts steering",
     );
 
     fx.peer.0.reads.add_permits(2);
@@ -360,7 +360,7 @@ async fn stop_leaves_a_sent_steer_uncertain() {
     assert_eq!(steer.status, SteerStatus::Uncertain);
     assert_eq!(
         steer.reason.as_deref(),
-        Some("The Turn ended before the provider acknowledged the steer")
+        Some("The turn ended before the provider acknowledged the steer")
     );
     fx.engine.shutdown().await;
 }

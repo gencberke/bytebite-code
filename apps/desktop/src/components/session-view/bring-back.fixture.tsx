@@ -31,7 +31,7 @@ const views = {
     state: 'unavailable',
     reason: `Finish or stop ${sourceTitle}'s work and clear its queue before bringing a fork back.`
   },
-  noTurn: { sourceTitle, state: 'unavailable', reason: 'Complete a Turn in this fork before bringing it back.' },
+  noTurn: { sourceTitle, state: 'unavailable', reason: 'Complete a turn in this fork before bringing it back.' },
   busy: { sourceTitle, state: 'busy' }
 } satisfies Record<string, BringBackView>
 const noop = () => {}

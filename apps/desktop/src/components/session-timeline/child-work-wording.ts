@@ -92,7 +92,7 @@ export function childWorkUnreportedNote(
 /** Why a child shows "end not reported". */
 export function childWorkLostNote(lostAt: NonNullable<ChildWorkView['lostAt']>): string {
   if (lostAt === 'restart') return 'The app lost track of this subagent at a restart, before it reported an end.'
-  if (lostAt === 'turn') return 'Its Turn ended before this subagent reported an end.'
+  if (lostAt === 'turn') return 'Its turn ended before this subagent reported an end.'
   return 'Its provider process ended before this subagent reported an end.'
 }
 
@@ -207,7 +207,7 @@ export const childWorkWording = {
   notReported: 'Not reported',
   resultHeading: 'Result',
   failureHeading: 'Failure',
-  openSessionLabel: 'Open Session',
+  openSessionLabel: 'Open session',
   backToList: 'Back to subagents',
   activeHeading: (count: number) => `Active · ${count}`,
   doneHeading: (count: number) => `Done · ${count}`,

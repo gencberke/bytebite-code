@@ -50,9 +50,9 @@ export const delegatedArchive = {
   refused: {
     sessionTitle: parentTitle,
     tasks: [review],
-    refusal: 'This Session has queued messages. Send or remove them, then archive.'
+    refusal: 'This session has queued messages. Send or remove them, then archive.'
   }
 } satisfies Record<string, DelegatedArchiveView>
 
 /** Why a waiting archive ended without one: another blocker when the last task ended. */
-export const blockedReason = 'This Session is waiting for your answer. Answer it, then archive.'
+export const blockedReason = 'This session is waiting for your answer. Answer it, then archive.'

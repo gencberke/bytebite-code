@@ -62,7 +62,7 @@ impl PushedPrompt {
         self.report(
             events,
             SteerResult::Uncertain {
-                reason: "Antigravity ended the Turn before it took the input".into(),
+                reason: "Antigravity ended the turn before it took the input".into(),
             },
         );
     }
@@ -80,7 +80,7 @@ impl PushedPrompt {
                 },
             },
             Ok(_) => SteerResult::Uncertain {
-                reason: "Antigravity did not confirm the input in this Turn".into(),
+                reason: "Antigravity did not confirm the input in this turn".into(),
             },
         };
         self.report(events, result);
@@ -130,7 +130,7 @@ pub(crate) async fn send(
         reject(
             events,
             command_id,
-            "The Turn stopped before the input was sent",
+            "The turn stopped before the input was sent",
         );
         return Ok(None);
     }

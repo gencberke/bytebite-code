@@ -617,7 +617,7 @@ async fn archive_during_the_check_refuses_the_followup_and_keeps_it_archived() {
     fx.assert_refused(
         command,
         &receipt,
-        "This Session is archived. Restore it before sending.",
+        "This session is archived. Restore it before sending.",
     );
     fx.assert_no_new_turn(&session, "not accepted", 1);
     assert!(fx.engine.subscribe().snapshot.sessions.is_empty());

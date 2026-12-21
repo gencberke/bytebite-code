@@ -854,7 +854,7 @@ async fn a_worktree_another_session_is_still_creating_is_not_offered_or_taken() 
     );
     assert_eq!(
         taken.error.as_deref(),
-        Some("Another Session has not finished creating this worktree."),
+        Some("Another session has not finished creating this worktree."),
         "{taken:?}"
     );
     assert!(
@@ -942,11 +942,11 @@ async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_a
     assert!(!refused.accepted, "{refused:?}");
     assert_eq!(
         refused.error.as_deref(),
-        Some("This Session is still working or cleaning up")
+        Some("This session is still working or cleaning up")
     );
     // Nothing that could drop cleanup's word on what it left, or race its
     // Git, runs meanwhile.
-    let cleaning = "This Session is still cleaning up its worktree. Try again in a moment.";
+    let cleaning = "This session is still cleaning up its worktree. Try again in a moment.";
     let deleted = engine.dispatch(Command::DeleteSession {
         command_id: "delete during cleanup".into(),
         session_id: started.id.clone(),
@@ -1099,7 +1099,7 @@ async fn a_restart_leaves_a_worktree_with_new_commits_and_names_it() {
     assert_eq!(header["status"], "interrupted", "{header}");
     let error = header["error"]["preview"].as_str().unwrap();
     assert!(
-        error.contains("Application closed during this Turn"),
+        error.contains("Application closed during this turn"),
         "{error}"
     );
     assert!(error.contains(&made.workspace), "{error}");

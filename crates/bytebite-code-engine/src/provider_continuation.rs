@@ -19,7 +19,7 @@ pub(super) fn hold_reason(stopped_by_user: bool) -> &'static str {
     if stopped_by_user {
         "Stopped by the user"
     } else {
-        "The previous Turn did not complete normally"
+        "The previous turn did not complete normally"
     }
 }
 

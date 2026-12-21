@@ -202,7 +202,7 @@ impl TurnConnection {
         self.rpc_if_permitted(id, method, params, response_timeout)
             .await?
             .ok_or_else(|| {
-                "The provider changed before this Turn could start. Send the message again.".into()
+                "The provider changed before this turn could start. Send the message again.".into()
             })
     }
 
@@ -273,7 +273,7 @@ impl TurnConnection {
         self.reply_if_permitted(id, method, params, Duration::from_secs(15))
             .await?
             .ok_or_else(|| {
-                "The provider changed before this Turn could start. Send the message again.".into()
+                "The provider changed before this turn could start. Send the message again.".into()
             })
     }
 

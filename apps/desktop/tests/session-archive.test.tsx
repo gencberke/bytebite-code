@@ -36,7 +36,7 @@ registerHooks({
   }
 })
 
-const workingRefusal = 'This Session has a working Turn. Stop it or wait for it to finish, then archive.'
+const workingRefusal = 'This session has a working turn. Stop it or wait for it to finish, then archive.'
 const inactivityKey = 'general.archiveAfterInactiveDays'
 
 /** The real Session screen over a scripted engine, with a few interaction helpers. */

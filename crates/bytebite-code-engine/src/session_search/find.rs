@@ -11,7 +11,7 @@ use std::{
     sync::Mutex,
 };
 
-const READ_ERROR: &str = "Could not search this Session";
+const READ_ERROR: &str = "Could not search this session";
 const MISSING: &str = "The selected message is no longer available. Search again.";
 
 #[derive(Default)]

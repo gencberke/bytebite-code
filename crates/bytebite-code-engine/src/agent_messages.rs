@@ -827,7 +827,7 @@ impl Engine {
             .or_else(|| {
                 (launch.workspace != admission.workspace).then(|| {
                     Obstacle::SavedTargetUnavailable(
-                        "The Session workspace no longer exists or has changed".into(),
+                        "The session workspace no longer exists or has changed".into(),
                     )
                 })
             });

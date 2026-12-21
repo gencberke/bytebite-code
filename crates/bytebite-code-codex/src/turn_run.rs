@@ -405,7 +405,7 @@ async fn start_turn(
         return Ok(None);
     };
     if runtime.shared() && turn["turn"]["status"] != "inProgress" {
-        return Err("Codex did not confirm a live Turn".into());
+        return Err("Codex did not confirm a live turn".into());
     }
     Ok(Some(Startup {
         thread_id: thread_id.clone(),
@@ -481,7 +481,7 @@ impl StartupControl {
                         self.stop_deadline.get_or_insert(Instant::now() + Duration::from_secs(5));
                     }
                     Some(ProviderControl::Steer { command_id, .. }) => {
-                        steering::reject(events, command_id, "Codex has no steerable Turn yet")
+                        steering::reject(events, command_id, "Codex has no steerable turn yet")
                     }
                     Some(ProviderControl::Answer { .. }) => {
                         return Err("Codex approval response before a live Turn".into());
@@ -715,7 +715,7 @@ impl TurnLoop<'_> {
                 app_composed,
             }) => {
                 if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
-                    steering::reject(self.events, command_id, "Codex cannot steer this Turn now");
+                    steering::reject(self.events, command_id, "Codex cannot steer this turn now");
                 } else if app_composed {
                     self.pending_steer = steering::send_note(
                         self.runtime,

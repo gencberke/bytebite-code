@@ -142,7 +142,7 @@ impl Steers {
             reject(
                 events,
                 command_id,
-                "The Turn stopped before the steer was sent",
+                "The turn stopped before the steer was sent",
             );
             return Ok(());
         }
@@ -237,7 +237,7 @@ impl Steers {
                 };
                 let result = match state {
                     "cancelled" | "discarded" | "refused" => SteerResult::Rejected {
-                        reason: "The Turn ended before Claude read the steer".into(),
+                        reason: "The turn ended before Claude read the steer".into(),
                     },
                     "started" => {
                         // Claude took the steer as a Turn of its own: stop it.
@@ -252,11 +252,11 @@ impl Steers {
                         stray = true;
                         deadline = Instant::now() + STRAY_STOP_LIMIT;
                         SteerResult::Uncertain {
-                            reason: "The Turn ended before Claude read the steer, and Claude began it on its own; that work was stopped".into(),
+                            reason: "The turn ended before Claude read the steer, and Claude began it on its own; that work was stopped".into(),
                         }
                     }
                     "completed" => SteerResult::Uncertain {
-                        reason: "Claude did not confirm which Turn read the steer".into(),
+                        reason: "Claude did not confirm which turn read the steer".into(),
                     },
                     _ => continue,
                 };
@@ -278,7 +278,7 @@ impl Steers {
                     reject(
                         events,
                         steer.command_id,
-                        "The Turn ended before Claude read the steer",
+                        "The turn ended before Claude read the steer",
                     );
                 }
                 // Not withdrawn: its lifecycle says what became of it.
@@ -306,7 +306,7 @@ impl Steers {
                 steer.command_id,
                 SteerResult::Uncertain {
                     reason:
-                        "Claude did not confirm that the steer was withdrawn when the Turn ended"
+                        "Claude did not confirm that the steer was withdrawn when the turn ended"
                             .into(),
                 },
             );

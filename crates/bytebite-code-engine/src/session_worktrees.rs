@@ -28,15 +28,15 @@ use std::{
 use tokio::sync::watch;
 
 const UNAVAILABLE: &str = "Worktrees need a Git project and the app's data folder.";
-const SHARED: &str = "Another Session uses this worktree, so it was kept.";
+const SHARED: &str = "Another session uses this worktree, so it was kept.";
 /// Startup cleanup of a launch cut off by restart owns the Session until it
 /// has said what it left, so nothing that could drop that word or race its
 /// Git runs meanwhile.
 /// A worktree a launch is still making, or made only in part, is that
 /// Session's alone: its cleanup removes it.
-const UNFINISHED: &str = "Another Session has not finished creating this worktree.";
+const UNFINISHED: &str = "Another session has not finished creating this worktree.";
 pub(super) const CLEANING_UP_WORKTREE: &str =
-    "This Session is still cleaning up its worktree. Try again in a moment.";
+    "This session is still cleaning up its worktree. Try again in a moment.";
 /// A removal waits for reads in the worktree to end; one that outlives the
 /// wait keeps the worktree (on Windows an open handle would make Git's
 /// removal fail part way, leaving some files deleted and the rest kept).
@@ -606,7 +606,7 @@ impl Engine {
                     self.worktree_not_created(
                         &mut state,
                         session_id,
-                        Some("The Session could not be saved.".into()),
+                        Some("The session could not be saved.".into()),
                         left,
                     );
                 }
@@ -777,7 +777,7 @@ impl Engine {
             summary.last_activity_at_ms = timestamp;
             summary.queue = bytebite_code_queue::hold_waiting(
                 &summary.queue,
-                "The previous Turn did not complete normally",
+                "The previous turn did not complete normally",
             );
             if state.selected_session.as_deref() != Some(session_id) {
                 summary.unread = true;

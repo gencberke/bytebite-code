@@ -172,7 +172,7 @@ async fn actual_provider_storage_and_recovery_failures_are_classified_across_reo
     let read = log.read().unwrap();
     for text in [
         "[provider.check] Claude check failed",
-        "[provider.turn] Codex reported a Turn failure",
+        "[provider.turn] Codex reported a turn failure",
         "[storage.write]",
         "[provider.recovery]",
     ] {

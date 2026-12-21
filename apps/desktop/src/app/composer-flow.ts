@@ -794,11 +794,11 @@ export class ComposerFlow {
     const selected = target.kind === 'session' ? target.id : undefined
     const work = this.source.workControl
     if (mode !== 'send' && (!selected || !work)) {
-      fail('Work control is unavailable for this Session.')
+      fail('Work control is unavailable for this session.')
       return
     }
     if (mode === 'steer' && (!work?.steerCommand || !targetTurnId)) {
-      fail('Steering is unavailable for this Session.')
+      fail('Steering is unavailable for this session.')
       return
     }
     // Queue and Steer reach a working or finishing Turn; a plain Send waits, and the composer shows why.
@@ -810,7 +810,7 @@ export class ComposerFlow {
     const attachments = native?.draft(target) ?? []
     const skills = capturedText?.skills ?? []
     if (attachments.length && mode === 'steer') {
-      fail('Messages with attachments can be queued but cannot steer a Turn.')
+      fail('Messages with attachments can be queued but cannot steer a turn.')
       return
     }
     if (!text.trim() && !attachments.length && !skills.length) return

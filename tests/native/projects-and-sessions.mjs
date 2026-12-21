@@ -825,7 +825,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     // The visible path: Delete… and its confirmation stay offered, and the engine's refusal is shown.
     await sessionAction(app, active, 'Active Session', 'Delete…')
     await app.browser.$('[role="dialog"]').$('button=Delete').click()
-    const refusal = 'Stop the active Turn and wait for cleanup before deleting this Session'
+    const refusal = 'Stop the active turn and wait for cleanup before deleting this session'
     await until(
       async () =>
         (await app.browser.$$('[data-slot="toned-notice"]').map((notice) => notice.getText())).some(

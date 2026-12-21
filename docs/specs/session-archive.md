@@ -38,16 +38,16 @@ Blockers, in the order they are checked, with the refusal the user reads:
 
 | Blocker | Refusal |
 | --- | --- |
-| Pending Request | This Session is waiting for your answer. Answer it, then archive. |
-| Working or stopping Turn | This Session has a working Turn. Stop it or wait for it to finish, then archive. |
-| A provider's own subagent still running after its Turn ([provider subagents](provider-subagents.md)); one waiting on a Request is refused as a pending Request | This Session has a subagent running. Wait for it to finish, then archive. |
+| Pending Request | This session is waiting for your answer. Answer it, then archive. |
+| Working or stopping Turn | This session has a working turn. Stop it or wait for it to finish, then archive. |
+| A provider's own subagent still running after its Turn ([provider subagents](provider-subagents.md)); one waiting on a Request is refused as a pending Request | This session has a subagent running. Wait for it to finish, then archive. |
 | Delegated tasks running ([session delegation](session-delegation.md#stop-quit-restart-archive-and-delete)) | This Session has a delegated task running: `<title>`. Archive it when the task ends, or stop it and archive. (several: "delegated tasks running", named) |
-| Live background task (or one whose result is still being delivered) | This Session has background tasks running. Stop them or wait for them to finish, then archive. |
-| Queued messages, paused or not | This Session has queued messages. Send or remove them, then archive. |
-| Automatic continuation counting down or being prepared | This Session is about to continue its interrupted Turn. Cancel the continuation, then archive. |
-| Usage-limit resume armed ([limit recovery](limit-recovery.md)); an archived Session never wakes, so archive would drop it | This Session will resume when its usage limit resets. Cancel the resume, then archive. |
-| Deletion in progress | This Session is being deleted. |
-| Startup cleanup of a worktree launch cut off by restart ([session worktrees](session-worktrees.md)) | This Session is still cleaning up its worktree. Try again in a moment. |
+| Live background task (or one whose result is still being delivered) | This session has background tasks running. Stop them or wait for them to finish, then archive. |
+| Queued messages, paused or not | This session has queued messages. Send or remove them, then archive. |
+| Automatic continuation counting down or being prepared | This session is about to continue its interrupted turn. Cancel the continuation, then archive. |
+| Usage-limit resume armed ([limit recovery](limit-recovery.md)); an archived Session never wakes, so archive would drop it | This session will resume when its usage limit resets. Cancel the resume, then archive. |
+| Deletion in progress | This session is being deleted. |
+| Startup cleanup of a worktree launch cut off by restart ([session worktrees](session-worktrees.md)) | This session is still cleaning up its worktree. Try again in a moment. |
 
 ## Commands and events
 

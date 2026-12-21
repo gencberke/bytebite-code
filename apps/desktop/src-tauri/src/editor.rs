@@ -359,7 +359,7 @@ fn resolve_file(workspace: &Path, path: &str) -> Result<PathBuf, String> {
             || !path_spelling::canonical(workspace)
                 .is_ok_and(|resolved| resolved == workspace && resolved.is_dir())
         {
-            return Err("The Session workspace is unavailable. A relative file link needs its workspace folder.".into());
+            return Err("The session workspace is unavailable. A relative file link needs its workspace folder.".into());
         }
         workspace.join(path)
     };

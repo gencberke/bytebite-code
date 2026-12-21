@@ -158,7 +158,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
           ) : state.kind === 'binary' ? (
             <ViewerMessage>Binary file, {state.detail}.</ViewerMessage>
           ) : state.kind === 'outside' ? (
-            <ViewerMessage>Outside this Session's workspace.</ViewerMessage>
+            <ViewerMessage>Outside this session's workspace.</ViewerMessage>
           ) : state.kind === 'message' && state.editor ? (
             <ViewerMessage>
               <span>{state.message}</span>

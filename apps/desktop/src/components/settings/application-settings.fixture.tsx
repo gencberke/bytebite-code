@@ -155,7 +155,7 @@ export const titleUnavailable = defineFixture({
         ...applicationSettings,
         title: {
           ...applicationSettings.title,
-          notice: 'The selected model is unavailable. New Sessions use their first message as a title.'
+          notice: 'The selected model is unavailable. New sessions use their first message as a title.'
         }
       }}
     />
@@ -170,7 +170,7 @@ export const titleProviderUnavailable = defineFixture({
         title: {
           ...applicationSettings.title,
           notice:
-            'Codex uses a custom endpoint. Choose a title model that uses the built-in endpoint. New Sessions use their first message as a title.'
+            'Codex uses a custom endpoint. Choose a title model that uses the built-in endpoint. New sessions use their first message as a title.'
         }
       }}
     />
@@ -195,7 +195,7 @@ export const titleNotSelected = defineFixture({
           selected: '',
           effort: null,
           efforts: [],
-          notice: 'New Sessions use their first message as a title.'
+          notice: 'New sessions use their first message as a title.'
         }
       }}
     />
@@ -216,7 +216,7 @@ export const titleEndpointUnavailable = defineFixture({
         title: {
           ...connectedTitle,
           notice:
-            'Codex uses a custom endpoint. Choose a title model that uses the built-in endpoint. New Sessions use their first message as a title.'
+            'Codex uses a custom endpoint. Choose a title model that uses the built-in endpoint. New sessions use their first message as a title.'
         }
       }}
     />

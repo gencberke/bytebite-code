@@ -136,7 +136,7 @@ pub fn interrupted(result: &Value) -> bool {
 pub fn failure(result: &Value) -> Option<&str> {
     match result["terminal_reason"].as_str() {
         Some("api_error") => Some("Claude stopped after an API error"),
-        Some("budget_exhausted") => Some("Claude exhausted the Turn's token budget"),
+        Some("budget_exhausted") => Some("Claude exhausted the turn's token budget"),
         Some("prompt_too_long" | "blocking_limit") => {
             Some("Claude reached a context or usage limit")
         }
@@ -152,7 +152,7 @@ pub fn failure(result: &Value) -> Option<&str> {
             result["result"]
                 .as_str()
                 .filter(|text| !text.trim().is_empty())
-                .unwrap_or("Claude could not complete the Turn"),
+                .unwrap_or("Claude could not complete the turn"),
         ),
         _ if matches!(result["api_error_status"].as_u64(), Some(429 | 529)) => {
             Some("Claude hit an API rate or capacity limit")

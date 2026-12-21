@@ -8,14 +8,14 @@ export function delegatedArchiveTitle(sessionTitle: string): string {
 
 export function delegatedTasksRunning(count: number): string {
   return count === 1
-    ? 'This Session has a delegated task running.'
-    : `This Session has ${count} delegated tasks running.`
+    ? 'This session has a delegated task running.'
+    : `This session has ${count} delegated tasks running.`
 }
 
 export function delegatedResultsNotSent(count: number): string {
   return count === 1
-    ? 'Either way, its result is not sent to this Session’s agent.'
-    : 'Either way, their results are not sent to this Session’s agent.'
+    ? 'Either way, its result is not sent to this session’s agent.'
+    : 'Either way, their results are not sent to this session’s agent.'
 }
 
 export function archiveWhenTheyEnd(count: number): string {
@@ -43,4 +43,4 @@ export function notArchived(reason: string): string {
   return `Not archived. ${reason}`
 }
 
-export const newWorkStarted = 'New work started in this Session.'
+export const newWorkStarted = 'New work started in this session.'

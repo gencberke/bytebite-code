@@ -616,7 +616,7 @@ impl Engine {
             let runtime = state
                 .runtime(&session)
                 .filter(|r| r.shutdown.is_some())
-                .ok_or("No live provider runtime for this Session")?;
+                .ok_or("No live provider runtime for this session")?;
             let attachment = runtime
                 .attachment
                 .as_ref()

@@ -24,7 +24,7 @@ export function settingsSaveFailure(error?: string) {
 export const fullAccessCaution =
   'Agents edit files and run commands without asking first. Use it only for workspaces you trust.'
 
-const fallback = 'New Sessions use their first message as a title.'
+const fallback = 'New sessions use their first message as a title.'
 
 /** No title model is chosen, the chosen one is unavailable, or its provider says why not. */
 export type TitleFallback = { kind: 'unset' } | { kind: 'unavailable' } | { kind: 'provider'; reason: string }

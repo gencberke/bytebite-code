@@ -165,7 +165,7 @@ pub(super) async fn acquire(
                         .is_some_and(|attachment| !attachment.stale)
             }) {
                 return Err(
-                    "The provider changed before this Turn could start. Send the message again."
+                    "The provider changed before this turn could start. Send the message again."
                         .into(),
                 );
             }

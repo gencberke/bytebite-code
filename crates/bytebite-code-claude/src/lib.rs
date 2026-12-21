@@ -1087,7 +1087,7 @@ async fn run_turn(
     let selection = &request.model_selection;
     turn_settings::resolve(&attached.catalog, selection)?;
     if !attached.settings.matches(selection, mode) {
-        return Err("Claude settings were not acknowledged before this Turn".into());
+        return Err("Claude settings were not acknowledged before this turn".into());
     }
     // The idle drain itself can report late child activity before any wake.
     if attached.prompted {
@@ -1109,7 +1109,7 @@ async fn run_turn(
         // A stale attachment can still own pinned work. The engine closes it
         // when quiet and excludes it from admission for future prompts.
         PromptReadiness::ProviderChanged => return Ok(Some(Outcome::Failed {
-            message: "The provider changed before this Turn could start. Send the message again.".into(),
+            message: "The provider changed before this turn could start. Send the message again.".into(),
             detail: None,
             limit: None,
         }.into())),
@@ -1326,7 +1326,7 @@ async fn read_turn_frames(
                     app_composed,
                 }) => {
                     if !steering_ready || stopping {
-                        steering::reject(events, command_id, "Claude cannot steer this Turn now");
+                        steering::reject(events, command_id, "Claude cannot steer this turn now");
                     } else {
                         steers
                             .send(rt, events, command_id, &text, &skills, permit, app_composed)
@@ -1876,7 +1876,7 @@ async fn read_turn_frames(
                                 let approval = if verified {
                                     mcp_approval::normalize(&id, native)
                                 } else {
-                                    Err("Claude has not finished verifying this Turn.")
+                                    Err("Claude has not finished verifying this turn.")
                                 };
                                 match approval {
                                     Ok((request, event)) => {
@@ -2222,7 +2222,7 @@ async fn read_turn_frames(
 }
 
 fn child_denial() -> Value {
-    json!({"behavior":"deny","message":"The parent Turn ended before this request was answered."})
+    json!({"behavior":"deny","message":"The parent turn ended before this request was answered."})
 }
 
 /// Deny the child requests this Turn still holds open (GEN-68). A denial that cannot be

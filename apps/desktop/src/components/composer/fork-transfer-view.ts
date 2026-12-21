@@ -12,5 +12,5 @@ export type StagedTransferView = {
  * it, as for any refused Send; the transfer stays staged.
  */
 export function transferBudgetRefusal(sourceTitle: string) {
-  return `${sourceTitle} has too little context left to bring this fork back. Compact it or start a new Session.`
+  return `${sourceTitle} has too little context left to bring this fork back. Compact it or start a new session.`
 }

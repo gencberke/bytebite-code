@@ -125,7 +125,7 @@ lies beyond the representable range counts as none.
 | Armed | The user chooses Cancel | The arm is cleared. Resume and Resume at reset stay. |
 | Armed | The setting is turned off | The arm stays, as in T3 Code. See open question 3. |
 | Limited or armed | A newer Turn starts (a direct send, or queue Resume starting the head) | The Session limit and arm clear. The old Turn keeps its limit in history. |
-| Armed | Archive, manual or by inactivity | Refused with "This Session will resume when its usage limit resets. Cancel the resume, then archive."; the inactivity sweep skips it ([archive](session-archive.md)). An archived Session never wakes, so archiving would drop the resume. |
+| Armed | Archive, manual or by inactivity | Refused with "This session will resume when its usage limit resets. Cancel the resume, then archive."; the inactivity sweep skips it ([archive](session-archive.md)). An archived Session never wakes, so archiving would drop the resume. |
 | Limited, not armed | The Session is archived | Nothing can be armed or claimed while archived (Resume and Resume at reset are refused until restore). Restoring it rechecks eligibility. An arm saved on a Session archived before this rule (GEN-309) also waits for the restore, then claims once if due. |
 | Limited or armed | The Session is deleted | The limit, arm and timer go with it. |
 | Continuation working | It fails with a limit failure again | A new identity. A later reset can arm again when the automatic continuation produced work. A retry that hits another limit before any work stays disarmed, explains why, and keeps manual Resume and Resume at reset available. |

@@ -89,7 +89,7 @@ export const quickArchive = defineFixture({
 export const archiveRefused = defineFixture({
   render: () => (
     <ChatFrame>
-      <ActionErrorNotice error="This Session has a working Turn. Stop it or wait for it to finish, then archive." />
+      <ActionErrorNotice error="This session has a working turn. Stop it or wait for it to finish, then archive." />
     </ChatFrame>
   )
 })

@@ -232,7 +232,7 @@ pub(super) fn startup_with_registry(
             .ok_or("Pending Request count exhausted")
     })?;
     if usize::try_from(indexed_pending).ok() != Some(validated_pending) {
-        return Err("Pending Request belongs to a non-active Turn".into());
+        return Err("Pending Request belongs to a non-active turn".into());
     }
     let mut counts = HashMap::with_capacity(active.len());
     for turn in &active {
@@ -448,7 +448,7 @@ pub(super) fn startup_with_registry(
             summary.provider_config_home = current_home.clone();
         }
         const DIRECTORY_CHANGED: &str =
-            "Restore the original provider configuration directory to continue this Session";
+            "Restore the original provider configuration directory to continue this session";
         if let Some(saved) = &summary.provider_config_home
             && registry
                 .is_some_and(|registry| registry.adapter(&original.provider_instance).is_some())

@@ -1,5 +1,5 @@
 export const filesTitle = 'Files'
-export const unavailableWorkspace = 'The Session workspace is unavailable.'
+export const unavailableWorkspace = 'The session workspace is unavailable.'
 export const fileTabLimitNotice = 'Close a file tab before opening another.'
 export const unnamedWorkspace = 'Workspace unavailable'
 export const pageReadFailed = 'Could not load more files.'

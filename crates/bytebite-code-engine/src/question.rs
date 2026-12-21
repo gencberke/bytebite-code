@@ -150,11 +150,11 @@ impl Engine {
             .get(&request.turn_id)
             .and_then(|index| session.detail.turns.get(*index))
         else {
-            receipt.error = Some("This Turn no longer accepts answers".into());
+            receipt.error = Some("This turn no longer accepts answers".into());
             return None;
         };
         if turn.status != TurnStatus::Working {
-            receipt.error = Some("This Turn no longer accepts answers".into());
+            receipt.error = Some("This turn no longer accepts answers".into());
             return None;
         }
         if request.question.is_some()

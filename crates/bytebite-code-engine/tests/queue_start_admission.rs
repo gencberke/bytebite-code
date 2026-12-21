@@ -391,7 +391,7 @@ async fn two_sessions_start_in_the_same_project_and_stop_independently() {
     fx.assert_send_refused(
         command,
         &receipt,
-        "This Session is still working or cleaning up",
+        "This session is still working or cleaning up",
     );
 
     fx.dispatch_accepted(Command::Interrupt {

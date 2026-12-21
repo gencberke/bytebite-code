@@ -50,7 +50,7 @@ impl Offer {
             countdown: None,
             attempt: None,
             skip_automatic: false,
-            reason: "The previous Turn was interrupted. Its work may have taken effect.".into(),
+            reason: "The previous turn was interrupted. Its work may have taken effect.".into(),
         }
     }
 

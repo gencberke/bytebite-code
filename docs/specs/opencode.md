@@ -535,7 +535,7 @@ setting (slice 4 used a test-only provider wrapper instead):
 | --- | --- |
 | OL1 first message and follow-up | Two Turns Completed on one runtime, replies `one` and `two`, model resolved as asked |
 | OL2 restart and resume | After a new engine, the same conversation reference, a third Turn Completed with reply `three`, no replayed items |
-| OL3 one approval each way (retired by D-76; Manual is gone) | Allow once: file change Succeeded, file written, Turn Completed. Deny: file change Declined, notice "OpenCode ended this Turn because you denied a step.", Turn Interrupted, no file |
+| OL3 one approval each way (retired by D-76; Manual is gone) | Allow once: file change Succeeded, file written, Turn Completed. Deny: file change Declined, notice "OpenCode ended this turn because you denied a step.", Turn Interrupted, no file |
 | OL4 Stop during a command (Full access) | Turn Interrupted; the `sleep 47` process present before Stop and gone after it |
 | OL5 one question | One question card, answered Blue; Request Resolved; reply `Blue`; no `question` work item |
 | OL6 one delegation, Stop while the child runs (Full access, 2026-12-07, before D-76) | Stop accepted while the child ran; the Turn Interrupted with partial usage; the child `Sleep probe` recorded with role `general` and its brief, kept running after the Stop as background work, then its reasoning, `sleep 20` Succeeded and reply `slept` arrived between Turns and it ended Completed. The conversation's own reply after the child ended was not shown. The child's and the conversation's sessions were deleted |
