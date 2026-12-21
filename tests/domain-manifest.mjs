@@ -125,6 +125,7 @@ export const DOMAINS = [
     ],
     componentTests: [
       'apps/desktop/tests/session-search.test.tsx',
+      'apps/desktop/tests/palette-commands.test.tsx',
       'apps/desktop/tests/session-row-state.test.tsx',
       'apps/desktop/tests/model-labels.test.tsx',
       'apps/desktop/tests/session-screen-render.test.tsx',
@@ -206,6 +207,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'm2-parity'],
         evidenceTier: 'native-scripted-provider',
         description: 'Activity view and Session archive and restore beside their fixtures (GEN-77, GEN-45)'
+      },
+      {
+        id: 'window-commands',
+        args: ['--ui-parity', '--case', 'window-commands'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Palette actions, the next waiting Session, tab keys, recall and Undo after archive (GEN-348)'
       },
       {
         id: 'window-layout',

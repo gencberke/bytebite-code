@@ -12,6 +12,11 @@ export const hostPid = async (control) => JSON.parse(await readFile(join(control
 // Broad cleanup also runs on hidden windows. It tests host shutdown, not either native Quit input.
 export const requestTeardown = (browser) => browser.execute(() => window.__TAURI_INTERNALS__.invoke('quit_app'))
 
+/** Command-W as a key press the system delivers, so the page and the window menu both see it. */
+export async function pressCloseShortcut(control) {
+  await run('/usr/bin/swift', [nativeInput, String(await hostPid(control)), 'close-shortcut'])
+}
+
 export async function requestNativeQuit(control, input, until) {
   const pid = await hostPid(control)
   // The terminate input (Dock Quit) reaches the host's AppKit terminate hook, not the menu item.

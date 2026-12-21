@@ -85,6 +85,7 @@ import {
 import { externalToolActivity } from './tool-activity.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
+import { windowCommands } from './window-commands.mjs'
 import { assertComposerStates, m1ComposerStates, m1EditedTooltip } from './m1-parity.mjs'
 import { assertM2States, m2Comparison, m2ParityStates, prepareM2Parity } from './m2-parity.mjs'
 import {
@@ -977,6 +978,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           : undefined) ??
         (selection === 'usage-limits' ? usageComparison : undefined) ??
         (selection === 'composer-design' ? composerDesignComparison : undefined) ??
+        (selection === 'window-commands' ? windowCommandsComparison : undefined) ??
         progressComparisons[selection] ??
         providerUpdateComparisons[selection] ??
         (selection === 'attachments' ? attachmentComparison : undefined) ??
@@ -1353,6 +1355,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'composer-design')
     })
   }
+  if (only === 'window-commands')
+    await scenario('window-commands', 'approval-command', async (app) => {
+      await windowCommands(app, { shot })
+      await captureFixtures(app, 'window-commands')
+    })
   if (only === 'm1-parity') {
     await scenario('m1-parity-edited', 'approval-file', (app) => m1EditedTooltip(app, { shot }))
     await scenario('m1-parity', 'ordinary', async (app) => {
@@ -1622,6 +1629,29 @@ const composerDesignComparison = {
       app: ['design-working', 'composer']
     }
   ]
+}
+
+// The ways through the window without a mouse (GEN-348), beside their pending fixtures.
+const windowCommandsFixtures = [
+  ['new-session/new-session', 'sessionsWaiting'],
+  ['session-search/session-search', 'actionsOnly'],
+  ['shortcuts/shortcut-overview', 'overview'],
+  ['session-list/archive-tray', 'justArchived']
+]
+
+const windowCommandsComparison = {
+  fixtures: windowCommandsFixtures,
+  pairs: [
+    ['commands-greeting', 'launchCanvas', 'launchCanvas'],
+    ['commands-actions', 'root', 'logDialog'],
+    ['commands-shortcuts', 'logDialog', 'logDialog'],
+    ['commands-undo', 'root', 'sidebar']
+  ].map(([id, design, live], index) => ({
+    id,
+    design: [shotName(...windowCommandsFixtures[index]), design],
+    app: [id, live],
+    labels: ['Pending fixture', 'Test app']
+  }))
 }
 
 const progressComparisons = {

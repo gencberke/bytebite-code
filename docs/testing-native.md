@@ -205,6 +205,15 @@ allowlisted title model and effort, the synthetic title response, and the
 visible saved result. The cases use a disposable workspace and store and never
 run as part of the deterministic suite.
 
+## Window commands
+
+`pnpm test:native --ui-parity --case window-commands` drives the window from
+the keyboard over one Session that waits for an approval (GEN-348): the
+greeting on New session and ⌘J, ⌘T and ⌘W, palette actions (theme, a Settings
+page, the shortcut list), ↑ in the empty message box, and Undo after an
+archive. On macOS it also presses ⌘W through the system, which closes the tab
+while two are open and the window when one is.
+
 ## Appearance settings
 
 Use `pnpm test:native --ui-parity --case composer-design` to open the live

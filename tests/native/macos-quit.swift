@@ -31,13 +31,15 @@ guard CommandLine.arguments.count == 3, let pid = pid_t(CommandLine.arguments[1]
 }
 
 switch CommandLine.arguments[2] {
-case "shortcut":
+case "shortcut", "close-shortcut":
+    // Command-Q, or Command-W, which the page may take before the window menu does.
+    let key: CGKeyCode = CommandLine.arguments[2] == "shortcut" ? 12 : 13
     guard CGPreflightPostEventAccess() else {
-        fail("The native runner needs macOS permission to send keyboard events for Command-Q.")
+        fail("The native runner needs macOS permission to send keyboard events.")
     }
     for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 12, keyDown: down) else {
-            fail("Could not create a native Q key event.")
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else {
+            fail("Could not create a native key event.")
         }
         event.flags = .maskCommand
         event.postToPid(pid)
