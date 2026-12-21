@@ -45,6 +45,7 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
     const { isMacPlatform } = await import('../src/lib/platform-keys')
 
     const moves: string[] = []
+    const drafts: string[] = []
     function SessionShortcuts() {
       useShortcuts({ 'previous-session': () => moves.push('previous'), 'next-session': () => moves.push('next') })
       return null
@@ -60,20 +61,21 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
               draft={draft}
               turn="idle"
               sendMode="send"
-              onDraftChange={() => {}}
+              previousMessage="Run the tests again"
+              onDraftChange={(value) => drafts.push(value)}
               onSend={() => {}}
               onStop={() => {}}
             />
           </TooltipProvider>
         )
       )
-    const press = (key: 'ArrowUp' | 'ArrowDown') => {
+    const press = (key: 'ArrowUp' | 'ArrowDown', modified = true) => {
       const event = new window.KeyboardEvent('keydown', {
         key,
         bubbles: true,
         cancelable: true,
-        metaKey: isMacPlatform,
-        ctrlKey: !isMacPlatform
+        metaKey: modified && isMacPlatform,
+        ctrlKey: modified && !isMacPlatform
       })
       container.querySelector('textarea')!.dispatchEvent(event)
       return event
@@ -86,10 +88,16 @@ test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session
       assert.deepEqual(moves, [], 'a written draft keeps the keys')
       assert.equal(up.defaultPrevented || down.defaultPrevented, false, 'the field moves its caret itself')
 
+      press('ArrowUp', false)
+      assert.deepEqual(drafts, [], 'a written draft is never replaced')
+
       await render('')
       press('ArrowUp')
       press('ArrowDown')
       assert.deepEqual(moves, ['previous', 'next'], 'an empty draft leaves them to the Session list')
+      assert.deepEqual(drafts, [])
+      press('ArrowUp', false)
+      assert.deepEqual(drafts, ['Run the tests again'], '↑ alone brings the last message back')
     } finally {
       await React.act(async () => root.unmount())
     }

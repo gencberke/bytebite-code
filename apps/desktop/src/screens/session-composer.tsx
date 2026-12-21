@@ -20,7 +20,7 @@ import { retryQueueAfterStopReason, savingEditReason, steerAfterStopReason } fro
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
-import type { DraftState } from '@/generated/contracts'
+import type { DraftState, TurnOverview } from '@/generated/contracts'
 import { attachmentChip, attachmentDetail, queuedAttachmentChip } from './attachment-mapping'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
@@ -61,6 +61,14 @@ export function followUpModes(
   return followUp === 'steer'
     ? { sendMode: 'steer', alternateMode: 'queue' }
     : { sendMode: 'queue', alternateMode: 'steer' }
+}
+
+/** What the user wrote to start the last Turn. A text too long for its preview is not brought back cut short. */
+function lastSentText(turn: TurnOverview | undefined) {
+  const message = turn?.userMessage
+  return message && !message.senderSessionId && !message.childRequest && message.text.complete
+    ? message.text.preview
+    : undefined
 }
 
 const noSubscription = () => () => {}
@@ -291,6 +299,7 @@ export function ComposerPane({
       sendMode={sendMode}
       restoredAttachmentCount={sendMode === 'queue' ? restoredQueue : sendMode === 'send' ? restoredSend : 0}
       alternateMode={alternateMode}
+      previousMessage={lastSentText(turn)}
       modeDisabledReasons={{
         queue: queueReason,
         steer: turnState === 'stopping' ? steerAfterStopReason : undefined

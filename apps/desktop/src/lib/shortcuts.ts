@@ -124,5 +124,6 @@ export const composerKeys: { title: string; keys: string[] }[] = [
   { title: 'New line', chord: { key: 'Enter', glyph: '↵', shift: true } },
   { title: 'Queue or steer instead', chord: { key: 'Enter', glyph: '↵', mod: true } },
   { title: 'Commands and skills', chord: { key: '/', glyph: '/' } },
+  { title: 'Bring back the last turn’s message', chord: { key: 'ArrowUp', glyph: '↑' } },
   { title: 'Mention a file', chord: { key: '@', glyph: '@' } }
 ].map(({ title, chord }) => ({ title, keys: chordKeys(chord) }))

@@ -32,6 +32,8 @@ type ComposerProps = {
   sendMode: SendMode
   /** What Mod+Enter does instead. Absent when there is no choice. */
   alternateMode?: SendMode
+  /** The message that started the last Turn; ↑ in the empty box brings its text back to write from. */
+  previousMessage?: string
   /** Why nothing can be sent now. Shown on Send. */
   disabledReason?: string
   /** An action can be unavailable while the other shortcut can still send. */
@@ -107,6 +109,7 @@ export function Composer({
   turn,
   sendMode,
   alternateMode,
+  previousMessage,
   disabledReason,
   modeDisabledReasons,
   readOnly,
@@ -333,6 +336,19 @@ export function Composer({
     if (event.key === 'Backspace' && lastSkill && element.selectionStart === 0 && element.selectionEnd === 0) {
       event.preventDefault()
       onRemoveSkill?.(lastSkill.id)
+      return
+    }
+
+    if (
+      event.key === 'ArrowUp' &&
+      previousMessage &&
+      !draft &&
+      !editing &&
+      !readOnly &&
+      !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)
+    ) {
+      event.preventDefault()
+      onDraftChange(previousMessage)
       return
     }
 
