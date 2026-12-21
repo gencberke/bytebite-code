@@ -47,7 +47,9 @@ export function SessionSearchPalette({
         }}
       >
         <DialogTitle className="sr-only">Search and actions</DialogTitle>
-        <DialogDescription className="sr-only">Find a session by its title or by a message in it, or run an action.</DialogDescription>
+        <DialogDescription className="sr-only">
+          Find a session by its title or by a message in it, or run an action.
+        </DialogDescription>
         <SessionSearchPanel {...panel} onOpen={onOpen} />
       </DialogContent>
     </Dialog>

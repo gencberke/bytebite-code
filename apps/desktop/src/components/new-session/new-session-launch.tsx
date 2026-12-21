@@ -90,7 +90,10 @@ export function NewSessionLaunch({
             <p className="text-sm text-chat-foreground-faint">
               {waiting?.count ? (
                 <>
-                  <HeadlineLink onClick={waiting.onOpen} className="overflow-visible text-chat-foreground underline-offset-4">
+                  <HeadlineLink
+                    onClick={waiting.onOpen}
+                    className="overflow-visible text-chat-foreground underline-offset-4"
+                  >
                     {waiting.count === 1 ? '1 session needs you' : `${waiting.count} sessions need you`}
                   </HeadlineLink>{' '}
                   <ShortcutHint id="next-waiting" className="text-xs" />

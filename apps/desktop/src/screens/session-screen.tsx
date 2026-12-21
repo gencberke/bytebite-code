@@ -364,7 +364,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const modalCovered =
     searchOpen ||
     shortcutsOpen ||
-    settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
+    settingsCovered ||
+    Boolean(native && inspection.target) ||
+    Boolean(deleting) ||
+    Boolean(archiveChoice)
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>

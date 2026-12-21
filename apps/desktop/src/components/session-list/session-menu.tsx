@@ -51,7 +51,13 @@ export type SessionMenuActions = {
   onDelete: () => void
 }
 
-export type SessionMenuEntry = { label: string; icon: IconComponent; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
+export type SessionMenuEntry = {
+  label: string
+  icon: IconComponent
+  onSelect: () => void
+  destructive?: boolean
+  groupStart?: boolean
+}
 
 function idEntries(ids: SessionIdActions): SessionMenuEntry[] {
   return [
@@ -158,7 +164,15 @@ export function SessionContextMenu({ title, view, actions, children }: SessionCo
   )
 }
 
-function MenuEntry({ entry, separator, children }: { entry: SessionMenuEntry; separator: ReactNode; children: ReactNode }) {
+function MenuEntry({
+  entry,
+  separator,
+  children
+}: {
+  entry: SessionMenuEntry
+  separator: ReactNode
+  children: ReactNode
+}) {
   return (
     <>
       {entry.groupStart ? separator : null}
