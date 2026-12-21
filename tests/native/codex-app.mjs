@@ -306,7 +306,9 @@ export class CodexApp {
     await until(
       async () =>
         (await picker.isExisting()) &&
-        !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+        !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')) &&
+        // The box accepts text while the provider check still runs; Send and Check all wait for it.
+        !(await this.browser.$('[data-slot="provider-setup"] [data-slot="plain-notice"]').isExisting()),
       'ready provider/workspace/model setup',
       45000
     )

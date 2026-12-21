@@ -106,9 +106,11 @@ export async function nextModel(app) {
   await app.close()
   await app.open()
   await app.selectSession(id)
-  assert.match(
-    await app.browser.$('button[aria-label="Model and options, Codex"]').getText(),
-    /Scripted Codex model · Low/
+  // The name comes from the catalog, which the check at launch reads again.
+  await until(
+    async () =>
+      /Scripted Codex model · Low/.test(await app.browser.$('button[aria-label="Model and options, Codex"]').getText()),
+    'the saved selection is shown by its catalog name after relaunch'
   )
   assert.ok(selected('scripted-model', 'low'))
   app.result.assertions.push(
