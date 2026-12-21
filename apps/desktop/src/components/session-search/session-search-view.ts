@@ -1,4 +1,4 @@
-import type { ProjectView, SessionState } from '@/components/session-list/session-list-view'
+import type { ProjectView, ProviderView, SessionState } from '@/components/session-list/session-list-view'
 
 /** A character range inside a text, for highlighting a match. */
 export type MatchRange = { start: number; end: number }
@@ -8,6 +8,7 @@ export type SessionResultView = {
   title: string
   /** Where the query matched the title. Empty for recent sessions. */
   titleMatches: MatchRange[]
+  provider: ProviderView
   project: ProjectView
   state: SessionState
   timeLabel: string

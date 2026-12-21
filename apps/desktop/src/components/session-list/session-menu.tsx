@@ -51,17 +51,17 @@ export type SessionMenuActions = {
   onDelete: () => void
 }
 
-type Entry = { label: string; icon: IconComponent; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
+export type SessionMenuEntry = { label: string; icon: IconComponent; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
 
-function idEntries(ids: SessionIdActions): Entry[] {
+function idEntries(ids: SessionIdActions): SessionMenuEntry[] {
   return [
     { label: 'Copy session ID', icon: CopyIcon, onSelect: ids.onCopySessionId },
     ...(ids.onCopyThreadId ? [{ label: 'Copy thread ID', icon: CopyIcon, onSelect: ids.onCopyThreadId }] : [])
   ]
 }
 
-/** One list for every menu, so the sidebar row's menus and the tab's "···" never drift apart. */
-function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
+/** One list for every menu and the ⌘K palette, so the row's menus and the tab's "···" never drift apart. */
+export function sessionMenuEntries(view: SessionMenuView, actions: SessionMenuActions): SessionMenuEntry[] {
   return [
     { label: 'Rename', icon: PencilIcon, onSelect: actions.onRename },
     { label: view.pinned ? 'Unpin' : 'Pin', icon: view.pinned ? UnpinIcon : PinIcon, onSelect: actions.onTogglePin },
@@ -85,7 +85,7 @@ function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
 
 /** The session's actions as dropdown menu items: the row's and the tab's "···". */
 export function SessionDropdownMenuItems({ view, actions }: { view: SessionMenuView; actions: SessionMenuActions }) {
-  return entries(view, actions).map((entry) => (
+  return sessionMenuEntries(view, actions).map((entry) => (
     <MenuEntry key={entry.label} entry={entry} separator={<DropdownMenuSeparator />}>
       <DropdownMenuItem variant={entry.destructive ? 'destructive' : 'default'} onSelect={entry.onSelect}>
         <entry.icon />
@@ -135,7 +135,7 @@ type SessionContextMenuProps = {
 
 /** Right-click on a session row or card. The same actions as its "···" menu. */
 export function SessionContextMenu({ title, view, actions, children }: SessionContextMenuProps) {
-  const items = view ? entries(view, actions) : idEntries(actions)
+  const items = view ? sessionMenuEntries(view, actions) : idEntries(actions)
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -158,7 +158,7 @@ export function SessionContextMenu({ title, view, actions, children }: SessionCo
   )
 }
 
-function MenuEntry({ entry, separator, children }: { entry: Entry; separator: ReactNode; children: ReactNode }) {
+function MenuEntry({ entry, separator, children }: { entry: SessionMenuEntry; separator: ReactNode; children: ReactNode }) {
   return (
     <>
       {entry.groupStart ? separator : null}

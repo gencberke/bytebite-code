@@ -9,6 +9,7 @@ const asResult = ([id, session]: [string, SessionCardView], titleMatches: MatchR
   sessionId: id,
   title: session.title,
   titleMatches,
+  provider: session.provider,
   project: session.project,
   state: session.state,
   timeLabel: session.timeLabel

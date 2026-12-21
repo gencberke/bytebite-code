@@ -2,20 +2,10 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { RowButton } from '@/components/ui/row-button'
 import { IconButton } from '@/components/ui/icon-button'
-import {
-  ArchiveIcon,
-  BarChartIcon,
-  BellIcon,
-  ChatsIcon,
-  ChevronRightMdIcon,
-  ColorThemeIcon,
-  EyeIcon,
-  PluginIcon,
-  SettingsSliderIcon,
-  XIcon
-} from '@/components/ui/icons'
+import { ChevronRightMdIcon, XIcon } from '@/components/ui/icons'
 import { NativeSelect } from '@/components/ui/native-select'
 import { cn } from '@/lib/class-names'
+import { settingsDestinations, settingsGroups } from './settings-destinations'
 import type { SettingsPageId } from './settings-view'
 
 type SettingsPageProps = {
@@ -34,24 +24,6 @@ type SettingsPageProps = {
   /** A notice about an action, such as a refused save, kept in view below the page while it scrolls. */
   notice?: ReactNode
 }
-
-const groups = [
-  [
-    { id: 'general', label: 'General', icon: SettingsSliderIcon },
-    { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
-    { id: 'notifications', label: 'Notifications', icon: BellIcon }
-  ],
-  [
-    { id: 'sessions', label: 'Sessions', icon: ChatsIcon },
-    { id: 'session-view', label: 'Transcript', icon: EyeIcon },
-    { id: 'archive', label: 'Archive', icon: ArchiveIcon }
-  ],
-  [
-    { id: 'providers', label: 'Providers', icon: PluginIcon },
-    { id: 'usage', label: 'Usage', icon: BarChartIcon }
-  ]
-] as const
-const destinations = groups.flat()
 
 const defaultSections: Partial<Record<SettingsPageId, string[]>> = {
   appearance: ['Theme', 'Text', 'Transparency']
@@ -76,7 +48,7 @@ export function SettingsPage({
   notice,
   sections = defaultSections[page]
 }: SettingsPageProps) {
-  const pageLabel = destinations.find(({ id }) => id === page)?.label
+  const pageLabel = settingsDestinations.find(({ id }) => id === page)?.label
   const heading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     if (focusOnMount) heading.current?.focus()
@@ -110,12 +82,12 @@ export function SettingsPage({
           aria-label={sections?.length ? 'Settings page or section' : 'Settings page'}
           value={page}
           onChange={(event) => {
-            const next = destinations.find(({ id }) => id === event.target.value)
+            const next = settingsDestinations.find(({ id }) => id === event.target.value)
             if (next) onPageChange(next.id)
             else jumpToSection(event.target.value)
           }}
         >
-          {destinations.filter(available).map(({ id, label }) => (
+          {settingsDestinations.filter(available).map(({ id, label }) => (
             <option key={id} value={id}>
               {label}
             </option>
@@ -140,7 +112,7 @@ export function SettingsPage({
           className="flex w-48 shrink-0 flex-col gap-4 overflow-y-auto px-1.5 py-2 @max-2xl/settings:hidden"
         >
           <nav aria-label="Pages" className="flex shrink-0 flex-col gap-4">
-            {groups
+            {settingsGroups
               .map((group) => group.filter(available))
               .filter((group) => group.length)
               .map((group) => (

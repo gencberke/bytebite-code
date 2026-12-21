@@ -21,6 +21,8 @@ export type NewSessionDemoProps = {
   attachments?: AttachmentView[]
   /** Without a Project: a separate workspace for the Session, as the managed app offers. */
   managed?: boolean
+  /** How many Sessions wait for the user. */
+  waiting?: number
   /**
    * Pending (GEN-74), with `headline`: where the Session works. `A` makes the branch word open the
    * workspace menu, with the checkout's branches in its submenu; `B` adds a workspace word before
@@ -98,6 +100,7 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
   return (
     <NewSessionLaunch
       location={location}
+      waiting={props.waiting ? { count: props.waiting, onOpen: () => undefined } : undefined}
       art={props.art}
       backdrop={props.backdrop}
       place={projectPicker}

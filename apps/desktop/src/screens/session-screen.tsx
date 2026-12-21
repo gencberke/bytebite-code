@@ -32,6 +32,7 @@ import { InspectedAttachment, useAttachmentInspection } from './attachment-inspe
 import { SidePanelPane } from './side-panel-pane'
 import { modelLabels } from './model-labels'
 import { SessionSearch } from './session-search'
+import { ShortcutOverview } from '@/components/shortcuts/shortcut-overview'
 import type { FindOpening } from '@/app/use-session-find'
 import { OpenSession } from './open-session'
 import type { VersionWarnings } from './provider-target'
@@ -82,6 +83,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
     controller.source.firstRun?.readEntry() === 'provider-settings' ? 'providers' : 'general'
   )
   const [searchOpen, setSearchOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const showShortcuts = () => setShortcutsOpen(true)
   const [find, setFind] = useState<FindOpening>()
   const findRequest = useRef(0)
   const picks = useRef(new Map<string, string>())
@@ -136,6 +139,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
       notifications?.onOpenSession((id) => {
         controller.source.diagnostics?.closeLog()
         setSettingsOpen(false)
+        setSearchOpen(false)
+        setShortcutsOpen(false)
         setDeleting(undefined)
         controller.archiveChoice.close()
         void controller.openFromNotification(id)
@@ -240,7 +245,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const inspection = useAttachmentInspection(controller, selected, settingsOpen)
   const archiveChoice = useSyncExternalStore(controller.archiveChoice.subscribe, controller.archiveChoice.read)
   // A dialog over the window keeps the window's shortcuts from acting behind it (sixth outside review).
-  const shortcutsEnabled = !searchOpen && !settingsOpen && !inspection.target && !archiveChoice && !deleting
+  const shortcutsEnabled =
+    !searchOpen && !shortcutsOpen && !settingsOpen && !inspection.target && !archiveChoice && !deleting
   useShortcuts({ 'search-sessions': showSearch, 'find-in-session': showFind }, shortcutsEnabled)
   useEffect(() => {
     if (!find || !shortcutsEnabled) return
@@ -261,12 +267,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
     return () => window.removeEventListener('keydown', close, true)
   }, [find, shortcutsEnabled, closeFind])
   useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
+  const toggleSidebar = () => setCollapsed((value) => !value)
+  const toggleChanges = selected && workspaceChanges ? () => sidePanel.toggleTool('changes') : undefined
   useSessionShortcuts(controller, {
     selected,
     enabled: shortcutsEnabled,
     onOpenSettings: controller.source.providers ? () => openSettings(true) : undefined,
-    onToggleSidebar: () => setCollapsed((value) => !value),
-    onToggleChanges: selected && workspaceChanges ? () => sidePanel.toggleTool('changes') : undefined
+    onToggleSidebar: toggleSidebar,
+    onToggleChanges: toggleChanges,
+    onNewTab: tabs.openDraftTab,
+    onCloseTab: tabs.ids.length > 1 ? () => tabs.close(tabs.current) : undefined,
+    onShowShortcuts: showShortcuts
   })
   const sessionActions = sessionMenuActions(controller, {
     onRename: (row) => {
@@ -351,7 +362,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   const settingsCovered = settingsOpen && !!controller.source.providers
   const modalCovered =
-    searchOpen || settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
+    searchOpen ||
+    shortcutsOpen ||
+    settingsCovered || Boolean(native && inspection.target) || Boolean(deleting) || Boolean(archiveChoice)
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>
@@ -469,12 +482,27 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 controller={controller}
                 source={search}
                 picks={picks.current}
+                actions={{
+                  sessionActions,
+                  openSettings: controller.source.providers
+                    ? (page) => {
+                        if (page) setSettingsPage(page)
+                        openSettings()
+                      }
+                    : undefined,
+                  toggleSidebar,
+                  showShortcuts,
+                  find: showFind,
+                  toggleChanges,
+                  showFiles: selected && workspaceFiles ? () => sidePanel.showTool('files') : undefined
+                }}
                 onClose={() => setSearchOpen(false)}
                 onFind={(hit) =>
                   setFind({ sessionId: hit.sessionId, hit, focusRequest: ++findRequest.current, close: closeFind })
                 }
               />
             )}
+            {shortcutsOpen ? <ShortcutOverview onClose={() => setShortcutsOpen(false)} /> : null}
             {settingsOpen && controller.source.providers ? (
               <SettingsScreen
                 appUpdate={appUpdate}

@@ -32,6 +32,24 @@ function sidebarOrder(controller: SessionController) {
   ]
 }
 
+/** The Sessions that need the user, in Activity's order: failures, approvals, questions, then held queues. */
+export function waitingSessions(controller: SessionController) {
+  const sections = activitySections(
+    listedSessions(controller.sidebar.read().sessions),
+    'attention',
+    controller.source.backgroundTasks?.backgroundTaskSessions(),
+    localDayStart(Date.now())
+  )
+  return sections.find((section) => section.id === 'needs-you')?.sessions ?? []
+}
+
+/** The waiting Session after the open one. It wraps around, and is absent when no other one waits. */
+export function nextWaitingSession(controller: SessionController, selected: string | undefined) {
+  const waiting = waitingSessions(controller)
+  const next = waiting[(waiting.findIndex((row) => row.id === selected) + 1) % waiting.length]
+  return next?.id === selected ? undefined : next
+}
+
 /** Selects the Session `step` rows away from the selected one, in the sidebar's list order. */
 function changeSelection(controller: SessionController, selected: string | undefined, step: number) {
   const listOrder = sidebarOrder(controller)
@@ -50,13 +68,20 @@ export function useSessionShortcuts(
     enabled,
     onOpenSettings,
     onToggleSidebar,
-    onToggleChanges
+    onToggleChanges,
+    onNewTab,
+    onCloseTab,
+    onShowShortcuts
   }: {
     selected: string | undefined
     enabled: boolean
     onOpenSettings?: () => void
     onToggleSidebar: () => void
     onToggleChanges?: () => void
+    onNewTab?: () => void
+    /** Absent with one tab open: the key then closes the window, as the system does. */
+    onCloseTab?: () => void
+    onShowShortcuts?: () => void
   }
 ) {
   useShortcuts(
@@ -66,6 +91,13 @@ export function useSessionShortcuts(
       'toggle-changes': onToggleChanges,
       'new-session': () => {
         void controller.openDraft()
+      },
+      'new-tab': onNewTab,
+      'close-tab': onCloseTab,
+      'show-shortcuts': onShowShortcuts,
+      'next-waiting': () => {
+        const next = nextWaitingSession(controller, selected)
+        if (next) void controller.select(next.id)
       },
       'previous-session': () => changeSelection(controller, selected, -1),
       'next-session': () => changeSelection(controller, selected, 1),

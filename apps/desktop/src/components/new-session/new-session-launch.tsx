@@ -1,7 +1,9 @@
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
+import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { OceanScene } from '@/components/brand/ocean-scene'
+import { HeadlineLink } from './headline-link'
 import type { LaunchLocationView } from './new-session-view'
 import type { HeadlineLead } from './workspace-picker'
 
@@ -32,6 +34,8 @@ type NewSessionLaunchProps = {
   checkout?: ReactNode
   /** The word before `checkout`: "on main", or "using a new worktree from main" (GEN-74). */
   checkoutLead?: HeadlineLead
+  /** Sessions that wait for the user: the greeting says so and opens the next one. */
+  waiting?: { count: number; onOpen: () => void }
 }
 
 export const newSessionPlaceholder = 'Describe a task or ask a question'
@@ -50,7 +54,8 @@ export function NewSessionLaunch({
   backdrop,
   place,
   checkout,
-  checkoutLead = 'on'
+  checkoutLead = 'on',
+  waiting
 }: NewSessionLaunchProps) {
   const quiet = useRef<HTMLDivElement>(null)
   // Where the scene cannot be drawn, the glow and the Turn sketch it replaced come back (D-68).
@@ -82,7 +87,18 @@ export function NewSessionLaunch({
         )}
         <div ref={quiet} className="flex flex-col gap-8">
           <div className="flex flex-col items-center gap-1 text-center">
-            <p className="text-sm text-chat-foreground-faint">Welcome back</p>
+            <p className="text-sm text-chat-foreground-faint">
+              {waiting?.count ? (
+                <>
+                  <HeadlineLink onClick={waiting.onOpen} className="overflow-visible text-chat-foreground underline-offset-4">
+                    {waiting.count === 1 ? '1 session needs you' : `${waiting.count} sessions need you`}
+                  </HeadlineLink>{' '}
+                  <ShortcutHint id="next-waiting" className="text-xs" />
+                </>
+              ) : (
+                'Welcome back'
+              )}
+            </p>
             <h1 className="text-title font-medium text-balance text-chat-foreground-strong">
               {place ? (
                 <LaunchQuestion location={location} place={place} checkout={checkout} checkoutLead={checkoutLead} />

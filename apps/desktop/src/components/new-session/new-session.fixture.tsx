@@ -19,6 +19,15 @@ export const gitProjectReady = defineFixture({
   )
 })
 
+// Pending (GEN-348): the greeting names the Sessions that wait and opens the next one.
+export const sessionsWaiting = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} waiting={3} />
+    </Frame>
+  )
+})
+
 export const folderWithoutGit = defineFixture({
   render: () => (
     <Frame>

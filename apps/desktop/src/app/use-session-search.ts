@@ -10,8 +10,10 @@ export type SearchRequest = {
   onClose(): void
   onFind(result: SessionFindResults): void
   picks: Map<string, string>
+  /** Whether a query is for the Sessions' search; one that is not reads nothing. */
+  searches?: (query: string) => boolean
 }
-export function useSessionSearch({ controller, source, onClose, onFind, picks }: SearchRequest) {
+export function useSessionSearch({ controller, source, onClose, onFind, picks, searches }: SearchRequest) {
   const [query, setQuery] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [missing, setMissing] = useState(false)
@@ -23,9 +25,10 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
   const active = controller.read().selected
   const epoch = controller.read().snapshot?.epoch
   const key = query.trim().toLowerCase()
+  const idle = searches ? !searches(query) : false
 
   useEffect(() => {
-    if (opening || failed) return
+    if (opening || failed || idle) return
     const ticket = ++generation.current
     const current = () => ticket === generation.current
     const timer = setTimeout(
@@ -49,7 +52,7 @@ export function useSessionSearch({ controller, source, onClose, onFind, picks }:
       clearTimeout(timer)
       if (current()) generation.current++
     }
-  }, [controller, source, active, epoch, refresh, query, key, picks, opening, failed])
+  }, [controller, source, active, epoch, refresh, query, key, picks, opening, failed, idle])
 
   useEffect(
     () => () => {

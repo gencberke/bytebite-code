@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
+import { settingsPages } from './settings-pages'
 import { SettingsWindow } from '@/components/settings/settings-window'
 import { ProviderManagement } from '@/components/settings/provider-management'
 import {
@@ -266,16 +267,7 @@ export function SettingsScreen({
   const sidebar = useSidebarPreferences(controller)
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
-  const pages: SettingsPageId[] = [
-    ...(settings ? (['general'] as const) : []),
-    ...(appearance ? (['appearance'] as const) : []),
-    ...(settings ? (['session-view'] as const) : []),
-    ...(settings ? (['sessions'] as const) : []),
-    ...(controller.source.sessionArchive || controller.source.inactivityArchive ? (['archive'] as const) : []),
-    ...(controller.source.notifications ? (['notifications'] as const) : []),
-    'providers',
-    ...(controller.source.usageHistory ? (['usage'] as const) : [])
-  ]
+  const pages = settingsPages(controller)
   const shown = pages.includes(page) ? page : 'providers'
   const general = shown === 'general'
   const sessions = shown === 'sessions'

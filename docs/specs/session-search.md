@@ -55,6 +55,23 @@ that Item, even outside the loaded page. Use the phrase as displayed when
 present together, otherwise its longest searchable term as displayed.
 This lets a search for `cafe` open Find on `Café`.
 
+### Run an action
+
+The palette also offers what the window can do now: start a Session (in a
+Project too), go to the next Session that needs the user, add a Project,
+open a Settings page, change the theme, and act on the open Session with
+the same menu as its row. An action the window cannot do is left out.
+
+A blank query lists a few suggested actions under the recent Sessions. A
+query also matches actions whose words start with every typed word, by label
+before keyword. They sit between title and message matches and appear with
+them, so an early action never takes Enter from the Session being typed.
+A query starting with `>` lists actions alone and reads no Sessions.
+
+An action closes the palette first. Focus returns to where it was unless the
+action moves it, as Settings, Find, Rename and Delete do. This is ByteBite
+Code's own addition, not taken from T3 Code.
+
 ### Find in the open Session
 
 ⌘F on macOS or Ctrl+F elsewhere focuses Find and selects its query.

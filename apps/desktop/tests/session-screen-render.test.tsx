@@ -625,3 +625,75 @@ test('replacing history preserves the current Find occurrence without applying N
     await screen.close()
   }
 })
+
+test('the palette runs an action, and the keyboard reaches waiting Sessions and tabs', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('quiet', { summary: { title: 'Quiet' } })
+    engine.addSession('asks', { summary: { title: 'Asks', pendingRequests: 1 } })
+    engine.handlers.set('search_sessions', ({ query }) => ({
+      epoch: engine.snapshot.epoch,
+      query: String(query),
+      messages: [],
+      sessions: []
+    }))
+  })
+  const { React, app, window, flush } = screen
+  const { isMacPlatform } = await import('../src/lib/platform-keys')
+  const press = async (key: string) => {
+    const event = new window.KeyboardEvent('keydown', {
+      key,
+      metaKey: isMacPlatform,
+      ctrlKey: !isMacPlatform,
+      bubbles: true,
+      cancelable: true
+    })
+    await React.act(async () => {
+      document.body.dispatchEvent(event)
+    })
+    await flush()
+    return event.defaultPrevented
+  }
+  const type = async (value: string) => {
+    const field = document.querySelector<HTMLInputElement>('[data-slot="command-input"]')!
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+      field.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await flush()
+  }
+  try {
+    await React.act(async () => app.controller.select('quiet'))
+    await flush()
+    // One tab is open, so the key is left for the window itself.
+    assert.equal(await press('w'), false)
+
+    await press('j')
+    assert.equal(app.controller.read().selected, 'asks')
+    // It is the only Session that waits, so the key has nowhere else to go.
+    await press('j')
+    assert.equal(app.controller.read().selected, 'asks')
+
+    await press('t')
+    assert.equal(app.controller.read().selected, undefined)
+    const greeting = [...document.querySelectorAll<HTMLElement>('[data-slot="new-session"] button')].find(
+      (button) => button.textContent === '1 session needs you'
+    )
+    assert.ok(greeting, 'New session names the Session that waits')
+    assert.equal(await press('w'), true)
+    assert.equal(app.controller.read().selected, 'asks')
+
+    await press('k')
+    await type('> short')
+    const items = [...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]')]
+    assert.deepEqual(
+      items.map((item) => item.textContent),
+      [`Keyboard shortcuts${isMacPlatform ? '⌘/' : 'Ctrl+/'}`]
+    )
+    await React.act(async () => items[0]!.click())
+    await flush()
+    assert.equal(document.querySelector('[data-slot="command-input"]'), null)
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /Next session that needs you/)
+  } finally {
+    await screen.close()
+  }
+})

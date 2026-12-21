@@ -11,6 +11,11 @@ export const sessionsOnly = defineFixture({ width: 576, render: () => <SessionSe
 
 export const noMatches = defineFixture({ width: 576, render: () => <SessionSearchPanelDemo initialQuery="kubernetes" /> })
 
+// Pending (GEN-348): the app's actions, asked for with ">" and beside matching Sessions.
+export const actionsOnly = defineFixture({ width: 576, render: () => <SessionSearchPanelDemo initialQuery=">" /> })
+
+export const actionByName = defineFixture({ width: 576, render: () => <SessionSearchPanelDemo initialQuery="theme" /> })
+
 export const palette = defineFixture({ width: 576, render: () => <SessionSearchPaletteDemo /> })
 
 

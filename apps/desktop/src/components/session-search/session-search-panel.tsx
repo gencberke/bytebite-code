@@ -1,6 +1,6 @@
 import { ChatIcon, UserIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
-import { ProjectIcon } from '@/components/session-list/project-icon'
+import { ProviderMark } from '@/components/session-list/provider-mark'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import {
   Command,
@@ -13,7 +13,9 @@ import {
 } from '@/components/ui/command'
 import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
+import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { HighlightedText } from './highlighted-text'
+import { asksForActions, matchCommands, type CommandMatch, type PaletteCommand } from './palette-commands'
 import type { MessageResultView, SessionResultView, SessionSearchResultsView } from './session-search-view'
 
 type SessionSearchPanelProps = {
@@ -21,6 +23,9 @@ type SessionSearchPanelProps = {
   onQueryChange: (query: string) => void
   missing?: boolean
   results: SessionSearchResultsView
+  /** What the app can do from here; none hides the group. */
+  commands?: PaletteCommand[]
+  onCommand?: (command: PaletteCommand) => void
   /** Opens the session; with a message, scrolls to it. */
   onOpen: (sessionId: string, messageId?: string) => void
 }
@@ -30,12 +35,31 @@ type SessionSearchPanelProps = {
  * the panel only shows what it is given, so cmdk's own filtering is off. The search icon, the
  * group headings and every row's leading mark share one left edge.
  */
-export function SessionSearchPanel({ query, onQueryChange, results, missing, onOpen }: SessionSearchPanelProps) {
+export function SessionSearchPanel({
+  query,
+  onQueryChange,
+  results,
+  commands = [],
+  missing,
+  onOpen,
+  onCommand
+}: SessionSearchPanelProps) {
+  const actionsOnly = asksForActions(query)
+  // Actions wait for the Sessions' results: a row that arrived first would take Enter from the
+  // Session being typed.
+  const matches = actionsOnly || results.kind !== 'searching' ? matchCommands(commands, query) : []
+  const actions = matches.length ? (
+    <CommandGroup heading="Actions">
+      {matches.map((match) => (
+        <ActionRow key={match.command.id} match={match} onCommand={onCommand} />
+      ))}
+    </CommandGroup>
+  ) : null
   return (
     <Command shouldFilter={false} loop className="bg-transparent">
-      <CommandInput aria-label="Search sessions and messages" size="lg" value={query} onValueChange={onQueryChange} placeholder="Search sessions and messages" />
+      <CommandInput aria-label="Search sessions, messages and actions" size="lg" value={query} onValueChange={onQueryChange} placeholder="Search sessions, or type > for actions" />
       {missing && <p className="px-4 pt-2 text-xs text-muted-foreground" role="alert">That result is no longer available. Choose another result.</p>}
-      {results.kind === 'error' && (
+      {results.kind === 'error' && !actionsOnly && (
         <div role="alert" className="flex items-center justify-center gap-2 p-3 text-row text-muted-foreground">
           Could not search sessions.
           <Button variant="ghost" size="xs" onClick={(event) => {
@@ -45,21 +69,29 @@ export function SessionSearchPanel({ query, onQueryChange, results, missing, onO
         </div>
       )}
       <CommandList className="max-h-96 p-2">
-        {results.kind === 'searching' ? <CommandStatus>Searching…</CommandStatus> : null}
-        {results.kind === 'recent' ? (
-          results.sessions.length === 0 ? (
-            <CommandStatus>No other sessions yet.</CommandStatus>
-          ) : (
-            <CommandGroup heading="Recent">
-              {results.sessions.map((session) => (
-                <SessionResultRow key={session.sessionId} session={session} onOpen={onOpen} />
-              ))}
-            </CommandGroup>
-          )
-        ) : null}
-        {results.kind === 'results' ? (
+        {actionsOnly ? (
           <>
-            <CommandEmpty>No session or message matches “{query}”.</CommandEmpty>
+            <CommandEmpty>No action matches.</CommandEmpty>
+            {actions}
+          </>
+        ) : results.kind === 'searching' ? (
+          <CommandStatus>Searching…</CommandStatus>
+        ) : results.kind === 'recent' ? (
+          <>
+            {results.sessions.length > 0 ? (
+              <CommandGroup heading="Recent">
+                {results.sessions.map((session) => (
+                  <SessionResultRow key={session.sessionId} session={session} onOpen={onOpen} />
+                ))}
+              </CommandGroup>
+            ) : actions ? null : (
+              <CommandStatus>No other sessions yet.</CommandStatus>
+            )}
+            {actions}
+          </>
+        ) : results.kind === 'results' ? (
+          <>
+            <CommandEmpty>No session, message or action matches “{query}”.</CommandEmpty>
             {results.sessions.length > 0 ? (
               <CommandGroup heading="Sessions">
                 {results.sessions.map((session) => (
@@ -67,19 +99,26 @@ export function SessionSearchPanel({ query, onQueryChange, results, missing, onO
                 ))}
               </CommandGroup>
             ) : null}
+            {actions}
             {results.messages.length > 0 ? (
               <CommandGroup heading="Messages">
                 {results.messages.map((message) => (
-                  <MessageResultRow key={JSON.stringify([message.sessionId, message.messageId])} message={message} onOpen={onOpen} />
+                  <MessageResultRow
+                    key={JSON.stringify([message.sessionId, message.messageId])}
+                    message={message}
+                    onOpen={onOpen}
+                  />
                 ))}
               </CommandGroup>
             ) : null}
           </>
-        ) : null}
+        ) : (
+          actions
+        )}
       </CommandList>
       <div className="flex min-h-control-lg items-center justify-end gap-4 border-t px-4 text-xs text-muted-foreground">
         <KeyHint keys={['↑', '↓']}>to move</KeyHint>
-        <KeyHint keys={['↵']}>to open</KeyHint>
+        <KeyHint keys={['↵']}>to select</KeyHint>
         <KeyHint keys={['Esc']}>to close</KeyHint>
       </div>
     </Command>
@@ -102,13 +141,34 @@ function KeyHint({ keys, children }: { keys: string[]; children: ReactNode }) {
 function SessionResultRow({ session, onOpen }: { session: SessionResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
   return (
     <CommandItem value={`session:${session.sessionId}`} onSelect={() => onOpen(session.sessionId)} className="min-h-control-lg gap-2">
-      <ProjectIcon className="text-muted-foreground" />
+      <ProviderMark provider={session.provider} className="size-5 items-center justify-center text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate text-foreground">
         <HighlightedText text={session.title} matches={session.titleMatches} />
       </span>
       <SessionStateIcon state={session.state} />
       <span className="max-w-1/3 truncate text-xs text-muted-foreground">{session.project.name}</span>
       <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{session.timeLabel}</span>
+    </CommandItem>
+  )
+}
+
+function ActionRow({ match, onCommand }: { match: CommandMatch; onCommand?: (command: PaletteCommand) => void }) {
+  const { command, labelMatches } = match
+  const Icon = command.icon
+  return (
+    <CommandItem
+      value={`action:${command.id}`}
+      onSelect={() => onCommand?.(command)}
+      className="min-h-control-lg gap-2"
+    >
+      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">
+        <Icon className="size-4" />
+      </span>
+      <span className="shrink-0 text-foreground">
+        <HighlightedText text={command.label} matches={labelMatches} />
+      </span>
+      <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{command.detail}</span>
+      {command.shortcut ? <ShortcutHint id={command.shortcut} className="text-xs text-muted-foreground" /> : null}
     </CommandItem>
   )
 }
@@ -125,8 +185,9 @@ function MessageResultRow({ message, onOpen }: { message: MessageResultView; onO
           <HighlightedText text={message.snippet} matches={message.snippetMatches} />
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <ProjectIcon className="size-3.5" />
-          <span className="truncate">{message.sessionTitle}</span>
+          <span className="truncate text-foreground">{message.sessionTitle}</span>
+          <span aria-hidden="true">·</span>
+          <span className="max-w-1/3 shrink-0 truncate">{message.project.name}</span>
           <span aria-hidden="true">·</span>
           <span className="shrink-0 tabular-nums">{message.timeLabel}</span>
         </span>

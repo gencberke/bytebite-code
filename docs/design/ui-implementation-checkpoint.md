@@ -41,6 +41,20 @@ The file list reuses the command and Skill picker. Compare
 `composer/composer:fileMentions` to the `workspace-files` captures.
 The file results, waiting, partial and failure states are pending review.
 
+**Whole-app review of 2026-12-22 ([GEN-348](https://linear.app/gencberke/issue/GEN-348)).**
+New and pending owner review: actions in the palette
+(`session-search/session-search:actionsOnly`, `actionByName`, `recent`), the
+shortcut list (`shortcuts/shortcut-overview`), Undo after an archive
+(`session-list/archive-tray:justArchived`) and the greeting that names waiting
+Sessions (`new-session/new-session:sessionsWaiting`). Changed and pending:
+fixed-width Session tabs with `+` outside the scrolling strip
+(`session-tabs/session-tab-strip`), Save beside Cancel while a queued message
+is edited (`composer/composer`), no navigator mark for a single Turn, provider
+marks and message context in search results, declined calls inside the run
+line (`session-timeline/tool-run`), actions under the failed provider in the
+update popover (`status-bar/status-bar`), and approval cards that say what is
+asked with Decline (`session-requests/approval-card`).
+
 **Session search ([GEN-49](https://linear.app/gencberke/issue/GEN-49)).**
 The palette uses the existing Session search design. The single-message
 example, read failure and Find bar are pending review. Compare

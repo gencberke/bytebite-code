@@ -11,6 +11,7 @@ import type { DraftState } from '@/generated/contracts'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { ComposerWorkspaceMenu, workspaceChoiceView } from './composer-workspace-menu'
 import { ComposerPane } from './session-composer'
+import { waitingSessions } from './session-commands'
 import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
 /** The New session draft: where it starts, with which provider, and its composer. */
@@ -59,8 +60,10 @@ export function LaunchPane({
         path: workspace,
         managed: managedDraft
       }
+  const waiting = waitingSessions(controller)
   return (
     <NewSessionLaunch
+      waiting={{ count: waiting.length, onOpen: () => void controller.select(waiting[0]?.id) }}
       location={location}
       gitKnown={false}
       covered={covered}
