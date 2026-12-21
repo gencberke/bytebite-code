@@ -42,7 +42,10 @@ async fn slow_reader() -> (Connection, PathBuf) {
 /// Every frame the agent received, once it has ended.
 async fn received_frames(mut connection: Connection, received: &Path) -> Vec<Value> {
     connection.close();
-    let ended = connection.wait_for_exit().await;
+    // After closing stdin, wait for cat to finish copying the last pipe buffer.
+    tokio::time::timeout(Duration::from_secs(5), connection.drain())
+        .await
+        .expect("reader did not finish");
     connection.cleanup().await.expect("cleanup");
     let text = std::fs::read_to_string(received).unwrap_or_default();
     let _ = std::fs::remove_file(received);
@@ -50,7 +53,7 @@ async fn received_frames(mut connection: Connection, received: &Path) -> Vec<Val
         .map(|line| {
             serde_json::from_str(line).unwrap_or_else(|_| {
                 panic!(
-                    "a torn frame ({ended}): {}",
+                    "a torn frame: {}",
                     line.chars().take(120).collect::<String>()
                 )
             })

@@ -180,7 +180,7 @@ fn append(root: &Path, bytes: &[u8], now: SystemTime, limit: u64) -> io::Result<
                     file.seek(SeekFrom::End(-1))?;
                     let mut last = [0];
                     file.read_exact(&mut last)?;
-                    torn = last != [b'\n'];
+                    torn = last[0] != b'\n';
                 }
                 metadata
             }

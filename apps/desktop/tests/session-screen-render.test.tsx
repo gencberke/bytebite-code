@@ -11,6 +11,7 @@ import type {
   HistoryTextValue,
   ProviderCheck,
   ReadWorkspaceFileRequest,
+  SessionFindResults,
   SessionSummary,
   Snapshot,
   TurnOverview
@@ -571,18 +572,28 @@ test('typing during a slow search skips stale scans and a rejected selection kee
 })
 
 test('replacing history preserves the current Find occurrence without applying Next twice', async () => {
-  const screen = await mountScreen((engine) => {
+  const screen = await mountScreen((engine, harness) => {
     engine.addSession('saved')
+    const turn = engine.latestTurn('saved')!
+    const user = turn.userMessage!
+    const text = harness.textValue(user.id, 'match match match')
+    engine.changeTurn({ ...turn, userMessage: { ...user, text } })
     engine.handlers.set('find_in_session', ({ query }) => {
       const { start, offset } = query as { start?: { occurrence: number }; offset: number }
       const occurrence = ((start?.occurrence ?? 0) + offset + 3) % 3
       return {
         epoch: engine.snapshot.epoch,
+        sequence: engine.snapshot.sequence,
         sessionId: 'saved',
         query: 'match',
         totalMatches: 3,
-        target: { turnId: 'saved-t1', position: { itemId: 'saved-t1-user', occurrence }, index: occurrence }
-      }
+        target: {
+          turnId: turn.id,
+          position: { itemId: user.id, occurrence },
+          textRef: text.textRef,
+          index: occurrence
+        }
+      } satisfies SessionFindResults
     })
   })
   const { React, app, window, flush } = screen

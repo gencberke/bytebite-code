@@ -65,10 +65,10 @@ pub(super) fn read(source: Transcript<'_>) -> Result<ExternalHistory, HistoryErr
         {
             return Ok(());
         }
-        if let Some(value) = record.session_id {
-            if Uuid::parse_str(&value).ok() != Some(id) {
-                return Err(HistoryError::Ambiguous);
-            }
+        if let Some(value) = record.session_id
+            && Uuid::parse_str(&value).ok() != Some(id)
+        {
+            return Err(HistoryError::Ambiguous);
         }
         if let Some(cwd) = record.cwd {
             history.locate(&cwd)?;

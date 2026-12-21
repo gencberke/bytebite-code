@@ -155,6 +155,8 @@ try {
       cwd: stage.root,
       env: environmentWith(env, {
         ...temporaryEnvironment(stage.temporary),
+        // Exercise case-insensitive withholding even when the runner exports WINDIR.
+        ...(process.platform === 'win32' && process.env.windir ? { windir: process.env.windir } : {}),
         BYTEBITE_CODE_FAKE_PROVIDER: join(stage.bin, executableName('bytebite-code-fake-provider')),
         BYTEBITE_CODE_TEST_CLAUDE: join(stage.bin, executableName('bytebite-code-scripted-claude')),
         BYTEBITE_CODE_TEST_ANTIGRAVITY: join(stage.bin, executableName('bytebite-code-scripted-antigravity')),

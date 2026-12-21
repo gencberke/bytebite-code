@@ -1,5 +1,5 @@
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -74,7 +74,9 @@ export async function fileSha256(path) {
 // Keep generated executables and disposable test data in a short private path;
 // short paths also keep the runtime's Unix socket names within macOS limits.
 export async function stageProcesses(paths, expectedHashes) {
-  const root = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'bbc-'))
+  // Windows TEMP may use an 8.3 alias while providers return the full path.
+  const parent = process.platform === 'darwin' ? '/private/tmp' : tmpdir()
+  const root = await mkdtemp(join(process.platform === 'win32' ? await realpath(parent) : parent, 'bbc-'))
   try {
     const bin = join(root, 'bin')
     const temporary = join(root, 'tmp')

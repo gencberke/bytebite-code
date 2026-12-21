@@ -1043,6 +1043,51 @@ async fn the_provider_gets_plain_paths_for_canonical_folders() {
     assert_eq!(found, [("BYTEBITE_TEST_HOME".to_owned(), working)]);
 }
 
+/// Elevated runners can bypass the empty DACL. Drop that privilege in
+/// this test executable so the access-denied branch is actually exercised.
+fn disable_debug_privilege() {
+    use windows_sys::Win32::{
+        Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, SE_DEBUG_NAME, TOKEN_ADJUST_PRIVILEGES,
+            TOKEN_PRIVILEGES,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let mut privileges = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        ..Default::default()
+    };
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the buffers live through each call. The token is a new owned
+    // handle on success. Zero attributes disable only the named privilege.
+    unsafe {
+        assert_ne!(
+            LookupPrivilegeValueW(
+                std::ptr::null(),
+                SE_DEBUG_NAME,
+                &mut privileges.Privileges[0].Luid
+            ),
+            0
+        );
+        assert_ne!(
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut raw),
+            0
+        );
+        let token = OwnedHandle::from_raw_handle(raw);
+        assert_ne!(
+            AdjustTokenPrivileges(
+                token.as_raw_handle(),
+                0,
+                &privileges,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            ),
+            0
+        );
+    }
+}
+
 /// Take every access right away from the running process `pid`, as a
 /// sandboxed child that locks itself down does; handles opened before keep
 /// theirs.
@@ -1077,6 +1122,7 @@ fn seal(pid: u32) {
 /// longer lists it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_that_cannot_be_opened_is_skipped_and_still_ended() {
+    disable_debug_privilege();
     let workspace = tempfile::tempdir().unwrap();
     let records = Arc::new(Records::default());
     let (mut job, input, output) = Job::spawn(

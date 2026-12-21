@@ -68,6 +68,7 @@ jobs:
     permissions:
       contents: read
     env:
+      CARGO_BUILD_JOBS: default
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       NODE_OPTIONS: --max-old-space-size=4096
@@ -84,6 +85,16 @@ jobs:
       - run: npm install --global pnpm@12.18.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm check --quick --all --dry-run
+      - name: Keep preinstalled Git LFS filters out of disposable test repositories
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if git config --global --get-regexp '^filter\.lfs\.' >/dev/null; then
+            git config --global --remove-section filter.lfs
+          fi
+          if git config --system --get-regexp '^filter\.lfs\.' >/dev/null; then
+            sudo -n "$(command -v git)" config --system --remove-section filter.lfs
+          fi
       - name: Run non-window checks
         shell: bash
         run: |

@@ -1095,6 +1095,13 @@ mod tests {
         let sandbox = Sandbox::new();
         let path = sandbox.root.join("file");
         fs::write(&path, "first").unwrap();
+        // Two same-size writes can fall within one Windows clock tick.
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(2))
+            .unwrap();
         let pinned = PinnedFolder::open(&sandbox.root).unwrap();
         let read = || {
             let (file, _) = open_entry(pinned.handle(), OsStr::new("file")).unwrap();
