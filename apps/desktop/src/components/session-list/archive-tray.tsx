@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ArchivedSessionRowView, ArchivedSessionsView } from '@/components/settings/session-archive-view'
-import { sessionArchiveLabels as labels } from '@/components/settings/session-archive-wording'
+import { archivedNow, sessionArchiveLabels as labels } from '@/components/settings/session-archive-wording'
+import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ArchiveIcon, ArrowRotateCcwIcon, ChevronDownMdIcon, ChevronRightMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
@@ -14,6 +15,8 @@ export function ArchiveTray({
   watch,
   view,
   selected,
+  justArchived,
+  onUndo,
   onOpen,
   onRestore,
   onRetry,
@@ -23,6 +26,9 @@ export function ArchiveTray({
   watch: () => () => void
   view: ArchivedSessionsView
   selected?: string
+  /** The title of the Session the user just archived, while Undo is offered. */
+  justArchived?: string
+  onUndo?: () => void
   onOpen: (id: string) => void
   onRestore: (id: string) => void
   onRetry: () => void
@@ -56,6 +62,16 @@ export function ArchiveTray({
         )}
         {open ? <ChevronDownMdIcon className="size-4" /> : <ChevronRightMdIcon className="size-4" />}
       </RowButton>
+      <div role="status" className="shrink-0">
+        {justArchived !== undefined && onUndo ? (
+          <div className="flex items-center gap-2 pb-1 pl-2 text-xs text-sidebar-secondary-foreground">
+            <span className="min-w-0 flex-1 truncate">{archivedNow(justArchived)}</span>
+            <Button variant="ghost" size="xs" onClick={onUndo}>
+              {labels.undo}
+            </Button>
+          </div>
+        ) : null}
+      </div>
       <div id={listId} hidden={!open} className="min-h-0 overflow-y-auto">
         {open &&
           (view.status === 'loading' ? (

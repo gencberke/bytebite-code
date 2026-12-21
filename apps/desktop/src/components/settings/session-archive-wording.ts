@@ -17,8 +17,12 @@ export const sessionArchiveLabels = {
   showMore: 'Show more',
   open: 'Open',
   restore: 'Restore',
+  undo: 'Undo',
   withoutProject: 'Without a project'
 }
+
+/** The Session just archived, beside its Undo. */
+export const archivedNow = (title: string) => `Archived “${title}”`
 
 /** An automatic archive period the engine did not save; the last saved period is still in use. */
 export function automaticArchiveFailed(error: string | null | undefined, deleting = false): string {

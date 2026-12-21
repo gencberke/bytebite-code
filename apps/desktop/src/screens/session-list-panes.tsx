@@ -91,12 +91,15 @@ function SidebarArchive({
   onOpen: (id: string) => void
 }) {
   const { view, watch } = useArchivedSessions(source)
+  const justArchived = useSyncExternalStore(controller.archiveUndo.subscribe, controller.archiveUndo.read)
   return (
     <ArchiveTray
       idActions={(row) => sessionIdActions(controller, row.id, row.threadId)}
       watch={watch}
       view={view}
       selected={selected}
+      justArchived={justArchived?.title}
+      onUndo={() => void controller.undoArchive()}
       onOpen={onOpen}
       onRestore={(id) => void source.restore(id)}
       onRetry={source.retryArchived}

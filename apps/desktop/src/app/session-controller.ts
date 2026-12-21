@@ -3,6 +3,7 @@ import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
 import { WorktreeFlow } from './worktree-flow.ts'
 import { ArchiveChoice } from './archive-choice.ts'
+import { ArchiveUndo } from './archive-undo.ts'
 import type {
   ApprovalRequest,
   Command,
@@ -176,6 +177,8 @@ export class SessionController {
   readonly worktrees: WorktreeFlow
   /** The choice Archive offers while a Session's delegated tasks run (GEN-69). */
   readonly archiveChoice = new ArchiveChoice(() => this.source.sessionArchive)
+  /** The one-step Undo after the user archives a Session. */
+  readonly archiveUndo = new ArchiveUndo()
   readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [], readAtMs: {} })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
@@ -375,6 +378,8 @@ export class SessionController {
         this.childHistories.event(event.sequence, update)
         if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived')
           this.archiveChoice.forget(update.sessionId)
+        if (update.kind === 'sessionRemoved' || update.kind === 'sessionChanged')
+          this.archiveUndo.forget(update.kind === 'sessionChanged' ? update.session.id : update.sessionId)
         if (update.kind === 'sessionRemoved') {
           this.forgetSession(update.sessionId)
           this.leave(update.sessionId)
@@ -1171,6 +1176,25 @@ export class SessionController {
     await this.selectSession(id, true)
   }
 
+  /** Takes back the archive just made; a Session that was open opens again. */
+  undoArchive = () => {
+    const archived = this.archiveUndo.take()
+    const archive = this.source.sessionArchive
+    if (!archived || !archive) return Promise.resolve()
+    const { sessionId, wasOpen } = archived
+    return this.once(`restore:${sessionId}`, async () => {
+      const generation = this.selectionGeneration
+      let restored = false
+      await this.workAction(async () => {
+        const receipt = await archive.restore(sessionId)
+        restored = receipt.accepted
+        return receipt
+      })
+      // The user may have opened something else meanwhile.
+      if (restored && wasOpen && generation === this.selectionGeneration) await this.select(sessionId)
+    })
+  }
+
   /** Restores the open archived Session; a refusal shows where its composer is. */
   restoreSelected = () => {
     const { selected } = this.state
@@ -1630,6 +1654,7 @@ export class SessionController {
     this.childHistories.reset()
     this.branches.close()
     this.worktrees.close()
+    this.archiveUndo.close()
     this.stopComposer?.()
     this.stopProviders?.()
     this.stopWorkControl?.()

@@ -741,3 +741,38 @@ test('Escape cancels a tab drag before other keyboard handlers can act', async (
     await screen.close()
   }
 })
+
+test('Undo restores the Session just archived, opens it again if it was open, and says when it cannot', async () => {
+  let refuseRestore = false
+  const screen = await mountScreen((engine) => {
+    engine.addSession('open', { summary: { title: 'Open work' } })
+    engine.addSession('other', { summary: { title: 'Other work' } })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    engine.decide = (command) =>
+      command.kind === 'restoreSession' && refuseRestore ? 'Storage is read-only.' : undefined
+  })
+  const { app } = screen
+  try {
+    await screen.act(() => void app.controller.select('open'))
+    await screen.openMenu('open')
+    await screen.choose('Archive')
+    assert.equal(app.controller.frame.read().selected, undefined)
+    assert.match(screen.document.body.textContent!, /Archived “Open work”/)
+    await screen.act(() => screen.button('Undo').click())
+    assert.equal(app.controller.frame.read().selected, 'open')
+    assert.ok(screen.rowIds().includes('open'))
+    assert.equal(screen.buttons('Undo').length, 0)
+
+    // Another Session's archive leaves the open one alone, and so does its Undo.
+    await screen.openMenu('other')
+    await screen.choose('Archive')
+    refuseRestore = true
+    await screen.act(() => screen.button('Undo').click())
+    assert.equal(app.controller.frame.read().selected, 'open')
+    assert.ok(!screen.rowIds().includes('other'))
+    assert.match(app.controller.selectedSession.read().error!, /Storage is read-only/)
+    assert.equal(screen.buttons('Undo').length, 0)
+  } finally {
+    await screen.close()
+  }
+})

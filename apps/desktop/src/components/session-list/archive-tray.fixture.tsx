@@ -13,7 +13,15 @@ const watch = () => () => {}
 const ready = { status: 'ready', rows: archivedRows, hasMore: false, loadingMore: false } as const
 const firstPage = { ...ready, rows: archivedRows.slice(0, 2), hasMore: true }
 
-function TraySample({ initial, collapsed }: { initial: ArchivedSessionsView; collapsed?: boolean }) {
+function TraySample({
+  initial,
+  collapsed,
+  justArchived
+}: {
+  initial: ArchivedSessionsView
+  collapsed?: boolean
+  justArchived?: string
+}) {
   const sidebar = useRef<HTMLDivElement>(null)
   const [view, setView] = useState(initial)
   const [selected, setSelected] = useState<string>()
@@ -39,6 +47,8 @@ function TraySample({ initial, collapsed }: { initial: ArchivedSessionsView; col
         watch={watch}
         view={view}
         selected={selected}
+        justArchived={justArchived}
+        onUndo={() => undefined}
         onOpen={setSelected}
         onRestore={(id) => {
           if (view.status === 'ready') setView({ ...view, rows: view.rows.filter((row) => row.id !== id) })
@@ -51,6 +61,9 @@ function TraySample({ initial, collapsed }: { initial: ArchivedSessionsView; col
 }
 
 export const collapsed = defineFixture({ render: () => <TraySample initial={ready} collapsed /> })
+export const justArchived = defineFixture({
+  render: () => <TraySample initial={ready} collapsed justArchived={archivedRows[0]!.title} />
+})
 export const expanded = defineFixture({ render: () => <TraySample initial={ready} /> })
 export const empty = defineFixture({ render: () => <TraySample initial={{ ...ready, rows: [] }} /> })
 export const loading = defineFixture({ render: () => <TraySample initial={{ status: 'loading' }} /> })

@@ -154,6 +154,11 @@ available.
   When the current read confirms a missing Session, the window closes it
   and forgets its draft. A temporary read failure does neither. After
   Restore it is back in both sidebar views and takes messages.
+- After the user archives a Session from a menu or card, the Archived heading
+  names it and offers Undo for 8 seconds. Undo is Restore. It opens the Session
+  again if it was open and the user has not moved on. A refusal shows as an
+  action error. Automatic archives and an archive that ends delegated tasks
+  offer none.
 
 Archive composites (GEN-45 baseline, GEN-334 and GEN-335 changes pending review): `session-list/session-archive`
 (`menuWithArchive`, `menuWithIds`, `quickArchive`, `archiveRefused`, `restoreBeforeSending`) and
